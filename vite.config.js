@@ -18,6 +18,16 @@ export default defineConfig({
       resolvers: [ElementPlusResolver()],
     }),
   ],
+  server: {
+    proxy: {
+      // 把 /api 开头的请求转发到后端
+      '/api': {
+        target: 'http://127.0.0.1:8000', // 你的 FastAPI 地址
+        changeOrigin: true,
+        // rewrite: (path) => path.replace(/^\/api/, ''), // 不需要，因为你的接口就是 /api 开头
+      }
+    }
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))

@@ -2,17 +2,20 @@
 import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-
+import { register } from '@/api/users'
+import { useUsersStore } from '@/stores/users'
+import { ElMessage } from 'element-plus'
+const usersStore = useUsersStore()
 //注册必备数据
 const form = ref({
-  username: '',
+  name: '',
   telNum: '',
   password: '',
   confirmPassword: ''
 })
 const signForm = ref(null)
 const rules = {
-  username: [
+  name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 2, max: 10, message: '用户名长度应在 2-10 字符之间', trigger: 'blur' }
   ],
@@ -22,7 +25,7 @@ const rules = {
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    {pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/, message: '密码至少6位，且包含字母和数字', trigger: 'blur' }
+    { pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/, message: '密码至少6位，且包含字母和数字', trigger: 'blur' }
   ],
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
@@ -31,9 +34,26 @@ const rules = {
 }
 //返回按钮功能
 const router = useRouter()
-function backToLogin(){
+function backToLogin() {
   signForm.value.resetFields()
   router.push('/login')
+}
+//注册按钮功能
+function btnOk() {
+  signForm.value.validate(async (valid) => {
+    if (valid) {
+      const res = await register(form.value)
+      usersStore.token = res.data.token
+      ElMessage({
+        message: '注册成功',
+        type: 'success',
+      })
+      backToLogin()
+    } else {
+      console.log('注册表单验证失败')
+      return false
+    }
+  })
 }
 </script>
 
@@ -46,8 +66,8 @@ function backToLogin(){
         <el-button :icon="Back" class="back-btn" @click="backToLogin">返回</el-button>
         <h2 class="form-title">用户注册</h2>
         <el-form class="login-form" ref="signForm" :model="form" :rules="rules">
-          <el-form-item class="form-item-wrap" prop="username">
-            <el-input v-model="form.username" class="form-item" placeholder="请输入用户名">
+          <el-form-item class="form-item-wrap" prop="name">
+            <el-input v-model="form.name" class="form-item" placeholder="请输入用户名">
               <template #prefix>
                 <el-icon>
                   <Avatar />
@@ -74,7 +94,8 @@ function backToLogin(){
             </el-input>
           </el-form-item>
           <el-form-item class="form-item-wrap" prop="confirmPassword">
-            <el-input v-model="form.confirmPassword" class="form-item" placeholder="请再次输入密码" type="password" show-password>
+            <el-input v-model="form.confirmPassword" class="form-item" placeholder="请再次输入密码" type="password"
+              show-password>
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -83,7 +104,7 @@ function backToLogin(){
             </el-input>
           </el-form-item>
           <div class="action-row single-action-row">
-            <el-button type="primary" class="action-btn" @click="$router.push('/signup')">注册完成</el-button>
+            <el-button type="primary" class="action-btn" @click="btnOk()">注册完成</el-button>
           </div>
         </el-form>
       </el-card>
@@ -185,5 +206,4 @@ function backToLogin(){
     flex: 1;
   }
 }
-
 </style>
