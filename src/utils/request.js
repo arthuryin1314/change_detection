@@ -1,5 +1,5 @@
 import axios from 'axios';
-
+import { ElMessage } from 'element-plus'
 const request = axios.create({
   baseURL: '/api',
   timeout: 1000,
@@ -23,6 +23,9 @@ request.interceptors.response.use(function (response) {
   }, function (error) {
     // 超出 2xx 范围的状态码都会触发该函数。
     // 对响应错误做点什么
+    // console.log(error)
+    const message =error.response.data.message || '请求失败'
+    ElMessage.error(message)
     return Promise.reject(error);
   });
 

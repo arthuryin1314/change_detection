@@ -1,8 +1,14 @@
 <script setup>
 import { ref } from 'vue'
 import { Key, Cellphone} from '@element-plus/icons-vue'
+import { login } from '@/api/users'
+import { useUsersStore } from '@/stores/users'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 //登录必备参数
 const loginForm = ref(null)
+const usersStore = useUsersStore()
+const router = useRouter()
 const form = ref({
   telNum: '',
   password: '',
@@ -16,6 +22,19 @@ const rules = {
     { required: true, message: '请输入密码', trigger: 'blur' },
     {pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/, message: '密码至少6位，且包含字母和数字', trigger: 'blur' }
   ]
+}
+//登录按钮功能
+function btnOk() {
+  loginForm.value.validate(async(valid)=>{
+    if(valid){
+      const res = await login(form.value)
+      if (!usersStore.token) {
+        usersStore.token = res.data.token
+      }
+      ElMessage.success(res.data?.message)
+      router.push('/')
+    }
+  })
 }
 </script>
 
@@ -48,7 +67,7 @@ const rules = {
             </el-input>
           </el-form-item>
           <div class="action-row">
-            <el-button type="primary" class="action-btn">登录</el-button>
+            <el-button type="primary" class="action-btn" @click="btnOk">登录</el-button>
             <el-button class="action-btn" @click="$router.push('/signup')">注册</el-button>
           </div>
         </el-form>

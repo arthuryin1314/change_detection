@@ -7,3 +7,11 @@ export function register(user) {
         data:user
     })
 }
+
+export function login(user) {
+    return request({
+        url:'/users/login',
+        method:'post',
+        data:user
+    })
+}
