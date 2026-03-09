@@ -7,4 +7,7 @@ export const useUsersStore = defineStore('users', () => {
 
 
   return { token }
+},
+{
+  persist:true
 })

@@ -15,3 +15,10 @@ export function login(user) {
         data:user
     })
 }
+
+export function getUserInfo() {
+    return request({
+        url:'/users/info',
+        method:'get'
+    })
+}

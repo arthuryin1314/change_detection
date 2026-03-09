@@ -1,0 +1,16 @@
+{
+  "id": "5131793",
+  "name": "变化检测",
+  "font_family": "iconfont",
+  "css_prefix_text": "icon-",
+  "description": "",
+  "glyphs": [
+    {
+      "icon_id": "39656473",
+      "name": "卫星信号",
+      "font_class": "weixing",
+      "unicode": "e6cb",
+      "unicode_decimal": 59083
+    }
+  ]
+}

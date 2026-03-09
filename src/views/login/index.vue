@@ -28,9 +28,9 @@ function btnOk() {
   loginForm.value.validate(async(valid)=>{
     if(valid){
       const res = await login(form.value)
-      if (!usersStore.token) {
-        usersStore.token = res.data.token
-      }
+      console.log(res);
+      usersStore.token = res.data.data.token
+
       ElMessage.success(res.data?.message)
       router.push('/')
     }
