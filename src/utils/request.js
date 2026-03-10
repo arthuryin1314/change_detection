@@ -3,7 +3,7 @@ import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users';
 const request = axios.create({
   baseURL: '/api',
-  timeout: 1000,
+  timeout: 60000,
   headers: {'X-Custom-Header': 'foobar'}
 });
 
