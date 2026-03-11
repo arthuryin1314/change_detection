@@ -22,3 +22,26 @@ export function getUserInfo() {
         method:'get'
     })
 }
+
+export function updateUserInfo(data) {
+    return request({
+        url:'/users/updateInfo',
+        method:'put',
+        data
+    })
+}
+
+export function updatePassword(data) {
+    return request({
+        url:'/users/updatePassword',
+        method:'put',
+        data
+    })
+}
+
+export function logout() {
+    return request({
+        url:'/users/logout',
+        method:'put'
+    })
+}

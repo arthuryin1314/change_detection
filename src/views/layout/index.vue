@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { getUserInfo } from '@/api/users'
+import { getUserInfo, updateUserInfo, updatePassword,logout } from '@/api/users'
 import { useRoute } from 'vue-router'
 import {
     PieChart,
@@ -12,6 +12,8 @@ import {
     Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
+import { ElMessage } from 'element-plus'
+import {redirectToLogin} from '@/utils/request'
 defineOptions({
     name: 'LayoutPage'
 })
@@ -29,31 +31,63 @@ const breadcrumbs = computed(() => {
 
     return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
-
-onMounted(async () => {
+async function getInfo() {
     const res = await getUserInfo()
     console.log(res.data.data);
     userInfo.value = res.data.data
     userStore.userInfo = res.data.data
+    userInfoForm.value.name = res.data.data?.username || ''
+    userInfoForm.value.telNum = res.data.data?.telNum || ''
+}
+onMounted(async () => {
+    await getInfo()
 })
-//用户信息设置和退出登录
+const avatarText = computed(() => {
+    const username = userInfo.value.username || ''
+    return username.charAt(0).toUpperCase()
+})
+//用户信息设置和退出登录和修改密码
 const formRef = ref(null)
+const passFormRef = ref(null)
 const dialogFormVisible = ref(false)
-const form = ref({
-    username: userStore.userInfo.username,
-    telNum: userStore.userInfo.telNum,
-    password: userStore.userInfo.password,
-    confirmPassword: userStore.userInfo.password
+const passDialogFormVisible = ref(false)
+const userInfoForm = ref({
+    name: '',
+    telNum: '',
 })
-const rules = ref({
+const passWordForm = ref({
+    oldPassword: '',
+    password: '',
+    confirmPassword: ''
+})
+const userInfoRules = ref({
     username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
     telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
-    password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+})
+const passWordRules = ref({
+    oldPassword: [
+        { required: true, message: '请输入原密码', trigger: 'blur' },
+        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+        {
+            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+            message: '密码必须包含字母和数字',
+            trigger: 'blur'
+        }
+    ],
+    password: [
+        { required: true, message: '请输入密码', trigger: 'blur' },
+        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+        {
+            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+            message: '密码必须包含字母和数字',
+            trigger: 'blur'
+        }
+    ],
     confirmPassword: [
         { required: true, message: '请确认密码', trigger: 'blur' },
         {
             validator: (rule, value, callback) => {
-                if (value !== form.value.password) {
+                if (value !== passWordForm.value.password) {
                     callback(new Error('两次输入的密码不一致'))
                 } else {
                     callback()
@@ -63,20 +97,53 @@ const rules = ref({
         }
     ]
 })
-function handleUserCommand(command) {
+async function handleUserCommand(command) {
     if (command === 'revise') {
         // 处理修改用户资料的逻辑
         dialogFormVisible.value = true
     } else if (command === 'logout') {
-        // 处理退出登录的逻辑
-        console.log('退出登录')
+        await logout()
+        await redirectToLogin()
+    } else if (command === 'password') {
+        // 处理修改密码的逻辑
+        passDialogFormVisible.value = true
     }
 }
-function btnCancle(){
+function btnCancle() {
     formRef.value.resetFields()
     dialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
+async function infoBtnOk() {
+    formRef.value.validate(async (valid) => {
+        if (valid) {
+            const res = await updateUserInfo(userInfoForm.value)
+            if (res.data.code === 200) {
+                userStore.userInfo.username = res.data.data.username
+                userStore.userInfo.telNum = res.data.data.telNum
+                dialogFormVisible.value = false
+                getInfo()
+            }
+        } else {
+            ElMessage.error('请填写完整信息')
+            return false
+        }
+    })
+}
+function passBtnOk() {
+    passFormRef.value.validate(async (valid) => {
+        if (valid) {
+            const res = await updatePassword(passWordForm.value)
+            if (res.data.code === 200) {
+                ElMessage.success('修改密码成功')
+                passDialogFormVisible.value = false
+            }
+        } else {
+            ElMessage.error('请填写完整信息')
+            return false
+        }
+    })
+}
 </script>
 
 <template>
@@ -138,7 +205,7 @@ const formLabelWidth = '88px'
                     <el-icon class="header-icon">
                         <QuestionFilled />
                     </el-icon>
-                    <el-avatar :size="50">{{ userInfo.username }}</el-avatar>
+                    <el-avatar :size="40" class="user-avatar">{{ avatarText }}</el-avatar>
                     <el-dropdown class="user-dropdown" popper-class="user-dropdown-menu" trigger="hover"
                         @command="handleUserCommand">
                         <div class="dropdown-trigger">
@@ -149,6 +216,7 @@ const formLabelWidth = '88px'
                         <template #dropdown>
                             <el-dropdown-menu>
                                 <el-dropdown-item command="revise">修改用户资料</el-dropdown-item>
+                                <el-dropdown-item command="password">修改密码</el-dropdown-item>
                                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
                             </el-dropdown-menu>
                         </template>
@@ -162,23 +230,39 @@ const formLabelWidth = '88px'
         </section>
     </div>
     <el-dialog v-model="dialogFormVisible" title="修改用户资料" width="520" class="profile-dialog">
-        <el-form :model="form" :rules="rules" :data="form" ref="formRef" class="profile-form" label-position="right">
-            <el-form-item label="用户名" :label-width="formLabelWidth" prop="username" class="profile-form-item">
-                <el-input v-model="form.username" autocomplete="off" />
+        <el-form :model="userInfoForm" :rules="userInfoRules" ref="formRef" class="profile-form" label-position="right">
+            <el-form-item label="用户名" :label-width="formLabelWidth" prop="name" class="profile-form-item">
+                <el-input v-model="userInfoForm.name" autocomplete="off" />
             </el-form-item>
             <el-form-item label="电话号码" :label-width="formLabelWidth" prop="telNum" class="profile-form-item">
-                <el-input v-model="form.telNum" autocomplete="off" />
-            </el-form-item>
-            <el-form-item label="密码" :label-width="formLabelWidth" prop="password" class="profile-form-item">
-                <el-input v-model="form.password" autocomplete="off" type="password" show-password/>
-            </el-form-item>
-            <el-form-item label="确认密码" :label-width="formLabelWidth" prop="confirmPassword" class="profile-form-item">
-                <el-input v-model="form.confirmPassword" autocomplete="off" type="password" show-password/>
+                <el-input v-model="userInfoForm.telNum" autocomplete="off" />
             </el-form-item>
         </el-form>
         <template #footer>
             <div class="dialog-footer">
-                <el-button type="primary" @click="dialogFormVisible = false">
+                <el-button type="primary" @click="infoBtnOk">
+                    确认
+                </el-button>
+                <el-button @click="btnCancle">取消</el-button>
+            </div>
+        </template>
+    </el-dialog>
+    <el-dialog v-model="passDialogFormVisible" title="修改密码" width="520" class="profile-dialog">
+        <el-form :model="passWordForm" :rules="passWordRules" ref="passFormRef" class="profile-form"
+            label-position="right" label-width="120px">
+            <el-form-item label="原密码" prop="oldPassword" class="profile-form-item">
+                <el-input v-model="passWordForm.oldPassword" autocomplete="off" type="password" show-password />
+            </el-form-item>
+            <el-form-item label="新密码" prop="password" class="profile-form-item">
+                <el-input v-model="passWordForm.password" autocomplete="off" type="password" show-password />
+            </el-form-item>
+            <el-form-item label="确认新密码" prop="confirmPassword" class="profile-form-item">
+                <el-input v-model="passWordForm.confirmPassword" autocomplete="off" type="password" show-password />
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <div class="dialog-footer">
+                <el-button type="primary" @click="passBtnOk">
                     确认
                 </el-button>
                 <el-button @click="btnCancle">取消</el-button>
@@ -274,6 +358,11 @@ const formLabelWidth = '88px'
     cursor: pointer;
 }
 
+.user-avatar :deep(.el-avatar__text) {
+    font-size: 32px;
+    font-weight: 800;
+}
+
 .user-dropdown {
     display: flex;
     align-items: center;
@@ -292,8 +381,20 @@ const formLabelWidth = '88px'
 }
 
 .dropdown-trigger:hover {
-    border-color: #d4dde8;
+    border-color: transparent;
     background: #f4f6fa;
+}
+
+.dropdown-trigger:focus,
+.dropdown-trigger:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+:deep(.user-dropdown .el-tooltip__trigger:focus),
+:deep(.user-dropdown .el-tooltip__trigger:focus-visible) {
+    outline: none;
+    box-shadow: none;
 }
 
 .dropdown-icon {

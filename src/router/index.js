@@ -11,12 +11,12 @@ const router = createRouter({
     signUpRouter
   ],
 })
-router.beforeEach((to, from, next) => {
+router.beforeEach((to) => {
   const token = useUsersStore().token
-  if (to.path !== '/login' && !token) {
-    next('/login')
-  } else {
-    next()
+  const publicPaths = ['/login', '/signup']
+  if (!token && !publicPaths.includes(to.path)) {
+    return '/login'
   }
+  return true
 })
 export default router

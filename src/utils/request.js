@@ -1,11 +1,30 @@
 import axios from 'axios';
 import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users';
+import router from '@/router';
+
 const request = axios.create({
   baseURL: '/api',
   timeout: 60000,
   headers: {'X-Custom-Header': 'foobar'}
 });
+
+let isRedirectingToLogin = false
+
+export async function redirectToLogin() {
+  const usersStore = useUsersStore()
+  usersStore.token = null
+  usersStore.userInfo = null
+
+  if (isRedirectingToLogin) {
+    return
+  }
+
+  isRedirectingToLogin = true
+  router.replace('/login').finally(() => {
+    isRedirectingToLogin = false
+  })
+}
 
 // 添加请求拦截器
 request.interceptors.request.use(function (config) {
@@ -28,8 +47,15 @@ request.interceptors.response.use(function (response) {
   }, function (error) {
     // 超出 2xx 范围的状态码都会触发该函数。
     // 对响应错误做点什么
-    // console.log(error)
-    const message =error.response.data.message || '请求失败'
+    const status = error.response?.status
+    const message = error.response?.data?.message || '请求失败'
+
+    if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
+      ElMessage.error('登录已过期，请重新登录')
+      redirectToLogin()
+      return Promise.reject(error)
+    }
+
     ElMessage.error(message)
     return Promise.reject(error);
   });

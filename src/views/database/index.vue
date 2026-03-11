@@ -364,18 +364,26 @@ function handleTifExceed() {
 				</div>
 			</template>
 			<el-table :data="tableData" class="asset-table" table-layout="fixed" style="width: 100%">
-				<el-table-column prop="image_name" label="影像名称" align="center">
-					<template #default="scope">
-						<el-tag type="success" size="mini" style="margin-left: 8px;">已审核</el-tag>
-						<span>{{ scope.row.image_name }}</span>
+				<el-table-column prop="image_name" label="影像名称" align="center" />
+				<el-table-column prop="resolution" label="分辨率" align="center" >
+					<template #default={row}>
+						{{row.resolution}} m
 					</template>
 				</el-table-column>
-				<el-table-column prop="resolution" label="分辨率" align="center" />
 				<el-table-column prop="capture_date" label="拍摄日期" align="center" />
 				<el-table-column prop="satellite" label="卫星名称" align="center" />
 				<el-table-column prop="image_type" label="影像类型" align="center" />
 				<el-table-column prop="region_code" label="区域代码" align="center" />
-				<el-table-column prop="img_path" label="边界文件" align="center" />
+				<el-table-column prop="img_path" label="影像文件" align="center" >
+					<template #default={row}>
+						{{row.img_path.split('\\')[2]}}
+					</template>
+				</el-table-column>
+				<el-table-column prop="shp_path" label="边界文件" align="center" >
+					<template #default={row}>
+						{{row.shp_path.split('\\')[3]}}
+					</template>
+				</el-table-column>
 				<el-table-column label="操作" align="center">
 					<template #default>
 						<el-button size="small">
