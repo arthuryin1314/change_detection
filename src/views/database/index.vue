@@ -2,20 +2,27 @@
 import {
 	Search,
 	UploadFilled,
-	MapLocation,
-	Coin,
-	RefreshLeft
 } from '@element-plus/icons-vue'
-import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import SparkMD5 from 'spark-md5'
 import {
 	getImageList,
 	initImageChunkUpload,
 	getImageChunkUploadStatus,
 	uploadImageChunk,
-	completeImageChunkUpload
+	completeImageChunkUpload,
+	getImageDetails,
+	updateImage,
+	deleteImage,
+	getImageByName
 } from '@/api/images'
+import 'ol/ol.css'; // 务必引入样式文件
+import Map from 'ol/Map';
+import View from 'ol/View';
+import TileLayer from 'ol/layer/Tile';
+import OSM from 'ol/source/OSM';
+import TileWMS from 'ol/source/TileWMS';
 defineOptions({
 	name: 'DatabasePage'
 })
@@ -23,17 +30,11 @@ defineOptions({
 const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3
 const CHUNK_RETRY = 2
-
 const tableData = ref([])
-
-const cards = [
-	{ title: '影像总数', value: '1,284', sub: '+5%', icon: UploadFilled },
-	{ title: '覆盖面积 (km²)', value: '4,520', sub: '', icon: MapLocation },
-	{ title: '存储占用', value: '2.4 TB', sub: '', icon: Coin },
-	{ title: '本月更新', value: '42', sub: '', icon: RefreshLeft }
-]
+const imageNumber = computed(() => tableData.value.length)
 onMounted(async () => {
 	await fetchImageList()
+
 })
 
 async function fetchImageList() {
@@ -45,6 +46,7 @@ async function fetchImageList() {
 	tableData.value = res.data?.data || []
 }
 //1.上传影像按钮功能
+const isUploading = ref(false)
 const isLoading = ref(false)
 const formLabelWidth = '88px'
 const fileList = ref([])
@@ -63,6 +65,52 @@ const form = ref({
 const uploadProgress = ref(0)
 const uploadProgressText = ref('')
 const isSubmitting = ref(false)
+
+function uploadFile() {
+	isEditing.value = false
+	isUploading.value = true
+	isLoading.value = true
+	imgForm.value?.resetFields()
+	fileList.value = []
+	tifFileList.value = []
+	uploadProgress.value = 0
+	uploadProgressText.value = ''
+}
+
+function getFileNameFromPath(path = '') {
+	if (!path) return ''
+	const segments = String(path).split(/[/\\]/)
+	return segments[segments.length - 1] || ''
+}
+
+function createUploadedFileItem(path, uidPrefix, index = 0) {
+	if (!path) return null
+	return {
+		name: getFileNameFromPath(path),
+		url: path,
+		status: 'success',
+		uid: `${uidPrefix}-${index}-${Date.now()}`
+	}
+}
+
+function fillFormByImageDetail(detail) {
+	form.value.imgName = detail?.image_name || ''
+	form.value.imgResolution = detail?.resolution || ''
+	form.value.imgDate = detail?.capture_date || ''
+	form.value.imgSatellite = detail?.satellite || ''
+	form.value.imgType = detail?.image_type || detail?.type || ''
+	form.value.imgRegionCode = detail?.region_code || ''
+}
+
+function fillFileListByImageDetail(detail) {
+	const tifItem = createUploadedFileItem(detail?.img_path, 'tif', 0)
+	tifFileList.value = tifItem ? [tifItem] : []
+
+	const shpPaths = [detail?.shp_path, detail?.dbf_path, detail?.prj_path]
+	fileList.value = shpPaths
+		.map((path, index) => createUploadedFileItem(path, 'shp', index))
+		.filter(Boolean)
+}
 
 function formatDateToYmd(value) {
 	if (!value) return ''
@@ -211,6 +259,30 @@ async function uploadTifByChunk(rawFile) {
 	uploadProgressText.value = '上传完成'
 }
 
+function buildEditFormData() {
+	const editFormData = new FormData()
+	editFormData.append('image_name', form.value.imgName)
+	editFormData.append('resolution', String(form.value.imgResolution))
+	editFormData.append('capture_date', formatDateToYmd(form.value.imgDate))
+	editFormData.append('satellite', form.value.imgSatellite || '')
+	editFormData.append('image_type', form.value.imgType || '')
+	editFormData.append('type', form.value.imgType || '')
+	editFormData.append('region_code', form.value.imgRegionCode || '')
+
+	const tifRawFile = tifFileList.value[0]?.raw
+	if (tifRawFile) {
+		editFormData.append('image_file', tifRawFile)
+	}
+
+	fileList.value.forEach(file => {
+		if (file?.raw) {
+			editFormData.append('shp_files', file.raw)
+		}
+	})
+
+	return editFormData
+}
+
 async function btnOk() {
 	if (isSubmitting.value) {
 		return
@@ -219,6 +291,12 @@ async function btnOk() {
 		ElMessage.warning('请先填写影像名称、分辨率和拍摄日期')
 		return
 	}
+
+	if (!isUploading.value && !isEditing.value) {
+		ElMessage.warning('当前操作状态异常，请关闭弹窗后重试')
+		return
+	}
+
 	if (!fileList.value.length) {
 		ElMessage.warning('请至少选择一个边界文件')
 		return
@@ -243,23 +321,36 @@ async function btnOk() {
 		return
 	}
 
-	const tifRawFile = tifFileList.value[0]?.raw
-	if (!tifRawFile) {
-		ElMessage.warning('未读取到遥感影像文件，请重新选择')
-		return
-	}
-
 	isSubmitting.value = true
 	try {
-		uploadProgress.value = 0
-		uploadProgressText.value = '准备上传...'
-		await uploadTifByChunk(tifRawFile)
-		await fetchImageList()
-		ElMessage.success('影像上传成功')
+		if (isUploading.value) {
+			const tifRawFile = tifFileList.value[0]?.raw
+			if (!tifRawFile) {
+				ElMessage.warning('未读取到遥感影像文件，请重新选择')
+				return
+			}
+
+			uploadProgress.value = 0
+			uploadProgressText.value = '准备上传...'
+			await uploadTifByChunk(tifRawFile)
+			await fetchImageList()
+			ElMessage.success('影像上传成功')
+		} else if (isEditing.value) {
+			if (!imageId.value) {
+				ElMessage.warning('缺少影像ID，无法编辑')
+				return
+			}
+
+			const editFormData = buildEditFormData()
+			await updateImage(imageId.value, editFormData)
+			await fetchImageList()
+			ElMessage.success('影像编辑成功')
+		}
+
 		btnCancle()
 	} catch (error) {
 		console.error(error)
-		ElMessage.error(error?.message || '上传失败，请稍后重试')
+		ElMessage.error(error?.message || '操作失败，请稍后重试')
 	} finally {
 		isSubmitting.value = false
 	}
@@ -272,6 +363,8 @@ function btnCancle() {
 	tifFileList.value = []
 	uploadProgress.value = 0
 	uploadProgressText.value = ''
+	isEditing.value = false
+	isUploading.value = false
 	isLoading.value = false
 }
 
@@ -328,71 +421,164 @@ function beforeUploadTif(rawFile) {
 function handleTifExceed() {
 	ElMessage.warning('遥感影像仅允许上传 1 个文件')
 }
+//编辑功能
+const isEditing = ref(false)
+const dialogTitle = computed(() => {
+	if (isUploading.value) {
+		return '上传影像'
+	} else if (isEditing.value) {
+		return '编辑影像'
+	} else {
+		return ''
+	}
+})
+const imageId = ref(null)
+async function editImage(row) {
+	isEditing.value = true
+	isLoading.value = true
+	isUploading.value = false
+	imageId.value = row.id
+	try {
+		const detailRes = await getImageDetails(imageId.value)
+		const detailData = getResponseData(detailRes)
+		const detail = {
+			...row,
+			...detailData
+		}
+		fillFormByImageDetail(detail)
+		fillFileListByImageDetail(detail)
+		uploadProgress.value = 0
+		uploadProgressText.value = ''
+	} catch (error) {
+		console.error(error)
+		fillFormByImageDetail(row)
+		fillFileListByImageDetail(row)
+		ElMessage.warning('影像详情获取失败')
+	}
+}
+//删除功能
+function deleteImg(row) {
+	ElMessageBox.confirm(`确定要删除影像 "${row.image_name}" 吗？`, '确认删除操作', {
+		type: 'warning',
+		confirmButtonText: '确认删除',
+		cancelButtonText: '取消操作',
+	}).then(async () => {
+		try {
+			await deleteImage(row.id)
+			await fetchImageList()
+			ElMessage.success('影像删除成功')
+		} catch (error) {
+			console.error(error)
+			ElMessage.error('影像删除失败，请稍后重试')
+		}
+	})
+}
+//搜索功能
+const searchQuery = ref('')
+let searchTimer = null
+async function searchImage(value) {
+	if (searchTimer) {
+		clearTimeout(searchTimer)
+	}
 
+	searchTimer = setTimeout(async () => {
+		const keyword = String(value || '').trim()
+		if (!keyword) {
+			await fetchImageList()
+			return
+		}
+
+		const res = await getImageByName(keyword)
+		tableData.value = res.data.data
+	}, 400)
+
+}
+//展示遥感影像
+const showImgVisible = ref(false)
+let map = null;
+const initMap = () => {
+	// 1. 防止重复初始化
+	if (map) return;
+
+	// 2. 创建地图实例
+	map = new Map({
+		target: 'ol-map',
+		layers: [
+			new TileLayer({
+				source: new OSM(),
+			}),
+		],
+		view: new View({
+			center: [0, 0],
+			zoom: 2,
+		}),
+	});
+};
+
+const destroyMap = () => {
+	if (map) {
+		map.setTarget(null); // 解绑 DOM
+		map = null;
+	}
+};
+
+onBeforeUnmount(() => {
+	if (searchTimer) {
+		clearTimeout(searchTimer)
+	}
+	destroyMap()
+})
 </script>
 
 <template>
 	<div class="database-page">
 		<el-card class="toolbar-card" shadow="never">
 			<div class="toolbar-row">
-				<el-input class="search-input" :prefix-icon="Search" placeholder="搜索影像名称、区域或时间..." />
+				<el-input class="search-input" :prefix-icon="Search" placeholder="搜索影像名称" @input="searchImage"
+					v-model="searchQuery" />
 				<div class="toolbar-actions">
-					<el-button type="primary" :icon="UploadFilled" @click="isLoading = true">上传影像</el-button>
+					<el-button type="primary" :icon="UploadFilled" @click="uploadFile">上传影像</el-button>
 				</div>
 			</div>
 		</el-card>
-
-		<div class="stats-grid">
-			<el-card v-for="item in cards" :key="item.title" shadow="hover" class="stat-card">
-				<div class="stat-content">
-					<el-icon class="stat-icon">
-						<component :is="item.icon" />
-					</el-icon>
-					<div>
-						<div class="stat-title">{{ item.title }}</div>
-						<div class="stat-value">{{ item.value }} <span class="stat-sub">{{ item.sub }}</span></div>
-					</div>
-				</div>
-			</el-card>
-		</div>
 
 		<el-card shadow="never" class="table-card">
 			<template #header>
 				<div class="table-header">
 					<span class="table-title">影像资产列表</span>
-					<el-tag type="info">共 1,284 条数据</el-tag>
+					<el-tag type="info">共 {{ imageNumber }} 条数据</el-tag>
 				</div>
 			</template>
 			<el-table :data="tableData" class="asset-table" table-layout="fixed" style="width: 100%">
 				<el-table-column prop="image_name" label="影像名称" align="center" />
-				<el-table-column prop="resolution" label="分辨率" align="center" >
-					<template #default={row}>
-						{{row.resolution}} m
+				<el-table-column prop="resolution" label="分辨率" align="center">
+					<template #default="{ row }">
+						{{ row.resolution }} m
 					</template>
 				</el-table-column>
 				<el-table-column prop="capture_date" label="拍摄日期" align="center" />
 				<el-table-column prop="satellite" label="卫星名称" align="center" />
 				<el-table-column prop="image_type" label="影像类型" align="center" />
 				<el-table-column prop="region_code" label="区域代码" align="center" />
-				<el-table-column prop="img_path" label="影像文件" align="center" >
-					<template #default={row}>
-						{{row.img_path.split('\\')[2]}}
+				<el-table-column prop="img_path" label="影像文件" align="center">
+					<template #default="{ row }">
+						{{ row.img_path.split('\\')[2] }}
 					</template>
 				</el-table-column>
-				<el-table-column prop="shp_path" label="边界文件" align="center" >
-					<template #default={row}>
-						{{row.shp_path.split('\\')[3]}}
+				<el-table-column prop="shp_path" label="边界文件" align="center">
+					<template #default="{ row }">
+						{{ row.shp_path.split('\\')[3] }}
 					</template>
 				</el-table-column>
 				<el-table-column label="操作" align="center">
-					<template #default>
-						<el-button size="small">
+					<template #default="{ row }">
+						<el-button size="small" @click="editImage(row)">
 							编辑
 						</el-button>
-						<el-button size="small">
-							显示范围
+						<el-button size="small" @click="showImgVisible = true">
+							影像预览
 						</el-button>
-						<el-button size="small" type="danger">
+						<el-button size="small" type="danger" @click="deleteImg(row)">
 							删除
 						</el-button>
 					</template>
@@ -403,7 +589,7 @@ function handleTifExceed() {
 			</div>
 		</el-card>
 	</div>
-	<el-dialog v-model="isLoading" title="上传影像" width="560" align-center class="upload-dialog">
+	<el-dialog v-model="isLoading" :title="dialogTitle" width="560" align-center class="upload-dialog">
 		<el-form :model="form" class="upload-form" ref="imgForm">
 			<el-form-item label="影像名称" :label-width="formLabelWidth" prop="imgName">
 				<el-input v-model="form.imgName" autocomplete="off" />
@@ -459,6 +645,9 @@ function handleTifExceed() {
 			</div>
 		</template>
 	</el-dialog>
+	<el-dialog v-model="showImgVisible" title="遥感影像预览" width="800" @opened="initMap" @closed="destroyMap">
+		<div id="ol-map"></div>
+	</el-dialog>
 </template>
 
 <style scoped>
@@ -485,49 +674,6 @@ function handleTifExceed() {
 
 .toolbar-actions {
 	margin-left: auto;
-}
-
-.stats-grid {
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
-}
-
-.stat-card {
-	border-radius: 10px;
-}
-
-.stat-content {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-}
-
-.stat-icon {
-	width: 38px;
-	height: 38px;
-	border-radius: 8px;
-	display: flex;
-	justify-content: center;
-	align-items: center;
-	background: #ecf5ff;
-	color: #409eff;
-}
-
-.stat-title {
-	font-size: 13px;
-	color: #8595ab;
-}
-
-.stat-value {
-	font-size: 30px;
-	font-weight: 700;
-	color: #1d2c43;
-}
-
-.stat-sub {
-	font-size: 14px;
-	color: #5bbf7a;
 }
 
 .table-header {
@@ -577,5 +723,10 @@ function handleTifExceed() {
 .upload-dialog :deep(.el-dialog__body) {
 	padding-top: 12px;
 	padding-bottom: 10px;
+}
+
+#ol-map {
+	width: 100%;
+	height: 400px;
 }
 </style>
