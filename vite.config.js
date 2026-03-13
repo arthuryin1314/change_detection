@@ -25,7 +25,11 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000', // 你的 FastAPI 地址
         changeOrigin: true,
         // rewrite: (path) => path.replace(/^\/api/, ''), // 不需要，因为你的接口就是 /api 开头
-      }
+      },
+      '/geoserver': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
     }
   },
   resolve: {

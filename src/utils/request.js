@@ -56,7 +56,10 @@ request.interceptors.response.use(function (response) {
       return Promise.reject(error)
     }
 
-    ElMessage.error(message)
+    const isSilentError = Boolean(error.config?.silentError)
+    if (!isSilentError) {
+      ElMessage.error(message)
+    }
     return Promise.reject(error);
   });
 

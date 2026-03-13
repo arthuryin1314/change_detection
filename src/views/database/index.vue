@@ -3,7 +3,7 @@ import {
 	Search,
 	UploadFilled,
 } from '@element-plus/icons-vue'
-import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
+import { onMounted, onBeforeUnmount, ref, computed, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import SparkMD5 from 'spark-md5'
 import {
@@ -23,6 +23,7 @@ import View from 'ol/View';
 import TileLayer from 'ol/layer/Tile';
 import OSM from 'ol/source/OSM';
 import TileWMS from 'ol/source/TileWMS';
+import { fromLonLat, transformExtent } from 'ol/proj'
 defineOptions({
 	name: 'DatabasePage'
 })
@@ -31,19 +32,45 @@ const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3
 const CHUNK_RETRY = 2
 const tableData = ref([])
-const imageNumber = computed(() => tableData.value.length)
+const totalCount = ref(0)
+const imageNumber = computed(() => totalCount.value)
 onMounted(async () => {
 	await fetchImageList()
 
 })
-
-async function fetchImageList() {
-	const res = await getImageList()
+const pageForm = ref({
+	page:1,
+	pageSize:10
+})
+async function fetchImageList(params = pageForm.value) {
+	const res = await getImageList(params)
 	if (Array.isArray(res.data)) {
 		tableData.value = res.data
+		totalCount.value = res.data.length
 		return
 	}
-	tableData.value = res.data?.data || []
+
+	const payload = res.data?.data
+	if (Array.isArray(payload)) {
+		tableData.value = payload
+		totalCount.value = Number(res.data?.total ?? payload.length)
+		return
+	}
+
+	if (Array.isArray(payload?.items)) {
+		tableData.value = payload.items
+		totalCount.value = Number(payload.total ?? payload.items.length)
+		return
+	}
+
+	if (Array.isArray(payload?.list)) {
+		tableData.value = payload.list
+		totalCount.value = Number(payload.total ?? res.data?.total ?? payload.list.length)
+		return
+	}
+
+	tableData.value = []
+	totalCount.value = 0
 }
 //1.上传影像按钮功能
 const isUploading = ref(false)
@@ -489,17 +516,31 @@ async function searchImage(value) {
 		}
 
 		const res = await getImageByName(keyword)
-		tableData.value = res.data.data
+		const payload = res.data?.data
+		if (Array.isArray(payload)) {
+			tableData.value = payload
+		} else if (Array.isArray(payload?.items)) {
+			tableData.value = payload.items
+		} else if (Array.isArray(payload?.list)) {
+			tableData.value = payload.list
+		} else {
+			tableData.value = []
+		}
+		totalCount.value = tableData.value.length
 	}, 400)
 
 }
 //展示遥感影像
 const showImgVisible = ref(false)
-let map = null;
+let map = null
+let wmsLayer = null
 const initMap = () => {
 	// 1. 防止重复初始化
-	if (map) return;
-
+	if (map) {
+		// 如果地图已存在，确保它重新计算 DOM 容器大小
+		nextTick(() => map.updateSize())
+		return
+	}
 	// 2. 创建地图实例
 	map = new Map({
 		target: 'ol-map',
@@ -509,18 +550,91 @@ const initMap = () => {
 			}),
 		],
 		view: new View({
-			center: [0, 0],
-			zoom: 2,
+			center: fromLonLat([105, 35]), // 中国范围默认视角
+			zoom: 4,
 		}),
 	});
 };
 
+const normalizeWmsUrlToRelative = (rawUrl = '') => {
+	if (!rawUrl) return ''
+	const cleanedUrl = String(rawUrl).split('?')[0].split('#')[0]
+	if (!cleanedUrl) return ''
+	if (cleanedUrl.startsWith('/')) {
+		return cleanedUrl
+	}
+
+	try {
+		const parsedUrl = new URL(cleanedUrl, window.location.origin)
+		return parsedUrl.pathname || ''
+	} catch {
+		return cleanedUrl
+	}
+}
+
+const removeWmsLayer = () => {
+	if (map && wmsLayer) {
+		map.removeLayer(wmsLayer)
+		wmsLayer = null
+	}
+}
 const destroyMap = () => {
 	if (map) {
 		map.setTarget(null); // 解绑 DOM
 		map = null;
 	}
 };
+const previewImageOnMap = async (item) => {
+	showImgVisible.value = true
+
+	await nextTick()
+	initMap()
+	removeWmsLayer()
+
+	if (!item?.layer_name || !item?.wms_url) {
+		console.warn('缺少 layer_name 或 wms_url')
+		return
+	}
+
+	// 统一改为同源相对路径，避免写死 localhost:8080
+	const wmsBaseUrl = normalizeWmsUrlToRelative(item.wms_url)
+	if (!wmsBaseUrl) {
+		console.warn('wms_url 解析失败')
+		return
+	}
+
+	wmsLayer = new TileLayer({
+		source: new TileWMS({
+			url: wmsBaseUrl,
+			params: {
+				LAYERS: `change-detection:${item.layer_name}`, // workspace:layer
+				FORMAT: 'image/png',
+				TRANSPARENT: true,
+				TILED: true,
+			},
+			serverType: 'geoserver',
+			crossOrigin: 'anonymous',
+		}),
+		opacity: 0.8,
+	})
+
+	map.addLayer(wmsLayer)
+	if (item.bbox && Array.isArray(item.bbox) && item.bbox.length === 4) {
+		// 1. 将后端的 [经度, 纬度] 范围转换为地图的坐标系范围
+		const extent = transformExtent(item.bbox, 'EPSG:4326', 'EPSG:3857')
+
+		// 2. 调整视图拟合该范围
+		map.getView().fit(extent, {
+			padding: [50, 50, 50, 50], // 给边界留 50 像素的间距，视觉效果更好
+			duration: 1000,           // 动画持续时间 1 秒，让“飞”过去的过程更顺滑
+			maxZoom: 16               // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
+		})
+	}
+}
+
+function onClickPreview(row) {
+	previewImageOnMap(row)
+}
 
 onBeforeUnmount(() => {
 	if (searchTimer) {
@@ -528,6 +642,11 @@ onBeforeUnmount(() => {
 	}
 	destroyMap()
 })
+//分页功能
+async function changePage(page) {
+	pageForm.value.page = page
+	await fetchImageList()
+}
 </script>
 
 <template>
@@ -562,12 +681,12 @@ onBeforeUnmount(() => {
 				<el-table-column prop="region_code" label="区域代码" align="center" />
 				<el-table-column prop="img_path" label="影像文件" align="center">
 					<template #default="{ row }">
-						{{ row.img_path.split('\\')[2] }}
+						{{ getFileNameFromPath(row.img_path) }}
 					</template>
 				</el-table-column>
 				<el-table-column prop="shp_path" label="边界文件" align="center">
 					<template #default="{ row }">
-						{{ row.shp_path.split('\\')[3] }}
+						{{ getFileNameFromPath(row.shp_path) }}
 					</template>
 				</el-table-column>
 				<el-table-column label="操作" align="center">
@@ -575,7 +694,7 @@ onBeforeUnmount(() => {
 						<el-button size="small" @click="editImage(row)">
 							编辑
 						</el-button>
-						<el-button size="small" @click="showImgVisible = true">
+						<el-button size="small" @click="onClickPreview(row)">
 							影像预览
 						</el-button>
 						<el-button size="small" type="danger" @click="deleteImg(row)">
@@ -585,7 +704,14 @@ onBeforeUnmount(() => {
 				</el-table-column>
 			</el-table>
 			<div class="pagination-wrap">
-				<el-pagination background layout="prev, pager, next" :total="1000" />
+				<el-pagination
+					background
+					layout="prev, pager, next"
+					@current-change="changePage"
+					:current-page="pageForm.page"
+					:page-size="pageForm.pageSize"
+					:total="imageNumber"
+				/>
 			</div>
 		</el-card>
 	</div>
@@ -686,6 +812,18 @@ onBeforeUnmount(() => {
 	font-size: 22px;
 	color: #1f2f46;
 	font-weight: 700;
+}
+
+.table-header :deep(.el-tag) {
+	font-size: 15px;
+	line-height: 1;
+	padding: 10px 14px;
+	border-radius: 8px;
+}
+
+.table-header :deep(.el-tag__content) {
+	font-size: 15px;
+	line-height: 1;
 }
 
 .pagination-wrap {

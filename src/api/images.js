@@ -12,7 +12,8 @@ export function initImageChunkUpload(data) {
     return request({
         url: '/images/upload/init',
         method: 'post',
-        data
+        data,
+        silentError: true
     })
 }
 
@@ -20,7 +21,8 @@ export function getImageChunkUploadStatus(params) {
     return request({
         url: '/images/upload/status',
         method: 'get',
-        params
+        params,
+        silentError: true
     })
 }
 
@@ -29,6 +31,7 @@ export function uploadImageChunk(data) {
         url: '/images/upload/chunk',
         method: 'post',
         data,
+        silentError: true,
         headers: {
             'Content-Type': 'multipart/form-data'
         }
@@ -39,14 +42,16 @@ export function completeImageChunkUpload(data) {
     return request({
         url: '/images/upload/complete',
         method: 'post',
-        data
+        data,
+        silentError: true
     })
 }
 
-export function getImageList() {
+export function getImageList(params) {
     return request({
         url:'/images/list',
-        method:'get'
+        method:'get',
+        params
     })
 }
 
