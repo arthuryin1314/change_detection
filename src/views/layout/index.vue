@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { getUserInfo, updateUserInfo, updatePassword,logout } from '@/api/users'
+import { getUserInfo, updateUserInfo, updatePassword,logout,deleteUser } from '@/api/users'
 import { useRoute } from 'vue-router'
 import {
     PieChart,
@@ -21,6 +21,7 @@ defineOptions({
 const userStore = useUsersStore()
 const userInfo = ref({})
 const route = useRoute()
+const isNoPaddingContent = computed(() => ['/identification', '/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
     const matchedItems = route.matched
         .filter(item => item.name !== 'Layout' && item.meta?.title)
@@ -107,6 +108,10 @@ async function handleUserCommand(command) {
     } else if (command === 'password') {
         // 处理修改密码的逻辑
         passDialogFormVisible.value = true
+    }else if (command === 'deleteUser') {
+        // 处理删除用户的逻辑
+        await deleteUser()
+        await redirectToLogin()
     }
 }
 function btnCancle() {
@@ -218,13 +223,14 @@ function passBtnOk() {
                                 <el-dropdown-item command="revise">修改用户资料</el-dropdown-item>
                                 <el-dropdown-item command="password">修改密码</el-dropdown-item>
                                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+                                <el-dropdown-item command="deleteUser">删除用户</el-dropdown-item>
                             </el-dropdown-menu>
                         </template>
                     </el-dropdown>
                 </div>
             </header>
 
-            <main class="layout-content">
+            <main class="layout-content" :class="{ 'no-padding': isNoPaddingContent }">
                 <router-view />
             </main>
         </section>
@@ -418,6 +424,10 @@ function passBtnOk() {
 
 .layout-content {
     padding: 20px;
+}
+
+.layout-content.no-padding {
+    padding: 0;
 }
 
 :deep(.profile-dialog .el-dialog) {

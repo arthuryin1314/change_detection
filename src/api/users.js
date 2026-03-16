@@ -45,3 +45,10 @@ export function logout() {
         method:'put'
     })
 }
+
+export function deleteUser() {
+    return request({
+        url:'/users/deleteUser',
+        method:'delete'
+    })
+}

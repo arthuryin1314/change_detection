@@ -24,6 +24,8 @@ import TileLayer from 'ol/layer/Tile';
 import OSM from 'ol/source/OSM';
 import TileWMS from 'ol/source/TileWMS';
 import { fromLonLat, transformExtent } from 'ol/proj'
+import { defaults as defaultControls } from 'ol/control'
+import mapTools from '@/components/mapTools.vue'
 defineOptions({
 	name: 'DatabasePage'
 })
@@ -532,18 +534,23 @@ async function searchImage(value) {
 }
 //展示遥感影像
 const showImgVisible = ref(false)
-let map = null
+const mapInstance = ref(null)
 let wmsLayer = null
 const initMap = () => {
 	// 1. 防止重复初始化
-	if (map) {
+	if (mapInstance.value) {
 		// 如果地图已存在，确保它重新计算 DOM 容器大小
-		nextTick(() => map.updateSize())
+		nextTick(() => mapInstance.value.updateSize())
 		return
 	}
 	// 2. 创建地图实例
-	map = new Map({
+	mapInstance.value = new Map({
 		target: 'ol-map',
+		controls: defaultControls({
+			zoom: false,
+			rotate: false,
+			attribution: false,
+		}),
 		layers: [
 			new TileLayer({
 				source: new OSM(),
@@ -573,15 +580,15 @@ const normalizeWmsUrlToRelative = (rawUrl = '') => {
 }
 
 const removeWmsLayer = () => {
-	if (map && wmsLayer) {
-		map.removeLayer(wmsLayer)
+	if (mapInstance.value && wmsLayer) {
+		mapInstance.value.removeLayer(wmsLayer)
 		wmsLayer = null
 	}
 }
 const destroyMap = () => {
-	if (map) {
-		map.setTarget(null); // 解绑 DOM
-		map = null;
+	if (mapInstance.value) {
+		mapInstance.value.setTarget(null); // 解绑 DOM
+		mapInstance.value = null;
 	}
 };
 const previewImageOnMap = async (item) => {
@@ -618,13 +625,13 @@ const previewImageOnMap = async (item) => {
 		opacity: 0.8,
 	})
 
-	map.addLayer(wmsLayer)
+	mapInstance.value.addLayer(wmsLayer)
 	if (item.bbox && Array.isArray(item.bbox) && item.bbox.length === 4) {
 		// 1. 将后端的 [经度, 纬度] 范围转换为地图的坐标系范围
 		const extent = transformExtent(item.bbox, 'EPSG:4326', 'EPSG:3857')
 
 		// 2. 调整视图拟合该范围
-		map.getView().fit(extent, {
+		mapInstance.value.getView().fit(extent, {
 			padding: [50, 50, 50, 50], // 给边界留 50 像素的间距，视觉效果更好
 			duration: 1000,           // 动画持续时间 1 秒，让“飞”过去的过程更顺滑
 			maxZoom: 16               // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
@@ -772,7 +779,10 @@ async function changePage(page) {
 		</template>
 	</el-dialog>
 	<el-dialog v-model="showImgVisible" title="遥感影像预览" width="800" @opened="initMap" @closed="destroyMap">
-		<div id="ol-map"></div>
+		<div class="preview-map-wrap">
+			<map-tools :map-instance="mapInstance" />
+			<div id="ol-map"></div>
+		</div>
 	</el-dialog>
 </template>
 
@@ -861,6 +871,10 @@ async function changePage(page) {
 .upload-dialog :deep(.el-dialog__body) {
 	padding-top: 12px;
 	padding-bottom: 10px;
+}
+
+.preview-map-wrap {
+	position: relative;
 }
 
 #ol-map {

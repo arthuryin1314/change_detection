@@ -6,11 +6,13 @@ import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import App from './App.vue'
 import router from './router'
 import '@/icons/font_5131793_mjw25r2w47b/iconfont.css'
+import mapTools from '@/components/mapTools.vue'
 const app = createApp(App)
 const pinia = createPinia()
 pinia.use(piniaPluginPersistedstate)
 app.use(pinia)
 app.use(router)
 app.use(ElementPlus)
+app.component('mapTools', mapTools)
 
 app.mount('#app')
