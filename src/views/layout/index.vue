@@ -159,7 +159,7 @@ function passBtnOk() {
                 南通市检测系统
             </div>
             <div class="menu-title">核心业务</div>
-            <el-menu default-active="/database" class="layout-menu" router>
+            <el-menu class="layout-menu" router>
                 <el-menu-item index="/database">
                     <el-icon>
                         <DataAnalysis />

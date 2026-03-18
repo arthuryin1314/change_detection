@@ -1,6 +1,6 @@
 <script setup>
 import { Plus, Minus, RefreshRight } from '@element-plus/icons-vue'
-
+import { fromLonLat } from 'ol/proj';
 const props = defineProps({
     mapInstance: {
         type: Object,
@@ -8,11 +8,11 @@ const props = defineProps({
     },
     initialCenter: {
         type: Array,
-        default: () => [0, 0],
+        default: () => fromLonLat([104, 35]),
     },
     initialZoom: {
         type: Number,
-        default: 16,
+        default: 4,
     },
 })
 

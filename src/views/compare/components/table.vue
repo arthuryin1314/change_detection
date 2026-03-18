@@ -35,10 +35,32 @@ async function handlePageChange(page) {
 onMounted(async () => {
     await fetchImageList()
 })
+//传递选择的数据
+const emit = defineEmits(['rowSelected'])
+function handleCurrentChange(currentRow) {
+    emit('rowSelected', currentRow)
+}
+
+const tableRef = ref(null)
+
+function clearCurrentRow() {
+    if (!tableRef.value) return
+    tableRef.value.setCurrentRow(null)
+}
+
+function setCurrentRow(row) {
+    if (!tableRef.value) return
+    tableRef.value.setCurrentRow(row ?? null)
+}
+
+defineExpose({
+    clearCurrentRow,
+    setCurrentRow,
+})
 </script>
 <template>
     <div>
-        <el-table v-loading="isLoading" :data="tableData" row-key="id" style="width: 100%" highlight-current-row>
+        <el-table ref="tableRef" v-loading="isLoading" :data="tableData" row-key="id" style="width: 100%" highlight-current-row @current-change="handleCurrentChange">
             <el-table-column label="影像名称" width="120">
                 <template #default="{row}">{{ row.image_name }}</template>
             </el-table-column>

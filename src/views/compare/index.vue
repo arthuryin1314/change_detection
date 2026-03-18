@@ -1,17 +1,33 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
+import TileWMS from 'ol/source/TileWMS.js';
 import View from 'ol/View.js';
 import { defaults as defaultControls } from 'ol/control';
+import { transformExtent, fromLonLat } from 'ol/proj';
+import { unByKey } from 'ol/Observable.js';
 import MapTools from '@/components/mapTools.vue'
 import Table from './components/table.vue'
+defineOptions({
+    name: 'CompareIndexView',
+})
 //初始化页面
-const value1 = ref(true)
+const value1 = ref(false)
+const INITIAL_CENTER = fromLonLat([104, 35])
+const INITIAL_ZOOM = 4
 
 const leftMapInstance = ref(null)
 const rightMapInstance = ref(null)
+const leftSelectedLayer = ref(null)
+const rightSelectedLayer = ref(null)
+const leftSelectedRow = ref(null)
+const rightSelectedRow = ref(null)
+const leftTableRef = ref(null)
+const rightTableRef = ref(null)
+const syncListenerKeys = ref([])
+const isSyncingView = ref(false)
 
 function initMap() {
     leftMapInstance.value = new Map({
@@ -27,8 +43,8 @@ function initMap() {
             }),
         ],
         view: new View({
-            center: [0, 0],
-            zoom: 2,
+            center: INITIAL_CENTER,
+            zoom: INITIAL_ZOOM,
         }),
     });
     rightMapInstance.value = new Map({
@@ -44,15 +60,250 @@ function initMap() {
             }),
         ],
         view: new View({
-            center: [0, 0],
-            zoom: 2,
+            center: INITIAL_CENTER,
+            zoom: INITIAL_ZOOM,
         }),
     });
 }
 onMounted(() => {
     initMap()
+    initSyncListeners()
 })
 
+onBeforeUnmount(() => {
+    clearSyncListeners()
+})
+
+watch(value1, (enabled) => {
+    if (enabled) {
+        syncMapView(leftMapInstance.value, rightMapInstance.value)
+    }
+})
+//加载选择的数据
+function parseWmsConfig(row) {
+    const rawUrl = row?.wms_url
+    const layerName = row?.layer_name
+
+    if (!rawUrl || !layerName) return null
+
+    const parsedUrl = parseUrl(rawUrl)
+    const serviceUrl = normalizeWmsServiceUrl(parsedUrl, rawUrl)
+
+    let params = {
+        LAYERS: layerName,
+        FORMAT: 'image/png',
+        TRANSPARENT: true,
+    }
+
+    if (parsedUrl) {
+        const queryLayers = parsedUrl.searchParams.get('layers') || parsedUrl.searchParams.get('LAYERS')
+        const queryFormat = parsedUrl.searchParams.get('format') || parsedUrl.searchParams.get('FORMAT')
+        const queryTransparent = parsedUrl.searchParams.get('transparent') || parsedUrl.searchParams.get('TRANSPARENT')
+
+        params = {
+            ...params,
+            LAYERS: queryLayers || layerName,
+            FORMAT: queryFormat || 'image/png',
+            TRANSPARENT: queryTransparent ?? true,
+        }
+    }
+
+    return {
+        serviceUrl,
+        params,
+    }
+}
+
+function parseUrl(rawUrl) {
+    try {
+        return new URL(rawUrl, window.location.origin)
+    } catch {
+        return null
+    }
+}
+
+function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
+    if (!parsedUrl) return rawUrl.split('?')[0]
+
+    const geoserverPath = extractGeoserverPath(parsedUrl.pathname)
+    if (geoserverPath) return geoserverPath
+
+    return parsedUrl.pathname
+}
+
+function extractGeoserverPath(pathname = '') {
+    const geoserverPrefix = '/geoserver'
+    const startIndex = pathname.indexOf(geoserverPrefix)
+    if (startIndex === -1) return ''
+    return pathname.slice(startIndex)
+}
+
+function fitToRowBbox(mapInstance, row) {
+    const bbox = row?.bbox
+    if (!mapInstance || !Array.isArray(bbox) || bbox.length !== 4) return
+
+    const extent4326 = bbox.map(Number)
+    if (extent4326.some(Number.isNaN)) return
+
+    const view = mapInstance.getView()
+    const projection = view.getProjection()
+    const extent = transformExtent(extent4326, 'EPSG:4326', projection)
+
+    view.fit(extent, {
+        padding: [40, 40, 40, 40],
+        duration: 500,
+        maxZoom: 18,
+    })
+}
+
+function clearSyncListeners() {
+    if (!syncListenerKeys.value.length) return
+    unByKey(syncListenerKeys.value)
+    syncListenerKeys.value = []
+}
+
+function initSyncListeners() {
+    clearSyncListeners()
+
+    const leftMap = leftMapInstance.value
+    const rightMap = rightMapInstance.value
+    if (!leftMap || !rightMap) return
+
+    const leftView = leftMap.getView()
+    const rightView = rightMap.getView()
+
+    syncListenerKeys.value = [
+        leftView.on('change:center', () => syncMapView(leftMap, rightMap)),
+        leftView.on('change:resolution', () => syncMapView(leftMap, rightMap)),
+        rightView.on('change:center', () => syncMapView(rightMap, leftMap)),
+        rightView.on('change:resolution', () => syncMapView(rightMap, leftMap)),
+    ]
+}
+
+function syncMapView(sourceMap, targetMap) {
+    if (!value1.value || isSyncingView.value || !sourceMap || !targetMap) return
+
+    const sourceView = sourceMap.getView()
+    const targetView = targetMap.getView()
+
+    const sourceCenter = sourceView.getCenter()
+    const sourceResolution = sourceView.getResolution()
+    if (!sourceCenter || sourceResolution == null) return
+
+    isSyncingView.value = true
+    targetView.setCenter(sourceCenter)
+    targetView.setResolution(sourceResolution)
+    isSyncingView.value = false
+}
+
+function removeSelectedLayer(side) {
+    const isLeft = side === 'left'
+    const mapRef = isLeft ? leftMapInstance : rightMapInstance
+    const layerRef = isLeft ? leftSelectedLayer : rightSelectedLayer
+    const mapInstance = mapRef.value
+
+    if (!mapInstance || !layerRef.value) return
+    mapInstance.removeLayer(layerRef.value)
+    layerRef.value = null
+}
+
+function resetSingleMapView(mapInstance) {
+    if (!mapInstance) return
+    const view = mapInstance.getView()
+    view.setCenter(INITIAL_CENTER)
+    view.setZoom(INITIAL_ZOOM)
+}
+
+function updateSelectedRow(side, row) {
+    if (side === 'left') {
+        leftSelectedRow.value = row ?? null
+        return
+    }
+    rightSelectedRow.value = row ?? null
+}
+
+function resetCompare() {
+    removeSelectedLayer('left')
+    removeSelectedLayer('right')
+
+    leftSelectedRow.value = null
+    rightSelectedRow.value = null
+
+    leftTableRef.value?.clearCurrentRow()
+    rightTableRef.value?.clearCurrentRow()
+
+    resetSingleMapView(leftMapInstance.value)
+    resetSingleMapView(rightMapInstance.value)
+}
+
+function applyRowToSide(side, row) {
+    updateSelectedRow(side, row)
+
+    if (side === 'left') {
+        leftTableRef.value?.setCurrentRow(row ?? null)
+    } else {
+        rightTableRef.value?.setCurrentRow(row ?? null)
+    }
+
+    if (!row) {
+        removeSelectedLayer(side)
+        return
+    }
+
+    loadRowToMap(row, side)
+}
+
+function swapCompare() {
+    const currentLeftRow = leftSelectedRow.value
+    const currentRightRow = rightSelectedRow.value
+
+    applyRowToSide('left', currentRightRow)
+    applyRowToSide('right', currentLeftRow)
+}
+
+function loadRowToMap(row, side) {
+    const isLeft = side === 'left'
+    const mapRef = isLeft ? leftMapInstance : rightMapInstance
+    const layerRef = isLeft ? leftSelectedLayer : rightSelectedLayer
+    const mapInstance = mapRef.value
+
+    if (!mapInstance || !row) return
+
+    const config = parseWmsConfig(row)
+    if (!config) {
+        console.warn('无法加载图层，缺少wms_url或layer_name', row)
+        return
+    }
+
+    if (layerRef.value) {
+        mapInstance.removeLayer(layerRef.value)
+        layerRef.value = null
+    }
+
+    const wmsLayer = new TileLayer({
+        source: new TileWMS({
+            url: config.serviceUrl,
+            params: config.params,
+            serverType: 'geoserver',
+            crossOrigin: 'anonymous',
+        }),
+    })
+
+    mapInstance.addLayer(wmsLayer)
+    layerRef.value = wmsLayer
+    fitToRowBbox(mapInstance, row)
+}
+
+function getrow(row, side) {
+    updateSelectedRow(side, row)
+
+    if (!row) {
+        removeSelectedLayer(side)
+        return
+    }
+
+    loadRowToMap(row, side)
+}
 </script>
 <template>
     <div class="header">
@@ -61,10 +312,10 @@ onMounted(() => {
                 <span class="header-label">同步缩放</span>
                 <el-switch v-model="value1" inline-prompt />
             </div>
-            <h1 class="header-title">对比模式：影像 A vs 影像 B</h1>
+            <h1 class="header-title">对比模式：{{ leftSelectedRow?.image_name || '未选择图像' }} vs {{ rightSelectedRow?.image_name || '未选择图像' }}</h1>
             <div class="header-actions">
-                <el-button>重置对比</el-button>
-                <el-button>交换左右</el-button>
+                <el-button @click="resetCompare">重置对比</el-button>
+                <el-button @click="swapCompare">交换左右</el-button>
             </div>
         </div>
     </div>
@@ -74,7 +325,7 @@ onMounted(() => {
             <div id="leftMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格A（左图）</div>
-                <Table />
+                <Table ref="leftTableRef" @row-selected="(row) => getrow(row, 'left')"/>
             </div>
         </div>
         <el-divider class="map-divider" direction="vertical" />
@@ -83,7 +334,7 @@ onMounted(() => {
             <div id="rightMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格B（右图）</div>
-                <Table />
+                <Table ref="rightTableRef" @row-selected="(row) => getrow(row, 'right')"/>
             </div>
         </div>
     </div>
