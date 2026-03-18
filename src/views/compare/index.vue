@@ -57,8 +57,15 @@ onMounted(() => {
 <template>
     <div class="header">
         <div class="header-control">
-            <span class="header-label">同步缩放</span>
-            <el-switch v-model="value1" inline-prompt />
+            <div class="header-sync">
+                <span class="header-label">同步缩放</span>
+                <el-switch v-model="value1" inline-prompt />
+            </div>
+            <h1 class="header-title">对比模式：影像 A vs 影像 B</h1>
+            <div class="header-actions">
+                <el-button>重置对比</el-button>
+                <el-button>交换左右</el-button>
+            </div>
         </div>
     </div>
     <div class="main">
@@ -66,6 +73,7 @@ onMounted(() => {
             <MapTools :map-instance="leftMapInstance" />
             <div id="leftMap"></div>
             <div class="table-panel">
+                <div class="table-panel-title">表格A（左图）</div>
                 <Table />
             </div>
         </div>
@@ -74,6 +82,7 @@ onMounted(() => {
             <MapTools :map-instance="rightMapInstance" />
             <div id="rightMap"></div>
             <div class="table-panel">
+                <div class="table-panel-title">表格B（右图）</div>
                 <Table />
             </div>
         </div>
@@ -89,6 +98,15 @@ onMounted(() => {
 }
 
 .header-control {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    position: relative;
+    width: 100%;
+    gap: 16px;
+}
+
+.header-sync {
     display: inline-flex;
     align-items: center;
     gap: 12px;
@@ -98,6 +116,25 @@ onMounted(() => {
     color: #ffffff;
     font-size: 16px;
     line-height: 1;
+}
+
+.header-title {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    color: #ffffff;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.header-actions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .main {
@@ -134,9 +171,17 @@ onMounted(() => {
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
 }
 
+.table-panel-title {
+    margin-bottom: 10px;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1;
+    color: #1f2937;
+    text-align: center;
+}
+
 :deep(.map-divider.el-divider--vertical) {
     height: 100%;
     margin: 0;
 }
-
 </style>

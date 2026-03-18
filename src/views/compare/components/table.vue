@@ -38,8 +38,7 @@ onMounted(async () => {
 </script>
 <template>
     <div>
-        <el-table v-loading="isLoading" :data="tableData" row-key="id" style="width: 100%">
-            <el-table-column type="selection" width="55" />
+        <el-table v-loading="isLoading" :data="tableData" row-key="id" style="width: 100%" highlight-current-row>
             <el-table-column label="影像名称" width="120">
                 <template #default="{row}">{{ row.image_name }}</template>
             </el-table-column>
@@ -48,9 +47,6 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column property="address" label="分辨率" >
                 <template #default="{row}">{{ row.resolution }}</template>
-            </el-table-column>
-            <el-table-column property="address" label="区域代码">
-                <template #default="{row}">{{ row.region_code }}</template>
             </el-table-column>
         </el-table>
         <div class="pagination-wrap">
