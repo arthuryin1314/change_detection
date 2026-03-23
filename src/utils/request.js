@@ -12,13 +12,13 @@ const request = axios.create({
 let isRedirectingToLogin = false
 
 export async function redirectToLogin() {
-  const usersStore = useUsersStore()
-  usersStore.token = null
-  usersStore.userInfo = null
-
   if (isRedirectingToLogin) {
     return
   }
+
+  const usersStore = useUsersStore()
+  usersStore.token = null
+  usersStore.userInfo = null
 
   isRedirectingToLogin = true
   router.replace('/login').finally(() => {
@@ -51,7 +51,9 @@ request.interceptors.response.use(function (response) {
     const message = error.response?.data?.message || '请求失败'
 
     if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
-      ElMessage.error('登录已过期，请重新登录')
+      if (!isRedirectingToLogin) {
+        ElMessage.error('登录已过期，请重新登录')
+      }
       redirectToLogin()
       return Promise.reject(error)
     }

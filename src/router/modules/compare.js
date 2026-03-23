@@ -1,5 +1,5 @@
 const compareRouter = {
-    path:'/compare',
+    path:'compare',
     name:'Compare',
     meta: {
         title: '影像比对'
