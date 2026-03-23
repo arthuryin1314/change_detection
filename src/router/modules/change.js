@@ -1,5 +1,5 @@
 const changeRouter = {
-    path:'/change',
+    path:'change',
     name:'Change',
     meta: {
         title: '变化检测'

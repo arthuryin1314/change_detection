@@ -80,12 +80,13 @@ export function deleteImage(imageId) {
     })
 }
 
-export function getImageByName(imageName) {
+export function getImageByName(imageName, params = {}) {
     return request({
         url:`/images/search`,
         method:'get',
         params:{
-            q:imageName
+            q:imageName,
+            ...params
         }
     })
 }

@@ -1,5 +1,5 @@
 const identifyRouter = {
-    path:'/identification',
+    path:'identification',
     name:'Identification',
     meta: {
         title: '地物识别'

@@ -76,7 +76,7 @@ async function fetchImageList(params = pageForm.value) {
 }
 //1.上传影像按钮功能
 const isUploading = ref(false)
-const isLoading = ref(false)
+const isDialogVisible = ref(false)
 const formLabelWidth = '88px'
 const fileList = ref([])
 const tifFileList = ref([])
@@ -98,7 +98,7 @@ const isSubmitting = ref(false)
 function uploadFile() {
 	isEditing.value = false
 	isUploading.value = true
-	isLoading.value = true
+	isDialogVisible.value = true
 	imgForm.value?.resetFields()
 	fileList.value = []
 	tifFileList.value = []
@@ -394,7 +394,7 @@ function btnCancle() {
 	uploadProgressText.value = ''
 	isEditing.value = false
 	isUploading.value = false
-	isLoading.value = false
+	isDialogVisible.value = false
 }
 
 function handlePreview(file) {
@@ -464,7 +464,7 @@ const dialogTitle = computed(() => {
 const imageId = ref(null)
 async function editImage(row) {
 	isEditing.value = true
-	isLoading.value = true
+	isDialogVisible.value = true
 	isUploading.value = false
 	imageId.value = row.id
 	try {
@@ -505,6 +505,35 @@ function deleteImg(row) {
 //搜索功能
 const searchQuery = ref('')
 let searchTimer = null
+const activeSearchKeyword = ref('')
+
+function applySearchResult(res) {
+	const payload = res.data?.data
+	if (Array.isArray(payload)) {
+		tableData.value = payload
+	} else if (Array.isArray(payload?.items)) {
+		tableData.value = payload.items
+	} else if (Array.isArray(payload?.list)) {
+		tableData.value = payload.list
+	} else {
+		tableData.value = []
+	}
+
+	const rawTotal = payload?.total ?? res.data?.total
+	const parsedTotal = Number(rawTotal)
+	totalCount.value = Number.isFinite(parsedTotal) && parsedTotal >= 0
+		? parsedTotal
+		: tableData.value.length
+}
+
+async function fetchSearchList(keyword) {
+	const res = await getImageByName(keyword, {
+		page: pageForm.value.page,
+		pageSize: pageForm.value.pageSize,
+	})
+	applySearchResult(res)
+}
+
 async function searchImage(value) {
 	if (searchTimer) {
 		clearTimeout(searchTimer)
@@ -513,28 +542,25 @@ async function searchImage(value) {
 	searchTimer = setTimeout(async () => {
 		const keyword = String(value || '').trim()
 		if (!keyword) {
+			activeSearchKeyword.value = ''
+			pageForm.value.page = 1
 			await fetchImageList()
 			return
 		}
 
-		const res = await getImageByName(keyword)
-		const payload = res.data?.data
-		if (Array.isArray(payload)) {
-			tableData.value = payload
-		} else if (Array.isArray(payload?.items)) {
-			tableData.value = payload.items
-		} else if (Array.isArray(payload?.list)) {
-			tableData.value = payload.list
-		} else {
-			tableData.value = []
-		}
-		totalCount.value = tableData.value.length
+		activeSearchKeyword.value = keyword
+		pageForm.value.page = 1
+		await fetchSearchList(keyword)
 	}, 400)
 
 }
 //展示遥感影像
 const showImgVisible = ref(false)
 const mapInstance = ref(null)
+const previewView = ref({
+	center: fromLonLat([105, 35]),
+	zoom: 4,
+})
 let wmsLayer = null
 const initMap = () => {
 	// 1. 防止重复初始化
@@ -557,8 +583,8 @@ const initMap = () => {
 			}),
 		],
 		view: new View({
-			center: fromLonLat([105, 35]), // 中国范围默认视角
-			zoom: 4,
+			center: previewView.value.center, // 中国范围默认视角
+			zoom: previewView.value.zoom,
 		}),
 	});
 };
@@ -634,7 +660,24 @@ const previewImageOnMap = async (item) => {
 		mapInstance.value.getView().fit(extent, {
 			padding: [50, 50, 50, 50], // 给边界留 50 像素的间距，视觉效果更好
 			duration: 1000,           // 动画持续时间 1 秒，让“飞”过去的过程更顺滑
-			maxZoom: 16               // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
+			maxZoom: 16,              // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
+			callback: () => {
+				const view = mapInstance.value?.getView()
+				if (!view) {
+					return
+				}
+
+				const center = view.getCenter()
+				const zoom = view.getZoom()
+				if (!center || zoom == null) {
+					return
+				}
+
+				previewView.value = {
+					center,
+					zoom,
+				}
+			}
 		})
 	}
 }
@@ -652,6 +695,10 @@ onBeforeUnmount(() => {
 //分页功能
 async function changePage(page) {
 	pageForm.value.page = page
+	if (activeSearchKeyword.value) {
+		await fetchSearchList(activeSearchKeyword.value)
+		return
+	}
 	await fetchImageList()
 }
 </script>
@@ -722,7 +769,7 @@ async function changePage(page) {
 			</div>
 		</el-card>
 	</div>
-	<el-dialog v-model="isLoading" :title="dialogTitle" width="560" align-center class="upload-dialog">
+	<el-dialog v-model="isDialogVisible" :title="dialogTitle" width="560" align-center class="upload-dialog">
 		<el-form :model="form" class="upload-form" ref="imgForm">
 			<el-form-item label="影像名称" :label-width="formLabelWidth" prop="imgName">
 				<el-input v-model="form.imgName" autocomplete="off" />
@@ -780,7 +827,7 @@ async function changePage(page) {
 	</el-dialog>
 	<el-dialog v-model="showImgVisible" title="遥感影像预览" width="800" @opened="initMap" @closed="destroyMap">
 		<div class="preview-map-wrap">
-			<map-tools :map-instance="mapInstance" />
+			<map-tools :map-instance="mapInstance" :initial-center="previewView.center" :initial-zoom="previewView.zoom" />
 			<div id="ol-map"></div>
 		</div>
 	</el-dialog>

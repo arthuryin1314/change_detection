@@ -29,7 +29,13 @@ const rules = {
   ],
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
-    { validator: (rule, value) => value === form.value.password, message: '两次输入的密码不一致', trigger: 'blur' }
+    { validator: (rule, value, callback) => {
+        if (value !== form.value.password) {
+          callback(new Error('两次输入的密码不一致'))
+        } else {
+          callback()
+        }
+      }, trigger: 'blur' }
   ]
 }
 //返回按钮功能
@@ -43,12 +49,12 @@ function btnOk() {
   signForm.value.validate(async (valid) => {
     if (valid) {
       const res = await register(form.value)
-      usersStore.token = res.data.token
+      usersStore.token = res.data.data.token
       ElMessage({
         message: '注册成功',
         type: 'success',
       })
-      backToLogin()
+      router.push('/')
     } else {
       console.log('注册表单验证失败')
       return false

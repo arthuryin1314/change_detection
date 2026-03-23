@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -11,6 +11,10 @@ const map = ref(null)
 const isDrawerShow = ref(false)
 const drawerDirection = 'ltr'
 function initMap() {
+    if (map.value) {
+        return
+    }
+
     map.value = new Map({
         target: 'map',
         controls: defaultControls({
@@ -29,8 +33,22 @@ function initMap() {
         }),
     });
 }
+
+function destroyMap() {
+    if (!map.value) {
+        return
+    }
+
+    map.value.setTarget(null)
+    map.value = null
+}
+
 onMounted(() => {
     initMap()
+})
+
+onBeforeUnmount(() => {
+    destroyMap()
 })
 </script>
 <template>

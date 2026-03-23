@@ -7,7 +7,7 @@ const changeDetectionRouter = {
     meta: {
         title: '变化检测'
     },
-    redirect:'/changeDetection/compare',
+    redirect:'compare',
     component:()=>import('@/views/changeDetection/index.vue'),
     children:[
         compareRouter,

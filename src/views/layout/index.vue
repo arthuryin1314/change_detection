@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { getUserInfo, updateUserInfo, updatePassword,logout,deleteUser } from '@/api/users'
+import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
 import { useRoute } from 'vue-router'
 import {
     PieChart,
@@ -12,8 +12,8 @@ import {
     Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
-import { ElMessage } from 'element-plus'
-import {redirectToLogin} from '@/utils/request'
+import { ElMessage,ElMessageBox } from 'element-plus'
+import { redirectToLogin } from '@/utils/request'
 defineOptions({
     name: 'LayoutPage'
 })
@@ -21,7 +21,7 @@ defineOptions({
 const userStore = useUsersStore()
 const userInfo = ref({})
 const route = useRoute()
-const isNoPaddingContent = computed(() => ['/identification', '/compare'].includes(route.path))
+const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
     const matchedItems = route.matched
         .filter(item => item.name !== 'Layout' && item.meta?.title)
@@ -37,7 +37,7 @@ async function getInfo() {
     console.log(res.data.data);
     userInfo.value = res.data.data
     userStore.userInfo = res.data.data
-    userInfoForm.value.name = res.data.data?.username || ''
+    userInfoForm.value.username = res.data.data?.username || ''
     userInfoForm.value.telNum = res.data.data?.telNum || ''
 }
 onMounted(async () => {
@@ -53,7 +53,7 @@ const passFormRef = ref(null)
 const dialogFormVisible = ref(false)
 const passDialogFormVisible = ref(false)
 const userInfoForm = ref({
-    name: '',
+    username: '',
     telNum: '',
 })
 const passWordForm = ref({
@@ -108,15 +108,31 @@ async function handleUserCommand(command) {
     } else if (command === 'password') {
         // 处理修改密码的逻辑
         passDialogFormVisible.value = true
-    }else if (command === 'deleteUser') {
+    } else if (command === 'deleteUser') {
         // 处理删除用户的逻辑
-        await deleteUser()
-        await redirectToLogin()
+        ElMessageBox.confirm(
+            '确认删除用户么？此操作不可恢复',
+            '警告',
+            {
+                confirmButtonText: '确认删除',
+                cancelButtonText: '取消',
+                type: 'warning',
+            }
+        ).then(async () => {
+             await deleteUser()
+             await redirectToLogin()
+        }).catch(() => {
+            ElMessage.info('已取消删除')
+        })
     }
 }
-function btnCancle() {
+function infoBtnCancle() {
     formRef.value.resetFields()
     dialogFormVisible.value = false
+}
+function passBtnCancle() {
+    passFormRef.value.resetFields()
+    passDialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
 async function infoBtnOk() {
@@ -173,9 +189,9 @@ function passBtnOk() {
                         </el-icon>
                         <span>遥感影像变化检测</span>
                     </template>
-                    <el-menu-item index="/compare">影像比对</el-menu-item>
-                    <el-menu-item index="/identification">地物识别</el-menu-item>
-                    <el-menu-item index="/change">变化检测</el-menu-item>
+                    <el-menu-item index="/changeDetection/compare">影像比对</el-menu-item>
+                    <el-menu-item index="/changeDetection/identification">地物识别</el-menu-item>
+                    <el-menu-item index="/changeDetection/change">变化检测</el-menu-item>
                 </el-sub-menu>
                 <el-menu-item index="/statistic">
                     <el-icon>
@@ -237,8 +253,8 @@ function passBtnOk() {
     </div>
     <el-dialog v-model="dialogFormVisible" title="修改用户资料" width="520" class="profile-dialog">
         <el-form :model="userInfoForm" :rules="userInfoRules" ref="formRef" class="profile-form" label-position="right">
-            <el-form-item label="用户名" :label-width="formLabelWidth" prop="name" class="profile-form-item">
-                <el-input v-model="userInfoForm.name" autocomplete="off" />
+            <el-form-item label="用户名" :label-width="formLabelWidth" prop="username" class="profile-form-item">
+                <el-input v-model="userInfoForm.username" autocomplete="off" />
             </el-form-item>
             <el-form-item label="电话号码" :label-width="formLabelWidth" prop="telNum" class="profile-form-item">
                 <el-input v-model="userInfoForm.telNum" autocomplete="off" />
@@ -249,7 +265,7 @@ function passBtnOk() {
                 <el-button type="primary" @click="infoBtnOk">
                     确认
                 </el-button>
-                <el-button @click="btnCancle">取消</el-button>
+                <el-button @click="infoBtnCancle">取消</el-button>
             </div>
         </template>
     </el-dialog>
@@ -271,7 +287,7 @@ function passBtnOk() {
                 <el-button type="primary" @click="passBtnOk">
                     确认
                 </el-button>
-                <el-button @click="btnCancle">取消</el-button>
+                <el-button @click="passBtnCancle">取消</el-button>
             </div>
         </template>
     </el-dialog>

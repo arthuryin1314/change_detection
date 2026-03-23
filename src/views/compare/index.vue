@@ -28,7 +28,10 @@ const leftTableRef = ref(null)
 const rightTableRef = ref(null)
 const syncListenerKeys = ref([])
 const isSyncingView = ref(false)
-
+const previewView = ref({
+    center: INITIAL_CENTER,
+    zoom: INITIAL_ZOOM,
+})
 function initMap() {
     leftMapInstance.value = new Map({
         target: 'leftMap',
@@ -153,6 +156,18 @@ function fitToRowBbox(mapInstance, row) {
         padding: [40, 40, 40, 40],
         duration: 500,
         maxZoom: 18,
+        callback: () => {
+            const view = mapInstance.getView()
+            if (!view) return
+            const center = view.getCenter()
+            const zoom = view.getZoom()
+            if (center && zoom) {
+                previewView.value = {
+                    center,
+                    zoom,
+                }
+            }
+        }
     })
 }
 
@@ -312,7 +327,8 @@ function getrow(row, side) {
                 <span class="header-label">同步缩放</span>
                 <el-switch v-model="value1" inline-prompt />
             </div>
-            <h1 class="header-title">对比模式：{{ leftSelectedRow?.image_name || '未选择图像' }} vs {{ rightSelectedRow?.image_name || '未选择图像' }}</h1>
+            <h1 class="header-title">对比模式：{{ leftSelectedRow?.image_name || '未选择图像' }} vs {{
+                rightSelectedRow?.image_name || '未选择图像' }}</h1>
             <div class="header-actions">
                 <el-button @click="resetCompare">重置对比</el-button>
                 <el-button @click="swapCompare">交换左右</el-button>
@@ -321,20 +337,20 @@ function getrow(row, side) {
     </div>
     <div class="main">
         <div class="left">
-            <MapTools :map-instance="leftMapInstance" />
+            <MapTools :map-instance="leftMapInstance" :initial-center="previewView.center" :initial-zoom="previewView.zoom"/>
             <div id="leftMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格A（左图）</div>
-                <Table ref="leftTableRef" @row-selected="(row) => getrow(row, 'left')"/>
+                <Table ref="leftTableRef" @row-selected="(row) => getrow(row, 'left')" />
             </div>
         </div>
         <el-divider class="map-divider" direction="vertical" />
         <div class="right">
-            <MapTools :map-instance="rightMapInstance" />
+            <MapTools :map-instance="rightMapInstance" :initial-center="previewView.center" :initial-zoom="previewView.zoom"/>
             <div id="rightMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格B（右图）</div>
-                <Table ref="rightTableRef" @row-selected="(row) => getrow(row, 'right')"/>
+                <Table ref="rightTableRef" @row-selected="(row) => getrow(row, 'right')" />
             </div>
         </div>
     </div>
