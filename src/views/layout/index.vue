@@ -158,6 +158,8 @@ function passBtnOk() {
             if (res.data.code === 200) {
                 ElMessage.success('修改密码成功')
                 passDialogFormVisible.value = false
+                passFormRef.value.resetFields()
+                await redirectToLogin()
             }
         } else {
             ElMessage.error('请填写完整信息')
