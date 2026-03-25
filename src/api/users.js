@@ -42,7 +42,7 @@ export function updatePassword(data) {
 export function logout() {
     return request({
         url:'/users/logout',
-        method:'put'
+        method:'post'
     })
 }
 
