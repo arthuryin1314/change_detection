@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import {
     PieChart,
     View,
-    Tools,
     QuestionFilled,
     HomeFilled,
     DataAnalysis,
@@ -200,12 +199,6 @@ function passBtnOk() {
                         <PieChart />
                     </el-icon>
                     <span>变化检测结果统计分析</span>
-                </el-menu-item>
-                <el-menu-item index="/settings">
-                    <el-icon>
-                        <Tools />
-                    </el-icon>
-                    <span>系统设置</span>
                 </el-menu-item>
             </el-menu>
         </aside>
