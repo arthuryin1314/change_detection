@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import {
     PieChart,
     View,
-    Tools,
     QuestionFilled,
     HomeFilled,
     DataAnalysis,
