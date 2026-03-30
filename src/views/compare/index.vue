@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -32,6 +32,58 @@ const previewView = ref({
     center: INITIAL_CENTER,
     zoom: INITIAL_ZOOM,
 })
+const radio = ref('twoScreen')
+const mainRef = ref(null)
+const wipeRatio = ref(50)
+const isDraggingWipe = ref(false)
+
+function refreshMapSize() {
+    leftMapInstance.value?.updateSize()
+    rightMapInstance.value?.updateSize()
+}
+
+function getPointerClientX(event) {
+    if (event.touches?.length) return event.touches[0].clientX
+    if (event.changedTouches?.length) return event.changedTouches[0].clientX
+    return event.clientX
+}
+
+function updateWipeRatio(event) {
+    if (!mainRef.value) return
+
+    const clientX = getPointerClientX(event)
+    if (clientX == null) return
+
+    const rect = mainRef.value.getBoundingClientRect()
+    if (!rect.width) return
+
+    const ratio = ((rect.right - clientX) / rect.width) * 100
+    wipeRatio.value = Math.min(100, Math.max(0, ratio))
+}
+
+function onWipeDrag(event) {
+    if (!isDraggingWipe.value) return
+    updateWipeRatio(event)
+}
+
+function stopWipeDrag() {
+    if (!isDraggingWipe.value) return
+    isDraggingWipe.value = false
+    window.removeEventListener('mousemove', onWipeDrag)
+    window.removeEventListener('mouseup', stopWipeDrag)
+    window.removeEventListener('touchmove', onWipeDrag)
+    window.removeEventListener('touchend', stopWipeDrag)
+}
+
+function startWipeDrag(event) {
+    if (radio.value !== 'wipe') return
+    isDraggingWipe.value = true
+    updateWipeRatio(event)
+    window.addEventListener('mousemove', onWipeDrag)
+    window.addEventListener('mouseup', stopWipeDrag)
+    window.addEventListener('touchmove', onWipeDrag)
+    window.addEventListener('touchend', stopWipeDrag)
+}
 function initMap() {
     leftMapInstance.value = new Map({
         target: 'leftMap',
@@ -74,6 +126,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+    stopWipeDrag()
     clearSyncListeners()
 })
 
@@ -331,6 +384,35 @@ function getrow(row, side) {
 
     loadRowToMap(row, side)
 }
+//改变对比模式
+function selectCompareMode(value) {
+    if (value === 'wipe') {
+        // 卷帘模式强制开启同步
+        value1.value = true
+    }
+
+    if (value === 'twoScreen') {
+        stopWipeDrag()
+    }
+
+    nextTick(() => {
+        refreshMapSize()
+        if (value === 'wipe') {
+            // 强制将右图视角同步到左图，无论 isSyncingView 状态
+            const leftView = leftMapInstance.value?.getView()
+            const rightView = rightMapInstance.value?.getView()
+            if (leftView && rightView) {
+                const center = leftView.getCenter()
+                const zoom = leftView.getZoom()
+                if (center && zoom != null) {
+                    rightView.setCenter(center)
+                    rightView.setZoom(zoom)
+                }
+            }
+        }
+    })
+
+}
 </script>
 <template>
     <div class="header">
@@ -338,7 +420,7 @@ function getrow(row, side) {
             <div class="header-sync">
                 <span class="header-label">同步缩放</span>
                 <el-switch v-model="value1" inline-prompt />
-                <el-radio-group v-model="radio">
+                <el-radio-group v-model="radio" @change="selectCompareMode">
                     <el-radio value="twoScreen" size="large">双屏比对</el-radio>
                     <el-radio value="wipe" size="large">卷帘比对</el-radio>
                 </el-radio-group>
@@ -351,9 +433,9 @@ function getrow(row, side) {
             </div>
         </div>
     </div>
-    <div class="main">
+    <div ref="mainRef" class="main" :class="{ 'is-wipe': radio === 'wipe' }">
         <div class="left">
-            <MapTools :map-instance="leftMapInstance" :initial-center="previewView.center"
+            <MapTools :class="{ 'maptools-bottom-right': radio === 'wipe' }" :map-instance="leftMapInstance" :initial-center="previewView.center"
                 :initial-zoom="previewView.zoom" />
             <div id="leftMap"></div>
             <div class="table-panel">
@@ -361,15 +443,19 @@ function getrow(row, side) {
                 <Table ref="leftTableRef" @row-selected="(row) => getrow(row, 'left')" />
             </div>
         </div>
-        <el-divider class="map-divider" direction="vertical" />
-        <div class="right">
-            <MapTools :map-instance="rightMapInstance" :initial-center="previewView.center"
+        <el-divider class="map-divider" direction="vertical" v-show="radio === 'twoScreen'" />
+        <div class="right" :style="radio === 'wipe' ? { clipPath: `inset(0 0 0 ${100 - wipeRatio}%)` } : undefined">
+            <MapTools v-show="radio === 'twoScreen'" :map-instance="rightMapInstance" :initial-center="previewView.center"
                 :initial-zoom="previewView.zoom" />
             <div id="rightMap"></div>
-            <div class="table-panel">
+            <div class="table-panel" :class="{ 'table-panel-right': radio === 'wipe' }">
                 <div class="table-panel-title">表格B（右图）</div>
                 <Table ref="rightTableRef" @row-selected="(row) => getrow(row, 'right')" />
             </div>
+        </div>
+        <div v-show="radio === 'wipe'" class="wipe-slider" :style="{ left: `${100 - wipeRatio}%` }" @mousedown="startWipeDrag"
+            @touchstart.prevent="startWipeDrag">
+            <div class="wipe-slider-handle"></div>
         </div>
     </div>
 </template>
@@ -430,6 +516,7 @@ function getrow(row, side) {
     display: flex;
     height: calc(100vh - 50px);
     gap: 0;
+    position: relative;
 }
 
 .left,
@@ -437,6 +524,37 @@ function getrow(row, side) {
     flex: 1;
     height: 100%;
     position: relative;
+}
+
+.main.is-wipe {
+    display: block;
+    overflow: hidden;
+}
+
+.main.is-wipe .left,
+.main.is-wipe .right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    height: 100%;
+}
+
+.main.is-wipe .left {
+    left: 0;
+    right: 0;
+    width: 100%;
+}
+
+.main.is-wipe .right {
+    left: 0;
+    right: 0;
+    width: 100%;
+    overflow: visible;
+    z-index: 2;
+}
+
+.main.is-wipe .map-divider {
+    display: none;
 }
 
 #leftMap,
@@ -460,6 +578,11 @@ function getrow(row, side) {
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
 }
 
+.table-panel-right {
+    left: auto;
+    right: 12px;
+}
+
 .table-panel-title {
     margin-bottom: 10px;
     font-size: 24px;
@@ -472,5 +595,44 @@ function getrow(row, side) {
 :deep(.map-divider.el-divider--vertical) {
     height: 100%;
     margin: 0;
+}
+
+.wipe-slider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    z-index: 1100;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.wipe-slider::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -1px;
+    width: 2px;
+    background: #ffffff;
+}
+
+.wipe-slider-handle {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    transform: translate(-50%, -50%);
+    width: 20px;
+    height: 44px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+}
+
+:deep(.maptools-bottom-right.maptools) {
+    top: auto;
+    right: 16px;
+    bottom: 16px;
 }
 </style>
