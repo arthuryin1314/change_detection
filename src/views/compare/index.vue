@@ -79,6 +79,18 @@ onBeforeUnmount(() => {
 
 watch(value1, (enabled) => {
     if (enabled) {
+        const leftView = leftMapInstance.value?.getView()
+        const rightView = rightMapInstance.value?.getView()
+        const previewZoom = previewView.value?.zoom
+
+        if (leftView && previewZoom != null) {
+            leftView.setZoom(previewZoom)
+        }
+
+        if (rightView && previewZoom != null) {
+            rightView.setZoom(previewZoom)
+        }
+
         syncMapView(leftMapInstance.value, rightMapInstance.value)
     }
 })
@@ -202,12 +214,12 @@ function syncMapView(sourceMap, targetMap) {
     const targetView = targetMap.getView()
 
     const sourceCenter = sourceView.getCenter()
-    const sourceResolution = sourceView.getResolution()
-    if (!sourceCenter || sourceResolution == null) return
+    const sourceZoom = sourceView.getZoom()
+    if (!sourceCenter || sourceZoom == null) return
 
     isSyncingView.value = true
     targetView.setCenter(sourceCenter)
-    targetView.setResolution(sourceResolution)
+    targetView.setZoom(sourceZoom)
     isSyncingView.value = false
 }
 
@@ -326,6 +338,10 @@ function getrow(row, side) {
             <div class="header-sync">
                 <span class="header-label">同步缩放</span>
                 <el-switch v-model="value1" inline-prompt />
+                <el-radio-group v-model="radio">
+                    <el-radio value="twoScreen" size="large">双屏比对</el-radio>
+                    <el-radio value="wipe" size="large">卷帘比对</el-radio>
+                </el-radio-group>
             </div>
             <h1 class="header-title">对比模式：{{ leftSelectedRow?.image_name || '未选择图像' }} vs {{
                 rightSelectedRow?.image_name || '未选择图像' }}</h1>
@@ -337,7 +353,8 @@ function getrow(row, side) {
     </div>
     <div class="main">
         <div class="left">
-            <MapTools :map-instance="leftMapInstance" :initial-center="previewView.center" :initial-zoom="previewView.zoom"/>
+            <MapTools :map-instance="leftMapInstance" :initial-center="previewView.center"
+                :initial-zoom="previewView.zoom" />
             <div id="leftMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格A（左图）</div>
@@ -346,7 +363,8 @@ function getrow(row, side) {
         </div>
         <el-divider class="map-divider" direction="vertical" />
         <div class="right">
-            <MapTools :map-instance="rightMapInstance" :initial-center="previewView.center" :initial-zoom="previewView.zoom"/>
+            <MapTools :map-instance="rightMapInstance" :initial-center="previewView.center"
+                :initial-zoom="previewView.zoom" />
             <div id="rightMap"></div>
             <div class="table-panel">
                 <div class="table-panel-title">表格B（右图）</div>
@@ -383,6 +401,10 @@ function getrow(row, side) {
     color: #ffffff;
     font-size: 16px;
     line-height: 1;
+}
+
+:deep(.header-sync .el-radio__label) {
+    color: #ffffff;
 }
 
 .header-title {
