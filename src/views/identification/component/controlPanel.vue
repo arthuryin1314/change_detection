@@ -30,7 +30,7 @@ onMounted(() => {
                     <span>操作面板</span>
                 </div>
             </template>
-            <el-select v-model="value" clearable placeholder="Select" style="width: 240px">
+            <el-select v-model="value" clearable placeholder="请选择影像" style="width: 240px">
                 <el-option v-for="item in options" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
             <template #footer>

@@ -88,16 +88,6 @@ onBeforeUnmount(() => {
     right: 10px;
 }
 
-.map-wrap :deep(.el-drawer__container) {
-    position: absolute;
-    inset: 0;
-    height: 100%;
-}
-
-.map-wrap :deep(.el-drawer) {
-    height: 100%;
-}
-
 .export-btn {
     margin-left: auto;
 }

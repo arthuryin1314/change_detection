@@ -43,7 +43,7 @@ watch(checkedLegends, (val) => {
                         <span class="legend-color" :style="{ backgroundColor: item.color }"></span>
                         <span class="legend-label">{{ item.label }}</span>
                     </div>
-                    <el-checkbox :value="item.value" />
+                    <el-checkbox :label="item.value" />
                 </div>
             </el-checkbox-group>
         </el-card>
