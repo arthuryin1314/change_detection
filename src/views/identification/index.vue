@@ -3,13 +3,22 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
+import ImageLayer from 'ol/layer/Image.js';
+import ImageWMS from 'ol/source/ImageWMS.js';
 import View from 'ol/View.js';
+import { transformExtent } from 'ol/proj';
 import { defaults as defaultControls } from 'ol/control';
 import mapTools from '@/components/mapTools.vue';
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
+
+const WORKSPACE_NAME = 'change-detection'
+
 //初始化页面
 const map = ref(null)
+const selectedImageLayer = ref(null)
+const imageCenter = ref([0, 0])
+const imageZoom = ref(2)
 function initMap() {
     if (map.value) {
         return
@@ -18,9 +27,9 @@ function initMap() {
     map.value = new Map({
         target: 'map',
         controls: defaultControls({
-            attribution: false, // 关闭版权控件
-            zoom: false,      // 如果你也想自定义缩放按钮，这里也关掉
-            rotate: false     // 关闭旋转控件
+            attribution: false,
+            zoom: false,
+            rotate: false
         }),
         layers: [
             new TileLayer({
@@ -34,7 +43,124 @@ function initMap() {
     });
 }
 
+function removeSelectedImageLayer() {
+    if (!map.value || !selectedImageLayer.value) {
+        return
+    }
+
+    map.value.removeLayer(selectedImageLayer.value)
+    selectedImageLayer.value = null
+}
+
+function parseUrl(rawUrl) {
+    try {
+        return new URL(rawUrl, window.location.origin)
+    } catch {
+        return null
+    }
+}
+
+function extractGeoserverPath(pathname = '') {
+    const geoserverPrefix = '/geoserver'
+    const startIndex = pathname.indexOf(geoserverPrefix)
+    if (startIndex === -1) {
+        return ''
+    }
+
+    return pathname.slice(startIndex)
+}
+
+function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
+    if (!parsedUrl) {
+        return rawUrl.split('?')[0]
+    }
+
+    const geoserverPath = extractGeoserverPath(parsedUrl.pathname)
+    if (geoserverPath) {
+        return geoserverPath
+    }
+
+    return parsedUrl.pathname
+}
+
+function resolveLayerName(layerName) {
+    if (!layerName) {
+        return ''
+    }
+
+    if (layerName.includes(':')) {
+        return layerName
+    }
+
+    return `${WORKSPACE_NAME}:${layerName}`
+}
+
+function parseWmsConfig(currentImage) {
+    const rawUrl = currentImage?.wms_url
+    const layerName = currentImage?.layer_name
+
+    if (!rawUrl || !layerName) {
+        return null
+    }
+
+    const parsedUrl = parseUrl(rawUrl)
+    const serviceUrl = normalizeWmsServiceUrl(parsedUrl, rawUrl)
+
+    const queryLayers = parsedUrl?.searchParams.get('layers') || parsedUrl?.searchParams.get('LAYERS')
+    const queryFormat = parsedUrl?.searchParams.get('format') || parsedUrl?.searchParams.get('FORMAT')
+    const queryTransparent = parsedUrl?.searchParams.get('transparent') || parsedUrl?.searchParams.get('TRANSPARENT')
+
+    return {
+        serviceUrl,
+        params: {
+            LAYERS: resolveLayerName(queryLayers || layerName),
+            FORMAT: queryFormat || 'image/png',
+            TRANSPARENT: queryTransparent ?? true,
+        },
+    }
+}
+
+function fitToImageBbox(currentImage) {
+    const bbox = currentImage?.bbox
+    if (!map.value || !Array.isArray(bbox) || bbox.length !== 4) {
+        return
+    }
+
+    const extent4326 = bbox.map(Number)
+    if (extent4326.some(Number.isNaN)) {
+        return
+    }
+
+    const view = map.value.getView()
+    const projection = view.getProjection()
+    const extent = transformExtent(extent4326, 'EPSG:4326', projection)
+
+    view.fit(extent, {
+        padding: [40, 40, 40, 40],
+        duration: 500,
+        maxZoom: 11,
+        callback: (isFinished) => {
+            if (!isFinished || !map.value) {
+                return
+            }
+
+            const currentView = map.value.getView()
+            const center = currentView.getCenter()
+            const zoom = currentView.getZoom()
+
+            if (center) {
+                imageCenter.value = center
+            }
+            if (zoom != null) {
+                imageZoom.value = zoom
+            }
+        }
+    })
+}
+
 function destroyMap() {
+    removeSelectedImageLayer()
+
     if (!map.value) {
         return
     }
@@ -50,6 +176,50 @@ onMounted(() => {
 onBeforeUnmount(() => {
     destroyMap()
 })
+
+//加载影像到地图
+function loadImageToMap(currentImage) {
+    if(!currentImage) {
+        removeSelectedImageLayer()
+        return
+    }
+    if (!map.value) {
+        return
+    }
+
+    const wmsConfig = parseWmsConfig(currentImage)
+    if (!wmsConfig?.serviceUrl) {
+        console.warn('缺少有效的 wms_url 或 layer_name')
+        return
+    }
+
+    removeSelectedImageLayer()
+
+    selectedImageLayer.value = new ImageLayer({
+        source: new ImageWMS({
+            url: wmsConfig.serviceUrl,
+            params: {
+                ...wmsConfig.params,
+            },
+            serverType: 'geoserver',
+            crossOrigin: 'anonymous',
+            ratio: 1,
+        }),
+        opacity: 0.9,
+    })
+
+    map.value.addLayer(selectedImageLayer.value)
+    fitToImageBbox(currentImage)
+}
+//====地物识别按钮点击事件
+function identify(selectedImage) {
+    if (!selectedImage) {
+        alert('请先选择影像再进行地物识别')
+        return
+    }
+
+    alert(`地物识别功能待实现：${selectedImage.image_name}`)
+}
 </script>
 <template>
     <div class="map-wrap">
@@ -57,9 +227,11 @@ onBeforeUnmount(() => {
             <el-button type="primary" class="export-btn">导出结果</el-button>
         </div>
         <div id="map"></div>
-        <mapTools :mapInstance="map" :initialCenter="[0, 0]" :initialZoom="2" />
-        <ControlPanel />
-        <LegendPanel />
+        <ControlPanel @selectImage="loadImageToMap" @identify="identify" />
+        <div class="right-panel-stack">
+            <LegendPanel />
+            <mapTools :mapInstance="map" :initialCenter="imageCenter" :initialZoom="imageZoom" />
+        </div>
     </div>
 </template>
 <style scoped>
@@ -82,10 +254,21 @@ onBeforeUnmount(() => {
     background-color: #1d283a;
 }
 
-.map-wrap :deep(.maptools) {
+.right-panel-stack {
+    position: absolute;
+    top: 60px;
+    right: 12px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.right-panel-stack :deep(.maptools) {
+    position: static;
     top: auto;
-    bottom: 10px;
-    right: 10px;
+    right: auto;
 }
 
 .export-btn {

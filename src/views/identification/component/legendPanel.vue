@@ -2,13 +2,12 @@
 import { computed, ref, watch } from 'vue'
 //====静态页面搭建
 const legendItems = ref([
-    { value: 'building', color: '#c62828', label: '房屋建筑' },
-    { value: 'soil', color: '#e69500', label: '堆土' },
-    { value: 'water', color: '#1565c0', label: '水系' },
-    { value: 'planting', color: '#f6ad55', label: '种植土地' },
-    { value: 'forest', color: '#2e7d32', label: '林地' },
+    { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
+    { value: 'water', color: '#1976d2', label: '水系' },
+    { value: 'planting', color: '#fbc02d', label: '种植土地' },
+    { value: 'forest', color: '#388e3c', label: '林地' },
     { value: 'road', color: '#6b7280', label: '道路' },
-    { value: 'structure', color: '#9c27b0', label: '构筑物' },
+    { value: 'other', color: '#d1d5db', label: '其他' },
 ])
 
 const allLegendValues = computed(() => legendItems.value.map(item => item.value))
@@ -43,7 +42,7 @@ watch(checkedLegends, (val) => {
                         <span class="legend-color" :style="{ backgroundColor: item.color }"></span>
                         <span class="legend-label">{{ item.label }}</span>
                     </div>
-                    <el-checkbox :label="item.value" />
+                    <el-checkbox class="legend-toggle" :label="item.value" />
                 </div>
             </el-checkbox-group>
         </el-card>
@@ -51,10 +50,7 @@ watch(checkedLegends, (val) => {
 </template>
 <style scoped>
 .legend-panel {
-    position: absolute;
-    top: 60px;
-    right: 12px;
-    z-index: 10;
+    position: static;
 }
 
 .legend-panel-card {
@@ -89,5 +85,9 @@ watch(checkedLegends, (val) => {
 .legend-label {
     font-size: 15px;
     color: #374151;
+}
+
+.legend-toggle :deep(.el-checkbox__label) {
+    display: none;
 }
 </style>
