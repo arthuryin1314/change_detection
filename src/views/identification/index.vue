@@ -6,10 +6,10 @@ import TileLayer from 'ol/layer/Tile.js';
 import View from 'ol/View.js';
 import { defaults as defaultControls } from 'ol/control';
 import mapTools from '@/components/mapTools.vue';
+import ControlPanel from './component/controlPanel.vue';
+import LegendPanel from './component/legendPanel.vue';
 //初始化页面
 const map = ref(null)
-const isDrawerShow = ref(false)
-const drawerDirection = 'ltr'
 function initMap() {
     if (map.value) {
         return
@@ -54,21 +54,12 @@ onBeforeUnmount(() => {
 <template>
     <div class="map-wrap">
         <div class="header">
-            <el-button type="primary" @click="isDrawerShow = true">模型参数</el-button>
-            <el-button type="primary">导出结果</el-button>
+            <el-button type="primary" class="export-btn">导出结果</el-button>
         </div>
         <div id="map"></div>
         <mapTools :mapInstance="map" :initialCenter="[0, 0]" :initialZoom="2" />
-        <el-drawer
-            v-model="isDrawerShow"
-            title="模型参数"
-            :direction="drawerDirection"
-            :append-to-body="false"
-            :modal="false"
-            class="identification-drawer"
-        >
-            <span>Hi, there!</span>
-        </el-drawer>
+        <ControlPanel />
+        <LegendPanel />
     </div>
 </template>
 <style scoped>
@@ -92,7 +83,8 @@ onBeforeUnmount(() => {
 }
 
 .map-wrap :deep(.maptools) {
-    top: 60px;
+    top: auto;
+    bottom: 10px;
     right: 10px;
 }
 
@@ -104,5 +96,9 @@ onBeforeUnmount(() => {
 
 .map-wrap :deep(.el-drawer) {
     height: 100%;
+}
+
+.export-btn {
+    margin-left: auto;
 }
 </style>
