@@ -1,24 +1,30 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+
+defineOptions({
+  name: 'IdentificationIndexView',
+})
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
 import ImageLayer from 'ol/layer/Image.js';
 import ImageWMS from 'ol/source/ImageWMS.js';
 import View from 'ol/View.js';
-import { transformExtent } from 'ol/proj';
+import { transformExtent, fromLonLat } from 'ol/proj';
 import { defaults as defaultControls } from 'ol/control';
 import mapTools from '@/components/mapTools.vue';
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
 
 const WORKSPACE_NAME = 'change-detection'
+const INITIAL_CENTER = fromLonLat([104, 35])
+const INITIAL_ZOOM = 4
 
 //初始化页面
 const map = ref(null)
 const selectedImageLayer = ref(null)
-const imageCenter = ref([0, 0])
-const imageZoom = ref(2)
+const imageCenter = ref(INITIAL_CENTER)
+const imageZoom = ref(INITIAL_ZOOM)
 function initMap() {
   if (map.value) {
     return
@@ -37,8 +43,8 @@ function initMap() {
       }),
     ],
     view: new View({
-      center: [0, 0],
-      zoom: 2,
+      center: INITIAL_CENTER,
+      zoom: INITIAL_ZOOM,
     }),
   });
 }

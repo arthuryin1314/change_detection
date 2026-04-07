@@ -1,4 +1,12 @@
-<script setup></script>
+<script setup>
+defineOptions({
+  name: 'ChangeDetectionPage',
+})
+</script>
 <template>
-  <router-view />
+  <router-view v-slot="{ Component }">
+    <keep-alive>
+      <component :is="Component" />
+    </keep-alive>
+  </router-view>
 </template>

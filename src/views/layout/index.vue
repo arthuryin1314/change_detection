@@ -20,6 +20,8 @@ defineOptions({
 const userStore = useUsersStore()
 const userInfo = ref({})
 const route = useRoute()
+
+const keepAliveNames = ['ChangeDetectionPage', 'DatabasePage']
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
   const matchedItems = route.matched
@@ -276,7 +278,11 @@ function passBtnOk() {
         class="layout-content"
         :class="{ 'no-padding': isNoPaddingContent }"
       >
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <keep-alive :include="keepAliveNames">
+            <component :is="Component" :key="route.name" />
+          </keep-alive>
+        </router-view>
       </main>
     </section>
   </div>
