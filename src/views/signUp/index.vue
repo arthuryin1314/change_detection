@@ -30,12 +30,12 @@ const rules = {
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
     { validator: (rule, value, callback) => {
-        if (value !== form.value.password) {
-          callback(new Error('两次输入的密码不一致'))
-        } else {
-          callback()
-        }
-      }, trigger: 'blur' }
+      if (value !== form.value.password) {
+        callback(new Error('两次输入的密码不一致'))
+      } else {
+        callback()
+      }
+    }, trigger: 'blur' }
   ]
 }
 //返回按钮功能
@@ -65,15 +65,38 @@ function btnOk() {
 
 <template>
   <div class="login-container">
-    <div class="logo-panel"></div>
+    <div class="logo-panel" />
 
     <div class="login-form-wrap">
-      <el-card class="login-card" shadow="always">
-        <el-button :icon="Back" class="back-btn" @click="backToLogin">返回</el-button>
-        <h2 class="form-title">用户注册</h2>
-        <el-form class="login-form" ref="signForm" :model="form" :rules="rules">
-          <el-form-item class="form-item-wrap" prop="name">
-            <el-input v-model="form.name" class="form-item" placeholder="请输入用户名">
+      <el-card
+        class="login-card"
+        shadow="always"
+      >
+        <el-button
+          :icon="Back"
+          class="back-btn"
+          @click="backToLogin"
+        >
+          返回
+        </el-button>
+        <h2 class="form-title">
+          用户注册
+        </h2>
+        <el-form
+          ref="signForm"
+          class="login-form"
+          :model="form"
+          :rules="rules"
+        >
+          <el-form-item
+            class="form-item-wrap"
+            prop="name"
+          >
+            <el-input
+              v-model="form.name"
+              class="form-item"
+              placeholder="请输入用户名"
+            >
               <template #prefix>
                 <el-icon>
                   <Avatar />
@@ -81,8 +104,15 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="telNum">
-            <el-input v-model="form.telNum" class="form-item" placeholder="请输入手机号">
+          <el-form-item
+            class="form-item-wrap"
+            prop="telNum"
+          >
+            <el-input
+              v-model="form.telNum"
+              class="form-item"
+              placeholder="请输入手机号"
+            >
               <template #prefix>
                 <el-icon>
                   <Cellphone />
@@ -90,8 +120,17 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="password">
-            <el-input v-model="form.password" class="form-item" placeholder="请输入密码" type="password" show-password>
+          <el-form-item
+            class="form-item-wrap"
+            prop="password"
+          >
+            <el-input
+              v-model="form.password"
+              class="form-item"
+              placeholder="请输入密码"
+              type="password"
+              show-password
+            >
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -99,9 +138,17 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="confirmPassword">
-            <el-input v-model="form.confirmPassword" class="form-item" placeholder="请再次输入密码" type="password"
-              show-password>
+          <el-form-item
+            class="form-item-wrap"
+            prop="confirmPassword"
+          >
+            <el-input
+              v-model="form.confirmPassword"
+              class="form-item"
+              placeholder="请再次输入密码"
+              type="password"
+              show-password
+            >
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -110,7 +157,13 @@ function btnOk() {
             </el-input>
           </el-form-item>
           <div class="action-row single-action-row">
-            <el-button type="primary" class="action-btn" @click="btnOk()">注册完成</el-button>
+            <el-button
+              type="primary"
+              class="action-btn"
+              @click="btnOk()"
+            >
+              注册完成
+            </el-button>
           </div>
         </el-form>
       </el-card>

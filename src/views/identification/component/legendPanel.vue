@@ -2,12 +2,12 @@
 import { computed, ref, watch } from 'vue'
 //====静态页面搭建
 const legendItems = ref([
-    { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
-    { value: 'water', color: '#1976d2', label: '水系' },
-    { value: 'planting', color: '#fbc02d', label: '种植土地' },
-    { value: 'forest', color: '#388e3c', label: '林地' },
-    { value: 'road', color: '#6b7280', label: '道路' },
-    { value: 'other', color: '#d1d5db', label: '其他' },
+  { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
+  { value: 'water', color: '#1976d2', label: '水系' },
+  { value: 'planting', color: '#fbc02d', label: '种植土地' },
+  { value: 'forest', color: '#388e3c', label: '林地' },
+  { value: 'road', color: '#6b7280', label: '道路' },
+  { value: 'other', color: '#d1d5db', label: '其他' },
 ])
 
 const allLegendValues = computed(() => legendItems.value.map(item => item.value))
@@ -16,37 +16,56 @@ const isIndeterminate = ref(false)
 const checkedLegends = ref([...allLegendValues.value])
 
 function handleCheckAllChange(val) {
-    checkedLegends.value = val ? [...allLegendValues.value] : []
-    isIndeterminate.value = false
+  checkedLegends.value = val ? [...allLegendValues.value] : []
+  isIndeterminate.value = false
 }
 
 watch(checkedLegends, (val) => {
-    const checkedCount = val.length
-    const totalCount = allLegendValues.value.length
-    checkAll.value = checkedCount === totalCount
-    isIndeterminate.value = checkedCount > 0 && checkedCount < totalCount
+  const checkedCount = val.length
+  const totalCount = allLegendValues.value.length
+  checkAll.value = checkedCount === totalCount
+  isIndeterminate.value = checkedCount > 0 && checkedCount < totalCount
 })
 </script>
 <template>
-    <div class="legend-panel">
-        <el-card class="legend-panel-card">
-            <template #header>
-                <div class="card-header">
-                    <span>地物图例窗</span>
-                </div>
-            </template>
-            <el-checkbox v-model="checkAll" :indeterminate="isIndeterminate" @change="handleCheckAllChange">全选</el-checkbox>
-            <el-checkbox-group v-model="checkedLegends" class="legend-list">
-                <div v-for="item in legendItems" :key="item.value" class="legend-item">
-                    <div class="legend-content">
-                        <span class="legend-color" :style="{ backgroundColor: item.color }"></span>
-                        <span class="legend-label">{{ item.label }}</span>
-                    </div>
-                    <el-checkbox class="legend-toggle" :label="item.value" />
-                </div>
-            </el-checkbox-group>
-        </el-card>
-    </div>
+  <div class="legend-panel">
+    <el-card class="legend-panel-card">
+      <template #header>
+        <div class="card-header">
+          <span>地物图例窗</span>
+        </div>
+      </template>
+      <el-checkbox
+        v-model="checkAll"
+        :indeterminate="isIndeterminate"
+        @change="handleCheckAllChange"
+      >
+        全选
+      </el-checkbox>
+      <el-checkbox-group
+        v-model="checkedLegends"
+        class="legend-list"
+      >
+        <div
+          v-for="item in legendItems"
+          :key="item.value"
+          class="legend-item"
+        >
+          <div class="legend-content">
+            <span
+              class="legend-color"
+              :style="{ backgroundColor: item.color }"
+            />
+            <span class="legend-label">{{ item.label }}</span>
+          </div>
+          <el-checkbox
+            class="legend-toggle"
+            :label="item.value"
+          />
+        </div>
+      </el-checkbox-group>
+    </el-card>
+  </div>
 </template>
 <style scoped>
 .legend-panel {

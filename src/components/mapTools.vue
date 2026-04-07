@@ -2,55 +2,70 @@
 import { Plus, Minus, RefreshRight } from '@element-plus/icons-vue'
 import { fromLonLat } from 'ol/proj';
 const props = defineProps({
-    mapInstance: {
-        type: Object,
-        default: null,
-    },
-    initialCenter: {
-        type: Array,
-        default: () => fromLonLat([104, 35]),
-    },
-    initialZoom: {
-        type: Number,
-        default: 4,
-    },
+  mapInstance: {
+    type: Object,
+    default: null,
+  },
+  initialCenter: {
+    type: Array,
+    default: () => fromLonLat([104, 35]),
+  },
+  initialZoom: {
+    type: Number,
+    default: 4,
+  },
 })
 
 //地图放大功能
 function zoomIn() {
-    if (!props.mapInstance) return
-    // 获取当前地图的视图
-    const view = props.mapInstance.getView();
-    // 获取当前缩放级别
-    const zoom = view.getZoom();
-    // 设置新的缩放级别（放大一级）
-    view.setZoom(zoom + 1);
+  if (!props.mapInstance) return
+  // 获取当前地图的视图
+  const view = props.mapInstance.getView();
+  // 获取当前缩放级别
+  const zoom = view.getZoom();
+  // 设置新的缩放级别（放大一级）
+  view.setZoom(zoom + 1);
 }
 //地图缩小功能
 function zoomOut() {
-    if (!props.mapInstance) return
-    // 获取当前地图的视图
-    const view = props.mapInstance.getView();
-    // 获取当前缩放级别
-    const zoom = view.getZoom();
-    // 设置新的缩放级别（缩小一级）
-    view.setZoom(zoom - 1);
+  if (!props.mapInstance) return
+  // 获取当前地图的视图
+  const view = props.mapInstance.getView();
+  // 获取当前缩放级别
+  const zoom = view.getZoom();
+  // 设置新的缩放级别（缩小一级）
+  view.setZoom(zoom - 1);
 }
 
 //复位视角
 function resetView() {
-    if (!props.mapInstance) return
-    const view = props.mapInstance.getView();
-    view.setCenter(props.initialCenter);
-    view.setZoom(props.initialZoom);
+  if (!props.mapInstance) return
+  const view = props.mapInstance.getView();
+  view.setCenter(props.initialCenter);
+  view.setZoom(props.initialZoom);
 }
 </script>
 <template>
-    <div class="maptools">
-        <el-button class="tool-button" :icon="Plus" circle @click="zoomIn"></el-button>
-        <el-button class="tool-button" :icon="Minus" circle @click="zoomOut"></el-button>
-        <el-button class="tool-button" :icon="RefreshRight" circle @click="resetView"></el-button>
-    </div>
+  <div class="maptools">
+    <el-button
+      class="tool-button"
+      :icon="Plus"
+      circle
+      @click="zoomIn"
+    />
+    <el-button
+      class="tool-button"
+      :icon="Minus"
+      circle
+      @click="zoomOut"
+    />
+    <el-button
+      class="tool-button"
+      :icon="RefreshRight"
+      circle
+      @click="resetView"
+    />
+  </div>
 </template>
 <style scoped>
 .maptools {

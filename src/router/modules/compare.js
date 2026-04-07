@@ -1,9 +1,9 @@
 const compareRouter = {
-    path:'compare',
-    name:'Compare',
-    meta: {
-        title: '影像比对'
-    },
-    component:()=>import('@/views/compare/index.vue'),
+  path:'compare',
+  name:'Compare',
+  meta: {
+    title: '影像比对'
+  },
+  component:()=>import('@/views/compare/index.vue'),
 }
 export default compareRouter

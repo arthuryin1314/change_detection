@@ -39,14 +39,31 @@ function btnOk() {
 
 <template>
   <div class="login-container">
-    <div class="logo-panel"></div>
+    <div class="logo-panel" />
 
     <div class="login-form-wrap">
-      <el-card class="login-card" shadow="always">
-        <h2 class="form-title">南通遥感监测系统</h2>
-        <el-form class="login-form" ref="loginForm" :model="form" :rules="rules">
-          <el-form-item class="form-item-wrap" prop="telNum">
-            <el-input v-model="form.telNum" class="form-item" placeholder="请输入手机号">
+      <el-card
+        class="login-card"
+        shadow="always"
+      >
+        <h2 class="form-title">
+          南通遥感监测系统
+        </h2>
+        <el-form
+          ref="loginForm"
+          class="login-form"
+          :model="form"
+          :rules="rules"
+        >
+          <el-form-item
+            class="form-item-wrap"
+            prop="telNum"
+          >
+            <el-input
+              v-model="form.telNum"
+              class="form-item"
+              placeholder="请输入手机号"
+            >
               <template #prefix>
                 <el-icon>
                   <Cellphone />
@@ -55,9 +72,17 @@ function btnOk() {
             </el-input>
           </el-form-item>
 
-          <el-form-item class="form-item-wrap" prop="password">
-
-            <el-input v-model="form.password" class="form-item" placeholder="请输入密码" type="password" show-password>
+          <el-form-item
+            class="form-item-wrap"
+            prop="password"
+          >
+            <el-input
+              v-model="form.password"
+              class="form-item"
+              placeholder="请输入密码"
+              type="password"
+              show-password
+            >
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -66,8 +91,19 @@ function btnOk() {
             </el-input>
           </el-form-item>
           <div class="action-row">
-            <el-button type="primary" class="action-btn" @click="btnOk">登录</el-button>
-            <el-button class="action-btn" @click="$router.push('/signup')">注册</el-button>
+            <el-button
+              type="primary"
+              class="action-btn"
+              @click="btnOk"
+            >
+              登录
+            </el-button>
+            <el-button
+              class="action-btn"
+              @click="$router.push('/signup')"
+            >
+              注册
+            </el-button>
           </div>
         </el-form>
       </el-card>

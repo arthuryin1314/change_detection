@@ -3,18 +3,18 @@ import { computed, onMounted, ref } from 'vue'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
 import { useRoute } from 'vue-router'
 import {
-    PieChart,
-    View,
-    QuestionFilled,
-    HomeFilled,
-    DataAnalysis,
-    Setting
+  PieChart,
+  View,
+  QuestionFilled,
+  HomeFilled,
+  DataAnalysis,
+  Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage,ElMessageBox } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
 defineOptions({
-    name: 'LayoutPage'
+  name: 'LayoutPage'
 })
 // 页面初始化
 const userStore = useUsersStore()
@@ -22,29 +22,29 @@ const userInfo = ref({})
 const route = useRoute()
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
-    const matchedItems = route.matched
-        .filter(item => item.name !== 'Layout' && item.meta?.title)
-        .map(item => ({
-            title: item.meta.title,
-            path: item.path,
-        }))
+  const matchedItems = route.matched
+    .filter(item => item.name !== 'Layout' && item.meta?.title)
+    .map(item => ({
+      title: item.meta.title,
+      path: item.path,
+    }))
 
-    return [{ title: '首页', path: '/database' }, ...matchedItems]
+  return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
 async function getInfo() {
-    const res = await getUserInfo()
-    console.log(res.data.data);
-    userInfo.value = res.data.data
-    userStore.userInfo = res.data.data
-    userInfoForm.value.username = res.data.data?.username || ''
-    userInfoForm.value.telNum = res.data.data?.telNum || ''
+  const res = await getUserInfo()
+  console.log(res.data.data);
+  userInfo.value = res.data.data
+  userStore.userInfo = res.data.data
+  userInfoForm.value.username = res.data.data?.username || ''
+  userInfoForm.value.telNum = res.data.data?.telNum || ''
 }
 onMounted(async () => {
-    await getInfo()
+  await getInfo()
 })
 const avatarText = computed(() => {
-    const username = userInfo.value.username || ''
-    return username.charAt(0).toUpperCase()
+  const username = userInfo.value.username || ''
+  return username.charAt(0).toUpperCase()
 })
 //用户信息设置和退出登录和修改密码
 const formRef = ref(null)
@@ -52,240 +52,349 @@ const passFormRef = ref(null)
 const dialogFormVisible = ref(false)
 const passDialogFormVisible = ref(false)
 const userInfoForm = ref({
-    username: '',
-    telNum: '',
+  username: '',
+  telNum: '',
 })
 const passWordForm = ref({
-    oldPassword: '',
-    password: '',
-    confirmPassword: ''
+  oldPassword: '',
+  password: '',
+  confirmPassword: ''
 })
 const userInfoRules = ref({
-    username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-    telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
+  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+  telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
 })
 const passWordRules = ref({
-    oldPassword: [
-        { required: true, message: '请输入原密码', trigger: 'blur' },
-        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-        {
-            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-            message: '密码必须包含字母和数字',
-            trigger: 'blur'
+  oldPassword: [
+    { required: true, message: '请输入原密码', trigger: 'blur' },
+    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+    {
+      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+      message: '密码必须包含字母和数字',
+      trigger: 'blur'
+    }
+  ],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+    {
+      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+      message: '密码必须包含字母和数字',
+      trigger: 'blur'
+    }
+  ],
+  confirmPassword: [
+    { required: true, message: '请确认密码', trigger: 'blur' },
+    {
+      validator: (rule, value, callback) => {
+        if (value !== passWordForm.value.password) {
+          callback(new Error('两次输入的密码不一致'))
+        } else {
+          callback()
         }
-    ],
-    password: [
-        { required: true, message: '请输入密码', trigger: 'blur' },
-        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-        {
-            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-            message: '密码必须包含字母和数字',
-            trigger: 'blur'
-        }
-    ],
-    confirmPassword: [
-        { required: true, message: '请确认密码', trigger: 'blur' },
-        {
-            validator: (rule, value, callback) => {
-                if (value !== passWordForm.value.password) {
-                    callback(new Error('两次输入的密码不一致'))
-                } else {
-                    callback()
-                }
-            },
-            trigger: 'blur'
-        }
-    ]
+      },
+      trigger: 'blur'
+    }
+  ]
 })
 async function handleUserCommand(command) {
-    if (command === 'revise') {
-        // 处理修改用户资料的逻辑
-        dialogFormVisible.value = true
-    } else if (command === 'logout') {
-        await logout()
-        await redirectToLogin()
-    } else if (command === 'password') {
-        // 处理修改密码的逻辑
-        passDialogFormVisible.value = true
-    } else if (command === 'deleteUser') {
-        // 处理删除用户的逻辑
-        ElMessageBox.confirm(
-            '确认删除用户么？此操作不可恢复',
-            '警告',
-            {
-                confirmButtonText: '确认删除',
-                cancelButtonText: '取消',
-                type: 'warning',
-            }
-        ).then(async () => {
-             await deleteUser()
-             await redirectToLogin()
-        }).catch(() => {
-            ElMessage.info('已取消删除')
-        })
-    }
+  if (command === 'revise') {
+    // 处理修改用户资料的逻辑
+    dialogFormVisible.value = true
+  } else if (command === 'logout') {
+    await logout()
+    await redirectToLogin()
+  } else if (command === 'password') {
+    // 处理修改密码的逻辑
+    passDialogFormVisible.value = true
+  } else if (command === 'deleteUser') {
+    // 处理删除用户的逻辑
+    ElMessageBox.confirm(
+      '确认删除用户么？此操作不可恢复',
+      '警告',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    ).then(async () => {
+      await deleteUser()
+      await redirectToLogin()
+    }).catch(() => {
+      ElMessage.info('已取消删除')
+    })
+  }
 }
 function infoBtnCancle() {
-    formRef.value.resetFields()
-    dialogFormVisible.value = false
+  formRef.value.resetFields()
+  dialogFormVisible.value = false
 }
 function passBtnCancle() {
-    passFormRef.value.resetFields()
-    passDialogFormVisible.value = false
+  passFormRef.value.resetFields()
+  passDialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
 async function infoBtnOk() {
-    formRef.value.validate(async (valid) => {
-        if (valid) {
-            const res = await updateUserInfo(userInfoForm.value)
-            if (res.data.code === 200) {
-                userStore.userInfo.username = res.data.data.username
-                userStore.userInfo.telNum = res.data.data.telNum
-                dialogFormVisible.value = false
-                getInfo()
-            }
-        } else {
-            ElMessage.error('请填写完整信息')
-            return false
-        }
-    })
+  formRef.value.validate(async (valid) => {
+    if (valid) {
+      const res = await updateUserInfo(userInfoForm.value)
+      if (res.data.code === 200) {
+        userStore.userInfo.username = res.data.data.username
+        userStore.userInfo.telNum = res.data.data.telNum
+        dialogFormVisible.value = false
+        getInfo()
+      }
+    } else {
+      ElMessage.error('请填写完整信息')
+      return false
+    }
+  })
 }
 function passBtnOk() {
-    passFormRef.value.validate(async (valid) => {
-        if (valid) {
-            const res = await updatePassword(passWordForm.value)
-            if (res.data.code === 200) {
-                ElMessage.success('修改密码成功')
-                passDialogFormVisible.value = false
-                passFormRef.value.resetFields()
-                await redirectToLogin()
-            }
-        } else {
-            ElMessage.error('请填写完整信息')
-            return false
-        }
-    })
+  passFormRef.value.validate(async (valid) => {
+    if (valid) {
+      const res = await updatePassword(passWordForm.value)
+      if (res.data.code === 200) {
+        ElMessage.success('修改密码成功')
+        passDialogFormVisible.value = false
+        passFormRef.value.resetFields()
+        await redirectToLogin()
+      }
+    } else {
+      ElMessage.error('请填写完整信息')
+      return false
+    }
+  })
 }
 </script>
 
 <template>
-    <div class="layout-page">
-        <aside class="layout-aside">
-            <div class="brand">
-                <i class="iconfont icon-weixing brand-icon"></i>
-                南通市检测系统
-            </div>
-            <div class="menu-title">核心业务</div>
-            <el-menu class="layout-menu" router>
-                <el-menu-item index="/database">
-                    <el-icon>
-                        <DataAnalysis />
-                    </el-icon>
-                    <span>遥感影像数据管理</span>
-                </el-menu-item>
-                <el-sub-menu index="/changeDetection">
-                    <template #title>
-                        <el-icon>
-                            <View />
-                        </el-icon>
-                        <span>遥感影像变化检测</span>
-                    </template>
-                    <el-menu-item index="/changeDetection/compare">影像比对</el-menu-item>
-                    <el-menu-item index="/changeDetection/identification">地物识别</el-menu-item>
-                    <el-menu-item index="/changeDetection/change">变化检测</el-menu-item>
-                </el-sub-menu>
-                <el-menu-item index="/statistic">
-                    <el-icon>
-                        <PieChart />
-                    </el-icon>
-                    <span>变化检测结果统计分析</span>
-                </el-menu-item>
-            </el-menu>
-        </aside>
+  <div class="layout-page">
+    <aside class="layout-aside">
+      <div class="brand">
+        <i class="iconfont icon-weixing brand-icon" />
+        南通市检测系统
+      </div>
+      <div class="menu-title">
+        核心业务
+      </div>
+      <el-menu
+        class="layout-menu"
+        router
+      >
+        <el-menu-item index="/database">
+          <el-icon>
+            <DataAnalysis />
+          </el-icon>
+          <span>遥感影像数据管理</span>
+        </el-menu-item>
+        <el-sub-menu index="/changeDetection">
+          <template #title>
+            <el-icon>
+              <View />
+            </el-icon>
+            <span>遥感影像变化检测</span>
+          </template>
+          <el-menu-item index="/changeDetection/compare">
+            影像比对
+          </el-menu-item>
+          <el-menu-item index="/changeDetection/identification">
+            地物识别
+          </el-menu-item>
+          <el-menu-item index="/changeDetection/change">
+            变化检测
+          </el-menu-item>
+        </el-sub-menu>
+        <el-menu-item index="/statistic">
+          <el-icon>
+            <PieChart />
+          </el-icon>
+          <span>变化检测结果统计分析</span>
+        </el-menu-item>
+      </el-menu>
+    </aside>
 
-        <section class="layout-main">
-            <header class="layout-header">
-                <div class="header-left">
-                    <el-breadcrumb separator=">">
-                        <el-breadcrumb-item v-for="(item, index) in breadcrumbs" :key="item.path"
-                            :to="index === breadcrumbs.length - 1 ? undefined : { path: item.path }">
-                            <el-icon v-if="index === 0">
-                                <HomeFilled />
-                            </el-icon>
-                            <span class="crumb-text">{{ item.title }}</span>
-                        </el-breadcrumb-item>
-                    </el-breadcrumb>
-                </div>
+    <section class="layout-main">
+      <header class="layout-header">
+        <div class="header-left">
+          <el-breadcrumb separator=">">
+            <el-breadcrumb-item
+              v-for="(item, index) in breadcrumbs"
+              :key="item.path"
+              :to="index === breadcrumbs.length - 1 ? undefined : { path: item.path }"
+            >
+              <el-icon v-if="index === 0">
+                <HomeFilled />
+              </el-icon>
+              <span class="crumb-text">{{ item.title }}</span>
+            </el-breadcrumb-item>
+          </el-breadcrumb>
+        </div>
 
-                <div class="header-right">
-                    <el-icon class="header-icon">
-                        <QuestionFilled />
-                    </el-icon>
-                    <el-avatar :size="40" class="user-avatar">{{ avatarText }}</el-avatar>
-                    <el-dropdown class="user-dropdown" popper-class="user-dropdown-menu" trigger="hover"
-                        @command="handleUserCommand">
-                        <div class="dropdown-trigger">
-                            <el-icon class="dropdown-icon">
-                                <Setting />
-                            </el-icon>
-                        </div>
-                        <template #dropdown>
-                            <el-dropdown-menu>
-                                <el-dropdown-item command="revise">修改用户资料</el-dropdown-item>
-                                <el-dropdown-item command="password">修改密码</el-dropdown-item>
-                                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
-                                <el-dropdown-item command="deleteUser">删除用户</el-dropdown-item>
-                            </el-dropdown-menu>
-                        </template>
-                    </el-dropdown>
-                </div>
-            </header>
+        <div class="header-right">
+          <el-icon class="header-icon">
+            <QuestionFilled />
+          </el-icon>
+          <el-avatar
+            :size="40"
+            class="user-avatar"
+          >
+            {{ avatarText }}
+          </el-avatar>
+          <el-dropdown
+            class="user-dropdown"
+            popper-class="user-dropdown-menu"
+            trigger="hover"
+            @command="handleUserCommand"
+          >
+            <div class="dropdown-trigger">
+              <el-icon class="dropdown-icon">
+                <Setting />
+              </el-icon>
+            </div>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="revise">
+                  修改用户资料
+                </el-dropdown-item>
+                <el-dropdown-item command="password">
+                  修改密码
+                </el-dropdown-item>
+                <el-dropdown-item command="logout">
+                  退出登录
+                </el-dropdown-item>
+                <el-dropdown-item command="deleteUser">
+                  删除用户
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </header>
 
-            <main class="layout-content" :class="{ 'no-padding': isNoPaddingContent }">
-                <router-view />
-            </main>
-        </section>
-    </div>
-    <el-dialog v-model="dialogFormVisible" title="修改用户资料" width="520" class="profile-dialog">
-        <el-form :model="userInfoForm" :rules="userInfoRules" ref="formRef" class="profile-form" label-position="right">
-            <el-form-item label="用户名" :label-width="formLabelWidth" prop="username" class="profile-form-item">
-                <el-input v-model="userInfoForm.username" autocomplete="off" />
-            </el-form-item>
-            <el-form-item label="电话号码" :label-width="formLabelWidth" prop="telNum" class="profile-form-item">
-                <el-input v-model="userInfoForm.telNum" autocomplete="off" />
-            </el-form-item>
-        </el-form>
-        <template #footer>
-            <div class="dialog-footer">
-                <el-button type="primary" @click="infoBtnOk">
-                    确认
-                </el-button>
-                <el-button @click="infoBtnCancle">取消</el-button>
-            </div>
-        </template>
-    </el-dialog>
-    <el-dialog v-model="passDialogFormVisible" title="修改密码" width="520" class="profile-dialog">
-        <el-form :model="passWordForm" :rules="passWordRules" ref="passFormRef" class="profile-form"
-            label-position="right" label-width="120px">
-            <el-form-item label="原密码" prop="oldPassword" class="profile-form-item">
-                <el-input v-model="passWordForm.oldPassword" autocomplete="off" type="password" show-password />
-            </el-form-item>
-            <el-form-item label="新密码" prop="password" class="profile-form-item">
-                <el-input v-model="passWordForm.password" autocomplete="off" type="password" show-password />
-            </el-form-item>
-            <el-form-item label="确认新密码" prop="confirmPassword" class="profile-form-item">
-                <el-input v-model="passWordForm.confirmPassword" autocomplete="off" type="password" show-password />
-            </el-form-item>
-        </el-form>
-        <template #footer>
-            <div class="dialog-footer">
-                <el-button type="primary" @click="passBtnOk">
-                    确认
-                </el-button>
-                <el-button @click="passBtnCancle">取消</el-button>
-            </div>
-        </template>
-    </el-dialog>
+      <main
+        class="layout-content"
+        :class="{ 'no-padding': isNoPaddingContent }"
+      >
+        <router-view />
+      </main>
+    </section>
+  </div>
+  <el-dialog
+    v-model="dialogFormVisible"
+    title="修改用户资料"
+    width="520"
+    class="profile-dialog"
+  >
+    <el-form
+      ref="formRef"
+      :model="userInfoForm"
+      :rules="userInfoRules"
+      class="profile-form"
+      label-position="right"
+    >
+      <el-form-item
+        label="用户名"
+        :label-width="formLabelWidth"
+        prop="username"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="userInfoForm.username"
+          autocomplete="off"
+        />
+      </el-form-item>
+      <el-form-item
+        label="电话号码"
+        :label-width="formLabelWidth"
+        prop="telNum"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="userInfoForm.telNum"
+          autocomplete="off"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <div class="dialog-footer">
+        <el-button
+          type="primary"
+          @click="infoBtnOk"
+        >
+          确认
+        </el-button>
+        <el-button @click="infoBtnCancle">
+          取消
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
+  <el-dialog
+    v-model="passDialogFormVisible"
+    title="修改密码"
+    width="520"
+    class="profile-dialog"
+  >
+    <el-form
+      ref="passFormRef"
+      :model="passWordForm"
+      :rules="passWordRules"
+      class="profile-form"
+      label-position="right"
+      label-width="120px"
+    >
+      <el-form-item
+        label="原密码"
+        prop="oldPassword"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.oldPassword"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+      <el-form-item
+        label="新密码"
+        prop="password"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.password"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+      <el-form-item
+        label="确认新密码"
+        prop="confirmPassword"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.confirmPassword"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <div class="dialog-footer">
+        <el-button
+          type="primary"
+          @click="passBtnOk"
+        >
+          确认
+        </el-button>
+        <el-button @click="passBtnCancle">
+          取消
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
