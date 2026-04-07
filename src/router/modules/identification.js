@@ -3,7 +3,8 @@ const identifyRouter = {
   name:'Identification',
   meta: {
     title: '地物识别',
-    keepAlive: true
+    keepAlive: true,
+    componentName: 'IdentificationIndexView',
   },
   component:()=>import('@/views/identification/index.vue'),
 }

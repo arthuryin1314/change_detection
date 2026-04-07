@@ -3,7 +3,8 @@ const compareRouter = {
   name:'Compare',
   meta: {
     title: '影像比对',
-    keepAlive: true
+    keepAlive: true,
+    componentName: 'CompareIndexView',
   },
   component:()=>import('@/views/compare/index.vue'),
 }

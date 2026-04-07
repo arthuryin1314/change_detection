@@ -1,23 +1,28 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
-import { getImageList,getImageDetails } from '@/api/images'
+import { ElMessage } from 'element-plus'
+import { getImageList, getImageDetails } from '@/api/images'
 //======静态页面搭建
 // 下拉选择框的值
-const value = ref('')
+const selectedId = ref('')
 // 下拉选择框的选项
 const options = ref([])
 //保存选中的影像
 const selectedImage = ref(null)
 //获取影像列表
 async function fetchImageList() {
-  const response = await getImageList()
-  options.value = response.data.data.items.map(item => {
-    return {
-      label: item.image_name,
-      value: item.id
-    }
-  })
+  try {
+    const response = await getImageList()
+    options.value = response.data.data.items.map(item => {
+      return {
+        label: item.image_name,
+        value: item.id
+      }
+    })
+  } catch {
+    ElMessage.error('获取影像列表失败')
+  }
 }
 onMounted(() => {
   fetchImageList()
@@ -26,14 +31,18 @@ onMounted(() => {
 //======
 //====点击select加载对应影像
 const emit = defineEmits(['selectImage', 'identify'])
-async function handleChange(value) {
-  if (!value && value !== 0) {
+async function handleChange(id) {
+  if (!id && id !== 0) {
     return
   }
-  const response = await getImageDetails(value)
-  const cuurentImage = response.data.data
-  selectedImage.value = cuurentImage
-  emit('selectImage', cuurentImage)
+  try {
+    const response = await getImageDetails(id)
+    const currentImage = response.data.data
+    selectedImage.value = currentImage
+    emit('selectImage', currentImage)
+  } catch {
+    ElMessage.error('获取影像详情失败')
+  }
 }
 //======
 //====清除select选择的影像
@@ -55,7 +64,7 @@ function identify() {
         </div>
       </template>
       <el-select
-        v-model="value"
+        v-model="selectedId"
         clearable
         placeholder="请选择影像"
         style="width: 240px"

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   PieChart,
   View,
@@ -20,8 +20,13 @@ defineOptions({
 const userStore = useUsersStore()
 const userInfo = ref({})
 const route = useRoute()
+const router = useRouter()
 
-const keepAliveNames = ['ChangeDetectionPage', 'DatabasePage']
+const keepAliveNames = computed(() =>
+  router.getRoutes()
+    .filter(r => r.meta?.keepAlive && r.meta?.componentName)
+    .map(r => r.meta.componentName)
+)
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
   const matchedItems = route.matched
