@@ -1,9 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-
-defineOptions({
-  name: 'IdentificationIndexView',
-})
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -15,6 +11,10 @@ import { defaults as defaultControls } from 'ol/control';
 import mapTools from '@/components/mapTools.vue';
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
+
+defineOptions({
+  name: 'IdentificationIndexView',
+})
 
 const WORKSPACE_NAME = 'change-detection'
 const INITIAL_CENTER = fromLonLat([104, 35])
@@ -175,8 +175,34 @@ function destroyMap() {
   map.value = null
 }
 
+function detachMapTarget() {
+  if (!map.value) {
+    return
+  }
+
+  map.value.setTarget(null)
+}
+
+function attachMapTarget() {
+  if (!map.value) {
+    initMap()
+    return
+  }
+
+  map.value.setTarget('map')
+  map.value.updateSize()
+}
+
 onMounted(() => {
   initMap()
+})
+
+onActivated(() => {
+  attachMapTarget()
+})
+
+onDeactivated(() => {
+  detachMapTarget()
 })
 
 onBeforeUnmount(() => {

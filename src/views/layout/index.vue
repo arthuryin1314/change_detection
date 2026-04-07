@@ -35,7 +35,6 @@ const breadcrumbs = computed(() => {
 })
 async function getInfo() {
   const res = await getUserInfo()
-  console.log(res.data.data);
   userInfo.value = res.data.data
   userStore.userInfo = res.data.data
   userInfoForm.value.username = res.data.data?.username || ''
@@ -280,7 +279,10 @@ function passBtnOk() {
       >
         <router-view v-slot="{ Component }">
           <keep-alive :include="keepAliveNames">
-            <component :is="Component" :key="route.name" />
+            <component
+              :is="Component"
+              :key="route.name"
+            />
           </keep-alive>
         </router-view>
       </main>
