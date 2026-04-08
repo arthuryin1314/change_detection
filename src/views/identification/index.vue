@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated,nextTick } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -175,34 +175,22 @@ function destroyMap() {
   map.value = null
 }
 
-function detachMapTarget() {
-  if (!map.value) {
-    return
-  }
-
-  map.value.setTarget(null)
-}
-
-function attachMapTarget() {
-  if (!map.value) {
-    initMap()
-    return
-  }
-
-  map.value.setTarget('map')
-  map.value.updateSize()
-}
-
 onMounted(() => {
   initMap()
 })
 
 onActivated(() => {
-  attachMapTarget()
+  nextTick(() => {
+    if (!map.value) {
+      initMap()
+      return
+    }
+    map.value.updateSize()
+  })
 })
 
 onDeactivated(() => {
-  detachMapTarget()
+  // 不调用 setTarget(null)，保留地图绑定和渲染器，避免图层丢失
 })
 
 onBeforeUnmount(() => {

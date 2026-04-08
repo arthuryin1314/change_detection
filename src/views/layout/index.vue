@@ -38,6 +38,9 @@ const breadcrumbs = computed(() => {
 
   return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
+/**
+ * 拉取当前登录用户信息，同步更新 userInfo、store 及表单初始值
+ */
 async function getInfo() {
   const res = await getUserInfo()
   userInfo.value = res.data.data
@@ -103,6 +106,10 @@ const passWordRules = ref({
     }
   ]
 })
+/**
+ * 顶部用户下拉菜单的统一指令处理器
+ * @param {'revise'|'logout'|'password'|'deleteUser'} command - 菜单项指令
+ */
 async function handleUserCommand(command) {
   if (command === 'revise') {
     // 处理修改用户资料的逻辑
@@ -131,15 +138,24 @@ async function handleUserCommand(command) {
     })
   }
 }
+/**
+ * 关闭修改用户资料弹窗并重置表单
+ */
 function infoBtnCancle() {
   formRef.value.resetFields()
   dialogFormVisible.value = false
 }
+/**
+ * 关闭修改密码弹窗并重置表单
+ */
 function passBtnCancle() {
   passFormRef.value.resetFields()
   passDialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
+/**
+ * 提交修改用户资料：校验通过后调接口并同步更新 store
+ */
 async function infoBtnOk() {
   formRef.value.validate(async (valid) => {
     if (valid) {
@@ -156,6 +172,9 @@ async function infoBtnOk() {
     }
   })
 }
+/**
+ * 提交修改密码：校验通过后调接口，成功后重定向到登录页
+ */
 function passBtnOk() {
   passFormRef.value.validate(async (valid) => {
     if (valid) {
@@ -286,7 +305,7 @@ function passBtnOk() {
           <keep-alive :include="keepAliveNames">
             <component
               :is="Component"
-              :key="route.name"
+              :key="route.matched[1]?.name || route.name"
             />
           </keep-alive>
         </router-view>

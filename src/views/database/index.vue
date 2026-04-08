@@ -44,6 +44,10 @@ const pageForm = ref({
   page:1,
   pageSize:10
 })
+/**
+ * 获取影像列表，兼容后端多种响应结构（裸数组 / data / data.items / data.list）
+ * @param {object} [params] - 分页参数，默认使用 pageForm
+ */
 async function fetchImageList(params = pageForm.value) {
   const res = await getImageList(params)
   if (Array.isArray(res.data)) {
@@ -95,6 +99,9 @@ const uploadProgress = ref(0)
 const uploadProgressText = ref('')
 const isSubmitting = ref(false)
 
+/**
+ * 打开上传弹窗，重置所有表单和文件列表
+ */
 function uploadFile() {
   isEditing.value = false
   isUploading.value = true
@@ -106,12 +113,24 @@ function uploadFile() {
   uploadProgressText.value = ''
 }
 
+/**
+ * 从文件路径中提取文件名
+ * @param {string} path - 文件路径
+ * @returns {string}
+ */
 function getFileNameFromPath(path = '') {
   if (!path) return ''
   const segments = String(path).split(/[/\\]/)
   return segments[segments.length - 1] || ''
 }
 
+/**
+ * 将已上传文件路径转换为 el-upload 可识别的 file-list 条目
+ * @param {string} path - 服务器文件路径
+ * @param {string} uidPrefix - uid 前缀，用于区分 tif / shp
+ * @param {number} [index] - 同类文件的序号
+ * @returns {{name, url, status, uid} | null}
+ */
 function createUploadedFileItem(path, uidPrefix, index = 0) {
   if (!path) return null
   return {
@@ -122,6 +141,10 @@ function createUploadedFileItem(path, uidPrefix, index = 0) {
   }
 }
 
+/**
+ * 用影像详情填充表单字段
+ * @param {object} detail - 影像详情对象
+ */
 function fillFormByImageDetail(detail) {
   form.value.imgName = detail?.image_name || ''
   form.value.imgResolution = detail?.resolution || ''
@@ -131,6 +154,10 @@ function fillFormByImageDetail(detail) {
   form.value.imgRegionCode = detail?.region_code || ''
 }
 
+/**
+ * 用影像详情填充 tif / shp 文件列表（编辑时回显已上传文件）
+ * @param {object} detail - 影像详情对象
+ */
 function fillFileListByImageDetail(detail) {
   const tifItem = createUploadedFileItem(detail?.img_path, 'tif', 0)
   tifFileList.value = tifItem ? [tifItem] : []
@@ -141,6 +168,11 @@ function fillFileListByImageDetail(detail) {
     .filter(Boolean)
 }
 
+/**
+ * 将日期值统一格式化为 YYYY-MM-DD 字符串
+ * @param {string|Date} value
+ * @returns {string}
+ */
 function formatDateToYmd(value) {
   if (!value) return ''
   if (typeof value === 'string') {
@@ -155,10 +187,20 @@ function formatDateToYmd(value) {
   return String(value)
 }
 
+/**
+ * 兼容后端多种响应结构，统一取出 data 载荷
+ * @param {object} res - axios 响应对象
+ * @returns {object}
+ */
 function getResponseData(res) {
   return res?.data?.data || res?.data || {}
 }
 
+/**
+ * 逐分片计算文件 MD5，用于秒传校验和断点续传
+ * @param {File} file
+ * @returns {Promise<string>} MD5 hex 字符串
+ */
 async function calculateFileHash(file) {
   const spark = new SparkMD5.ArrayBuffer()
   const total = Math.ceil(file.size / CHUNK_SIZE)
@@ -171,6 +213,10 @@ async function calculateFileHash(file) {
   return spark.end()
 }
 
+/**
+ * 带重试的单片上传，失败后最多重试 CHUNK_RETRY 次
+ * @param {FormData} formData - 包含分片数据和元信息的表单
+ */
 async function uploadChunkWithRetry(formData) {
   let currentRetry = 0
   while (currentRetry <= CHUNK_RETRY) {
@@ -186,6 +232,11 @@ async function uploadChunkWithRetry(formData) {
   }
 }
 
+/**
+ * 并发执行任务队列，控制最大并发数
+ * @param {Array<() => Promise>} tasks - 任务函数数组
+ * @param {number} concurrency - 最大并发数
+ */
 async function runChunkTasks(tasks, concurrency) {
   let currentIndex = 0
   async function worker() {
@@ -199,6 +250,11 @@ async function runChunkTasks(tasks, concurrency) {
   await Promise.all(workers)
 }
 
+/**
+ * 从上传状态响应中提取已上传的分片序号集合
+ * @param {object} statusData - getImageChunkUploadStatus 返回的 data
+ * @returns {Set<number>}
+ */
 function extractUploadedChunkSet(statusData) {
   const uploadedChunks = statusData?.uploaded_chunks || statusData?.uploadedChunkIndexes || []
   if (!Array.isArray(uploadedChunks)) {
@@ -207,6 +263,10 @@ function extractUploadedChunkSet(statusData) {
   return new Set(uploadedChunks.map(Number))
 }
 
+/**
+ * 分片上传 tif 文件主流程：计算 hash → 初始化 → 查询断点 → 并发上传剩余分片 → 合并
+ * @param {File} rawFile - 用户选择的原始 File 对象
+ */
 async function uploadTifByChunk(rawFile) {
   uploadProgressText.value = '计算文件指纹中...'
   const fileHash = await calculateFileHash(rawFile)
@@ -288,6 +348,10 @@ async function uploadTifByChunk(rawFile) {
   uploadProgressText.value = '上传完成'
 }
 
+/**
+ * 构建编辑影像时提交的 FormData，包含基本信息和可选的新文件
+ * @returns {FormData}
+ */
 function buildEditFormData() {
   const editFormData = new FormData()
   editFormData.append('image_name', form.value.imgName)
@@ -312,6 +376,10 @@ function buildEditFormData() {
   return editFormData
 }
 
+/**
+ * 弹窗确认按钮：校验表单后根据当前模式（上传/编辑）执行对应操作
+ * 使用 isSubmitting 防止重复提交
+ */
 async function btnOk() {
   if (isSubmitting.value) {
     return
@@ -418,6 +486,11 @@ function getFileExt(fileName = '') {
   return ext ? ext.toLowerCase() : ''
 }
 
+/**
+ * shp 文件上传前校验：类型必须为 shp/prj/dbf，且每种类型只允许 1 个
+ * @param {File} rawFile
+ * @returns {boolean}
+ */
 function beforeUpload(rawFile) {
   const currentType = getFileExt(rawFile.name)
   if (!requiredFileTypes.includes(currentType)) {
@@ -434,6 +507,11 @@ function beforeUpload(rawFile) {
   return true
 }
 
+/**
+ * tif 文件上传前校验：类型必须为 tif/tiff，且只允许上传 1 个
+ * @param {File} rawFile
+ * @returns {boolean}
+ */
 function beforeUploadTif(rawFile) {
   const currentType = getFileExt(rawFile.name)
   if (!tifFileTypes.includes(currentType)) {
@@ -462,6 +540,10 @@ const dialogTitle = computed(() => {
   }
 })
 const imageId = ref(null)
+/**
+ * 打开编辑弹窗，拉取影像详情并回填表单和文件列表
+ * @param {object} row - 表格当前行数据
+ */
 async function editImage(row) {
   isEditing.value = true
   isDialogVisible.value = true
@@ -485,7 +567,10 @@ async function editImage(row) {
     ElMessage.warning('影像详情获取失败')
   }
 }
-//删除功能
+/**
+ * 删除影像，二次确认后调接口并刷新列表
+ * @param {object} row - 表格当前行数据
+ */
 function deleteImg(row) {
   ElMessageBox.confirm(`确定要删除影像 "${row.image_name}" 吗？`, '确认删除操作', {
     type: 'warning',
@@ -507,6 +592,10 @@ const searchQuery = ref('')
 let searchTimer = null
 const activeSearchKeyword = ref('')
 
+/**
+ * 解析搜索接口响应，兼容多种数据结构，更新 tableData 和 totalCount
+ * @param {object} res - axios 响应对象
+ */
 function applySearchResult(res) {
   const payload = res.data?.data
   if (Array.isArray(payload)) {
@@ -534,6 +623,10 @@ async function fetchSearchList(keyword) {
   applySearchResult(res)
 }
 
+/**
+ * 按关键词搜索影像，带 400ms 防抖；关键词为空时恢复全量列表
+ * @param {string} value - 输入框当前值
+ */
 async function searchImage(value) {
   if (searchTimer) {
     clearTimeout(searchTimer)
@@ -589,6 +682,11 @@ const initMap = () => {
   });
 };
 
+/**
+ * 将 wms_url 统一转换为同源相对路径，避免硬编码 host 导致跨域
+ * @param {string} rawUrl
+ * @returns {string}
+ */
 const normalizeWmsUrlToRelative = (rawUrl = '') => {
   if (!rawUrl) return ''
   const cleanedUrl = String(rawUrl).split('?')[0].split('#')[0]
@@ -617,6 +715,10 @@ const destroyMap = () => {
     mapInstance.value = null;
   }
 };
+/**
+ * 打开预览弹窗并在地图上加载对应 WMS 图层，定位到影像 bbox 范围
+ * @param {object} item - 影像列表行数据，需含 layer_name / wms_url / bbox
+ */
 const previewImageOnMap = async (item) => {
   showImgVisible.value = true
 
@@ -692,7 +794,10 @@ onBeforeUnmount(() => {
   }
   destroyMap()
 })
-//分页功能
+/**
+ * 分页切换：更新页码后按当前是否有搜索关键词决定调用搜索还是全量接口
+ * @param {number} page - 目标页码
+ */
 async function changePage(page) {
   pageForm.value.page = page
   if (activeSearchKeyword.value) {

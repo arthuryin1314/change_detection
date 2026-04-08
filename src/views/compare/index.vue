@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, nextTick } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -10,47 +10,39 @@ import { transformExtent, fromLonLat } from 'ol/proj';
 import { unByKey } from 'ol/Observable.js';
 import MapTools from '@/components/mapTools.vue'
 import Table from './components/table.vue'
+
 defineOptions({
   name: 'CompareIndexView',
 })
 
 // ===================== 状态变量 =====================
 
-// 是否开启同步缩放
-const value1 = ref(false)
-// 地图初始中心点（经度104，纬度35，即中国中部）
-const INITIAL_CENTER = fromLonLat([104, 35])
-const INITIAL_ZOOM = 4
+const value1 = ref(false) // 是否开启同步缩放
+const INITIAL_CENTER = fromLonLat([104, 35]) // 地图初始中心点（经度104，纬度35，中国中部）
+const INITIAL_ZOOM = 4 // 地图初始缩放级别
 
-// 左右两个 OpenLayers 地图实例
-const leftMapInstance = ref(null)
-const rightMapInstance = ref(null)
-// 当前加载到左右地图上的 WMS 图层引用（用于切换时先移除旧图层）
-const leftSelectedLayer = ref(null)
-const rightSelectedLayer = ref(null)
-// 左右表格当前选中的数据行
-const leftSelectedRow = ref(null)
-const rightSelectedRow = ref(null)
-// 左右 Table 组件的 ref，用于控制高亮行
-const leftTableRef = ref(null)
-const rightTableRef = ref(null)
-// 存储 OpenLayers 视图同步事件的监听 key，用于销毁时注销
-const syncListenerKeys = ref([])
-// 防止同步时互相触发死循环的标志位
-const isSyncingView = ref(false)
-// 记录最后一次 fitToRowBbox 后的视角，用于开启同步时对齐缩放级别
+const leftMapInstance = ref(null) // 左侧 OpenLayers 地图实例
+const rightMapInstance = ref(null) // 右侧 OpenLayers 地图实例
+const leftSelectedLayer = ref(null) // 左图当前加载的 WMS 图层引用
+const rightSelectedLayer = ref(null) // 右图当前加载的 WMS 图层引用
+const leftSelectedRow = ref(null) // 左表格当前选中的数据行
+const rightSelectedRow = ref(null) // 右表格当前选中的数据行
+const leftTableRef = ref(null) // 左 Table 组件 ref，用于控制高亮行
+const rightTableRef = ref(null) // 右 Table 组件 ref，用于控制高亮行
+
+const syncListenerKeys = ref([]) // OL 视图同步事件的监听 key 集合，销毁时统一注销
+const isSyncingView = ref(false) // 防止左右地图同步时互相触发死循环的标志位
+
+// 最后一次 fitToRowBbox 后记录的视角，开启同步时用于对齐两图缩放级别
 const previewView = ref({
   center: INITIAL_CENTER,
   zoom: INITIAL_ZOOM,
 })
-// 当前对比模式：'twoScreen'（双屏）或 'wipe'（卷帘）
-const radio = ref('twoScreen')
-// 卷帘模式下整体容器的 ref，用于计算鼠标相对位置
-const mainRef = ref(null)
-// 卷帘分割比例（0~100），表示右图可见宽度占总宽度的百分比
-const wipeRatio = ref(50)
-// 是否正在拖拽卷帘滑块
-const isDraggingWipe = ref(false)
+
+const radio = ref('twoScreen') // 对比模式：'twoScreen'（双屏）或 'wipe'（卷帘）
+const mainRef = ref(null) // 卷帘容器的 ref，用于计算鼠标相对位置
+const wipeRatio = ref(50) // 卷帘分割比例（0~100），表示右图可见宽度占总宽度的百分比
+const isDraggingWipe = ref(false) // 是否正在拖拽卷帘滑块
 
 // ===================== 地图尺寸 =====================
 
@@ -116,13 +108,14 @@ function startWipeDrag(event) {
 
 // ===================== 地图初始化 =====================
 
+// 初始化左右两个地图实例，均以 OSM 作为底图，关闭默认控件（由 MapTools 组件替代）
 function initMap() {
   leftMapInstance.value = new Map({
     target: 'leftMap',
     controls: defaultControls({
-      attribution: false, // 关闭版权控件
-      zoom: false, // 如果你也想自定义缩放按钮，这里也关掉
-      rotate: false // 关闭旋转控件
+      attribution: false,
+      zoom: false,
+      rotate: false,
     }),
     layers: [
       new TileLayer({
@@ -139,7 +132,7 @@ function initMap() {
     controls: defaultControls({
       attribution: false,
       zoom: false,
-      rotate: false
+      rotate: false,
     }),
     layers: [
       new TileLayer({
@@ -152,22 +145,37 @@ function initMap() {
     }),
   });
 }
+
 onMounted(() => {
   initMap()
   initSyncListeners()
 })
 
+// keep-alive 激活时：等 DOM 恢复后通知地图刷新尺寸，确保渲染正确
+// 不重新 setTarget，保留渲染器和图层状态，避免已选影像丢失
+onActivated(() => {
+  nextTick(() => {
+    leftMapInstance.value?.updateSize()
+    rightMapInstance.value?.updateSize()
+  })
+})
+
+onDeactivated(() => {
+  // 不调用 setTarget(null)：OL 调用后会销毁渲染器，重新绑定时图层会丢失
+  // keep-alive 本身不会销毁 DOM，地图绑定保持有效，无需任何处理
+})
+
 onBeforeUnmount(() => {
-  // 组件销毁前清理拖拽监听和地图视图同步监听，防止内存泄漏
+  // 组件真正销毁时清理全局事件监听和 OL 视图同步监听，防止内存泄漏
   stopWipeDrag()
   clearSyncListeners()
 })
 
 // ===================== 同步缩放 watch =====================
 
-// 监听同步开关：开启时将两图缩放级别对齐到 previewView，再执行一次同步
+// 监听同步开关：开启时将两图缩放级别对齐到上次预览视角，再执行一次同步
 watch(value1, (enabled) => {
-  // 卷帘模式下不允许关闭同步（强制锁定）
+  // 卷帘模式下强制锁定同步，不允许关闭
   if (radio.value === 'wipe' && !enabled) {
     value1.value = true
     return
@@ -217,7 +225,7 @@ function parseWmsConfig(row) {
   }
 
   if (parsedUrl) {
-    // 优先取 URL query string 中的参数，没有则使用数据行字段
+    // 优先取 URL query string 中的参数，没有则回退到数据行字段
     const queryLayers = parsedUrl.searchParams.get('layers') || parsedUrl.searchParams.get('LAYERS')
     const queryFormat = parsedUrl.searchParams.get('format') || parsedUrl.searchParams.get('FORMAT')
     const queryTransparent = parsedUrl.searchParams.get('transparent') || parsedUrl.searchParams.get('TRANSPARENT')
@@ -245,8 +253,8 @@ function parseUrl(rawUrl) {
   }
 }
 
-// 提取 WMS 服务的 endpoint 路径，去掉 query string
-// 优先提取 /geoserver 开头的路径段（兼容部署在子路径下的 GeoServer）
+// 提取 WMS 服务的 endpoint 路径（去掉 query string）
+// 优先提取 /geoserver 开头的路径段，兼容部署在子路径下的 GeoServer
 function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
   if (!parsedUrl) return rawUrl.split('?')[0]
 
@@ -256,6 +264,7 @@ function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
   return parsedUrl.pathname
 }
 
+// 从 pathname 中截取 /geoserver 起始的路径段
 function extractGeoserverPath(pathname = '') {
   const geoserverPrefix = '/geoserver'
   const startIndex = pathname.indexOf(geoserverPrefix)
@@ -263,7 +272,7 @@ function extractGeoserverPath(pathname = '') {
   return pathname.slice(startIndex)
 }
 
-// 将地图视角定位到数据行的 bbox 范围，动画过渡后记录视角供同步使用
+// 将地图视角定位到数据行的 bbox 范围，动画结束后记录视角供同步使用
 function fitToRowBbox(mapInstance, row) {
   const bbox = row?.bbox
   if (!mapInstance || !Array.isArray(bbox) || bbox.length !== 4) return
@@ -273,7 +282,7 @@ function fitToRowBbox(mapInstance, row) {
 
   const view = mapInstance.getView()
   const projection = view.getProjection()
-  // bbox 存储为 EPSG:4326，需转换为地图当前投影
+  // bbox 存储为 EPSG:4326，需转换为地图当前投影（通常为 EPSG:3857）
   const extent = transformExtent(extent4326, 'EPSG:4326', projection)
 
   view.fit(extent, {
@@ -281,16 +290,13 @@ function fitToRowBbox(mapInstance, row) {
     duration: 500,
     maxZoom: 18,
     callback: () => {
-      // 动画结束后保存当前视角，用于同步另一张地图或开启同步时对齐
+      // 动画结束后保存当前视角，供同步另一张地图或开启同步时对齐缩放级别
       const view = mapInstance.getView()
       if (!view) return
       const center = view.getCenter()
       const zoom = view.getZoom()
       if (center && zoom) {
-        previewView.value = {
-          center,
-          zoom,
-        }
+        previewView.value = { center, zoom }
       }
     }
   })
@@ -298,14 +304,14 @@ function fitToRowBbox(mapInstance, row) {
 
 // ===================== 视图同步 =====================
 
-// 移除 OpenLayers 视图事件监听，防止重复注册或内存泄漏
+// 移除所有 OL 视图事件监听，防止重复注册或内存泄漏
 function clearSyncListeners() {
   if (!syncListenerKeys.value.length) return
   unByKey(syncListenerKeys.value)
   syncListenerKeys.value = []
 }
 
-// 注册左右地图的视角变化监听，实现联动同步
+// 注册左右地图的视角变化监听（center / resolution），实现联动同步
 function initSyncListeners() {
   clearSyncListeners()
 
@@ -325,7 +331,7 @@ function initSyncListeners() {
 }
 
 // 将 sourceMap 的中心和缩放同步到 targetMap
-// isSyncingView 标志位防止 A→B 同步触发 B→A 的反向同步，形成死循环
+// isSyncingView 标志位防止 A→B 触发 B→A 的反向同步，形成死循环
 function syncMapView(sourceMap, targetMap) {
   if (!value1.value || isSyncingView.value || !sourceMap || !targetMap) return
 
@@ -373,7 +379,7 @@ function updateSelectedRow(side, row) {
   rightSelectedRow.value = row ?? null
 }
 
-// 重置整个对比状态：移除图层、清空选中行、重置视角
+// 重置整个对比状态：移除两侧图层、清空选中行、重置视角
 function resetCompare() {
   removeSelectedLayer('left')
   removeSelectedLayer('right')
@@ -388,8 +394,8 @@ function resetCompare() {
   resetSingleMapView(rightMapInstance.value)
 }
 
-// 将数据行应用到指定侧：更新选中状态、同步表格高亮、加载图层
-// 供 swapCompare 内部调用（同时需要更新表格高亮）
+// 将数据行应用到指定侧：同步更新选中状态、表格高亮、地图图层
+// 由 swapCompare 调用，需要同时更新表格高亮，因此独立封装
 function applyRowToSide(side, row) {
   updateSelectedRow(side, row)
 
@@ -407,7 +413,8 @@ function applyRowToSide(side, row) {
   loadRowToMap(row, side)
 }
 
-// 交换左右两侧的影像：暂存当前值后互换，避免引用被提前覆盖
+// 交换左右两侧的影像
+// 先暂存两侧当前值再互换，避免引用被提前覆盖导致两侧变成同一影像
 function swapCompare() {
   const currentLeftRow = leftSelectedRow.value
   const currentRightRow = rightSelectedRow.value
@@ -448,7 +455,7 @@ function loadRowToMap(row, side) {
 
   mapInstance.addLayer(wmsLayer)
   layerRef.value = wmsLayer
-  // 加载图层后自动定位到该影像的范围
+  // 图层加载后自动将视角定位到该影像的范围
   fitToRowBbox(mapInstance, row)
 }
 
@@ -466,9 +473,11 @@ function getrow(row, side) {
 
 // ===================== 对比模式切换 =====================
 
+// 切换双屏/卷帘模式
+// 卷帘模式强制开启同步；切回双屏时停止卷帘拖拽
+// nextTick 后刷新地图尺寸，卷帘模式额外将右图视角对齐到左图
 function selectCompareMode(value) {
   if (value === 'wipe') {
-    // 卷帘模式强制开启同步
     value1.value = true
   }
 
@@ -477,10 +486,9 @@ function selectCompareMode(value) {
   }
 
   nextTick(() => {
-    // 切换模式后容器尺寸变化，需通知地图重新计算
     refreshMapSize()
     if (value === 'wipe') {
-      // 强制将右图视角同步到左图，无论 isSyncingView 状态
+      // 强制将右图视角同步到左图，绕过 isSyncingView 锁，确保卷帘初始对齐
       const leftView = leftMapInstance.value?.getView()
       const rightView = rightMapInstance.value?.getView()
       if (leftView && rightView) {
@@ -493,7 +501,6 @@ function selectCompareMode(value) {
       }
     }
   })
-
 }
 </script>
 <template>

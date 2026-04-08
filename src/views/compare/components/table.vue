@@ -73,7 +73,7 @@ defineExpose({
         label="影像名称"
         width="120"
       >
-        <template #default="{row}">
+        <template #default="{ row }">
           {{ row.image_name }}
         </template>
       </el-table-column>
@@ -82,7 +82,7 @@ defineExpose({
         label="拍摄日期"
         width="120"
       >
-        <template #default="{row}">
+        <template #default="{ row }">
           {{ row.capture_date }}
         </template>
       </el-table-column>
@@ -90,7 +90,7 @@ defineExpose({
         property="address"
         label="分辨率"
       >
-        <template #default="{row}">
+        <template #default="{ row }">
           {{ row.resolution }}
         </template>
       </el-table-column>
@@ -110,8 +110,8 @@ defineExpose({
 </template>
 <style scoped>
 .pagination-wrap {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

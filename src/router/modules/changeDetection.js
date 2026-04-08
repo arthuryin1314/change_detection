@@ -5,7 +5,9 @@ const changeDetectionRouter = {
   path:'/changeDetection',
   name:'ChangeDetection',
   meta: {
-    title: '变化检测'
+    title: '变化检测',
+    keepAlive: true,
+    componentName: 'ChangeDetectionPage',
   },
   redirect:'compare',
   component:()=>import('@/views/changeDetection/index.vue'),
