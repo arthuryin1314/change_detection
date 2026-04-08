@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated,nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onActivated, nextTick } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -189,10 +189,6 @@ onActivated(() => {
   })
 })
 
-onDeactivated(() => {
-  // 不调用 setTarget(null)，保留地图绑定和渲染器，避免图层丢失
-})
-
 onBeforeUnmount(() => {
   destroyMap()
 })
@@ -231,7 +227,7 @@ function loadImageToMap(currentImage) {
   map.value.addLayer(selectedImageLayer.value)
   fitToImageBbox(currentImage)
 }
-//====地物识别按钮点击事件
+// ===================== 地物识别按钮点击事件 =====================
 function identify(selectedImage) {
   if (!selectedImage) {
     alert('请先选择影像再进行地物识别')

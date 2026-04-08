@@ -3,14 +3,14 @@ import { onMounted, ref } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getImageList, getImageDetails } from '@/api/images'
-//======静态页面搭建
+// ===================== 静态页面搭建 =====================
 // 下拉选择框的值
 const selectedId = ref('')
 // 下拉选择框的选项
 const options = ref([])
-//保存选中的影像
+// 保存选中的影像
 const selectedImage = ref(null)
-//获取影像列表
+// 获取影像列表
 async function fetchImageList() {
   try {
     const response = await getImageList()
@@ -28,8 +28,7 @@ onMounted(() => {
   fetchImageList()
 })
 
-//======
-//====点击select加载对应影像
+// ===================== 点击 select 加载对应影像 =====================
 const emit = defineEmits(['selectImage', 'identify'])
 async function handleChange(id) {
   if (!id && id !== 0) {
@@ -44,13 +43,12 @@ async function handleChange(id) {
     ElMessage.error('获取影像详情失败')
   }
 }
-//======
-//====清除select选择的影像
+// ===================== 清除 select 选择的影像 =====================
 function removeImage() {
   selectedImage.value = null
   emit('selectImage', null)
 }
-//====地物识别按钮点击事件
+// ===================== 地物识别按钮点击事件 =====================
 function identify() {
   emit('identify', selectedImage.value)
 }

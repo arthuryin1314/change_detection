@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-//====静态页面搭建
+// ===================== 静态页面搭建 =====================
 const legendItems = ref([
   { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
   { value: 'water', color: '#1976d2', label: '水系' },

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onActivated, watch, nextTick } from 'vue'
 import Map from 'ol/Map.js';
 import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -158,11 +158,6 @@ onActivated(() => {
     leftMapInstance.value?.updateSize()
     rightMapInstance.value?.updateSize()
   })
-})
-
-onDeactivated(() => {
-  // 不调用 setTarget(null)：OL 调用后会销毁渲染器，重新绑定时图层会丢失
-  // keep-alive 本身不会销毁 DOM，地图绑定保持有效，无需任何处理
 })
 
 onBeforeUnmount(() => {

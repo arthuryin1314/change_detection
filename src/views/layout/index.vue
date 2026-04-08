@@ -11,7 +11,7 @@ import {
   Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
-import { ElMessage,ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
 defineOptions({
   name: 'LayoutPage'
