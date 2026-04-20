@@ -1,8 +1,8 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, onActivated, watch, nextTick } from 'vue'
 import Map from 'ol/Map.js';
-import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
+import { XYZ } from 'ol/source';
 import TileWMS from 'ol/source/TileWMS.js';
 import View from 'ol/View.js';
 import { defaults as defaultControls } from 'ol/control';
@@ -14,6 +14,8 @@ import Table from './components/table.vue'
 defineOptions({
   name: 'CompareIndexView',
 })
+
+const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 
 // ===================== 状态变量 =====================
 
@@ -108,8 +110,19 @@ function startWipeDrag(event) {
 
 // ===================== 地图初始化 =====================
 
-// 初始化左右两个地图实例，均以 OSM 作为底图，关闭默认控件（由 MapTools 组件替代）
+// 初始化左右两个地图实例，均以天地图作为底图，关闭默认控件（由 MapTools 组件替代）
 function initMap() {
+  const tiandituVecLayer = () => new TileLayer({
+    source: new XYZ({
+      url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+    }),
+  })
+  const tiandituCvaLayer = () => new TileLayer({
+    source: new XYZ({
+      url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+    }),
+  })
+
   leftMapInstance.value = new Map({
     target: 'leftMap',
     controls: defaultControls({
@@ -118,9 +131,8 @@ function initMap() {
       rotate: false,
     }),
     layers: [
-      new TileLayer({
-        source: new OSM(),
-      }),
+      tiandituVecLayer(),
+      tiandituCvaLayer(),
     ],
     view: new View({
       center: INITIAL_CENTER,
@@ -135,9 +147,8 @@ function initMap() {
       rotate: false,
     }),
     layers: [
-      new TileLayer({
-        source: new OSM(),
-      }),
+      tiandituVecLayer(),
+      tiandituCvaLayer(),
     ],
     view: new View({
       center: INITIAL_CENTER,

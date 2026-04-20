@@ -1,8 +1,8 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, onActivated, nextTick } from 'vue'
 import Map from 'ol/Map.js';
-import OSM from 'ol/source/OSM.js';
 import TileLayer from 'ol/layer/Tile.js';
+import { XYZ } from 'ol/source';
 import ImageLayer from 'ol/layer/Image.js';
 import ImageWMS from 'ol/source/ImageWMS.js';
 import View from 'ol/View.js';
@@ -16,6 +16,7 @@ defineOptions({
   name: 'IdentificationIndexView',
 })
 
+const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const WORKSPACE_NAME = 'change-detection'
 const INITIAL_CENTER = fromLonLat([104, 35])
 const INITIAL_ZOOM = 4
@@ -39,7 +40,14 @@ function initMap() {
     }),
     layers: [
       new TileLayer({
-        source: new OSM(),
+        source: new XYZ({
+          url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+        }),
+      }),
+      new TileLayer({
+        source: new XYZ({
+          url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+        }),
       }),
     ],
     view: new View({

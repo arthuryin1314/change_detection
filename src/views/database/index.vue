@@ -21,15 +21,16 @@ import 'ol/ol.css'; // 务必引入样式文件
 import Map from 'ol/Map';
 import View from 'ol/View';
 import TileLayer from 'ol/layer/Tile';
-import OSM from 'ol/source/OSM';
 import TileWMS from 'ol/source/TileWMS';
 import { fromLonLat, transformExtent } from 'ol/proj'
 import { defaults as defaultControls } from 'ol/control'
 import mapTools from '@/components/mapTools.vue'
+import { XYZ } from 'ol/source'
 defineOptions({
   name: 'DatabasePage'
 })
 
+const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3
 const CHUNK_RETRY = 2
@@ -672,7 +673,14 @@ const initMap = () => {
     }),
     layers: [
       new TileLayer({
-        source: new OSM(),
+        source: new XYZ({
+          url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+        }),
+      }),
+      new TileLayer({
+        source: new XYZ({
+          url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
+        }),
       }),
     ],
     view: new View({
