@@ -1,5 +1,17 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+
+const props = defineProps({
+  opacity: { type: Number, default: 0.7 },
+  hasResult: { type: Boolean, default: false },
+  checkedLegends: {
+    type: Array,
+    default: () => ['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'],
+  },
+})
+
+const emit = defineEmits(['update:opacity', 'update:checkedLegends'])
+
 // ===================== 静态页面搭建 =====================
 const legendItems = ref([
   { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
@@ -13,19 +25,18 @@ const legendItems = ref([
 const allLegendValues = computed(() => legendItems.value.map(item => item.value))
 const checkAll = ref(true)
 const isIndeterminate = ref(false)
-const checkedLegends = ref([...allLegendValues.value])
 
 function handleCheckAllChange(val) {
-  checkedLegends.value = val ? [...allLegendValues.value] : []
+  emit('update:checkedLegends', val ? [...allLegendValues.value] : [])
   isIndeterminate.value = false
 }
 
-watch(checkedLegends, (val) => {
+watch(() => props.checkedLegends, (val) => {
   const checkedCount = val.length
   const totalCount = allLegendValues.value.length
   checkAll.value = checkedCount === totalCount
   isIndeterminate.value = checkedCount > 0 && checkedCount < totalCount
-})
+}, { immediate: true })
 </script>
 <template>
   <div class="legend-panel">
@@ -43,8 +54,9 @@ watch(checkedLegends, (val) => {
         全选
       </el-checkbox>
       <el-checkbox-group
-        v-model="checkedLegends"
+        :model-value="props.checkedLegends"
         class="legend-list"
+        @update:model-value="emit('update:checkedLegends', $event)"
       >
         <div
           v-for="item in legendItems"
@@ -64,6 +76,19 @@ watch(checkedLegends, (val) => {
           />
         </div>
       </el-checkbox-group>
+      <div
+        v-if="props.hasResult"
+        class="opacity-row"
+      >
+        <span class="opacity-label">结果透明度</span>
+        <el-slider
+          :model-value="props.opacity"
+          :min="0"
+          :max="1"
+          :step="0.05"
+          @update:model-value="emit('update:opacity', $event)"
+        />
+      </div>
     </el-card>
   </div>
 </template>
@@ -108,5 +133,17 @@ watch(checkedLegends, (val) => {
 
 .legend-toggle :deep(.el-checkbox__label) {
     display: none;
+}
+
+.opacity-row {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.opacity-label {
+    font-size: 14px;
+    color: #374151;
 }
 </style>

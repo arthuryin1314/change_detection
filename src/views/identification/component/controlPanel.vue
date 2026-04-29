@@ -3,6 +3,12 @@ import { onMounted, ref } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getImageList, getImageDetails } from '@/api/images'
+
+defineProps({
+  isIdentifying: { type: Boolean, default: false },
+  hasResult: { type: Boolean, default: false },
+})
+
 // ===================== 静态页面搭建 =====================
 // 下拉选择框的值
 const selectedId = ref('')
@@ -29,7 +35,7 @@ onMounted(() => {
 })
 
 // ===================== 点击 select 加载对应影像 =====================
-const emit = defineEmits(['selectImage', 'identify'])
+const emit = defineEmits(['selectImage', 'identify', 'clear-result'])
 async function handleChange(id) {
   if (!id && id !== 0) {
     return
@@ -80,9 +86,16 @@ function identify() {
         <el-button
           type="primary"
           :icon="Pointer"
+          :loading="isIdentifying"
           @click="identify"
         >
           地物识别
+        </el-button>
+        <el-button
+          v-if="hasResult"
+          @click="emit('clear-result')"
+        >
+          清除结果
         </el-button>
       </template>
     </el-card>

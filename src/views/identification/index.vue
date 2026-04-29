@@ -1,16 +1,19 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, onActivated, nextTick } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, onActivated, nextTick, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import Map from 'ol/Map.js';
 import TileLayer from 'ol/layer/Tile.js';
 import { XYZ } from 'ol/source';
 import ImageLayer from 'ol/layer/Image.js';
 import ImageWMS from 'ol/source/ImageWMS.js';
+import ImageStatic from 'ol/source/ImageStatic'
 import View from 'ol/View.js';
 import { transformExtent, fromLonLat } from 'ol/proj';
 import { defaults as defaultControls } from 'ol/control';
 import mapTools from '@/components/mapTools.vue';
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
+import { segmentImage } from '@/api/segment'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -20,12 +23,30 @@ const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const WORKSPACE_NAME = 'change-detection'
 const INITIAL_CENTER = fromLonLat([104, 35])
 const INITIAL_ZOOM = 4
+const SEGMENT_CLASS_ID_MAP = Object.freeze({
+  water: 1,
+  forest: 2,
+  road: 3,
+  planting: 4,
+  buildingStructure: 5,
+})
 
 //初始化页面
 const map = ref(null)
 const selectedImageLayer = ref(null)
+const resultLayer = ref(null)
+const isIdentifying = ref(false)
+const resultOpacity = ref(0.7)
+const checkedLegends = ref(['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'])
 const imageCenter = ref(INITIAL_CENTER)
 const imageZoom = ref(INITIAL_ZOOM)
+const currentSelectedImage = ref(null)
+const hasResult = computed(() => !!resultLayer.value)
+const selectedClassIds = computed(() => (
+  checkedLegends.value
+    .map(className => SEGMENT_CLASS_ID_MAP[className])
+    .filter(classId => Number.isInteger(classId))
+))
 function initMap() {
   if (map.value) {
     return
@@ -64,6 +85,15 @@ function removeSelectedImageLayer() {
 
   map.value.removeLayer(selectedImageLayer.value)
   selectedImageLayer.value = null
+}
+
+function removeResultLayer() {
+  if (!map.value || !resultLayer.value) {
+    return
+  }
+
+  map.value.removeLayer(resultLayer.value)
+  resultLayer.value = null
 }
 
 function parseUrl(rawUrl) {
@@ -173,6 +203,7 @@ function fitToImageBbox(currentImage) {
 }
 
 function destroyMap() {
+  removeResultLayer()
   removeSelectedImageLayer()
 
   if (!map.value) {
@@ -203,7 +234,9 @@ onBeforeUnmount(() => {
 
 //加载影像到地图
 function loadImageToMap(currentImage) {
+  currentSelectedImage.value = currentImage ?? null
   if(!currentImage) {
+    removeResultLayer()
     removeSelectedImageLayer()
     return
   }
@@ -217,6 +250,7 @@ function loadImageToMap(currentImage) {
     return
   }
 
+  removeResultLayer()
   removeSelectedImageLayer()
 
   selectedImageLayer.value = new ImageLayer({
@@ -236,14 +270,81 @@ function loadImageToMap(currentImage) {
   fitToImageBbox(currentImage)
 }
 // ===================== 地物识别按钮点击事件 =====================
-function identify(selectedImage) {
+async function identify(selectedImage) {
   if (!selectedImage) {
-    alert('请先选择影像再进行地物识别')
+    ElMessage.warning('请先选择影像再进行地物识别')
+    return
+  }
+  if (!map.value) {
+    ElMessage.warning('地图尚未初始化完成')
     return
   }
 
-  alert(`地物识别功能待实现：${selectedImage.image_name}`)
+  const size = map.value.getSize()
+  if (!size) {
+    ElMessage.warning('无法获取当前地图视口尺寸')
+    return
+  }
+
+  isIdentifying.value = true
+
+  try {
+    const view = map.value.getView()
+    const extent3857 = view.calculateExtent(size)
+    const extent4326 = transformExtent(extent3857, 'EPSG:3857', 'EPSG:4326')
+    const bboxStr = extent4326.join(',')
+    const [rawW, rawH] = size
+    const width = Math.round(rawW)
+    const height = Math.round(rawH)
+
+    const response = await segmentImage({
+      image_id: selectedImage.id,
+      bbox: bboxStr,
+      width,
+      height,
+      srs: 'EPSG:4326',
+      classes: selectedClassIds.value,
+    })
+
+    const result = response.data?.data
+    const imageData = result?.image
+    const bbox = result?.bbox?.split(',').map(Number)
+
+    if (!imageData || !Array.isArray(bbox) || bbox.length !== 4 || bbox.some(Number.isNaN)) {
+      throw new Error('推理结果数据格式异常')
+    }
+
+    removeResultLayer()
+
+    const extent = transformExtent(bbox, 'EPSG:4326', 'EPSG:3857')
+    resultLayer.value = new ImageLayer({
+      source: new ImageStatic({
+        url: imageData,
+        imageExtent: extent,
+        projection: 'EPSG:3857',
+      }),
+      opacity: resultOpacity.value,
+      zIndex: 10,
+    })
+
+    map.value.addLayer(resultLayer.value)
+  } catch (error) {
+    const message = error.response?.data?.message || error.message || '地物识别失败'
+    ElMessage.error(message)
+  } finally {
+    isIdentifying.value = false
+  }
 }
+
+watch(resultOpacity, (val) => {
+  resultLayer.value?.setOpacity(val)
+})
+
+watch(checkedLegends, () => {
+  if (hasResult.value && currentSelectedImage.value) {
+    identify(currentSelectedImage.value)
+  }
+})
 </script>
 <template>
   <div class="map-wrap">
@@ -257,11 +358,18 @@ function identify(selectedImage) {
     </div>
     <div id="map" />
     <ControlPanel
+      :is-identifying="isIdentifying"
+      :has-result="hasResult"
       @select-image="loadImageToMap"
       @identify="identify"
+      @clear-result="removeResultLayer"
     />
     <div class="right-panel-stack">
-      <LegendPanel />
+      <LegendPanel
+        v-model:opacity="resultOpacity"
+        v-model:checkedLegends="checkedLegends"
+        :has-result="hasResult"
+      />
       <mapTools
         :map-instance="map"
         :initial-center="imageCenter"
