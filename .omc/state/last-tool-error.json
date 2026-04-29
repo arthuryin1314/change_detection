@@ -1,0 +1,7 @@
+{
+  "tool_name": "WebFetch",
+  "tool_input_preview": "{\"url\":\"https://github.com/arthuryin1314/change_detection/pull/8/files\",\"prompt\":\"提取所有文件的 diff 内容，包括新增/修改的代码行\"}",
+  "error": "Unable to verify if domain github.com is safe to fetch. This may be due to network restrictions or enterprise security policies blocking claude.ai.",
+  "timestamp": "2026-04-29T13:03:21.292Z",
+  "retry_count": 1
+}

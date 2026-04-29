@@ -47,6 +47,32 @@ const selectedClassIds = computed(() => (
     .map(className => SEGMENT_CLASS_ID_MAP[className])
     .filter(classId => Number.isInteger(classId))
 ))
+let segmentRequestSeq = 0
+
+function debounce(callback, delay) {
+  let timerId = null
+
+  function debounced(...args) {
+    window.clearTimeout(timerId)
+    timerId = window.setTimeout(() => {
+      callback(...args)
+    }, delay)
+  }
+
+  debounced.cancel = () => {
+    window.clearTimeout(timerId)
+    timerId = null
+  }
+
+  return debounced
+}
+
+const debouncedIdentify = debounce(() => {
+  if (hasResult.value && currentSelectedImage.value) {
+    identify(currentSelectedImage.value)
+  }
+}, 400)
+
 function initMap() {
   if (map.value) {
     return
@@ -94,6 +120,13 @@ function removeResultLayer() {
 
   map.value.removeLayer(resultLayer.value)
   resultLayer.value = null
+}
+
+function clearResultLayer() {
+  segmentRequestSeq += 1
+  isIdentifying.value = false
+  debouncedIdentify.cancel()
+  removeResultLayer()
 }
 
 function parseUrl(rawUrl) {
@@ -203,6 +236,8 @@ function fitToImageBbox(currentImage) {
 }
 
 function destroyMap() {
+  segmentRequestSeq += 1
+  debouncedIdentify.cancel()
   removeResultLayer()
   removeSelectedImageLayer()
 
@@ -234,6 +269,9 @@ onBeforeUnmount(() => {
 
 //加载影像到地图
 function loadImageToMap(currentImage) {
+  segmentRequestSeq += 1
+  isIdentifying.value = false
+  debouncedIdentify.cancel()
   currentSelectedImage.value = currentImage ?? null
   if(!currentImage) {
     removeResultLayer()
@@ -287,6 +325,7 @@ async function identify(selectedImage) {
   }
 
   isIdentifying.value = true
+  const requestSeq = ++segmentRequestSeq
 
   try {
     const view = map.value.getView()
@@ -305,6 +344,10 @@ async function identify(selectedImage) {
       srs: 'EPSG:4326',
       classes: selectedClassIds.value,
     })
+
+    if (requestSeq !== segmentRequestSeq) {
+      return
+    }
 
     const result = response.data?.data
     const imageData = result?.image
@@ -329,10 +372,16 @@ async function identify(selectedImage) {
 
     map.value.addLayer(resultLayer.value)
   } catch (error) {
+    if (requestSeq !== segmentRequestSeq) {
+      return
+    }
+
     const message = error.response?.data?.message || error.message || '地物识别失败'
     ElMessage.error(message)
   } finally {
-    isIdentifying.value = false
+    if (requestSeq === segmentRequestSeq) {
+      isIdentifying.value = false
+    }
   }
 }
 
@@ -340,11 +389,7 @@ watch(resultOpacity, (val) => {
   resultLayer.value?.setOpacity(val)
 })
 
-watch(checkedLegends, () => {
-  if (hasResult.value && currentSelectedImage.value) {
-    identify(currentSelectedImage.value)
-  }
-})
+watch(checkedLegends, debouncedIdentify)
 </script>
 <template>
   <div class="map-wrap">
@@ -362,7 +407,7 @@ watch(checkedLegends, () => {
       :has-result="hasResult"
       @select-image="loadImageToMap"
       @identify="identify"
-      @clear-result="removeResultLayer"
+      @clear-result="clearResultLayer"
     />
     <div class="right-panel-stack">
       <LegendPanel
