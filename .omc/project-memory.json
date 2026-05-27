@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1777460728406,
+  "lastScanned": 1779874196499,
   "projectRoot": "E:\\change_detection\\change_detection",
   "techStack": {
     "languages": [
@@ -74,7 +74,7 @@
       "path": "dist",
       "purpose": "Distribution/build output",
       "fileCount": 3,
-      "lastAccessed": 1777460728376,
+      "lastAccessed": 1779874196469,
       "keyFiles": [
         "favicon.ico",
         "index.html",
@@ -85,7 +85,7 @@
       "path": "public",
       "purpose": "Public files",
       "fileCount": 2,
-      "lastAccessed": 1777460728377,
+      "lastAccessed": 1779874196469,
       "keyFiles": [
         "favicon.ico",
         "weixing.png"
@@ -95,7 +95,7 @@
       "path": "src",
       "purpose": "Source code",
       "fileCount": 2,
-      "lastAccessed": 1777460728383,
+      "lastAccessed": 1779874196475,
       "keyFiles": [
         "App.vue",
         "main.js"
@@ -104,21 +104,22 @@
     "dist\\assets": {
       "path": "dist\\assets",
       "purpose": "Static assets",
-      "fileCount": 30,
-      "lastAccessed": 1777460728384,
+      "fileCount": 29,
+      "lastAccessed": 1779874196476,
       "keyFiles": [
         "el-card-DGFn2Dlf.css",
-        "el-dialog-BDVn8PXQ.css",
-        "el-form-item-DdFfujyr.css"
+        "el-form-item-DdFfujyr.css",
+        "el-overlay-BWs_5FFJ.css"
       ]
     },
     "src\\api": {
       "path": "src\\api",
       "purpose": "API routes",
-      "fileCount": 2,
-      "lastAccessed": 1777460728384,
+      "fileCount": 3,
+      "lastAccessed": 1779874196476,
       "keyFiles": [
         "images.js",
+        "segment.js",
         "users.js"
       ]
     },
@@ -126,7 +127,7 @@
       "path": "src\\assets",
       "purpose": "Static assets",
       "fileCount": 1,
-      "lastAccessed": 1777460728385,
+      "lastAccessed": 1779874196476,
       "keyFiles": [
         "地球图.jpeg"
       ]
@@ -135,7 +136,7 @@
       "path": "src\\components",
       "purpose": "UI components",
       "fileCount": 1,
-      "lastAccessed": 1777460728385,
+      "lastAccessed": 1779874196476,
       "keyFiles": [
         "mapTools.vue"
       ]
@@ -144,7 +145,7 @@
       "path": "src\\utils",
       "purpose": "Utility functions",
       "fileCount": 1,
-      "lastAccessed": 1777460728385,
+      "lastAccessed": 1779874196476,
       "keyFiles": [
         "request.js"
       ]
@@ -153,64 +154,40 @@
       "path": "src\\views",
       "purpose": "View templates",
       "fileCount": 0,
-      "lastAccessed": 1777460728385,
+      "lastAccessed": 1779874196476,
       "keyFiles": []
     }
   },
   "hotPaths": [
     {
       "path": "src\\views\\identification\\index.vue",
-      "accessCount": 13,
-      "lastAccessed": 1777468015966,
-      "type": "file"
-    },
-    {
-      "path": "src\\views\\identification\\component\\legendPanel.vue",
       "accessCount": 3,
-      "lastAccessed": 1777465819184,
-      "type": "file"
-    },
-    {
-      "path": "src\\views\\identification\\component\\controlPanel.vue",
-      "accessCount": 2,
-      "lastAccessed": 1777464553447,
-      "type": "file"
-    },
-    {
-      "path": "src",
-      "accessCount": 1,
-      "lastAccessed": 1777460756779,
+      "lastAccessed": 1779874240299,
       "type": "directory"
     },
     {
-      "path": "src\\views\\compare\\index.vue",
-      "accessCount": 1,
-      "lastAccessed": 1777460762561,
-      "type": "file"
-    },
-    {
-      "path": "src\\api\\images.js",
-      "accessCount": 1,
-      "lastAccessed": 1777460762624,
-      "type": "file"
-    },
-    {
-      "path": "src\\views\\database\\index.vue",
-      "accessCount": 1,
-      "lastAccessed": 1777460762697,
-      "type": "file"
-    },
-    {
-      "path": "src\\components\\mapTools.vue",
-      "accessCount": 1,
-      "lastAccessed": 1777463961689,
+      "path": "vite.config.js",
+      "accessCount": 3,
+      "lastAccessed": 1779874304995,
       "type": "file"
     },
     {
       "path": "src\\api\\segment.js",
-      "accessCount": 1,
-      "lastAccessed": 1777464553474,
+      "accessCount": 3,
+      "lastAccessed": 1779874305059,
       "type": "file"
+    },
+    {
+      "path": "",
+      "accessCount": 2,
+      "lastAccessed": 1779874246151,
+      "type": "directory"
+    },
+    {
+      "path": "src",
+      "accessCount": 1,
+      "lastAccessed": 1779874215948,
+      "type": "directory"
     }
   ],
   "userDirectives": []

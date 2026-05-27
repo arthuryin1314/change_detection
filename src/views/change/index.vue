@@ -1,4 +1,4 @@
 <script setup></script>
 <template>
-  <div>我是变化检测</div>
+  <div>变化检测功能开发中</div>
 </template>

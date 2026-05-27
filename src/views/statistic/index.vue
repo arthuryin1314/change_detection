@@ -1,4 +1,4 @@
 <script setup></script>
 <template>
-  <div>我是统计分析</div>
+  <div>统计分析功能开发中</div>
 </template>

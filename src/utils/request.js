@@ -21,7 +21,7 @@ export async function redirectToLogin() {
   usersStore.userInfo = null
 
   isRedirectingToLogin = true
-  router.replace('/login').finally(() => {
+  await router.replace('/login').finally(() => {
     isRedirectingToLogin = false
   })
 }

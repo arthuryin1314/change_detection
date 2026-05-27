@@ -30,6 +30,8 @@ const SEGMENT_CLASS_ID_MAP = Object.freeze({
   planting: 4,
   buildingStructure: 5,
 })
+const SEGMENT_LONG_SIDE = 1024
+const SEGMENT_MAX_SIZE = 4096
 
 //初始化页面
 const map = ref(null)
@@ -48,30 +50,6 @@ const selectedClassIds = computed(() => (
     .filter(classId => Number.isInteger(classId))
 ))
 let segmentRequestSeq = 0
-
-function debounce(callback, delay) {
-  let timerId = null
-
-  function debounced(...args) {
-    window.clearTimeout(timerId)
-    timerId = window.setTimeout(() => {
-      callback(...args)
-    }, delay)
-  }
-
-  debounced.cancel = () => {
-    window.clearTimeout(timerId)
-    timerId = null
-  }
-
-  return debounced
-}
-
-const debouncedIdentify = debounce(() => {
-  if (hasResult.value && currentSelectedImage.value) {
-    identify(currentSelectedImage.value)
-  }
-}, 400)
 
 function initMap() {
   if (map.value) {
@@ -125,7 +103,6 @@ function removeResultLayer() {
 function clearResultLayer() {
   segmentRequestSeq += 1
   isIdentifying.value = false
-  debouncedIdentify.cancel()
   removeResultLayer()
 }
 
@@ -197,14 +174,46 @@ function parseWmsConfig(currentImage) {
   }
 }
 
-function fitToImageBbox(currentImage) {
-  const bbox = currentImage?.bbox
-  if (!map.value || !Array.isArray(bbox) || bbox.length !== 4) {
-    return
+function normalizeImageBbox(currentImage) {
+  const rawBbox = currentImage?.bbox
+  const bboxValues = Array.isArray(rawBbox)
+    ? rawBbox
+    : (typeof rawBbox === 'string' ? rawBbox.split(',') : [])
+  const bbox = bboxValues.map(Number)
+
+  if (bbox.length !== 4 || bbox.some(value => !Number.isFinite(value))) {
+    return null
   }
 
-  const extent4326 = bbox.map(Number)
-  if (extent4326.some(Number.isNaN)) {
+  const [minX, minY, maxX, maxY] = bbox
+  if (maxX <= minX || maxY <= minY) {
+    return null
+  }
+
+  return bbox
+}
+
+function calculateSegmentSize(bbox) {
+  const bboxWidth = bbox[2] - bbox[0]
+  const bboxHeight = bbox[3] - bbox[1]
+  const longSide = Math.min(SEGMENT_LONG_SIDE, SEGMENT_MAX_SIZE)
+
+  if (bboxWidth >= bboxHeight) {
+    return {
+      width: longSide,
+      height: Math.min(SEGMENT_MAX_SIZE, Math.max(1, Math.round(longSide * bboxHeight / bboxWidth))),
+    }
+  }
+
+  return {
+    width: Math.min(SEGMENT_MAX_SIZE, Math.max(1, Math.round(longSide * bboxWidth / bboxHeight))),
+    height: longSide,
+  }
+}
+
+function fitToImageBbox(currentImage) {
+  const extent4326 = normalizeImageBbox(currentImage)
+  if (!map.value || !extent4326) {
     return
   }
 
@@ -237,7 +246,6 @@ function fitToImageBbox(currentImage) {
 
 function destroyMap() {
   segmentRequestSeq += 1
-  debouncedIdentify.cancel()
   removeResultLayer()
   removeSelectedImageLayer()
 
@@ -271,7 +279,6 @@ onBeforeUnmount(() => {
 function loadImageToMap(currentImage) {
   segmentRequestSeq += 1
   isIdentifying.value = false
-  debouncedIdentify.cancel()
   currentSelectedImage.value = currentImage ?? null
   if(!currentImage) {
     removeResultLayer()
@@ -318,9 +325,9 @@ async function identify(selectedImage) {
     return
   }
 
-  const size = map.value.getSize()
-  if (!size) {
-    ElMessage.warning('无法获取当前地图视口尺寸')
+  const imageBbox = normalizeImageBbox(selectedImage)
+  if (!imageBbox) {
+    ElMessage.warning('影像范围数据异常，无法进行地物识别')
     return
   }
 
@@ -328,13 +335,8 @@ async function identify(selectedImage) {
   const requestSeq = ++segmentRequestSeq
 
   try {
-    const view = map.value.getView()
-    const extent3857 = view.calculateExtent(size)
-    const extent4326 = transformExtent(extent3857, 'EPSG:3857', 'EPSG:4326')
-    const bboxStr = extent4326.join(',')
-    const [rawW, rawH] = size
-    const width = Math.round(rawW)
-    const height = Math.round(rawH)
+    const bboxStr = imageBbox.join(',')
+    const { width, height } = calculateSegmentSize(imageBbox)
 
     const response = await segmentImage({
       image_id: selectedImage.id,
@@ -351,15 +353,14 @@ async function identify(selectedImage) {
 
     const result = response.data?.data
     const imageData = result?.image
-    const bbox = result?.bbox?.split(',').map(Number)
 
-    if (!imageData || !Array.isArray(bbox) || bbox.length !== 4 || bbox.some(Number.isNaN)) {
+    if (!imageData) {
       throw new Error('推理结果数据格式异常')
     }
 
     removeResultLayer()
 
-    const extent = transformExtent(bbox, 'EPSG:4326', 'EPSG:3857')
+    const extent = transformExtent(imageBbox, 'EPSG:4326', 'EPSG:3857')
     resultLayer.value = new ImageLayer({
       source: new ImageStatic({
         url: imageData,
@@ -388,8 +389,6 @@ async function identify(selectedImage) {
 watch(resultOpacity, (val) => {
   resultLayer.value?.setOpacity(val)
 })
-
-watch(checkedLegends, debouncedIdentify)
 </script>
 <template>
   <div class="map-wrap">
@@ -412,7 +411,7 @@ watch(checkedLegends, debouncedIdentify)
     <div class="right-panel-stack">
       <LegendPanel
         v-model:opacity="resultOpacity"
-        v-model:checkedLegends="checkedLegends"
+        v-model:checked-legends="checkedLegends"
         :has-result="hasResult"
       />
       <mapTools

@@ -5,5 +5,6 @@ export function segmentImage(data) {
     url: '/segment',
     method: 'post',
     data,
+    timeout: 300000,
   })
 }

@@ -5,7 +5,7 @@ const changeDetectionRouter = {
   path:'/changeDetection',
   name:'ChangeDetection',
   meta: {
-    title: '变化检测',
+    title: '遥感影像分析模块',
     keepAlive: true,
     componentName: 'ChangeDetectionPage',
   },

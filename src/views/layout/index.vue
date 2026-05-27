@@ -115,8 +115,23 @@ async function handleUserCommand(command) {
     // 处理修改用户资料的逻辑
     dialogFormVisible.value = true
   } else if (command === 'logout') {
-    await logout()
-    await redirectToLogin()
+    ElMessageBox.confirm(
+      '确定退出登录么',
+      '提醒',
+      {
+        confirmButtonText: '确认退出登录',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    ).then(async () => {
+      await logout()
+      ElMessage.success('退出登录')
+      await redirectToLogin()
+      
+    }).catch(() => {
+      ElMessage.info('已取消')
+    })
+    
   } else if (command === 'password') {
     // 处理修改密码的逻辑
     passDialogFormVisible.value = true
@@ -132,7 +147,9 @@ async function handleUserCommand(command) {
       }
     ).then(async () => {
       await deleteUser()
+      ElMessage.success('用户删除成功')
       await redirectToLogin()
+      
     }).catch(() => {
       ElMessage.info('已取消删除')
     })
@@ -218,7 +235,7 @@ function passBtnOk() {
             <el-icon>
               <View />
             </el-icon>
-            <span>遥感影像变化检测</span>
+            <span>遥感影像分析模块</span>
           </template>
           <el-menu-item index="/changeDetection/compare">
             影像比对
