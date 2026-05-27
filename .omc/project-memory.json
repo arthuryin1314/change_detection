@@ -160,21 +160,21 @@
   },
   "hotPaths": [
     {
+      "path": "src\\api\\segment.js",
+      "accessCount": 4,
+      "lastAccessed": 1779888730571,
+      "type": "file"
+    },
+    {
       "path": "src\\views\\identification\\index.vue",
-      "accessCount": 3,
-      "lastAccessed": 1779874240299,
+      "accessCount": 4,
+      "lastAccessed": 1779888730663,
       "type": "directory"
     },
     {
       "path": "vite.config.js",
       "accessCount": 3,
       "lastAccessed": 1779874304995,
-      "type": "file"
-    },
-    {
-      "path": "src\\api\\segment.js",
-      "accessCount": 3,
-      "lastAccessed": 1779874305059,
       "type": "file"
     },
     {
@@ -188,6 +188,18 @@
       "accessCount": 1,
       "lastAccessed": 1779874215948,
       "type": "directory"
+    },
+    {
+      "path": "src\\views\\identification\\component\\controlPanel.vue",
+      "accessCount": 1,
+      "lastAccessed": 1779888730626,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\identification\\component\\legendPanel.vue",
+      "accessCount": 1,
+      "lastAccessed": 1779888730724,
+      "type": "file"
     }
   ],
   "userDirectives": []

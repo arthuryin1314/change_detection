@@ -37,7 +37,6 @@ const SEGMENT_MAX_SIZE = 4096
 const map = ref(null)
 const selectedImageLayer = ref(null)
 const resultLayer = ref(null)
-const isIdentifying = ref(false)
 const resultOpacity = ref(0.7)
 const checkedLegends = ref(['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'])
 const imageCenter = ref(INITIAL_CENTER)
@@ -50,7 +49,7 @@ const selectedClassIds = computed(() => (
     .filter(classId => Number.isInteger(classId))
 ))
 let segmentRequestSeq = 0
-
+const isIdentifying = ref(false)
 function initMap() {
   if (map.value) {
     return
@@ -324,7 +323,6 @@ async function identify(selectedImage) {
     ElMessage.warning('地图尚未初始化完成')
     return
   }
-
   const imageBbox = normalizeImageBbox(selectedImage)
   if (!imageBbox) {
     ElMessage.warning('影像范围数据异常，无法进行地物识别')
