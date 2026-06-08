@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1779874196499,
+  "lastScanned": 1780891136880,
   "projectRoot": "E:\\change_detection\\change_detection",
   "techStack": {
     "languages": [
@@ -74,7 +74,7 @@
       "path": "dist",
       "purpose": "Distribution/build output",
       "fileCount": 3,
-      "lastAccessed": 1779874196469,
+      "lastAccessed": 1780891136848,
       "keyFiles": [
         "favicon.ico",
         "index.html",
@@ -85,7 +85,7 @@
       "path": "public",
       "purpose": "Public files",
       "fileCount": 2,
-      "lastAccessed": 1779874196469,
+      "lastAccessed": 1780891136848,
       "keyFiles": [
         "favicon.ico",
         "weixing.png"
@@ -95,7 +95,7 @@
       "path": "src",
       "purpose": "Source code",
       "fileCount": 2,
-      "lastAccessed": 1779874196475,
+      "lastAccessed": 1780891136853,
       "keyFiles": [
         "App.vue",
         "main.js"
@@ -105,7 +105,7 @@
       "path": "dist\\assets",
       "purpose": "Static assets",
       "fileCount": 29,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136853,
       "keyFiles": [
         "el-card-DGFn2Dlf.css",
         "el-form-item-DdFfujyr.css",
@@ -116,7 +116,7 @@
       "path": "src\\api",
       "purpose": "API routes",
       "fileCount": 3,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136853,
       "keyFiles": [
         "images.js",
         "segment.js",
@@ -127,7 +127,7 @@
       "path": "src\\assets",
       "purpose": "Static assets",
       "fileCount": 1,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136854,
       "keyFiles": [
         "地球图.jpeg"
       ]
@@ -136,7 +136,7 @@
       "path": "src\\components",
       "purpose": "UI components",
       "fileCount": 1,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136854,
       "keyFiles": [
         "mapTools.vue"
       ]
@@ -145,7 +145,7 @@
       "path": "src\\utils",
       "purpose": "Utility functions",
       "fileCount": 1,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136854,
       "keyFiles": [
         "request.js"
       ]
@@ -154,11 +154,17 @@
       "path": "src\\views",
       "purpose": "View templates",
       "fileCount": 0,
-      "lastAccessed": 1779874196476,
+      "lastAccessed": 1780891136854,
       "keyFiles": []
     }
   },
   "hotPaths": [
+    {
+      "path": "src\\views\\modelDatabase\\index.vue",
+      "accessCount": 15,
+      "lastAccessed": 1780922650046,
+      "type": "file"
+    },
     {
       "path": "src\\api\\segment.js",
       "accessCount": 4,
@@ -172,16 +178,28 @@
       "type": "directory"
     },
     {
+      "path": "",
+      "accessCount": 4,
+      "lastAccessed": 1780915272930,
+      "type": "directory"
+    },
+    {
       "path": "vite.config.js",
       "accessCount": 3,
       "lastAccessed": 1779874304995,
       "type": "file"
     },
     {
-      "path": "",
+      "path": "src\\views\\layout\\index.vue",
+      "accessCount": 3,
+      "lastAccessed": 1780891647451,
+      "type": "file"
+    },
+    {
+      "path": "src\\router\\modules\\modelDatabase.js",
       "accessCount": 2,
-      "lastAccessed": 1779874246151,
-      "type": "directory"
+      "lastAccessed": 1780891660050,
+      "type": "file"
     },
     {
       "path": "src",
@@ -199,6 +217,42 @@
       "path": "src\\views\\identification\\component\\legendPanel.vue",
       "accessCount": 1,
       "lastAccessed": 1779888730724,
+      "type": "file"
+    },
+    {
+      "path": "src\\router\\modules\\layout.js",
+      "accessCount": 1,
+      "lastAccessed": 1780891631285,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\database\\index.vue",
+      "accessCount": 1,
+      "lastAccessed": 1780891631470,
+      "type": "file"
+    },
+    {
+      "path": "C:\\Users\\Administrator\\Desktop\\ai 工作流prompt\\claude根据需求指定plan.md",
+      "accessCount": 1,
+      "lastAccessed": 1780915200972,
+      "type": "file"
+    },
+    {
+      "path": "src\\api\\model.js",
+      "accessCount": 1,
+      "lastAccessed": 1780915250302,
+      "type": "file"
+    },
+    {
+      "path": "src\\utils\\request.js",
+      "accessCount": 1,
+      "lastAccessed": 1780915277131,
+      "type": "file"
+    },
+    {
+      "path": "plan.md",
+      "accessCount": 1,
+      "lastAccessed": 1780915491232,
       "type": "file"
     }
   ],

@@ -848,7 +848,7 @@ async function changePage(page) {
     >
       <template #header>
         <div class="table-header">
-          <span class="table-title">影像资产列表</span>
+          <span class="table-title">影像储存仓库</span>
           <el-tag type="info">
             共 {{ imageNumber }} 条数据
           </el-tag>

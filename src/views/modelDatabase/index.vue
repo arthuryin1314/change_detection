@@ -1,0 +1,530 @@
+<script setup>
+import {
+  Search,
+  UploadFilled,
+} from '@element-plus/icons-vue'
+import { getModelList, uploadModel as uploadModelApi } from '@/api/model'
+import { ElMessage } from 'element-plus'
+import { onMounted, ref, watch } from 'vue'
+
+defineOptions({
+  name: 'ModelDatabasePage'
+})
+
+const searchQuery = ref('')
+const uploadDialogFormVisible = ref(false)
+const formLabelWidth = '120px'
+const modelFormRef = ref(null)
+const weightFileList = ref([])
+const modelFileList = ref([])
+const isUploading = ref(false)
+const isLoading = ref(false)
+const tableData = ref([])
+const total = ref(0)
+
+const modelTypeMap = {
+  semantic_segmentation: '地物识别',
+  change_detection: '变化检测',
+  target_extraction: '目标提取',
+}
+
+function formatModelType(row) {
+  return modelTypeMap[row.model_type] ?? row.model_type
+}
+
+async function fetchModels() {
+  isLoading.value = true
+  try {
+    const res = await getModelList({
+      page: pageForm.value.page,
+      pageSize: pageForm.value.pageSize,
+      keyword: searchQuery.value.trim(),
+    })
+    if (res.data.code === 200) {
+      tableData.value = res.data.data.items
+      total.value = res.data.data.total
+    }
+  } catch {
+    ElMessage.error('获取模型列表失败')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+let searchTimer = null
+watch(searchQuery, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    pageForm.value.page = 1
+    fetchModels()
+  }, 400)
+})
+
+onMounted(fetchModels)
+
+const modelTypeOptions = [
+  { label: '地物识别', value: 'semantic_segmentation' },
+  { label: '变化检测', value: 'change_detection' },
+  { label: '目标提取', value: 'target_extraction' },
+]
+const frameworkOptions = [
+  'PyTorch',
+  'TensorFlow',
+  'PaddlePaddle',
+  'ONNX',
+]
+const modelForm = ref({
+  model_name: '',
+  model_type: '',
+  framework: '',
+  weight: '',
+  model_file: '',
+  description: '',
+})
+const validateWeightFile = (_rule, _value, callback) => {
+  if (!weightFileList.value.length) {
+    callback(new Error('请上传模型权重'))
+    return
+  }
+
+  callback()
+}
+
+const validateModelFile = (_rule, _value, callback) => {
+  if (!modelFileList.value.length) {
+    callback(new Error('请上传模型文件'))
+    return
+  }
+
+  callback()
+}
+
+const modelFormRules = {
+  model_name: [
+    { required: true, message: '请输入模型名称', trigger: 'blur' },
+    { min: 2, max: 40, message: '模型名称长度为 2 到 40 个字符', trigger: 'blur' },
+  ],
+  model_type: [
+    { required: true, message: '请选择模型类型', trigger: 'change' }
+  ],
+  framework: [
+    { required: true, message: '请选择模型框架', trigger: 'change' }
+  ],
+  weight: [
+    { validator: validateWeightFile, trigger: 'change' }
+  ],
+  model_file: [
+    { validator: validateModelFile, trigger: 'change' }
+  ],
+  description: [
+    { required: true, message: '请输入模型描述', trigger: 'blur' },
+    { min: 5, max: 200, message: '模型描述长度为 5 到 200 个字符', trigger: 'blur' },
+  ]
+}
+const pageForm = ref({
+  page: 1,
+  pageSize: 10
+})
+
+function changePage(page) {
+  pageForm.value.page = page
+  fetchModels()
+}
+function filterHandler(value, row, column) {
+  const property = column.property
+  return row[property] === value
+}
+function beforeUploadWeight(rawFile) {
+  const isValid = /\.(pth|pt|h5|onnx|pdparams)$/i.test(rawFile.name)
+  if (!isValid) {
+    ElMessage.warning('模型权重仅支持 .pth、.pt、.h5、.onnx、.pdparams 文件')
+    return false
+  }
+
+  modelForm.value.weight = rawFile.name
+  return false
+}
+
+function beforeUploadModelFile(rawFile) {
+  const isValid = /\.(py|zip)$/i.test(rawFile.name)
+  if (!isValid) {
+    ElMessage.warning('模型文件仅支持 .py 或 .zip 文件')
+    return false
+  }
+
+  modelForm.value.model_file = rawFile.name
+  return false
+}
+
+function handleWeightRemove() {
+  modelForm.value.weight = ''
+  modelFormRef.value?.validateField('weight')
+}
+
+function handleModelFileRemove() {
+  modelForm.value.model_file = ''
+  modelFormRef.value?.validateField('model_file')
+}
+
+function handleWeightChange(file) {
+  modelForm.value.weight = file.name
+  modelFormRef.value?.validateField('weight')
+}
+
+function handleModelFileChange(file) {
+  modelForm.value.model_file = file.name
+  modelFormRef.value?.validateField('model_file')
+}
+
+function handleUploadExceed() {
+  ElMessage.warning('每项仅允许上传 1 个文件')
+}
+
+async function handleUploadSubmit(formEl) {
+  if (!formEl || isUploading.value) return
+
+  const valid = await formEl.validate().catch(() => false)
+  if (!valid) return
+
+  const formData = new FormData()
+  formData.append('model_name', modelForm.value.model_name)
+  formData.append('model_type', modelForm.value.model_type)
+  formData.append('framework', modelForm.value.framework)
+  formData.append('description', modelForm.value.description)
+  formData.append('weight', weightFileList.value[0].raw)
+  formData.append('model_file', modelFileList.value[0].raw)
+
+  isUploading.value = true
+  try {
+    const res = await uploadModelApi(formData)
+    if (res.data.code === 200) {
+      ElMessage.success('上传成功')
+      closeDialog(modelFormRef.value)
+      fetchModels()
+    }
+  } finally {
+    isUploading.value = false
+  }
+}
+function closeDialog(formEl) {
+  if (!formEl) return
+  formEl.resetFields()
+  weightFileList.value = []
+  modelFileList.value = []
+  uploadDialogFormVisible.value = false
+}
+</script>
+
+<template>
+  <div class="model-database-page">
+    <el-card
+      class="toolbar-card"
+      shadow="never"
+    >
+      <div class="toolbar-row">
+        <el-input
+          v-model="searchQuery"
+          class="search-input"
+          :prefix-icon="Search"
+          placeholder="搜索模型名称"
+          clearable
+        />
+        <div class="toolbar-actions">
+          <el-button
+            type="primary"
+            :icon="UploadFilled"
+            @click="uploadDialogFormVisible = true"
+          >
+            上传模型
+          </el-button>
+        </div>
+      </div>
+    </el-card>
+
+    <el-card
+      shadow="never"
+      class="table-card"
+    >
+      <template #header>
+        <div class="table-header">
+          <span class="table-title">模型储存仓库</span>
+          <el-tag type="info">
+            共 {{ total }} 条数据
+          </el-tag>
+        </div>
+      </template>
+      <el-table
+        :data="tableData"
+        :loading="isLoading"
+        class="asset-table"
+        table-layout="fixed"
+        style="width: 100%"
+      >
+        <el-table-column
+          prop="model_name"
+          label="模型名称"
+          align="center"
+        />
+        <el-table-column
+          prop="model_type"
+          label="模型类型"
+          align="center"
+          :formatter="formatModelType"
+          :filters="[
+            { text: '地物识别', value: 'semantic_segmentation' },
+            { text: '变化检测', value: 'change_detection' },
+          ]"
+          :filter-method="filterHandler"
+        />
+        <el-table-column
+          prop="framework"
+          label="模型框架"
+          align="center"
+        />
+        <el-table-column
+          prop="weight"
+          label="模型权重"
+          align="center"
+        />
+        <el-table-column
+          prop="model_file"
+          label="模型文件"
+          align="center"
+        />
+        <el-table-column
+          prop="description"
+          label="模型描述"
+          align="center"
+          min-width="180"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          label="操作"
+          align="center"
+        >
+          <template #default>
+            <el-button size="small">
+              编辑
+            </el-button>
+            <el-button size="small">
+              模型详情
+            </el-button>
+            <el-button
+              size="small"
+              type="danger"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="pagination-wrap">
+        <el-pagination
+          background
+          layout="prev, pager, next"
+          :current-page="pageForm.page"
+          :page-size="pageForm.pageSize"
+          :total="total"
+          @current-change="changePage"
+        />
+      </div>
+    </el-card>
+    <el-dialog
+      v-model="uploadDialogFormVisible"
+      title="上传模型"
+      width="500"
+    >
+      <el-form
+        ref="modelFormRef"
+        :model="modelForm"
+        :rules="modelFormRules"
+        class="model-form"
+      >
+        <el-form-item
+          label="模型名称"
+          :label-width="formLabelWidth"
+          prop="model_name"
+        >
+          <el-input
+            v-model="modelForm.model_name"
+            placeholder="请输入模型名称"
+            autocomplete="off"
+          />
+        </el-form-item>
+        <el-form-item
+          label="模型类型"
+          :label-width="formLabelWidth"
+          prop="model_type"
+        >
+          <el-select
+            v-model="modelForm.model_type"
+            placeholder="请选择模型类型"
+          >
+            <el-option
+              v-for="item in modelTypeOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="模型框架"
+          :label-width="formLabelWidth"
+          prop="framework"
+        >
+          <el-select
+            v-model="modelForm.framework"
+            placeholder="请选择模型框架"
+          >
+            <el-option
+              v-for="item in frameworkOptions"
+              :key="item"
+              :label="item"
+              :value="item"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="模型权重"
+          :label-width="formLabelWidth"
+          prop="weight"
+        >
+          <el-upload
+            v-model:file-list="weightFileList"
+            class="upload-demo"
+            action="#"
+            :auto-upload="false"
+            :limit="1"
+            accept=".pth,.pt,.h5,.onnx,.pdparams"
+            :before-upload="beforeUploadWeight"
+            :on-change="handleWeightChange"
+            :on-remove="handleWeightRemove"
+            :on-exceed="handleUploadExceed"
+          >
+            <el-button type="primary">
+              上传权重文件
+            </el-button>
+          </el-upload>
+        </el-form-item>
+        <el-form-item
+          label="模型文件"
+          :label-width="formLabelWidth"
+          prop="model_file"
+        >
+          <el-upload
+            v-model:file-list="modelFileList"
+            class="upload-demo"
+            action="#"
+            :auto-upload="false"
+            :limit="1"
+            accept=".py,.zip"
+            :before-upload="beforeUploadModelFile"
+            :on-change="handleModelFileChange"
+            :on-remove="handleModelFileRemove"
+            :on-exceed="handleUploadExceed"
+          >
+            <el-button type="primary">
+              上传模型文件
+            </el-button>
+          </el-upload>
+        </el-form-item>
+        <el-form-item
+          label="模型描述"
+          :label-width="formLabelWidth"
+          prop="description"
+        >
+          <el-input
+            v-model="modelForm.description"
+            type="textarea"
+            :rows="3"
+            placeholder="请输入模型描述"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="closeDialog(modelFormRef)">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="isUploading"
+            :disabled="isUploading"
+            @click="handleUploadSubmit(modelFormRef)"
+          >
+            确认
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.model-database-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toolbar-card,
+.table-card {
+  border-radius: 10px;
+}
+
+.toolbar-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.search-input {
+  max-width: 520px;
+}
+
+.toolbar-actions {
+  margin-left: auto;
+}
+
+.table-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.table-title {
+  font-size: 22px;
+  color: #1f2f46;
+  font-weight: 700;
+}
+
+.table-header :deep(.el-tag) {
+  font-size: 15px;
+  line-height: 1;
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+
+.table-header :deep(.el-tag__content) {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.model-form :deep(.el-select) {
+  width: 100%;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+</style>

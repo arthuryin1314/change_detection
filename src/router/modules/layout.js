@@ -1,7 +1,7 @@
 import databaseRouter from './database'
 import changeDetectionRouter from './changeDetection'
 import statisticRouter from './statistic'
-
+import modelDatabaseRouter from './modelDatabase'
 const layoutRouter = {
   path:'/',
   component:()=>import('@/views/layout/index.vue'),
@@ -11,6 +11,7 @@ const layoutRouter = {
     databaseRouter,
     changeDetectionRouter,
     statisticRouter,
+    modelDatabaseRouter
   ]
 }
 export default layoutRouter

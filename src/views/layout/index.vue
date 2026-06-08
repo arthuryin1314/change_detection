@@ -127,11 +127,11 @@ async function handleUserCommand(command) {
       await logout()
       ElMessage.success('退出登录')
       await redirectToLogin()
-      
+
     }).catch(() => {
       ElMessage.info('已取消')
     })
-    
+
   } else if (command === 'password') {
     // 处理修改密码的逻辑
     passDialogFormVisible.value = true
@@ -149,7 +149,7 @@ async function handleUserCommand(command) {
       await deleteUser()
       ElMessage.success('用户删除成功')
       await redirectToLogin()
-      
+
     }).catch(() => {
       ElMessage.info('已取消删除')
     })
@@ -229,6 +229,12 @@ function passBtnOk() {
             <DataAnalysis />
           </el-icon>
           <span>遥感影像数据管理</span>
+        </el-menu-item>
+        <el-menu-item index="/modelDatabase">
+          <el-icon>
+            <View />
+          </el-icon>
+          <span>模型仓库</span>
         </el-menu-item>
         <el-sub-menu index="/changeDetection">
           <template #title>
@@ -448,202 +454,202 @@ function passBtnOk() {
 
 <style scoped>
 .layout-page {
-    min-height: 100vh;
-    display: flex;
-    background: #f4f6fa;
+  min-height: 100vh;
+  display: flex;
+  background: #f4f6fa;
 }
 
 .layout-aside {
-    width: 230px;
-    border-right: 1px solid #e8edf2;
-    background: #fff;
+  width: 230px;
+  border-right: 1px solid #e8edf2;
+  background: #fff;
 }
 
 .brand {
-    height: 74px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 16px;
-    border-bottom: 1px solid #eef2f6;
+  height: 74px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid #eef2f6;
 }
 
 .brand-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    background: #409eff;
-    color: #fff;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-weight: 700;
-    font-size: 20px;
-    line-height: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #409eff;
+  color: #fff;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
 }
 
 .brand-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: #25324b;
+  font-size: 18px;
+  font-weight: 600;
+  color: #25324b;
 }
 
 .brand-sub {
-    font-size: 12px;
-    color: #a0afc5;
+  font-size: 12px;
+  color: #a0afc5;
 }
 
 .menu-title {
-    padding: 16px 18px 6px;
-    font-size: 12px;
-    color: #8a98ad;
-    letter-spacing: 1px;
+  padding: 16px 18px 6px;
+  font-size: 12px;
+  color: #8a98ad;
+  letter-spacing: 1px;
 }
 
 .layout-menu {
-    border-right: none;
+  border-right: none;
 }
 
 .layout-main {
-    flex: 1;
-    min-width: 0;
+  flex: 1;
+  min-width: 0;
 }
 
 .layout-header {
-    height: 74px;
-    padding: 0 28px;
-    border-bottom: 1px solid #e8edf2;
-    background: #fff;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  height: 74px;
+  padding: 0 28px;
+  border-bottom: 1px solid #e8edf2;
+  background: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 
 .header-right {
-    justify-self: end;
-    display: flex;
-    align-items: center;
-    gap: 14px;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .header-icon {
-    font-size: 36px;
-    color: #70829b;
-    cursor: pointer;
+  font-size: 36px;
+  color: #70829b;
+  cursor: pointer;
 }
 
 .user-avatar :deep(.el-avatar__text) {
-    font-size: 32px;
-    font-weight: 800;
+  font-size: 32px;
+  font-weight: 800;
 }
 
 .user-dropdown {
-    display: flex;
-    align-items: center;
+  display: flex;
+  align-items: center;
 }
 
 .dropdown-trigger {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    border: 1px solid #e8edf2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: all 0.2s;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid #e8edf2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
 }
 
 .dropdown-trigger:hover {
-    border-color: transparent;
-    background: #f4f6fa;
+  border-color: transparent;
+  background: #f4f6fa;
 }
 
 .dropdown-trigger:focus,
 .dropdown-trigger:focus-visible {
-    outline: none;
-    box-shadow: none;
+  outline: none;
+  box-shadow: none;
 }
 
 :deep(.user-dropdown .el-tooltip__trigger:focus),
 :deep(.user-dropdown .el-tooltip__trigger:focus-visible) {
-    outline: none;
-    box-shadow: none;
+  outline: none;
+  box-shadow: none;
 }
 
 .dropdown-icon {
-    font-size: 18px;
-    color: #70829b;
+  font-size: 18px;
+  color: #70829b;
 }
 
 :deep(.user-dropdown-menu) {
-    border-radius: 10px;
-    padding: 6px;
+  border-radius: 10px;
+  padding: 6px;
 }
 
 :deep(.user-dropdown-menu .el-dropdown-menu__item) {
-    border-radius: 6px;
-    min-width: 120px;
+  border-radius: 6px;
+  min-width: 120px;
 }
 
 .crumb-text {
-    margin-left: 4px;
+  margin-left: 4px;
 }
 
 .layout-content {
-    padding: 20px;
+  padding: 20px;
 }
 
 .layout-content.no-padding {
-    padding: 0;
+  padding: 0;
 }
 
 :deep(.profile-dialog .el-dialog) {
-    border-radius: 12px;
+  border-radius: 12px;
 }
 
 :deep(.profile-dialog .el-dialog__header) {
-    margin-right: 0;
-    padding: 20px 24px 12px;
-    border-bottom: 1px solid #eef2f6;
+  margin-right: 0;
+  padding: 20px 24px 12px;
+  border-bottom: 1px solid #eef2f6;
 }
 
 :deep(.profile-dialog .el-dialog__title) {
-    font-size: 16px;
-    font-weight: 600;
-    color: #25324b;
+  font-size: 16px;
+  font-weight: 600;
+  color: #25324b;
 }
 
 :deep(.profile-dialog .el-dialog__body) {
-    padding: 18px 24px 8px;
+  padding: 18px 24px 8px;
 }
 
 .profile-form {
-    padding-right: 12px;
+  padding-right: 12px;
 }
 
 .profile-form-item {
-    margin-bottom: 18px;
+  margin-bottom: 18px;
 }
 
 :deep(.profile-form .el-form-item__label) {
-    color: #53627a;
-    font-weight: 500;
+  color: #53627a;
+  font-weight: 500;
 }
 
 :deep(.profile-form .el-input__wrapper) {
-    width: 100%;
+  width: 100%;
 }
 
 :deep(.profile-dialog .el-dialog__footer) {
-    padding: 8px 24px 20px;
-    border-top: 1px solid #f2f5f9;
+  padding: 8px 24px 20px;
+  border-top: 1px solid #f2f5f9;
 }
 
 .dialog-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>
