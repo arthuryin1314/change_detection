@@ -15,3 +15,18 @@ export function getModelList(params) {
     params
   })
 }
+
+export function updateModel(id, formData) {
+  return request({
+    url: `/models/${id}`,
+    method: 'put',
+    data: formData
+  })
+}
+
+export function deleteModel(id) {
+  return request({
+    url: `/models/${id}`,
+    method: 'delete'
+  })
+}

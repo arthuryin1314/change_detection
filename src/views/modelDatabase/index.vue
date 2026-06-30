@@ -3,8 +3,13 @@ import {
   Search,
   UploadFilled,
 } from '@element-plus/icons-vue'
-import { getModelList, uploadModel as uploadModelApi } from '@/api/model'
-import { ElMessage } from 'element-plus'
+import {
+  deleteModel,
+  getModelList,
+  updateModel,
+  uploadModel as uploadModelApi,
+} from '@/api/model'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, ref, watch } from 'vue'
 
 defineOptions({
@@ -21,6 +26,20 @@ const isUploading = ref(false)
 const isLoading = ref(false)
 const tableData = ref([])
 const total = ref(0)
+const editDialogVisible = ref(false)
+const isEditing = ref(false)
+const editFormRef = ref(null)
+const editWeightFileList = ref([])
+const editModelFileList = ref([])
+const editForm = ref({
+  id: null,
+  model_name: '',
+  model_type: '',
+  framework: '',
+  description: '',
+  current_weight: '',
+  current_model_file: '',
+})
 
 const modelTypeMap = {
   semantic_segmentation: '地物识别',
@@ -121,6 +140,14 @@ const modelFormRules = {
     { min: 5, max: 200, message: '模型描述长度为 5 到 200 个字符', trigger: 'blur' },
   ]
 }
+const editFormRules = {
+  model_name: modelFormRules.model_name,
+  model_type: modelFormRules.model_type,
+  framework: modelFormRules.framework,
+  description: [
+    { max: 200, message: '模型描述不超过 200 个字符', trigger: 'blur' },
+  ],
+}
 const pageForm = ref({
   page: 1,
   pageSize: 10
@@ -213,6 +240,80 @@ function closeDialog(formEl) {
   modelFileList.value = []
   uploadDialogFormVisible.value = false
 }
+
+function handleEdit(row) {
+  Object.assign(editForm.value, {
+    id: row.id,
+    model_name: row.model_name,
+    model_type: row.model_type,
+    framework: row.framework,
+    description: row.description,
+    current_weight: row.weight,
+    current_model_file: row.model_file,
+  })
+  editWeightFileList.value = []
+  editModelFileList.value = []
+  editDialogVisible.value = true
+}
+
+function closeEditDialog(formEl) {
+  formEl?.resetFields()
+  editWeightFileList.value = []
+  editModelFileList.value = []
+  editDialogVisible.value = false
+}
+
+async function handleEditSubmit(formEl) {
+  if (!formEl || isEditing.value) return
+
+  const valid = await formEl.validate().catch(() => false)
+  if (!valid) return
+
+  const formData = new FormData()
+  formData.append('model_name', editForm.value.model_name)
+  formData.append('model_type', editForm.value.model_type)
+  formData.append('framework', editForm.value.framework)
+  formData.append('description', editForm.value.description ?? '')
+  if (editWeightFileList.value.length) {
+    formData.append('weight', editWeightFileList.value[0].raw)
+  }
+  if (editModelFileList.value.length) {
+    formData.append('model_file', editModelFileList.value[0].raw)
+  }
+
+  isEditing.value = true
+  try {
+    const res = await updateModel(editForm.value.id, formData)
+    if (res.data.code === 200) {
+      ElMessage.success('更新成功')
+      closeEditDialog(editFormRef.value)
+      fetchModels()
+    } else {
+      ElMessage.error(res.data.message || '更新失败')
+    }
+  } catch {
+    ElMessage.error('更新失败')
+  } finally {
+    isEditing.value = false
+  }
+}
+
+async function handleDelete(row) {
+  try {
+    await ElMessageBox.confirm(`确认删除模型「${row.model_name}」？`, '提示', {
+      type: 'warning',
+    })
+    const res = await deleteModel(row.id)
+    if (res.data.code === 200) {
+      ElMessage.success('删除成功')
+      fetchModels()
+    } else {
+      ElMessage.error(res.data.message || '删除失败')
+    }
+  } catch {
+    // 用户点取消，不处理
+  }
+}
 </script>
 
 <template>
@@ -302,16 +403,17 @@ function closeDialog(formEl) {
           label="操作"
           align="center"
         >
-          <template #default>
-            <el-button size="small">
+          <template #default="scope">
+            <el-button
+              size="small"
+              @click="handleEdit(scope.row)"
+            >
               编辑
-            </el-button>
-            <el-button size="small">
-              模型详情
             </el-button>
             <el-button
               size="small"
               type="danger"
+              @click="handleDelete(scope.row)"
             >
               删除
             </el-button>
@@ -458,6 +560,133 @@ function closeDialog(formEl) {
         </div>
       </template>
     </el-dialog>
+    <el-dialog
+      v-model="editDialogVisible"
+      title="编辑模型"
+      width="500"
+    >
+      <el-form
+        ref="editFormRef"
+        :model="editForm"
+        :rules="editFormRules"
+        class="model-form"
+      >
+        <el-form-item
+          label="模型名称"
+          :label-width="formLabelWidth"
+          prop="model_name"
+        >
+          <el-input
+            v-model="editForm.model_name"
+            placeholder="请输入模型名称"
+            autocomplete="off"
+          />
+        </el-form-item>
+        <el-form-item
+          label="模型类型"
+          :label-width="formLabelWidth"
+          prop="model_type"
+        >
+          <el-select
+            v-model="editForm.model_type"
+            placeholder="请选择模型类型"
+          >
+            <el-option
+              v-for="item in modelTypeOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="模型框架"
+          :label-width="formLabelWidth"
+          prop="framework"
+        >
+          <el-select
+            v-model="editForm.framework"
+            placeholder="请选择模型框架"
+          >
+            <el-option
+              v-for="item in frameworkOptions"
+              :key="item"
+              :label="item"
+              :value="item"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="模型描述"
+          :label-width="formLabelWidth"
+          prop="description"
+        >
+          <el-input
+            v-model="editForm.description"
+            type="textarea"
+            :rows="3"
+            placeholder="请输入模型描述"
+          />
+        </el-form-item>
+        <el-form-item
+          label="模型权重"
+          :label-width="formLabelWidth"
+        >
+          <div class="current-file">
+            当前文件：{{ editForm.current_weight }}
+          </div>
+          <el-upload
+            v-model:file-list="editWeightFileList"
+            class="upload-demo"
+            action="#"
+            :auto-upload="false"
+            :limit="1"
+            accept=".pth,.pt,.h5,.onnx,.pdparams"
+            :on-exceed="handleUploadExceed"
+          >
+            <el-button type="primary">
+              替换权重文件
+            </el-button>
+          </el-upload>
+        </el-form-item>
+        <el-form-item
+          label="模型文件"
+          :label-width="formLabelWidth"
+        >
+          <div class="current-file">
+            当前文件：{{ editForm.current_model_file }}
+          </div>
+          <el-upload
+            v-model:file-list="editModelFileList"
+            class="upload-demo"
+            action="#"
+            :auto-upload="false"
+            :limit="1"
+            accept=".py,.zip"
+            :on-exceed="handleUploadExceed"
+          >
+            <el-button type="primary">
+              替换模型文件
+            </el-button>
+          </el-upload>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="closeEditDialog(editFormRef)">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="isEditing"
+            :disabled="isEditing"
+            @click="handleEditSubmit(editFormRef)"
+          >
+            确认
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -520,6 +749,12 @@ function closeDialog(formEl) {
 
 .model-form :deep(.el-select) {
   width: 100%;
+}
+
+.current-file {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 6px;
 }
 
 .dialog-footer {
