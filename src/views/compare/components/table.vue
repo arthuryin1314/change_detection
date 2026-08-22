@@ -35,7 +35,7 @@ async function handlePageChange(page) {
 onMounted(async () => {
     await fetchImageList()
 })
-//传递选择的数据
+//传递选择的数据，为了页面之间的交互
 const emit = defineEmits(['rowSelected'])
 function handleCurrentChange(currentRow) {
     emit('rowSelected', currentRow)
