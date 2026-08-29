@@ -1,34 +1,18 @@
 import request from '@/utils/request'
-import type { ApiResponse } from '@/types/common'
 import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
 
-export function uploadModel(data: FormData) {
-  return request<ApiResponse<ModelRecord>>({
-    url: '/models/upload',
-    method: 'post',
-    data
-  })
+export function uploadModel(data: FormData): Promise<ModelRecord> {
+  return request.post<ModelRecord>('/models/upload', data)
 }
 
-export function getModelList(params: ModelListParams) {
-  return request<ApiResponse<ModelListData>>({
-    url: '/models/list',
-    method: 'get',
-    params
-  })
+export function getModelList(params: ModelListParams): Promise<ModelListData> {
+  return request.get<ModelListData>('/models/list', { params })
 }
 
-export function updateModel(id: number, formData: FormData) {
-  return request<ApiResponse>({
-    url: `/models/${id}`,
-    method: 'put',
-    data: formData
-  })
+export function updateModel(id: number, formData: FormData): Promise<null> {
+  return request.put<null>(`/models/${id}`, formData)
 }
 
-export function deleteModel(id: number) {
-  return request<ApiResponse>({
-    url: `/models/${id}`,
-    method: 'delete'
-  })
+export function deleteModel(id: number): Promise<null> {
+  return request.delete<null>(`/models/${id}`)
 }

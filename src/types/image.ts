@@ -1,5 +1,3 @@
-import type { PaginatedData } from './common'
-
 export interface ImageRecord {
   id: number
   image_name: string
@@ -30,11 +28,6 @@ export interface ImagePage {
   page: number
   pageSize: number
   totalPages: number
-}
-
-export interface ImageListData extends PaginatedData<ImageRecord> {
-  page_size: number
-  total_pages: number
 }
 
 export interface UploadInitPayload {

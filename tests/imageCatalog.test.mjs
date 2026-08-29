@@ -1,165 +1,126 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import axios from 'axios'
 import { createServer } from 'vite'
 
 const requests = []
 let responseData
+const originalAdapter = axios.defaults.adapter
 
-globalThis.__imageCatalogRequest = async (config) => {
+axios.defaults.adapter = async config => {
   requests.push(config)
-  return { data: responseData }
+  return {
+    data: { code: 200, message: 'success', data: responseData },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  }
 }
 
 const server = await createServer({
   configFile: false,
   optimizeDeps: { noDiscovery: true },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { middlewareMode: true },
   plugins: [{
-    name: 'image-catalog-request-adapter',
+    name: 'request-dependencies',
     enforce: 'pre',
     resolveId(id) {
-      if (id === '@/utils/request') return '\0image-catalog-request-adapter'
+      const normalized = id.replaceAll('\\', '/')
+      if (id === '@/stores/users' || normalized.endsWith('/src/stores/users')) return '\0mock:store'
+      if (id === '@/router' || normalized.endsWith('/src/router')) return '\0mock:router'
     },
     load(id) {
-      if (id === '\0image-catalog-request-adapter') {
-        return 'export default config => globalThis.__imageCatalogRequest(config)'
+      if (id === '\0mock:store') {
+        return 'export const useUsersStore = () => ({ token: null, userInfo: null })'
+      }
+      if (id === '\0mock:router') {
+        return 'export default { replace: async () => {} }'
       }
     },
   }],
 })
 
-const { getImageDetails, queryImages } = await server.ssrLoadModule('/src/api/images.ts')
+const { default: request } = await server.ssrLoadModule('/src/utils/request.ts')
+const images = await server.ssrLoadModule('/src/api/images.ts')
+const { segmentImage } = await server.ssrLoadModule('/src/api/segment.ts')
 
 after(async () => {
   await server.close()
-  delete globalThis.__imageCatalogRequest
+  axios.defaults.adapter = originalAdapter
 })
 
-test('queryImages normalizes the current paginated list response', async () => {
+test('request unwraps the common response envelope', async () => {
+  requests.length = 0
+  responseData = { id: 1 }
+
+  assert.deepEqual(await request.get('/example'), { id: 1 })
+  assert.equal(requests[0].url, '/example')
+  assert.equal(requests[0].method, 'get')
+})
+
+test('queryImages delegates the query unchanged', async () => {
   requests.length = 0
   responseData = {
-    code: 200,
-    message: '获取成功',
-    data: {
-      items: [{ id: 1, image_name: '杭州影像' }],
-      total: 21,
-      page: 2,
-      page_size: 10,
-      total_pages: 3,
-    },
-  }
-
-  const page = await queryImages({ page: 2, pageSize: 10 })
-
-  assert.deepEqual(requests, [{
-    url: '/images/list',
-    method: 'get',
-    params: { page: 2, pageSize: 10 },
-  }])
-  assert.deepEqual(page, {
     items: [{ id: 1, image_name: '杭州影像' }],
     total: 21,
     page: 2,
     pageSize: 10,
     totalPages: 3,
-  })
-})
-
-test('queryImages searches by a trimmed keyword and paginates the result locally', async () => {
-  requests.length = 0
-  responseData = {
-    code: 200,
-    message: '搜索成功',
-    data: [
-      { id: 1, image_name: '影像 1' },
-      { id: 2, image_name: '影像 2' },
-      { id: 3, image_name: '影像 3' },
-    ],
   }
 
-  const page = await queryImages({ page: 2, pageSize: 2, keyword: '  影像  ' })
+  assert.deepEqual(await images.queryImages({ page: 2, pageSize: 10 }), responseData)
+  assert.equal(requests[0].url, '/images')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 2, pageSize: 10 })
+})
 
-  assert.deepEqual(requests, [{
-    url: '/images/search',
-    method: 'get',
-    params: { q: '影像' },
-  }])
-  assert.deepEqual(page, {
+test('queryImages delegates keyword pagination to the backend', async () => {
+  requests.length = 0
+  responseData = {
     items: [{ id: 3, image_name: '影像 3' }],
     total: 3,
     page: 2,
     pageSize: 2,
     totalPages: 2,
-  })
-})
-
-test(
-  'queryImages treats a blank keyword as a list query and paginates a legacy bare array',
-  async () => {
-    requests.length = 0
-    responseData = [
-      { id: 1, image_name: '历史影像 1' },
-      { id: 2, image_name: '历史影像 2' },
-      { id: 3, image_name: '历史影像 3' },
-    ]
-
-    const page = await queryImages({ page: 2, pageSize: 2, keyword: '   ' })
-
-    assert.deepEqual(requests, [{
-      url: '/images/list',
-      method: 'get',
-      params: { page: 2, pageSize: 2 },
-    }])
-    assert.deepEqual(page, {
-      items: [{ id: 3, image_name: '历史影像 3' }],
-      total: 3,
-      page: 2,
-      pageSize: 2,
-      totalPages: 2,
-    })
-  },
-)
-
-test('getImageDetails unwraps the current response envelope', async () => {
-  requests.length = 0
-  responseData = {
-    code: 200,
-    message: '获取成功',
-    data: { id: 7, image_name: '详情影像' },
   }
 
-  const image = await getImageDetails(7)
-
-  assert.deepEqual(requests, [{ url: '/images/7', method: 'get' }])
-  assert.deepEqual(image, { id: 7, image_name: '详情影像' })
+  assert.deepEqual(
+    await images.queryImages({ page: 2, pageSize: 2, keyword: '影像' }),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/images')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 2, pageSize: 2, keyword: '影像' })
 })
 
-test('getImageDetails accepts a legacy bare image record', async () => {
+test('getImageDetails returns the unwrapped record', async () => {
   requests.length = 0
-  responseData = { id: 8, image_name: '历史详情影像' }
+  responseData = { id: 7, image_name: '详情影像' }
 
-  const image = await getImageDetails(8)
-
-  assert.deepEqual(image, { id: 8, image_name: '历史详情影像' })
+  assert.deepEqual(await images.getImageDetails(7), responseData)
+  assert.equal(requests[0].url, '/images/7')
+  assert.equal(requests[0].method, 'get')
 })
 
-test('queryImages safely derives invalid pagination metadata', async () => {
-  responseData = {
-    code: 200,
-    message: '获取成功',
-    data: {
-      items: [{ id: 9, image_name: '缺少分页元数据' }],
-      total: 'invalid',
-      page: 'invalid',
-      page_size: 0,
-    },
-  }
+test('upload and segmentation keep their request configuration', async () => {
+  requests.length = 0
+  responseData = { upload_id: 'upload-1', chunk_index: 0 }
+  const formData = new FormData()
+  formData.append('chunk', 'data')
 
-  assert.deepEqual(await queryImages({ page: 2, pageSize: 10 }), {
-    items: [{ id: 9, image_name: '缺少分页元数据' }],
-    total: 1,
-    page: 2,
-    pageSize: 10,
-    totalPages: 1,
-  })
+  await images.uploadImageChunk(formData)
+  assert.equal(requests[0].url, '/images/upload/chunk')
+  assert.equal(requests[0].method, 'post')
+  assert.equal(requests[0].data, formData)
+  assert.equal(requests[0].silentError, true)
+  assert.equal(requests[0].headers.get('Content-Type'), 'multipart/form-data')
+
+  const payload = { image_id: 1, bbox: '0,0,1,1', width: 1, height: 1, srs: 'EPSG:4326' }
+  responseData = { image: 'result', bbox: payload.bbox }
+  assert.deepEqual(await segmentImage(payload), responseData)
+  assert.equal(requests[1].timeout, 300000)
+  assert.deepEqual(JSON.parse(requests[1].data), payload)
 })

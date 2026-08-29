@@ -55,8 +55,8 @@ function backToLogin() {
 function btnOk() {
   signForm.value?.validate(async (valid) => {
     if (valid) {
-      const res = await register(form.value)
-      usersStore.token = res.data.data.token
+      const auth = await register(form.value)
+      usersStore.token = auth.token
       ElMessage({
         message: '注册成功',
         type: 'success',

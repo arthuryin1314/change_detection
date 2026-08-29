@@ -227,7 +227,7 @@ async function identify(selectedImage: ImageRecord | null): Promise<void> {
     const bboxStr = imageBbox.join(',')
     const { width, height } = calculateSegmentSize(imageBbox)
 
-    const response = await segmentImage({
+    const result = await segmentImage({
       image_id: selectedImage.id,
       bbox: bboxStr,
       width,
@@ -240,8 +240,7 @@ async function identify(selectedImage: ImageRecord | null): Promise<void> {
       return
     }
 
-    const result = response.data?.data
-    const imageData = result?.image
+    const imageData = result.image
 
     if (!imageData) {
       throw new Error('推理结果数据格式异常')

@@ -30,10 +30,10 @@ const rules: FormRules<LoginPayload> = {
 function btnOk() {
   loginForm.value?.validate(async (valid) => {
     if (valid) {
-      const res = await login(form.value)
-      usersStore.token = res.data.data.token
+      const auth = await login(form.value)
+      usersStore.token = auth.token
 
-      ElMessage.success(res.data?.message)
+      ElMessage.success('登录成功')
       router.push('/')
     }
   })

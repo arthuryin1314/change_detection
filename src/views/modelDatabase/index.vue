@@ -83,15 +83,13 @@ function formatModelType(row: ModelRecord) {
 async function fetchModels() {
   isLoading.value = true
   try {
-    const res = await getModelList({
+    const page = await getModelList({
       page: pageForm.value.page,
       pageSize: pageForm.value.pageSize,
       keyword: searchQuery.value.trim(),
     })
-    if (res.data.code === 200) {
-      tableData.value = res.data.data.items
-      total.value = res.data.data.total
-    }
+    tableData.value = page.items
+    total.value = page.total
   } catch {
     ElMessage.error('获取模型列表失败')
   } finally {
@@ -252,12 +250,10 @@ async function handleUploadSubmit(formEl?: FormInstance) {
 
   isUploading.value = true
   try {
-    const res = await uploadModelApi(formData)
-    if (res.data.code === 200) {
-      ElMessage.success('上传成功')
-      closeDialog(modelFormRef.value)
-      fetchModels()
-    }
+    await uploadModelApi(formData)
+    ElMessage.success('上传成功')
+    closeDialog(modelFormRef.value)
+    fetchModels()
   } finally {
     isUploading.value = false
   }
@@ -312,14 +308,10 @@ async function handleEditSubmit(formEl?: FormInstance) {
 
   isEditing.value = true
   try {
-    const res = await updateModel(editForm.value.id!, formData)
-    if (res.data.code === 200) {
-      ElMessage.success('更新成功')
-      closeEditDialog(editFormRef.value)
-      fetchModels()
-    } else {
-      ElMessage.error(res.data.message || '更新失败')
-    }
+    await updateModel(editForm.value.id!, formData)
+    ElMessage.success('更新成功')
+    closeEditDialog(editFormRef.value)
+    fetchModels()
   } catch {
     ElMessage.error('更新失败')
   } finally {
@@ -332,13 +324,9 @@ async function handleDelete(row: ModelRecord) {
     await ElMessageBox.confirm(`确认删除模型「${row.model_name}」？`, '提示', {
       type: 'warning',
     })
-    const res = await deleteModel(row.id)
-    if (res.data.code === 200) {
-      ElMessage.success('删除成功')
-      fetchModels()
-    } else {
-      ElMessage.error(res.data.message || '删除失败')
-    }
+    await deleteModel(row.id)
+    ElMessage.success('删除成功')
+    fetchModels()
   } catch {
     // 用户点取消，不处理
   }

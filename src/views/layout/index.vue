@@ -51,11 +51,11 @@ const breadcrumbs = computed(() => {
  * 拉取当前登录用户信息，同步更新 userInfo、store 及表单初始值
  */
 async function getInfo() {
-  const res = await getUserInfo()
-  userInfo.value = res.data.data
-  userStore.userInfo = res.data.data
-  userInfoForm.value.username = res.data.data?.username || ''
-  userInfoForm.value.telNum = res.data.data?.telNum || ''
+  const user = await getUserInfo()
+  userInfo.value = user
+  userStore.userInfo = user
+  userInfoForm.value.username = user.username || ''
+  userInfoForm.value.telNum = user.telNum || ''
 }
 onMounted(async () => {
   await getInfo()
@@ -185,12 +185,10 @@ const formLabelWidth = '88px'
 async function infoBtnOk() {
   formRef.value?.validate(async (valid) => {
     if (valid) {
-      const res = await updateUserInfo(userInfoForm.value)
-      if (res.data.code === 200) {
-        userStore.userInfo = res.data.data
-        dialogFormVisible.value = false
-        getInfo()
-      }
+      const user = await updateUserInfo(userInfoForm.value)
+      userStore.userInfo = user
+      dialogFormVisible.value = false
+      getInfo()
     } else {
       ElMessage.error('请填写完整信息')
       return
@@ -203,13 +201,11 @@ async function infoBtnOk() {
 function passBtnOk() {
   passFormRef.value?.validate(async (valid) => {
     if (valid) {
-      const res = await updatePassword(passWordForm.value)
-      if (res.data.code === 200) {
-        ElMessage.success('修改密码成功')
-        passDialogFormVisible.value = false
-        passFormRef.value?.resetFields()
-        await redirectToLogin()
-      }
+      await updatePassword(passWordForm.value)
+      ElMessage.success('修改密码成功')
+      passDialogFormVisible.value = false
+      passFormRef.value?.resetFields()
+      await redirectToLogin()
     } else {
       ElMessage.error('请填写完整信息')
       return

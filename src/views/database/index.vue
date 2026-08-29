@@ -6,7 +6,6 @@ import {
 import { onMounted, onBeforeUnmount, ref, shallowRef, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, UploadFile, UploadRawFile, UploadUserFile } from 'element-plus'
-import type { AxiosResponse } from 'axios'
 import SparkMD5 from 'spark-md5'
 import {
   queryImages,
@@ -30,7 +29,7 @@ import {
   fitMapToBbox,
   parseWmsConfig,
 } from '@/components/map/openlayers'
-import type { ApiResponse, PaginationParams } from '@/types/common'
+import type { PaginationParams } from '@/types/common'
 import type { ImageRecord } from '@/types/image'
 
 defineOptions({
@@ -183,19 +182,6 @@ function formatDateToYmd(value: string | Date | null | undefined): string {
 }
 
 /**
- * 兼容后端多种响应结构，统一取出 data 载荷
- * @param {object} res - axios 响应对象
- * @returns {object}
- */
-function getResponseData<T extends object>(res: AxiosResponse<ApiResponse<T> | T>): T {
-  const data = res.data
-  if ('data' in data) {
-    return data.data || data as unknown as T
-  }
-  return data
-}
-
-/**
  * 逐分片计算文件 MD5，用于秒传校验和断点续传
  * @param {File} file
  * @returns {Promise<string>} MD5 hex 字符串
@@ -250,21 +236,6 @@ async function runChunkTasks(tasks: Array<() => Promise<void>>, concurrency: num
 }
 
 /**
- * 从上传状态响应中提取已上传的分片序号集合
- * @param {object} statusData - getImageChunkUploadStatus 返回的 data
- * @returns {Set<number>}
- */
-function extractUploadedChunkSet(
-  statusData: { uploaded_chunks?: number[]; uploadedChunkIndexes?: number[] }
-): Set<number> {
-  const uploadedChunks = statusData?.uploaded_chunks || statusData?.uploadedChunkIndexes || []
-  if (!Array.isArray(uploadedChunks)) {
-    return new Set()
-  }
-  return new Set(uploadedChunks.map(Number))
-}
-
-/**
  * 分片上传 tif 文件主流程：计算 hash → 初始化 → 查询断点 → 并发上传剩余分片 → 合并
  * @param {File} rawFile - 用户选择的原始 File 对象
  */
@@ -273,25 +244,24 @@ async function uploadTifByChunk(rawFile: File): Promise<void> {
   const fileHash = await calculateFileHash(rawFile)
   const totalChunks = Math.ceil(rawFile.size / CHUNK_SIZE)
 
-  const initRes = await initImageChunkUpload({
+  const initData = await initImageChunkUpload({
     file_name: rawFile.name,
     file_size: rawFile.size,
     file_hash: fileHash,
     chunk_size: CHUNK_SIZE,
     total_chunks: totalChunks
   })
-  const initData: { upload_id?: string; uploadId?: string } = getResponseData(initRes)
-  const uploadId = initData.upload_id || initData.uploadId
+  const uploadId = initData.upload_id
 
   if (!uploadId) {
     throw new Error('分片上传初始化失败：缺少 upload_id')
   }
 
-  const statusRes = await getImageChunkUploadStatus({
+  const status = await getImageChunkUploadStatus({
     upload_id: uploadId,
     file_hash: fileHash
   })
-  const uploadedSet = extractUploadedChunkSet(getResponseData(statusRes))
+  const uploadedSet = new Set(status.uploaded_chunks.map(Number))
   let uploadedCount = uploadedSet.size
   uploadProgress.value = Math.round((uploadedCount / totalChunks) * 100)
 
