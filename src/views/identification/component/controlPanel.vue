@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { getImageList, getImageDetails } from '@/api/images'
+import { getImageDetails, queryImages } from '@/api/images'
 import type { ImageRecord } from '@/types/image'
 
 withDefaults(defineProps<{
@@ -23,8 +23,8 @@ const selectedImage = ref<ImageRecord | null>(null)
 // 获取影像列表
 async function fetchImageList() {
   try {
-    const response = await getImageList()
-    options.value = response.data.data.items.map(item => {
+    const page = await queryImages({ page: 1, pageSize: 10 })
+    options.value = page.items.map(item => {
       return {
         label: item.image_name,
         value: item.id
@@ -49,8 +49,7 @@ async function handleChange(id: number | '') {
     return
   }
   try {
-    const response = await getImageDetails(id)
-    const currentImage = response.data.data
+    const currentImage = await getImageDetails(id)
     selectedImage.value = currentImage
     emit('selectImage', currentImage)
   } catch {

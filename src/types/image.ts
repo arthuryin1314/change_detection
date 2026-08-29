@@ -18,6 +18,20 @@ export interface ImageRecord {
   upload_time: string | null
 }
 
+export interface ImageQuery {
+  page: number
+  pageSize: number
+  keyword?: string
+}
+
+export interface ImagePage {
+  items: ImageRecord[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
 export interface ImageListData extends PaginatedData<ImageRecord> {
   page_size: number
   total_pages: number

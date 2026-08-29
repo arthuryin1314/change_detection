@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { getImageList } from '@/api/images'
-import type { PaginationParams } from '@/types/common'
-import type { ImageRecord } from '@/types/image'
+import { queryImages } from '@/api/images'
+import type { ImageQuery, ImageRecord } from '@/types/image'
 import type { TableInstance } from 'element-plus'
 
 defineOptions({
@@ -17,16 +16,12 @@ const pagination = ref({
   pageSize: 4,
 })
 
-async function fetchImageList(params: PaginationParams = pagination.value) {
+async function fetchImageList(params: ImageQuery = pagination.value) {
   isLoading.value = true
   try {
-    const res = await getImageList(params)
-    const items = res.data.data.items
-    const list = Array.isArray(items) ? items : []
-    const currentTotal = Number(res.data.data.total ?? list.length)
-
-    tableData.value = list
-    total.value = Number.isNaN(currentTotal) ? list.length : currentTotal
+    const page = await queryImages(params)
+    tableData.value = page.items
+    total.value = page.total
   } finally {
     isLoading.value = false
   }

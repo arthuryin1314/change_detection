@@ -9,15 +9,14 @@ import type { FormInstance, UploadFile, UploadRawFile, UploadUserFile } from 'el
 import type { AxiosResponse } from 'axios'
 import SparkMD5 from 'spark-md5'
 import {
-  getImageList,
+  queryImages,
   initImageChunkUpload,
   getImageChunkUploadStatus,
   uploadImageChunk,
   completeImageChunkUpload,
   getImageDetails,
   updateImage,
-  deleteImage,
-  getImageByName
+  deleteImage
 } from '@/api/images'
 import type Map from 'ol/Map'
 import type { Coordinate } from 'ol/coordinate'
@@ -33,17 +32,6 @@ import {
 } from '@/components/map/openlayers'
 import type { ApiResponse, PaginationParams } from '@/types/common'
 import type { ImageRecord } from '@/types/image'
-
-interface CompatibleImagePage {
-  items?: ImageRecord[]
-  list?: ImageRecord[]
-  total?: number | string
-}
-
-interface CompatibleImageEnvelope {
-  data?: ImageRecord[] | CompatibleImagePage
-  total?: number | string
-}
 
 defineOptions({
   name: 'DatabasePage'
@@ -63,40 +51,15 @@ const pageForm = ref<Required<PaginationParams>>({
   page:1,
   pageSize:10
 })
-/**
- * 获取影像列表，兼容后端多种响应结构（裸数组 / data / data.items / data.list）
- * @param {object} [params] - 分页参数，默认使用 pageForm
- */
-async function fetchImageList(params: PaginationParams = pageForm.value): Promise<void> {
-  const res = await getImageList(params)
-  const responseData = res.data as unknown as CompatibleImageEnvelope | ImageRecord[]
-  if (Array.isArray(responseData)) {
-    tableData.value = responseData
-    totalCount.value = responseData.length
-    return
-  }
-
-  const payload = responseData.data
-  if (Array.isArray(payload)) {
-    tableData.value = payload
-    totalCount.value = Number(responseData.total ?? payload.length)
-    return
-  }
-
-  if (Array.isArray(payload?.items)) {
-    tableData.value = payload.items
-    totalCount.value = Number(payload.total ?? payload.items.length)
-    return
-  }
-
-  if (Array.isArray(payload?.list)) {
-    tableData.value = payload.list
-    totalCount.value = Number(payload.total ?? responseData.total ?? payload.list.length)
-    return
-  }
-
-  tableData.value = []
-  totalCount.value = 0
+/** 按当前分页和搜索条件获取影像列表 */
+async function fetchImageList(): Promise<void> {
+  const page = await queryImages({
+    page: pageForm.value.page,
+    pageSize: pageForm.value.pageSize,
+    ...(activeSearchKeyword.value ? { keyword: activeSearchKeyword.value } : {})
+  })
+  tableData.value = page.items
+  totalCount.value = page.total
 }
 //1.上传影像按钮功能
 const isUploading = ref(false)
@@ -588,8 +551,7 @@ async function editImage(row: ImageRecord): Promise<void> {
   isUploading.value = false
   imageId.value = row.id
   try {
-    const detailRes = await getImageDetails(imageId.value)
-    const detailData = getResponseData(detailRes)
+    const detailData = await getImageDetails(imageId.value)
     const detail = {
       ...row,
       ...detailData
@@ -631,38 +593,6 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 const activeSearchKeyword = ref('')
 
 /**
- * 解析搜索接口响应，兼容多种数据结构，更新 tableData 和 totalCount
- * @param {object} res - axios 响应对象
- */
-function applySearchResult(res: AxiosResponse<ApiResponse<ImageRecord[]>>): void {
-  const responseData = res.data as unknown as CompatibleImageEnvelope
-  const payload = responseData.data
-  if (Array.isArray(payload)) {
-    tableData.value = payload
-  } else if (Array.isArray(payload?.items)) {
-    tableData.value = payload.items
-  } else if (Array.isArray(payload?.list)) {
-    tableData.value = payload.list
-  } else {
-    tableData.value = []
-  }
-
-  const rawTotal = Array.isArray(payload) ? responseData.total : payload?.total ?? responseData.total
-  const parsedTotal = Number(rawTotal)
-  totalCount.value = Number.isFinite(parsedTotal) && parsedTotal >= 0
-    ? parsedTotal
-    : tableData.value.length
-}
-
-async function fetchSearchList(keyword: string): Promise<void> {
-  const res = await getImageByName(keyword, {
-    page: pageForm.value.page,
-    pageSize: pageForm.value.pageSize,
-  })
-  applySearchResult(res)
-}
-
-/**
  * 按关键词搜索影像，带 400ms 防抖；关键词为空时恢复全量列表
  * @param {string} value - 输入框当前值
  */
@@ -682,7 +612,7 @@ async function searchImage(value: string): Promise<void> {
 
     activeSearchKeyword.value = keyword
     pageForm.value.page = 1
-    await fetchSearchList(keyword)
+    await fetchImageList()
   }, 400)
 
 }
@@ -757,16 +687,9 @@ onBeforeUnmount(() => {
     clearTimeout(searchTimer)
   }
 })
-/**
- * 分页切换：更新页码后按当前是否有搜索关键词决定调用搜索还是全量接口
- * @param {number} page - 目标页码
- */
+/** 切换当前列表页 */
 async function changePage(page: number): Promise<void> {
   pageForm.value.page = page
-  if (activeSearchKeyword.value) {
-    await fetchSearchList(activeSearchKeyword.value)
-    return
-  }
   await fetchImageList()
 }
 </script>
