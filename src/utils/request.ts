@@ -1,17 +1,21 @@
-import axios from 'axios';
+import axios, { AxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
-import { useUsersStore } from '@/stores/users';
-import router from '@/router';
+import { useUsersStore } from '@/stores/users'
+import router from '@/router'
+
+interface ErrorPayload {
+  message?: string
+}
 
 const request = axios.create({
   baseURL: '/api',
   timeout: 60000,
-  headers: {'X-Custom-Header': 'foobar'}
-});
+  headers: { 'X-Custom-Header': 'foobar' }
+})
 
 let isRedirectingToLogin = false
 
-export async function redirectToLogin() {
+export async function redirectToLogin(): Promise<void> {
   if (isRedirectingToLogin) {
     return
   }
@@ -29,22 +33,22 @@ export async function redirectToLogin() {
 // 添加请求拦截器
 request.interceptors.request.use(function (config) {
   // 在发送请求之前做些什么
-  const token = useUsersStore().token;
+  const token = useUsersStore().token
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    config.headers.Authorization = `Bearer ${token}`
   }
-  return config;
-}, function (error) {
+  return config
+}, function (error: unknown) {
   // 对请求错误做些什么
-  return Promise.reject(error);
-});
+  return Promise.reject(error)
+})
 
 // 添加响应拦截器
 request.interceptors.response.use(function (response) {
   // 2xx 范围内的状态码都会触发该函数。
   // 对响应数据做点什么
-  return response;
-}, function (error) {
+  return response
+}, function (error: AxiosError<ErrorPayload>) {
   // 超出 2xx 范围的状态码都会触发该函数。
   // 对响应错误做点什么
   const status = error.response?.status
@@ -62,7 +66,7 @@ request.interceptors.response.use(function (response) {
   if (!isSilentError) {
     ElMessage.error(message)
   }
-  return Promise.reject(error);
-});
+  return Promise.reject(error)
+})
 
-export default request;
+export default request

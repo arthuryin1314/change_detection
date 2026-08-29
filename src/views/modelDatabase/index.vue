@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import {
   Search,
   UploadFilled,
@@ -10,7 +10,36 @@ import {
   uploadModel as uploadModelApi,
 } from '@/api/model'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type {
+  FormInstance,
+  FormItemRule,
+  FormRules,
+  TableColumnCtx,
+  UploadFile,
+  UploadRawFile,
+  UploadUserFile,
+} from 'element-plus'
 import { onMounted, ref, watch } from 'vue'
+import type { ModelRecord } from '@/types/model'
+
+interface ModelForm {
+  model_name: string
+  model_type: string
+  framework: string
+  weight: string
+  model_file: string
+  description: string
+}
+
+interface EditModelForm {
+  id: number | null
+  model_name: string
+  model_type: string
+  framework: string
+  description: string | null
+  current_weight: string
+  current_model_file: string
+}
 
 defineOptions({
   name: 'ModelDatabasePage'
@@ -19,19 +48,19 @@ defineOptions({
 const searchQuery = ref('')
 const uploadDialogFormVisible = ref(false)
 const formLabelWidth = '120px'
-const modelFormRef = ref(null)
-const weightFileList = ref([])
-const modelFileList = ref([])
+const modelFormRef = ref<FormInstance>()
+const weightFileList = ref<UploadUserFile[]>([])
+const modelFileList = ref<UploadUserFile[]>([])
 const isUploading = ref(false)
 const isLoading = ref(false)
-const tableData = ref([])
+const tableData = ref<ModelRecord[]>([])
 const total = ref(0)
 const editDialogVisible = ref(false)
 const isEditing = ref(false)
-const editFormRef = ref(null)
-const editWeightFileList = ref([])
-const editModelFileList = ref([])
-const editForm = ref({
+const editFormRef = ref<FormInstance>()
+const editWeightFileList = ref<UploadUserFile[]>([])
+const editModelFileList = ref<UploadUserFile[]>([])
+const editForm = ref<EditModelForm>({
   id: null,
   model_name: '',
   model_type: '',
@@ -41,13 +70,13 @@ const editForm = ref({
   current_model_file: '',
 })
 
-const modelTypeMap = {
+const modelTypeMap: Record<string, string> = {
   semantic_segmentation: '地物识别',
   change_detection: '变化检测',
   target_extraction: '目标提取',
 }
 
-function formatModelType(row) {
+function formatModelType(row: ModelRecord) {
   return modelTypeMap[row.model_type] ?? row.model_type
 }
 
@@ -70,9 +99,9 @@ async function fetchModels() {
   }
 }
 
-let searchTimer = null
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(searchQuery, () => {
-  clearTimeout(searchTimer)
+  if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
     pageForm.value.page = 1
     fetchModels()
@@ -92,7 +121,7 @@ const frameworkOptions = [
   'PaddlePaddle',
   'ONNX',
 ]
-const modelForm = ref({
+const modelForm = ref<ModelForm>({
   model_name: '',
   model_type: '',
   framework: '',
@@ -100,7 +129,7 @@ const modelForm = ref({
   model_file: '',
   description: '',
 })
-const validateWeightFile = (_rule, _value, callback) => {
+const validateWeightFile: NonNullable<FormItemRule['validator']> = (_rule, _value, callback) => {
   if (!weightFileList.value.length) {
     callback(new Error('请上传模型权重'))
     return
@@ -109,7 +138,7 @@ const validateWeightFile = (_rule, _value, callback) => {
   callback()
 }
 
-const validateModelFile = (_rule, _value, callback) => {
+const validateModelFile: NonNullable<FormItemRule['validator']> = (_rule, _value, callback) => {
   if (!modelFileList.value.length) {
     callback(new Error('请上传模型文件'))
     return
@@ -118,7 +147,7 @@ const validateModelFile = (_rule, _value, callback) => {
   callback()
 }
 
-const modelFormRules = {
+const modelFormRules: FormRules<ModelForm> = {
   model_name: [
     { required: true, message: '请输入模型名称', trigger: 'blur' },
     { min: 2, max: 40, message: '模型名称长度为 2 到 40 个字符', trigger: 'blur' },
@@ -140,7 +169,7 @@ const modelFormRules = {
     { min: 5, max: 200, message: '模型描述长度为 5 到 200 个字符', trigger: 'blur' },
   ]
 }
-const editFormRules = {
+const editFormRules: FormRules<EditModelForm> = {
   model_name: modelFormRules.model_name,
   model_type: modelFormRules.model_type,
   framework: modelFormRules.framework,
@@ -153,15 +182,15 @@ const pageForm = ref({
   pageSize: 10
 })
 
-function changePage(page) {
+function changePage(page: number) {
   pageForm.value.page = page
   fetchModels()
 }
-function filterHandler(value, row, column) {
-  const property = column.property
+function filterHandler(value: string, row: ModelRecord, column: TableColumnCtx<ModelRecord>) {
+  const property = column.property as keyof ModelRecord
   return row[property] === value
 }
-function beforeUploadWeight(rawFile) {
+function beforeUploadWeight(rawFile: UploadRawFile) {
   const isValid = /\.(pth|pt|h5|onnx|pdparams)$/i.test(rawFile.name)
   if (!isValid) {
     ElMessage.warning('模型权重仅支持 .pth、.pt、.h5、.onnx、.pdparams 文件')
@@ -172,7 +201,7 @@ function beforeUploadWeight(rawFile) {
   return false
 }
 
-function beforeUploadModelFile(rawFile) {
+function beforeUploadModelFile(rawFile: UploadRawFile) {
   const isValid = /\.(py|zip)$/i.test(rawFile.name)
   if (!isValid) {
     ElMessage.warning('模型文件仅支持 .py 或 .zip 文件')
@@ -193,12 +222,12 @@ function handleModelFileRemove() {
   modelFormRef.value?.validateField('model_file')
 }
 
-function handleWeightChange(file) {
+function handleWeightChange(file: UploadFile) {
   modelForm.value.weight = file.name
   modelFormRef.value?.validateField('weight')
 }
 
-function handleModelFileChange(file) {
+function handleModelFileChange(file: UploadFile) {
   modelForm.value.model_file = file.name
   modelFormRef.value?.validateField('model_file')
 }
@@ -207,7 +236,7 @@ function handleUploadExceed() {
   ElMessage.warning('每项仅允许上传 1 个文件')
 }
 
-async function handleUploadSubmit(formEl) {
+async function handleUploadSubmit(formEl?: FormInstance) {
   if (!formEl || isUploading.value) return
 
   const valid = await formEl.validate().catch(() => false)
@@ -218,8 +247,8 @@ async function handleUploadSubmit(formEl) {
   formData.append('model_type', modelForm.value.model_type)
   formData.append('framework', modelForm.value.framework)
   formData.append('description', modelForm.value.description)
-  formData.append('weight', weightFileList.value[0].raw)
-  formData.append('model_file', modelFileList.value[0].raw)
+  formData.append('weight', weightFileList.value[0].raw!)
+  formData.append('model_file', modelFileList.value[0].raw!)
 
   isUploading.value = true
   try {
@@ -233,7 +262,7 @@ async function handleUploadSubmit(formEl) {
     isUploading.value = false
   }
 }
-function closeDialog(formEl) {
+function closeDialog(formEl?: FormInstance) {
   if (!formEl) return
   formEl.resetFields()
   weightFileList.value = []
@@ -241,7 +270,7 @@ function closeDialog(formEl) {
   uploadDialogFormVisible.value = false
 }
 
-function handleEdit(row) {
+function handleEdit(row: ModelRecord) {
   Object.assign(editForm.value, {
     id: row.id,
     model_name: row.model_name,
@@ -256,14 +285,14 @@ function handleEdit(row) {
   editDialogVisible.value = true
 }
 
-function closeEditDialog(formEl) {
+function closeEditDialog(formEl?: FormInstance) {
   formEl?.resetFields()
   editWeightFileList.value = []
   editModelFileList.value = []
   editDialogVisible.value = false
 }
 
-async function handleEditSubmit(formEl) {
+async function handleEditSubmit(formEl?: FormInstance) {
   if (!formEl || isEditing.value) return
 
   const valid = await formEl.validate().catch(() => false)
@@ -275,15 +304,15 @@ async function handleEditSubmit(formEl) {
   formData.append('framework', editForm.value.framework)
   formData.append('description', editForm.value.description ?? '')
   if (editWeightFileList.value.length) {
-    formData.append('weight', editWeightFileList.value[0].raw)
+    formData.append('weight', editWeightFileList.value[0].raw!)
   }
   if (editModelFileList.value.length) {
-    formData.append('model_file', editModelFileList.value[0].raw)
+    formData.append('model_file', editModelFileList.value[0].raw!)
   }
 
   isEditing.value = true
   try {
-    const res = await updateModel(editForm.value.id, formData)
+    const res = await updateModel(editForm.value.id!, formData)
     if (res.data.code === 200) {
       ElMessage.success('更新成功')
       closeEditDialog(editFormRef.value)
@@ -298,7 +327,7 @@ async function handleEditSubmit(formEl) {
   }
 }
 
-async function handleDelete(row) {
+async function handleDelete(row: ModelRecord) {
   try {
     await ElMessageBox.confirm(`确认删除模型「${row.model_name}」？`, '提示', {
       type: 'warning',

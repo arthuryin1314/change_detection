@@ -1,3 +1,5 @@
+import type { RouteRecordRaw } from 'vue-router'
+
 const identifyRouter = {
   path:'identification',
   name:'Identification',
@@ -7,5 +9,6 @@ const identifyRouter = {
     componentName: 'IdentificationIndexView',
   },
   component:()=>import('@/views/identification/index.vue'),
-}
+} satisfies RouteRecordRaw
+
 export default identifyRouter

@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
 import { useRoute, useRouter } from 'vue-router'
@@ -12,27 +12,36 @@ import {
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
+import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
+
+interface PasswordForm extends UpdatePasswordPayload {
+  confirmPassword: string
+}
+
+type UserCommand = 'revise' | 'logout' | 'password' | 'deleteUser'
+
 defineOptions({
   name: 'LayoutPage'
 })
 // 页面初始化
 const userStore = useUsersStore()
-const userInfo = ref({})
+const userInfo = ref<User | null>(null)
 const route = useRoute()
 const router = useRouter()
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
-    .filter(r => r.meta?.keepAlive && r.meta?.componentName)
     .map(r => r.meta.componentName)
+    .filter((name): name is string => Boolean(name))
 )
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
   const matchedItems = route.matched
     .filter(item => item.name !== 'Layout' && item.meta?.title)
     .map(item => ({
-      title: item.meta.title,
+      title: item.meta.title!,
       path: item.path,
     }))
 
@@ -52,28 +61,28 @@ onMounted(async () => {
   await getInfo()
 })
 const avatarText = computed(() => {
-  const username = userInfo.value.username || ''
+  const username = userInfo.value?.username || ''
   return username.charAt(0).toUpperCase()
 })
 //用户信息设置和退出登录和修改密码
-const formRef = ref(null)
-const passFormRef = ref(null)
+const formRef = ref<FormInstance>()
+const passFormRef = ref<FormInstance>()
 const dialogFormVisible = ref(false)
 const passDialogFormVisible = ref(false)
-const userInfoForm = ref({
+const userInfoForm = ref<UpdateUserInfoPayload>({
   username: '',
   telNum: '',
 })
-const passWordForm = ref({
+const passWordForm = ref<PasswordForm>({
   oldPassword: '',
   password: '',
   confirmPassword: ''
 })
-const userInfoRules = ref({
+const userInfoRules: FormRules<UpdateUserInfoPayload> = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
-})
-const passWordRules = ref({
+}
+const passWordRules: FormRules<PasswordForm> = {
   oldPassword: [
     { required: true, message: '请输入原密码', trigger: 'blur' },
     { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
@@ -105,12 +114,12 @@ const passWordRules = ref({
       trigger: 'blur'
     }
   ]
-})
+}
 /**
  * 顶部用户下拉菜单的统一指令处理器
  * @param {'revise'|'logout'|'password'|'deleteUser'} command - 菜单项指令
  */
-async function handleUserCommand(command) {
+async function handleUserCommand(command: UserCommand) {
   if (command === 'revise') {
     // 处理修改用户资料的逻辑
     dialogFormVisible.value = true
@@ -159,14 +168,14 @@ async function handleUserCommand(command) {
  * 关闭修改用户资料弹窗并重置表单
  */
 function infoBtnCancle() {
-  formRef.value.resetFields()
+  formRef.value?.resetFields()
   dialogFormVisible.value = false
 }
 /**
  * 关闭修改密码弹窗并重置表单
  */
 function passBtnCancle() {
-  passFormRef.value.resetFields()
+  passFormRef.value?.resetFields()
   passDialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
@@ -174,18 +183,17 @@ const formLabelWidth = '88px'
  * 提交修改用户资料：校验通过后调接口并同步更新 store
  */
 async function infoBtnOk() {
-  formRef.value.validate(async (valid) => {
+  formRef.value?.validate(async (valid) => {
     if (valid) {
       const res = await updateUserInfo(userInfoForm.value)
       if (res.data.code === 200) {
-        userStore.userInfo.username = res.data.data.username
-        userStore.userInfo.telNum = res.data.data.telNum
+        userStore.userInfo = res.data.data
         dialogFormVisible.value = false
         getInfo()
       }
     } else {
       ElMessage.error('请填写完整信息')
-      return false
+      return
     }
   })
 }
@@ -193,18 +201,18 @@ async function infoBtnOk() {
  * 提交修改密码：校验通过后调接口，成功后重定向到登录页
  */
 function passBtnOk() {
-  passFormRef.value.validate(async (valid) => {
+  passFormRef.value?.validate(async (valid) => {
     if (valid) {
       const res = await updatePassword(passWordForm.value)
       if (res.data.code === 200) {
         ElMessage.success('修改密码成功')
         passDialogFormVisible.value = false
-        passFormRef.value.resetFields()
+        passFormRef.value?.resetFields()
         await redirectToLogin()
       }
     } else {
       ElMessage.error('请填写完整信息')
-      return false
+      return
     }
   })
 }

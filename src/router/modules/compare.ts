@@ -1,3 +1,5 @@
+import type { RouteRecordRaw } from 'vue-router'
+
 const compareRouter = {
   path:'compare',
   name:'Compare',
@@ -7,5 +9,6 @@ const compareRouter = {
     componentName: 'CompareIndexView',
   },
   component:()=>import('@/views/compare/index.vue'),
-}
+} satisfies RouteRecordRaw
+
 export default compareRouter

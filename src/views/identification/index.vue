@@ -1,5 +1,6 @@
-<script setup>
-import { computed, ref, onMounted, onBeforeUnmount, onActivated, nextTick, watch } from 'vue'
+<script setup lang="ts">
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount, onActivated, nextTick, watch } from 'vue'
+import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import Map from 'ol/Map.js';
 import TileLayer from 'ol/layer/Tile.js';
@@ -10,10 +11,14 @@ import ImageStatic from 'ol/source/ImageStatic'
 import View from 'ol/View.js';
 import { transformExtent, fromLonLat } from 'ol/proj';
 import { defaults as defaultControls } from 'ol/control';
+import type { Coordinate } from 'ol/coordinate.js'
 import mapTools from '@/components/mapTools.vue';
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
 import { segmentImage } from '@/api/segment'
+import type { ApiResponse } from '@/types/common'
+import type { ImageRecord } from '@/types/image'
+import type { SegmentPayload } from '@/types/segment'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -23,7 +28,7 @@ const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const WORKSPACE_NAME = 'change-detection'
 const INITIAL_CENTER = fromLonLat([104, 35])
 const INITIAL_ZOOM = 4
-const SEGMENT_CLASS_ID_MAP = Object.freeze({
+const SEGMENT_CLASS_ID_MAP: Readonly<Partial<Record<string, number>>> = Object.freeze({
   water: 1,
   forest: 2,
   road: 3,
@@ -32,24 +37,25 @@ const SEGMENT_CLASS_ID_MAP = Object.freeze({
 })
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
+type ImageBbox = [number, number, number, number]
 
 //初始化页面
-const map = ref(null)
-const selectedImageLayer = ref(null)
-const resultLayer = ref(null)
-const resultOpacity = ref(0.7)
-const checkedLegends = ref(['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'])
-const imageCenter = ref(INITIAL_CENTER)
-const imageZoom = ref(INITIAL_ZOOM)
-const currentSelectedImage = ref(null)
+const map = shallowRef<Map | null>(null)
+const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
+const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
+const resultOpacity = ref<number>(0.7)
+const checkedLegends = ref<string[]>(['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'])
+const imageCenter = ref<Coordinate>(INITIAL_CENTER)
+const imageZoom = ref<number>(INITIAL_ZOOM)
+const currentSelectedImage = ref<ImageRecord | null>(null)
 const hasResult = computed(() => !!resultLayer.value)
-const selectedClassIds = computed(() => (
+const selectedClassIds = computed<number[]>(() => (
   checkedLegends.value
-    .map(className => SEGMENT_CLASS_ID_MAP[className])
-    .filter(classId => Number.isInteger(classId))
+    .map((className: string) => SEGMENT_CLASS_ID_MAP[className])
+    .filter((classId): classId is number => Number.isInteger(classId))
 ))
-let segmentRequestSeq = 0
-const isIdentifying = ref(false)
+let segmentRequestSeq: number = 0
+const isIdentifying = ref<boolean>(false)
 function initMap() {
   if (map.value) {
     return
@@ -63,12 +69,12 @@ function initMap() {
       rotate: false
     }),
     layers: [
-      new TileLayer({
+      new TileLayer<XYZ>({
         source: new XYZ({
           url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
         }),
       }),
-      new TileLayer({
+      new TileLayer<XYZ>({
         source: new XYZ({
           url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
         }),
@@ -105,7 +111,7 @@ function clearResultLayer() {
   removeResultLayer()
 }
 
-function parseUrl(rawUrl) {
+function parseUrl(rawUrl: string): URL | null {
   try {
     return new URL(rawUrl, window.location.origin)
   } catch {
@@ -113,7 +119,7 @@ function parseUrl(rawUrl) {
   }
 }
 
-function extractGeoserverPath(pathname = '') {
+function extractGeoserverPath(pathname: string = ''): string {
   const geoserverPrefix = '/geoserver'
   const startIndex = pathname.indexOf(geoserverPrefix)
   if (startIndex === -1) {
@@ -123,7 +129,7 @@ function extractGeoserverPath(pathname = '') {
   return pathname.slice(startIndex)
 }
 
-function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
+function normalizeWmsServiceUrl(parsedUrl: URL | null, rawUrl: string): string {
   if (!parsedUrl) {
     return rawUrl.split('?')[0]
   }
@@ -136,7 +142,7 @@ function normalizeWmsServiceUrl(parsedUrl, rawUrl) {
   return parsedUrl.pathname
 }
 
-function resolveLayerName(layerName) {
+function resolveLayerName(layerName: string | null | undefined): string {
   if (!layerName) {
     return ''
   }
@@ -148,7 +154,7 @@ function resolveLayerName(layerName) {
   return `${WORKSPACE_NAME}:${layerName}`
 }
 
-function parseWmsConfig(currentImage) {
+function parseWmsConfig(currentImage: ImageRecord) {
   const rawUrl = currentImage?.wms_url
   const layerName = currentImage?.layer_name
 
@@ -173,8 +179,8 @@ function parseWmsConfig(currentImage) {
   }
 }
 
-function normalizeImageBbox(currentImage) {
-  const rawBbox = currentImage?.bbox
+function normalizeImageBbox(currentImage: ImageRecord): ImageBbox | null {
+  const rawBbox = currentImage.bbox as ImageRecord['bbox'] | string
   const bboxValues = Array.isArray(rawBbox)
     ? rawBbox
     : (typeof rawBbox === 'string' ? rawBbox.split(',') : [])
@@ -189,10 +195,10 @@ function normalizeImageBbox(currentImage) {
     return null
   }
 
-  return bbox
+  return bbox as ImageBbox
 }
 
-function calculateSegmentSize(bbox) {
+function calculateSegmentSize(bbox: ImageBbox): Pick<SegmentPayload, 'width' | 'height'> {
   const bboxWidth = bbox[2] - bbox[0]
   const bboxHeight = bbox[3] - bbox[1]
   const longSide = Math.min(SEGMENT_LONG_SIDE, SEGMENT_MAX_SIZE)
@@ -210,13 +216,13 @@ function calculateSegmentSize(bbox) {
   }
 }
 
-function fitToImageBbox(currentImage) {
+function fitToImageBbox(currentImage: ImageRecord) {
   const extent4326 = normalizeImageBbox(currentImage)
   if (!map.value || !extent4326) {
     return
   }
 
-  const view = map.value.getView()
+  const view: View = map.value.getView()
   const projection = view.getProjection()
   const extent = transformExtent(extent4326, 'EPSG:4326', projection)
 
@@ -224,7 +230,7 @@ function fitToImageBbox(currentImage) {
     padding: [40, 40, 40, 40],
     duration: 500,
     maxZoom: 11,
-    callback: (isFinished) => {
+    callback: (isFinished: boolean) => {
       if (!isFinished || !map.value) {
         return
       }
@@ -252,7 +258,7 @@ function destroyMap() {
     return
   }
 
-  map.value.setTarget(null)
+  map.value.setTarget()
   map.value = null
 }
 
@@ -275,7 +281,7 @@ onBeforeUnmount(() => {
 })
 
 //加载影像到地图
-function loadImageToMap(currentImage) {
+function loadImageToMap(currentImage: ImageRecord | null) {
   segmentRequestSeq += 1
   isIdentifying.value = false
   currentSelectedImage.value = currentImage ?? null
@@ -297,7 +303,7 @@ function loadImageToMap(currentImage) {
   removeResultLayer()
   removeSelectedImageLayer()
 
-  selectedImageLayer.value = new ImageLayer({
+  selectedImageLayer.value = new ImageLayer<ImageWMS>({
     source: new ImageWMS({
       url: wmsConfig.serviceUrl,
       params: {
@@ -314,7 +320,7 @@ function loadImageToMap(currentImage) {
   fitToImageBbox(currentImage)
 }
 // ===================== 地物识别按钮点击事件 =====================
-async function identify(selectedImage) {
+async function identify(selectedImage: ImageRecord | null): Promise<void> {
   if (!selectedImage) {
     ElMessage.warning('请先选择影像再进行地物识别')
     return
@@ -359,7 +365,7 @@ async function identify(selectedImage) {
     removeResultLayer()
 
     const extent = transformExtent(imageBbox, 'EPSG:4326', 'EPSG:3857')
-    resultLayer.value = new ImageLayer({
+    resultLayer.value = new ImageLayer<ImageStatic>({
       source: new ImageStatic({
         url: imageData,
         imageExtent: extent,
@@ -375,7 +381,12 @@ async function identify(selectedImage) {
       return
     }
 
-    const message = error.response?.data?.message || error.message || '地物识别失败'
+    let message = '地物识别失败'
+    if (isAxiosError<ApiResponse<unknown>>(error)) {
+      message = error.response?.data?.message || error.message || message
+    } else if (error instanceof Error) {
+      message = error.message || message
+    }
     ElMessage.error(message)
   } finally {
     if (requestSeq === segmentRequestSeq) {
@@ -384,7 +395,7 @@ async function identify(selectedImage) {
   }
 }
 
-watch(resultOpacity, (val) => {
+watch(resultOpacity, (val: number) => {
   resultLayer.value?.setOpacity(val)
 })
 </script>

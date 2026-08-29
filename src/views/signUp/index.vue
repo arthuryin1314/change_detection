@@ -1,20 +1,27 @@
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { register } from '@/api/users'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import type { RegisterPayload } from '@/types/user'
+
+interface SignUpForm extends RegisterPayload {
+  confirmPassword: string
+}
+
 const usersStore = useUsersStore()
 //注册必备数据
-const form = ref({
+const form = ref<SignUpForm>({
   name: '',
   telNum: '',
   password: '',
   confirmPassword: ''
 })
-const signForm = ref(null)
-const rules = {
+const signForm = ref<FormInstance>()
+const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 2, max: 10, message: '用户名长度应在 2-10 字符之间', trigger: 'blur' }
@@ -41,12 +48,12 @@ const rules = {
 //返回按钮功能
 const router = useRouter()
 function backToLogin() {
-  signForm.value.resetFields()
+  signForm.value?.resetFields()
   router.push('/login')
 }
 //注册按钮功能
 function btnOk() {
-  signForm.value.validate(async (valid) => {
+  signForm.value?.validate(async (valid) => {
     if (valid) {
       const res = await register(form.value)
       usersStore.token = res.data.data.token
@@ -57,7 +64,7 @@ function btnOk() {
       router.push('/')
     } else {
       console.log('注册表单验证失败')
-      return false
+      return
     }
   })
 }

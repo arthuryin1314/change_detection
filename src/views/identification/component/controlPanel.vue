@@ -1,21 +1,25 @@
-<script setup>
+<script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getImageList, getImageDetails } from '@/api/images'
+import type { ImageRecord } from '@/types/image'
 
-defineProps({
-  isIdentifying: { type: Boolean, default: false },
-  hasResult: { type: Boolean, default: false },
+withDefaults(defineProps<{
+  isIdentifying?: boolean
+  hasResult?: boolean
+}>(), {
+  isIdentifying: false,
+  hasResult: false,
 })
 
 // ===================== 静态页面搭建 =====================
 // 下拉选择框的值
-const selectedId = ref('')
+const selectedId = ref<number | ''>('')
 // 下拉选择框的选项
-const options = ref([])
+const options = ref<Array<{ label: string; value: number }>>([])
 // 保存选中的影像
-const selectedImage = ref(null)
+const selectedImage = ref<ImageRecord | null>(null)
 // 获取影像列表
 async function fetchImageList() {
   try {
@@ -35,8 +39,12 @@ onMounted(() => {
 })
 
 // ===================== 点击 select 加载对应影像 =====================
-const emit = defineEmits(['selectImage', 'identify', 'clear-result'])
-async function handleChange(id) {
+const emit = defineEmits<{
+  selectImage: [image: ImageRecord | null]
+  identify: [image: ImageRecord | null]
+  'clear-result': []
+}>()
+async function handleChange(id: number | '') {
   if (!id && id !== 0) {
     return
   }

@@ -1,10 +1,12 @@
-<script setup>
+<script setup lang="ts">
 import {
   Search,
   UploadFilled,
 } from '@element-plus/icons-vue'
-import { onMounted, onBeforeUnmount, ref, computed, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, ref, shallowRef, computed, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, UploadFile, UploadRawFile, UploadUserFile } from 'element-plus'
+import type { AxiosResponse } from 'axios'
 import SparkMD5 from 'spark-md5'
 import {
   getImageList,
@@ -26,6 +28,21 @@ import { fromLonLat, transformExtent } from 'ol/proj'
 import { defaults as defaultControls } from 'ol/control'
 import mapTools from '@/components/mapTools.vue'
 import { XYZ } from 'ol/source'
+import type { Coordinate } from 'ol/coordinate'
+import type { ApiResponse, PaginationParams } from '@/types/common'
+import type { ImageRecord } from '@/types/image'
+
+interface CompatibleImagePage {
+  items?: ImageRecord[]
+  list?: ImageRecord[]
+  total?: number | string
+}
+
+interface CompatibleImageEnvelope {
+  data?: ImageRecord[] | CompatibleImagePage
+  total?: number | string
+}
+
 defineOptions({
   name: 'DatabasePage'
 })
@@ -34,14 +51,14 @@ const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3
 const CHUNK_RETRY = 2
-const tableData = ref([])
+const tableData = ref<ImageRecord[]>([])
 const totalCount = ref(0)
 const imageNumber = computed(() => totalCount.value)
 onMounted(async () => {
   await fetchImageList()
 
 })
-const pageForm = ref({
+const pageForm = ref<Required<PaginationParams>>({
   page:1,
   pageSize:10
 })
@@ -49,18 +66,19 @@ const pageForm = ref({
  * 获取影像列表，兼容后端多种响应结构（裸数组 / data / data.items / data.list）
  * @param {object} [params] - 分页参数，默认使用 pageForm
  */
-async function fetchImageList(params = pageForm.value) {
+async function fetchImageList(params: PaginationParams = pageForm.value): Promise<void> {
   const res = await getImageList(params)
-  if (Array.isArray(res.data)) {
-    tableData.value = res.data
-    totalCount.value = res.data.length
+  const responseData = res.data as unknown as CompatibleImageEnvelope | ImageRecord[]
+  if (Array.isArray(responseData)) {
+    tableData.value = responseData
+    totalCount.value = responseData.length
     return
   }
 
-  const payload = res.data?.data
+  const payload = responseData.data
   if (Array.isArray(payload)) {
     tableData.value = payload
-    totalCount.value = Number(res.data?.total ?? payload.length)
+    totalCount.value = Number(responseData.total ?? payload.length)
     return
   }
 
@@ -72,7 +90,7 @@ async function fetchImageList(params = pageForm.value) {
 
   if (Array.isArray(payload?.list)) {
     tableData.value = payload.list
-    totalCount.value = Number(payload.total ?? res.data?.total ?? payload.list.length)
+    totalCount.value = Number(payload.total ?? responseData.total ?? payload.list.length)
     return
   }
 
@@ -83,11 +101,19 @@ async function fetchImageList(params = pageForm.value) {
 const isUploading = ref(false)
 const isDialogVisible = ref(false)
 const formLabelWidth = '88px'
-const fileList = ref([])
-const tifFileList = ref([])
+const fileList = ref<UploadUserFile[]>([])
+const tifFileList = ref<UploadUserFile[]>([])
 const requiredFileTypes = ['shp', 'prj', 'dbf']
 const tifFileTypes = ['tif', 'tiff']
-const form = ref({
+const form = ref<{
+  imgName: string
+  imgResolution: string | number
+  imgDate: string | Date
+  imgSatellite: string
+  imgType: string
+  imgRegionCode: string
+  imgFile: string
+}>({
   imgName: '',
   imgResolution: '',
   imgDate: '',
@@ -119,7 +145,7 @@ function uploadFile() {
  * @param {string} path - 文件路径
  * @returns {string}
  */
-function getFileNameFromPath(path = '') {
+function getFileNameFromPath(path: string | null | undefined = ''): string {
   if (!path) return ''
   const segments = String(path).split(/[/\\]/)
   return segments[segments.length - 1] || ''
@@ -132,13 +158,17 @@ function getFileNameFromPath(path = '') {
  * @param {number} [index] - 同类文件的序号
  * @returns {{name, url, status, uid} | null}
  */
-function createUploadedFileItem(path, uidPrefix, index = 0) {
+function createUploadedFileItem(
+  path: string | null | undefined,
+  uidPrefix: 'tif' | 'shp',
+  index = 0
+): UploadUserFile | null {
   if (!path) return null
   return {
     name: getFileNameFromPath(path),
     url: path,
     status: 'success',
-    uid: `${uidPrefix}-${index}-${Date.now()}`
+    uid: Date.now() + index + (uidPrefix === 'tif' ? 0 : 10)
   }
 }
 
@@ -146,7 +176,7 @@ function createUploadedFileItem(path, uidPrefix, index = 0) {
  * 用影像详情填充表单字段
  * @param {object} detail - 影像详情对象
  */
-function fillFormByImageDetail(detail) {
+function fillFormByImageDetail(detail: Partial<ImageRecord> & { type?: string }): void {
   form.value.imgName = detail?.image_name || ''
   form.value.imgResolution = detail?.resolution || ''
   form.value.imgDate = detail?.capture_date || ''
@@ -159,14 +189,14 @@ function fillFormByImageDetail(detail) {
  * 用影像详情填充 tif / shp 文件列表（编辑时回显已上传文件）
  * @param {object} detail - 影像详情对象
  */
-function fillFileListByImageDetail(detail) {
+function fillFileListByImageDetail(detail: Partial<ImageRecord>): void {
   const tifItem = createUploadedFileItem(detail?.img_path, 'tif', 0)
   tifFileList.value = tifItem ? [tifItem] : []
 
   const shpPaths = [detail?.shp_path, detail?.dbf_path, detail?.prj_path]
   fileList.value = shpPaths
     .map((path, index) => createUploadedFileItem(path, 'shp', index))
-    .filter(Boolean)
+    .filter((file): file is UploadUserFile => file !== null)
 }
 
 /**
@@ -174,7 +204,7 @@ function fillFileListByImageDetail(detail) {
  * @param {string|Date} value
  * @returns {string}
  */
-function formatDateToYmd(value) {
+function formatDateToYmd(value: string | Date | null | undefined): string {
   if (!value) return ''
   if (typeof value === 'string') {
     return value.slice(0, 10)
@@ -193,8 +223,12 @@ function formatDateToYmd(value) {
  * @param {object} res - axios 响应对象
  * @returns {object}
  */
-function getResponseData(res) {
-  return res?.data?.data || res?.data || {}
+function getResponseData<T extends object>(res: AxiosResponse<ApiResponse<T> | T>): T {
+  const data = res.data
+  if ('data' in data) {
+    return data.data || data as unknown as T
+  }
+  return data
 }
 
 /**
@@ -202,7 +236,7 @@ function getResponseData(res) {
  * @param {File} file
  * @returns {Promise<string>} MD5 hex 字符串
  */
-async function calculateFileHash(file) {
+async function calculateFileHash(file: File): Promise<string> {
   const spark = new SparkMD5.ArrayBuffer()
   const total = Math.ceil(file.size / CHUNK_SIZE)
   for (let index = 0; index < total; index++) {
@@ -218,7 +252,7 @@ async function calculateFileHash(file) {
  * 带重试的单片上传，失败后最多重试 CHUNK_RETRY 次
  * @param {FormData} formData - 包含分片数据和元信息的表单
  */
-async function uploadChunkWithRetry(formData) {
+async function uploadChunkWithRetry(formData: FormData): Promise<void> {
   let currentRetry = 0
   while (currentRetry <= CHUNK_RETRY) {
     try {
@@ -238,9 +272,9 @@ async function uploadChunkWithRetry(formData) {
  * @param {Array<() => Promise>} tasks - 任务函数数组
  * @param {number} concurrency - 最大并发数
  */
-async function runChunkTasks(tasks, concurrency) {
+async function runChunkTasks(tasks: Array<() => Promise<void>>, concurrency: number): Promise<void> {
   let currentIndex = 0
-  async function worker() {
+  async function worker(): Promise<void> {
     while (currentIndex < tasks.length) {
       const taskIndex = currentIndex
       currentIndex += 1
@@ -256,7 +290,9 @@ async function runChunkTasks(tasks, concurrency) {
  * @param {object} statusData - getImageChunkUploadStatus 返回的 data
  * @returns {Set<number>}
  */
-function extractUploadedChunkSet(statusData) {
+function extractUploadedChunkSet(
+  statusData: { uploaded_chunks?: number[]; uploadedChunkIndexes?: number[] }
+): Set<number> {
   const uploadedChunks = statusData?.uploaded_chunks || statusData?.uploadedChunkIndexes || []
   if (!Array.isArray(uploadedChunks)) {
     return new Set()
@@ -268,7 +304,7 @@ function extractUploadedChunkSet(statusData) {
  * 分片上传 tif 文件主流程：计算 hash → 初始化 → 查询断点 → 并发上传剩余分片 → 合并
  * @param {File} rawFile - 用户选择的原始 File 对象
  */
-async function uploadTifByChunk(rawFile) {
+async function uploadTifByChunk(rawFile: File): Promise<void> {
   uploadProgressText.value = '计算文件指纹中...'
   const fileHash = await calculateFileHash(rawFile)
   const totalChunks = Math.ceil(rawFile.size / CHUNK_SIZE)
@@ -280,7 +316,7 @@ async function uploadTifByChunk(rawFile) {
     chunk_size: CHUNK_SIZE,
     total_chunks: totalChunks
   })
-  const initData = getResponseData(initRes)
+  const initData: { upload_id?: string; uploadId?: string } = getResponseData(initRes)
   const uploadId = initData.upload_id || initData.uploadId
 
   if (!uploadId) {
@@ -295,7 +331,7 @@ async function uploadTifByChunk(rawFile) {
   let uploadedCount = uploadedSet.size
   uploadProgress.value = Math.round((uploadedCount / totalChunks) * 100)
 
-  const pendingChunkIndexes = []
+  const pendingChunkIndexes: number[] = []
   for (let index = 0; index < totalChunks; index++) {
     if (!uploadedSet.has(index)) {
       pendingChunkIndexes.push(index)
@@ -333,7 +369,7 @@ async function uploadTifByChunk(rawFile) {
   completeFormData.append('file_name', rawFile.name)
   completeFormData.append('total_chunks', String(totalChunks))
   completeFormData.append('image_name', form.value.imgName)
-  completeFormData.append('resolution', form.value.imgResolution)
+  completeFormData.append('resolution', String(form.value.imgResolution))
   completeFormData.append('capture_date', formatDateToYmd(form.value.imgDate))
   completeFormData.append('satellite', form.value.imgSatellite || '')
   completeFormData.append('type', form.value.imgType || '')
@@ -353,7 +389,7 @@ async function uploadTifByChunk(rawFile) {
  * 构建编辑影像时提交的 FormData，包含基本信息和可选的新文件
  * @returns {FormData}
  */
-function buildEditFormData() {
+function buildEditFormData(): FormData {
   const editFormData = new FormData()
   editFormData.append('image_name', form.value.imgName)
   editFormData.append('resolution', String(form.value.imgResolution))
@@ -381,7 +417,7 @@ function buildEditFormData() {
  * 弹窗确认按钮：校验表单后根据当前模式（上传/编辑）执行对应操作
  * 使用 isSubmitting 防止重复提交
  */
-async function btnOk() {
+async function btnOk(): Promise<void> {
   if (isSubmitting.value) {
     return
   }
@@ -446,16 +482,16 @@ async function btnOk() {
     }
 
     btnCancle()
-  } catch (error) {
+  } catch (error: unknown) {
     console.error(error)
-    ElMessage.error(error?.message || '操作失败，请稍后重试')
+    ElMessage.error(error instanceof Error ? error.message : '操作失败，请稍后重试')
   } finally {
     isSubmitting.value = false
   }
 }
 //2取消按钮
-const imgForm = ref(null)
-function btnCancle() {
+const imgForm = ref<FormInstance | null>(null)
+function btnCancle(): void {
   imgForm.value?.resetFields()
   fileList.value = []
   tifFileList.value = []
@@ -466,23 +502,23 @@ function btnCancle() {
   isDialogVisible.value = false
 }
 
-function handlePreview(file) {
+function handlePreview(file: UploadFile): void {
   console.log('预览文件:', file.name)
 }
 
-function handleRemove(file) {
+function handleRemove(file: UploadFile): void {
   ElMessage.info(`已移除 ${file.name}`)
 }
 
-function beforeRemove() {
+function beforeRemove(): boolean {
   return true
 }
 
-function handleExceed() {
+function handleExceed(): void {
   ElMessage.warning('最多上传 3 个文件')
 }
 
-function getFileExt(fileName = '') {
+function getFileExt(fileName = ''): string {
   const ext = fileName.split('.').pop()
   return ext ? ext.toLowerCase() : ''
 }
@@ -492,7 +528,7 @@ function getFileExt(fileName = '') {
  * @param {File} rawFile
  * @returns {boolean}
  */
-function beforeUpload(rawFile) {
+function beforeUpload(rawFile: UploadRawFile): boolean {
   const currentType = getFileExt(rawFile.name)
   if (!requiredFileTypes.includes(currentType)) {
     ElMessage.warning('仅支持上传 .shp、.prj、.dbf 文件')
@@ -513,7 +549,7 @@ function beforeUpload(rawFile) {
  * @param {File} rawFile
  * @returns {boolean}
  */
-function beforeUploadTif(rawFile) {
+function beforeUploadTif(rawFile: UploadRawFile): boolean {
   const currentType = getFileExt(rawFile.name)
   if (!tifFileTypes.includes(currentType)) {
     ElMessage.warning('遥感影像仅支持 .tif 或 .tiff 文件')
@@ -526,7 +562,7 @@ function beforeUploadTif(rawFile) {
   return true
 }
 
-function handleTifExceed() {
+function handleTifExceed(): void {
   ElMessage.warning('遥感影像仅允许上传 1 个文件')
 }
 //编辑功能
@@ -540,12 +576,12 @@ const dialogTitle = computed(() => {
     return ''
   }
 })
-const imageId = ref(null)
+const imageId = ref<number | null>(null)
 /**
  * 打开编辑弹窗，拉取影像详情并回填表单和文件列表
  * @param {object} row - 表格当前行数据
  */
-async function editImage(row) {
+async function editImage(row: ImageRecord): Promise<void> {
   isEditing.value = true
   isDialogVisible.value = true
   isUploading.value = false
@@ -572,7 +608,7 @@ async function editImage(row) {
  * 删除影像，二次确认后调接口并刷新列表
  * @param {object} row - 表格当前行数据
  */
-function deleteImg(row) {
+function deleteImg(row: ImageRecord): void {
   ElMessageBox.confirm(`确定要删除影像 "${row.image_name}" 吗？`, '确认删除操作', {
     type: 'warning',
     confirmButtonText: '确认删除',
@@ -590,15 +626,16 @@ function deleteImg(row) {
 }
 //搜索功能
 const searchQuery = ref('')
-let searchTimer = null
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 const activeSearchKeyword = ref('')
 
 /**
  * 解析搜索接口响应，兼容多种数据结构，更新 tableData 和 totalCount
  * @param {object} res - axios 响应对象
  */
-function applySearchResult(res) {
-  const payload = res.data?.data
+function applySearchResult(res: AxiosResponse<ApiResponse<ImageRecord[]>>): void {
+  const responseData = res.data as unknown as CompatibleImageEnvelope
+  const payload = responseData.data
   if (Array.isArray(payload)) {
     tableData.value = payload
   } else if (Array.isArray(payload?.items)) {
@@ -609,14 +646,14 @@ function applySearchResult(res) {
     tableData.value = []
   }
 
-  const rawTotal = payload?.total ?? res.data?.total
+  const rawTotal = Array.isArray(payload) ? responseData.total : payload?.total ?? responseData.total
   const parsedTotal = Number(rawTotal)
   totalCount.value = Number.isFinite(parsedTotal) && parsedTotal >= 0
     ? parsedTotal
     : tableData.value.length
 }
 
-async function fetchSearchList(keyword) {
+async function fetchSearchList(keyword: string): Promise<void> {
   const res = await getImageByName(keyword, {
     page: pageForm.value.page,
     pageSize: pageForm.value.pageSize,
@@ -628,7 +665,7 @@ async function fetchSearchList(keyword) {
  * 按关键词搜索影像，带 400ms 防抖；关键词为空时恢复全量列表
  * @param {string} value - 输入框当前值
  */
-async function searchImage(value) {
+async function searchImage(value: string): Promise<void> {
   if (searchTimer) {
     clearTimeout(searchTimer)
   }
@@ -650,17 +687,17 @@ async function searchImage(value) {
 }
 //展示遥感影像
 const showImgVisible = ref(false)
-const mapInstance = ref(null)
-const previewView = ref({
+const mapInstance = shallowRef<Map | null>(null)
+const previewView = ref<{ center: Coordinate; zoom: number }>({
   center: fromLonLat([105, 35]),
   zoom: 4,
 })
-let wmsLayer = null
-const initMap = () => {
+let wmsLayer: TileLayer<TileWMS> | null = null
+const initMap = (): void => {
   // 1. 防止重复初始化
   if (mapInstance.value) {
     // 如果地图已存在，确保它重新计算 DOM 容器大小
-    nextTick(() => mapInstance.value.updateSize())
+    nextTick(() => mapInstance.value?.updateSize())
     return
   }
   // 2. 创建地图实例
@@ -695,7 +732,7 @@ const initMap = () => {
  * @param {string} rawUrl
  * @returns {string}
  */
-const normalizeWmsUrlToRelative = (rawUrl = '') => {
+const normalizeWmsUrlToRelative = (rawUrl = ''): string => {
   if (!rawUrl) return ''
   const cleanedUrl = String(rawUrl).split('?')[0].split('#')[0]
   if (!cleanedUrl) return ''
@@ -711,15 +748,15 @@ const normalizeWmsUrlToRelative = (rawUrl = '') => {
   }
 }
 
-const removeWmsLayer = () => {
+const removeWmsLayer = (): void => {
   if (mapInstance.value && wmsLayer) {
     mapInstance.value.removeLayer(wmsLayer)
     wmsLayer = null
   }
 }
-const destroyMap = () => {
+const destroyMap = (): void => {
   if (mapInstance.value) {
-    mapInstance.value.setTarget(null); // 解绑 DOM
+    mapInstance.value.setTarget(undefined); // 解绑 DOM
     mapInstance.value = null;
   }
 };
@@ -727,7 +764,7 @@ const destroyMap = () => {
  * 打开预览弹窗并在地图上加载对应 WMS 图层，定位到影像 bbox 范围
  * @param {object} item - 影像列表行数据，需含 layer_name / wms_url / bbox
  */
-const previewImageOnMap = async (item) => {
+const previewImageOnMap = async (item: ImageRecord): Promise<void> => {
   showImgVisible.value = true
 
   await nextTick()
@@ -761,13 +798,13 @@ const previewImageOnMap = async (item) => {
     opacity: 0.8,
   })
 
-  mapInstance.value.addLayer(wmsLayer)
+  mapInstance.value?.addLayer(wmsLayer)
   if (item.bbox && Array.isArray(item.bbox) && item.bbox.length === 4) {
     // 1. 将后端的 [经度, 纬度] 范围转换为地图的坐标系范围
     const extent = transformExtent(item.bbox, 'EPSG:4326', 'EPSG:3857')
 
     // 2. 调整视图拟合该范围
-    mapInstance.value.getView().fit(extent, {
+    mapInstance.value?.getView().fit(extent, {
       padding: [50, 50, 50, 50], // 给边界留 50 像素的间距，视觉效果更好
       duration: 1000, // 动画持续时间 1 秒，让“飞”过去的过程更顺滑
       maxZoom: 16, // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
@@ -792,7 +829,7 @@ const previewImageOnMap = async (item) => {
   }
 }
 
-function onClickPreview(row) {
+function onClickPreview(row: ImageRecord): void {
   previewImageOnMap(row)
 }
 
@@ -806,7 +843,7 @@ onBeforeUnmount(() => {
  * 分页切换：更新页码后按当前是否有搜索关键词决定调用搜索还是全量接口
  * @param {number} page - 目标页码
  */
-async function changePage(page) {
+async function changePage(page: number): Promise<void> {
   pageForm.value.page = page
   if (activeSearchKeyword.value) {
     await fetchSearchList(activeSearchKeyword.value)

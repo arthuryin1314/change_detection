@@ -1,48 +1,48 @@
-<script setup>
+<script setup lang="ts">
 import { Plus, Minus, RefreshRight } from '@element-plus/icons-vue'
-import { fromLonLat } from 'ol/proj';
-const props = defineProps({
-  mapInstance: {
-    type: Object,
-    default: null,
-  },
-  initialCenter: {
-    type: Array,
-    default: () => fromLonLat([104, 35]),
-  },
-  initialZoom: {
-    type: Number,
-    default: 4,
-  },
+import { fromLonLat } from 'ol/proj'
+import type Map from 'ol/Map'
+import type { Coordinate } from 'ol/coordinate'
+
+const props = withDefaults(defineProps<{
+  mapInstance?: Map | null
+  initialCenter?: Coordinate
+  initialZoom?: number
+}>(), {
+  mapInstance: null,
+  initialCenter: () => fromLonLat([104, 35]),
+  initialZoom: 4,
 })
 
 //地图放大功能
 function zoomIn() {
   if (!props.mapInstance) return
   // 获取当前地图的视图
-  const view = props.mapInstance.getView();
+  const view = props.mapInstance.getView()
   // 获取当前缩放级别
-  const zoom = view.getZoom();
+  const zoom = view.getZoom()
+  if (zoom == null) return
   // 设置新的缩放级别（放大一级）
-  view.setZoom(zoom + 1);
+  view.setZoom(zoom + 1)
 }
 //地图缩小功能
 function zoomOut() {
   if (!props.mapInstance) return
   // 获取当前地图的视图
-  const view = props.mapInstance.getView();
+  const view = props.mapInstance.getView()
   // 获取当前缩放级别
-  const zoom = view.getZoom();
+  const zoom = view.getZoom()
+  if (zoom == null) return
   // 设置新的缩放级别（缩小一级）
-  view.setZoom(zoom - 1);
+  view.setZoom(zoom - 1)
 }
 
 //复位视角
 function resetView() {
   if (!props.mapInstance) return
-  const view = props.mapInstance.getView();
-  view.setCenter(props.initialCenter);
-  view.setZoom(props.initialZoom);
+  const view = props.mapInstance.getView()
+  view.setCenter(props.initialCenter)
+  view.setZoom(props.initialZoom)
 }
 </script>
 <template>

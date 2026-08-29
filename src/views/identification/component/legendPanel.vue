@@ -1,16 +1,21 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { CheckboxValueType } from 'element-plus'
 
-const props = defineProps({
-  opacity: { type: Number, default: 0.7 },
-  hasResult: { type: Boolean, default: false },
-  checkedLegends: {
-    type: Array,
-    default: () => ['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'],
-  },
+const props = withDefaults(defineProps<{
+  opacity?: number
+  hasResult?: boolean
+  checkedLegends?: string[]
+}>(), {
+  opacity: 0.7,
+  hasResult: false,
+  checkedLegends: () => ['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'],
 })
 
-const emit = defineEmits(['update:opacity', 'update:checkedLegends'])
+const emit = defineEmits<{
+  'update:opacity': [value: number]
+  'update:checkedLegends': [value: string[]]
+}>()
 
 // ===================== 静态页面搭建 =====================
 const legendItems = ref([
@@ -26,9 +31,19 @@ const allLegendValues = computed(() => legendItems.value.map(item => item.value)
 const checkAll = ref(true)
 const isIndeterminate = ref(false)
 
-function handleCheckAllChange(val) {
+function handleCheckAllChange(val: CheckboxValueType) {
   emit('update:checkedLegends', val ? [...allLegendValues.value] : [])
   isIndeterminate.value = false
+}
+
+function handleCheckedLegendsChange(value: CheckboxValueType[]) {
+  emit('update:checkedLegends', value as string[])
+}
+
+function handleOpacityChange(value: number | number[]) {
+  if (typeof value === 'number') {
+    emit('update:opacity', value)
+  }
 }
 
 watch(() => props.checkedLegends, (val) => {
@@ -56,7 +71,7 @@ watch(() => props.checkedLegends, (val) => {
       <el-checkbox-group
         :model-value="props.checkedLegends"
         class="legend-list"
-        @update:model-value="emit('update:checkedLegends', $event)"
+        @update:model-value="handleCheckedLegendsChange"
       >
         <div
           v-for="item in legendItems"
@@ -86,7 +101,7 @@ watch(() => props.checkedLegends, (val) => {
           :min="0"
           :max="1"
           :step="0.05"
-          @update:model-value="emit('update:opacity', $event)"
+          @update:model-value="handleOpacityChange"
         />
       </div>
     </el-card>

@@ -1,3 +1,5 @@
+import type { RouteRecordRaw } from 'vue-router'
+
 const databaseRouter = {
   path:'/database',
   name:'Database',
@@ -7,5 +9,6 @@ const databaseRouter = {
     componentName: 'DatabasePage',
   },
   component:()=>import('@/views/database/index.vue')
-}
+} satisfies RouteRecordRaw
+
 export default databaseRouter

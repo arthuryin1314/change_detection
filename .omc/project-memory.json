@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1780891136880,
+  "lastScanned": 1782813166004,
   "projectRoot": "E:\\change_detection\\change_detection",
   "techStack": {
     "languages": [
@@ -74,7 +74,7 @@
       "path": "dist",
       "purpose": "Distribution/build output",
       "fileCount": 3,
-      "lastAccessed": 1780891136848,
+      "lastAccessed": 1782813165971,
       "keyFiles": [
         "favicon.ico",
         "index.html",
@@ -85,7 +85,7 @@
       "path": "public",
       "purpose": "Public files",
       "fileCount": 2,
-      "lastAccessed": 1780891136848,
+      "lastAccessed": 1782813165971,
       "keyFiles": [
         "favicon.ico",
         "weixing.png"
@@ -95,7 +95,7 @@
       "path": "src",
       "purpose": "Source code",
       "fileCount": 2,
-      "lastAccessed": 1780891136853,
+      "lastAccessed": 1782813165978,
       "keyFiles": [
         "App.vue",
         "main.js"
@@ -104,30 +104,30 @@
     "dist\\assets": {
       "path": "dist\\assets",
       "purpose": "Static assets",
-      "fileCount": 29,
-      "lastAccessed": 1780891136853,
+      "fileCount": 32,
+      "lastAccessed": 1782813165978,
       "keyFiles": [
         "el-card-DGFn2Dlf.css",
-        "el-form-item-DdFfujyr.css",
-        "el-overlay-BWs_5FFJ.css"
+        "el-checkbox-M6O0On-C.css",
+        "el-form-item-DdFfujyr.css"
       ]
     },
     "src\\api": {
       "path": "src\\api",
       "purpose": "API routes",
-      "fileCount": 3,
-      "lastAccessed": 1780891136853,
+      "fileCount": 4,
+      "lastAccessed": 1782813165979,
       "keyFiles": [
         "images.js",
-        "segment.js",
-        "users.js"
+        "model.js",
+        "segment.js"
       ]
     },
     "src\\assets": {
       "path": "src\\assets",
       "purpose": "Static assets",
       "fileCount": 1,
-      "lastAccessed": 1780891136854,
+      "lastAccessed": 1782813165979,
       "keyFiles": [
         "地球图.jpeg"
       ]
@@ -136,7 +136,7 @@
       "path": "src\\components",
       "purpose": "UI components",
       "fileCount": 1,
-      "lastAccessed": 1780891136854,
+      "lastAccessed": 1782813165979,
       "keyFiles": [
         "mapTools.vue"
       ]
@@ -145,7 +145,7 @@
       "path": "src\\utils",
       "purpose": "Utility functions",
       "fileCount": 1,
-      "lastAccessed": 1780891136854,
+      "lastAccessed": 1782813165979,
       "keyFiles": [
         "request.js"
       ]
@@ -154,7 +154,7 @@
       "path": "src\\views",
       "purpose": "View templates",
       "fileCount": 0,
-      "lastAccessed": 1780891136854,
+      "lastAccessed": 1782813165979,
       "keyFiles": []
     }
   },

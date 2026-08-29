@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -9,8 +9,8 @@ defineOptions({
 const router = useRouter()
 const keepAliveNames = computed(() =>
   router.getRoutes()
-    .filter(r => r.meta?.keepAlive && r.meta?.componentName)
     .map(r => r.meta.componentName)
+    .filter((name): name is string => Boolean(name))
 )
 </script>
 <template>
