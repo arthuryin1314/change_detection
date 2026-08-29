@@ -3,7 +3,7 @@ import {
   Search,
   UploadFilled,
 } from '@element-plus/icons-vue'
-import { onMounted, onBeforeUnmount, ref, shallowRef, computed, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, ref, shallowRef, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, UploadFile, UploadRawFile, UploadUserFile } from 'element-plus'
 import type { AxiosResponse } from 'axios'
@@ -19,16 +19,18 @@ import {
   deleteImage,
   getImageByName
 } from '@/api/images'
-import 'ol/ol.css'; // 务必引入样式文件
-import Map from 'ol/Map';
-import View from 'ol/View';
-import TileLayer from 'ol/layer/Tile';
-import TileWMS from 'ol/source/TileWMS';
-import { fromLonLat, transformExtent } from 'ol/proj'
-import { defaults as defaultControls } from 'ol/control'
-import mapTools from '@/components/mapTools.vue'
-import { XYZ } from 'ol/source'
+import type Map from 'ol/Map'
 import type { Coordinate } from 'ol/coordinate'
+import TileLayer from 'ol/layer/Tile'
+import TileWMS from 'ol/source/TileWMS'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import MapTools from '@/components/map/MapTools.vue'
+import {
+  DEFAULT_CENTER,
+  DEFAULT_ZOOM,
+  fitMapToBbox,
+  parseWmsConfig,
+} from '@/components/map/openlayers'
 import type { ApiResponse, PaginationParams } from '@/types/common'
 import type { ImageRecord } from '@/types/image'
 
@@ -47,7 +49,6 @@ defineOptions({
   name: 'DatabasePage'
 })
 
-const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
 const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3
 const CHUNK_RETRY = 2
@@ -688,108 +689,30 @@ async function searchImage(value: string): Promise<void> {
 //展示遥感影像
 const showImgVisible = ref(false)
 const mapInstance = shallowRef<Map | null>(null)
+const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
+const pendingPreview = ref<ImageRecord | null>(null)
 const previewView = ref<{ center: Coordinate; zoom: number }>({
-  center: fromLonLat([105, 35]),
-  zoom: 4,
+  center: DEFAULT_CENTER,
+  zoom: DEFAULT_ZOOM,
 })
-let wmsLayer: TileLayer<TileWMS> | null = null
-const initMap = (): void => {
-  // 1. 防止重复初始化
-  if (mapInstance.value) {
-    // 如果地图已存在，确保它重新计算 DOM 容器大小
-    nextTick(() => mapInstance.value?.updateSize())
-    return
-  }
-  // 2. 创建地图实例
-  mapInstance.value = new Map({
-    target: 'ol-map',
-    controls: defaultControls({
-      zoom: false,
-      rotate: false,
-      attribution: false,
-    }),
-    layers: [
-      new TileLayer({
-        source: new XYZ({
-          url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-        }),
-      }),
-      new TileLayer({
-        source: new XYZ({
-          url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-        }),
-      }),
-    ],
-    view: new View({
-      center: previewView.value.center, // 中国范围默认视角
-      zoom: previewView.value.zoom,
-    }),
-  });
-};
 
-/**
- * 将 wms_url 统一转换为同源相对路径，避免硬编码 host 导致跨域
- * @param {string} rawUrl
- * @returns {string}
- */
-const normalizeWmsUrlToRelative = (rawUrl = ''): string => {
-  if (!rawUrl) return ''
-  const cleanedUrl = String(rawUrl).split('?')[0].split('#')[0]
-  if (!cleanedUrl) return ''
-  if (cleanedUrl.startsWith('/')) {
-    return cleanedUrl
-  }
-
-  try {
-    const parsedUrl = new URL(cleanedUrl, window.location.origin)
-    return parsedUrl.pathname || ''
-  } catch {
-    return cleanedUrl
-  }
-}
-
-const removeWmsLayer = (): void => {
-  if (mapInstance.value && wmsLayer) {
-    mapInstance.value.removeLayer(wmsLayer)
-    wmsLayer = null
-  }
-}
-const destroyMap = (): void => {
-  if (mapInstance.value) {
-    mapInstance.value.setTarget(undefined); // 解绑 DOM
-    mapInstance.value = null;
-  }
-};
-/**
- * 打开预览弹窗并在地图上加载对应 WMS 图层，定位到影像 bbox 范围
- * @param {object} item - 影像列表行数据，需含 layer_name / wms_url / bbox
- */
-const previewImageOnMap = async (item: ImageRecord): Promise<void> => {
-  showImgVisible.value = true
-
-  await nextTick()
-  initMap()
-  removeWmsLayer()
-
-  if (!item?.layer_name || !item?.wms_url) {
-    console.warn('缺少 layer_name 或 wms_url')
+function loadPreviewLayer(item: ImageRecord): void {
+  const map = mapInstance.value
+  const config = parseWmsConfig(item)
+  if (!map || !config) {
+    console.warn('无法加载图层，缺少 wms_url 或 layer_name', item)
     return
   }
 
-  // 统一改为同源相对路径，避免写死 localhost:8080
-  const wmsBaseUrl = normalizeWmsUrlToRelative(item.wms_url)
-  if (!wmsBaseUrl) {
-    console.warn('wms_url 解析失败')
-    return
+  if (wmsLayer.value) {
+    map.removeLayer(wmsLayer.value)
   }
 
-  wmsLayer = new TileLayer({
+  wmsLayer.value = new TileLayer({
     source: new TileWMS({
-      url: wmsBaseUrl,
+      url: config.serviceUrl,
       params: {
-        LAYERS: `change-detection:${item.layer_name}`, // workspace:layer
-        FORMAT: 'image/png',
-        TRANSPARENT: true,
+        ...config.params,
         TILED: true,
       },
       serverType: 'geoserver',
@@ -798,46 +721,41 @@ const previewImageOnMap = async (item: ImageRecord): Promise<void> => {
     opacity: 0.8,
   })
 
-  mapInstance.value?.addLayer(wmsLayer)
-  if (item.bbox && Array.isArray(item.bbox) && item.bbox.length === 4) {
-    // 1. 将后端的 [经度, 纬度] 范围转换为地图的坐标系范围
-    const extent = transformExtent(item.bbox, 'EPSG:4326', 'EPSG:3857')
+  map.addLayer(wmsLayer.value)
+  fitMapToBbox(map, item.bbox, {
+    padding: [50, 50, 50, 50],
+    duration: 1000,
+    maxZoom: 16,
+    callback: () => {
+      const center = map.getView().getCenter()
+      const zoom = map.getView().getZoom()
+      if (center && zoom != null) previewView.value = { center, zoom }
+    },
+  })
+}
 
-    // 2. 调整视图拟合该范围
-    mapInstance.value?.getView().fit(extent, {
-      padding: [50, 50, 50, 50], // 给边界留 50 像素的间距，视觉效果更好
-      duration: 1000, // 动画持续时间 1 秒，让“飞”过去的过程更顺滑
-      maxZoom: 16, // 限制最大缩放级别，防止小影像被缩放到“满屏像素点”
-      callback: () => {
-        const view = mapInstance.value?.getView()
-        if (!view) {
-          return
-        }
-
-        const center = view.getCenter()
-        const zoom = view.getZoom()
-        if (!center || zoom == null) {
-          return
-        }
-
-        previewView.value = {
-          center,
-          zoom,
-        }
-      }
-    })
+function handlePreviewMapReady(map: Map): void {
+  mapInstance.value = map
+  if (pendingPreview.value) {
+    loadPreviewLayer(pendingPreview.value)
   }
 }
 
+function handlePreviewMapDestroyed(): void {
+  mapInstance.value = null
+  wmsLayer.value = null
+  pendingPreview.value = null
+}
+
 function onClickPreview(row: ImageRecord): void {
-  previewImageOnMap(row)
+  pendingPreview.value = row
+  showImgVisible.value = true
 }
 
 onBeforeUnmount(() => {
   if (searchTimer) {
     clearTimeout(searchTimer)
   }
-  destroyMap()
 })
 /**
  * 分页切换：更新页码后按当前是否有搜索关键词决定调用搜索还是全量接口
@@ -1146,16 +1064,21 @@ async function changePage(page: number): Promise<void> {
     v-model="showImgVisible"
     title="遥感影像预览"
     width="800"
-    @opened="initMap"
-    @closed="destroyMap"
+    destroy-on-close
   >
     <div class="preview-map-wrap">
-      <map-tools
+      <MapTools
         :map-instance="mapInstance"
         :initial-center="previewView.center"
         :initial-zoom="previewView.zoom"
       />
-      <div id="ol-map" />
+      <BaseOlMap
+        scene="databasePreview"
+        :initial-center="DEFAULT_CENTER"
+        :initial-zoom="DEFAULT_ZOOM"
+        @ready="handlePreviewMapReady"
+        @destroyed="handlePreviewMapDestroyed"
+      />
     </div>
   </el-dialog>
 </template>
@@ -1249,9 +1172,6 @@ async function changePage(page: number): Promise<void> {
 
 .preview-map-wrap {
 	position: relative;
-}
-
-#ol-map {
 	width: 100%;
 	height: 400px;
 }

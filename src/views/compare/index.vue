@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, onBeforeUnmount, onActivated, watch, nextTick } from 'vue'
-import Map from 'ol/Map.js';
+import { ref, shallowRef, onBeforeUnmount, watch, nextTick } from 'vue'
+import type Map from 'ol/Map.js';
 import TileLayer from 'ol/layer/Tile.js';
-import { XYZ } from 'ol/source';
 import TileWMS from 'ol/source/TileWMS.js';
-import View from 'ol/View.js';
-import { defaults as defaultControls } from 'ol/control';
-import { transformExtent, fromLonLat } from 'ol/proj';
 import { unByKey } from 'ol/Observable.js';
 import type { Coordinate } from 'ol/coordinate.js'
 import type { EventsKey } from 'ol/events.js'
-import MapTools from '@/components/mapTools.vue'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import MapTools from '@/components/map/MapTools.vue'
+import {
+  DEFAULT_CENTER,
+  DEFAULT_ZOOM,
+  fitMapToBbox,
+  parseWmsConfig,
+} from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
 import Table from './components/table.vue'
 
@@ -18,24 +21,15 @@ defineOptions({
   name: 'CompareIndexView',
 })
 
-const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
-
 type CompareSide = 'left' | 'right'
 type CompareMode = 'twoScreen' | 'wipe'
 type CompareTableRef = {
   clearCurrentRow: () => void
   setCurrentRow: (row: ImageRecord | null) => void
 }
-type WmsConfig = {
-  serviceUrl: string
-  params: Record<string, string | boolean>
-}
-
 // ===================== 状态变量 =====================
 
 const value1 = ref(false) // 是否开启同步缩放
-const INITIAL_CENTER = fromLonLat([104, 35]) // 地图初始中心点（经度104，纬度35，中国中部）
-const INITIAL_ZOOM = 4 // 地图初始缩放级别
 
 const leftMapInstance = shallowRef<Map | null>(null) // 左侧 OpenLayers 地图实例
 const rightMapInstance = shallowRef<Map | null>(null) // 右侧 OpenLayers 地图实例
@@ -51,8 +45,8 @@ const isSyncingView = ref(false) // 防止左右地图同步时互相触发死�
 
 // 最后一次 fitToRowBbox 后记录的视角，开启同步时用于对齐两图缩放级别
 const previewView = ref<{ center: Coordinate; zoom: number }>({
-  center: INITIAL_CENTER,
-  zoom: INITIAL_ZOOM,
+  center: DEFAULT_CENTER,
+  zoom: DEFAULT_ZOOM,
 })
 
 const radio = ref<CompareMode>('twoScreen') // 对比模式：'twoScreen'（双屏）或 'wipe'（卷帘）
@@ -125,71 +119,28 @@ function startWipeDrag(event: MouseEvent | TouchEvent) {
   window.addEventListener('touchcancel', stopWipeDrag)
 }
 
-// ===================== 地图初始化 =====================
-
-// 初始化左右两个地图实例，均以天地图作为底图，关闭默认控件（由 MapTools 组件替代）
-function initMap() {
-  const tiandituVecLayer = (): TileLayer<XYZ> => new TileLayer({
-    source: new XYZ({
-      url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-    }),
-  })
-  const tiandituCvaLayer = (): TileLayer<XYZ> => new TileLayer({
-    source: new XYZ({
-      url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-    }),
-  })
-
-  leftMapInstance.value = new Map({
-    target: 'leftMap',
-    controls: defaultControls({
-      attribution: false,
-      zoom: false,
-      rotate: false,
-    }),
-    layers: [
-      tiandituVecLayer(),
-      tiandituCvaLayer(),
-    ],
-    view: new View({
-      center: INITIAL_CENTER,
-      zoom: INITIAL_ZOOM,
-    }),
-  });
-  rightMapInstance.value = new Map({
-    target: 'rightMap',
-    controls: defaultControls({
-      attribution: false,
-      zoom: false,
-      rotate: false,
-    }),
-    layers: [
-      tiandituVecLayer(),
-      tiandituCvaLayer(),
-    ],
-    view: new View({
-      center: INITIAL_CENTER,
-      zoom: INITIAL_ZOOM,
-    }),
-  });
+// BaseOlMap 负责实例生命周期；页面只持有实例处理对比业务。
+function handleMapReady(side: CompareSide, mapInstance: Map) {
+  if (side === 'left') {
+    leftMapInstance.value = mapInstance
+  } else {
+    rightMapInstance.value = mapInstance
+  }
+  initSyncListeners()
 }
 
-onMounted(() => {
-  initMap()
-  initSyncListeners()
-})
-
-// keep-alive 激活时：等 DOM 恢复后通知地图刷新尺寸，确保渲染正确
-// 不重新 setTarget，保留渲染器和图层状态，避免已选影像丢失
-onActivated(() => {
-  nextTick(() => {
-    leftMapInstance.value?.updateSize()
-    rightMapInstance.value?.updateSize()
-  })
-})
+function handleMapDestroyed(side: CompareSide) {
+  clearSyncListeners()
+  if (side === 'left') {
+    leftMapInstance.value = null
+    leftSelectedLayer.value = null
+  } else {
+    rightMapInstance.value = null
+    rightSelectedLayer.value = null
+  }
+}
 
 onBeforeUnmount(() => {
-  // 组件真正销毁时清理全局事件监听和 OL 视图同步监听，防止内存泄漏
   stopWipeDrag()
   clearSyncListeners()
 })
@@ -228,94 +179,16 @@ watch(radio, (mode) => {
   }
 })
 
-// ===================== WMS 图层加载 =====================
-
-// 从数据行中解析出 WMS 服务地址和请求参数
-// 支持完整 URL（带 query string）和仅路径两种格式
-function parseWmsConfig(row: ImageRecord | null): WmsConfig | null {
-  const rawUrl = row?.wms_url
-  const layerName = row?.layer_name
-
-  if (!rawUrl || !layerName) return null
-
-  const parsedUrl = parseUrl(rawUrl)
-  const serviceUrl = normalizeWmsServiceUrl(parsedUrl, rawUrl)
-
-  let params: Record<string, string | boolean> = {
-    LAYERS: layerName,
-    FORMAT: 'image/png',
-    TRANSPARENT: true,
-  }
-
-  if (parsedUrl) {
-    // 优先取 URL query string 中的参数，没有则回退到数据行字段
-    const queryLayers = parsedUrl.searchParams.get('layers') || parsedUrl.searchParams.get('LAYERS')
-    const queryFormat = parsedUrl.searchParams.get('format') || parsedUrl.searchParams.get('FORMAT')
-    const queryTransparent = parsedUrl.searchParams.get('transparent') || parsedUrl.searchParams.get('TRANSPARENT')
-
-    params = {
-      ...params,
-      LAYERS: queryLayers || layerName,
-      FORMAT: queryFormat || 'image/png',
-      TRANSPARENT: queryTransparent ?? true,
-    }
-  }
-
-  return {
-    serviceUrl,
-    params,
-  }
-}
-
-// 安全解析 URL，相对路径以当前 origin 为 base
-function parseUrl(rawUrl: string): URL | null {
-  try {
-    return new URL(rawUrl, window.location.origin)
-  } catch {
-    return null
-  }
-}
-
-// 提取 WMS 服务的 endpoint 路径（去掉 query string）
-// 优先提取 /geoserver 开头的路径段，兼容部署在子路径下的 GeoServer
-function normalizeWmsServiceUrl(parsedUrl: URL | null, rawUrl: string) {
-  if (!parsedUrl) return rawUrl.split('?')[0]
-
-  const geoserverPath = extractGeoserverPath(parsedUrl.pathname)
-  if (geoserverPath) return geoserverPath
-
-  return parsedUrl.pathname
-}
-
-// 从 pathname 中截取 /geoserver 起始的路径段
-function extractGeoserverPath(pathname = ''): string {
-  const geoserverPrefix = '/geoserver'
-  const startIndex = pathname.indexOf(geoserverPrefix)
-  if (startIndex === -1) return ''
-  return pathname.slice(startIndex)
-}
-
 // 将地图视角定位到数据行的 bbox 范围，动画结束后记录视角供同步使用
 function fitToRowBbox(mapInstance: Map | null, row: ImageRecord | null) {
-  const bbox = row?.bbox
-  if (!mapInstance || !Array.isArray(bbox) || bbox.length !== 4) return
-
-  const extent4326 = bbox.map(Number)
-  if (extent4326.some(Number.isNaN)) return
-
-  const view = mapInstance.getView()
-  const projection = view.getProjection()
-  // bbox 存储为 EPSG:4326，需转换为地图当前投影（通常为 EPSG:3857）
-  const extent = transformExtent(extent4326, 'EPSG:4326', projection)
-
-  view.fit(extent, {
+  if (!mapInstance || !row?.bbox) return
+  fitMapToBbox(mapInstance, row.bbox, {
     padding: [40, 40, 40, 40],
     duration: 500,
     maxZoom: 18,
     callback: () => {
       // 动画结束后保存当前视角，供同步另一张地图或开启同步时对齐缩放级别
       const view = mapInstance.getView()
-      if (!view) return
       const center = view.getCenter()
       const zoom = view.getZoom()
       if (center && zoom) {
@@ -389,8 +262,8 @@ function removeSelectedLayer(side: CompareSide) {
 function resetSingleMapView(mapInstance: Map | null) {
   if (!mapInstance) return
   const view = mapInstance.getView()
-  view.setCenter(INITIAL_CENTER)
-  view.setZoom(INITIAL_ZOOM)
+  view.setCenter(DEFAULT_CENTER)
+  view.setZoom(DEFAULT_ZOOM)
 }
 
 // 更新指定侧当前选中的数据行记录
@@ -580,7 +453,14 @@ function selectCompareMode(value: string | number | boolean | undefined) {
         :initial-center="previewView.center"
         :initial-zoom="previewView.zoom"
       />
-      <div id="leftMap" />
+      <BaseOlMap
+        class="compare-map"
+        scene="compareLeft"
+        :initial-center="DEFAULT_CENTER"
+        :initial-zoom="DEFAULT_ZOOM"
+        @ready="handleMapReady('left', $event)"
+        @destroyed="handleMapDestroyed('left')"
+      />
       <div class="table-panel">
         <div class="table-panel-title">
           表格A（左图）
@@ -606,7 +486,14 @@ function selectCompareMode(value: string | number | boolean | undefined) {
         :initial-center="previewView.center"
         :initial-zoom="previewView.zoom"
       />
-      <div id="rightMap" />
+      <BaseOlMap
+        class="compare-map"
+        scene="compareRight"
+        :initial-center="DEFAULT_CENTER"
+        :initial-zoom="DEFAULT_ZOOM"
+        @ready="handleMapReady('right', $event)"
+        @destroyed="handleMapDestroyed('right')"
+      />
       <div
         class="table-panel"
         :class="{ 'table-panel-right': radio === 'wipe' }"
@@ -729,8 +616,7 @@ function selectCompareMode(value: string | number | boolean | undefined) {
     display: none;
 }
 
-#leftMap,
-#rightMap {
+.compare-map {
     width: 100%;
     height: 100%;
 }

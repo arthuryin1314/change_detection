@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, onMounted, onBeforeUnmount, onActivated, nextTick, watch } from 'vue'
+import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
-import Map from 'ol/Map.js';
-import TileLayer from 'ol/layer/Tile.js';
-import { XYZ } from 'ol/source';
+import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js';
 import ImageWMS from 'ol/source/ImageWMS.js';
 import ImageStatic from 'ol/source/ImageStatic'
-import View from 'ol/View.js';
-import { transformExtent, fromLonLat } from 'ol/proj';
-import { defaults as defaultControls } from 'ol/control';
+import { transformExtent } from 'ol/proj';
 import type { Coordinate } from 'ol/coordinate.js'
-import mapTools from '@/components/mapTools.vue';
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import MapTools from '@/components/map/MapTools.vue'
+import {
+  DEFAULT_CENTER,
+  DEFAULT_ZOOM,
+  fitMapToBbox,
+  parseWmsConfig,
+} from '@/components/map/openlayers'
 import ControlPanel from './component/controlPanel.vue';
 import LegendPanel from './component/legendPanel.vue';
 import { segmentImage } from '@/api/segment'
@@ -24,10 +27,6 @@ defineOptions({
   name: 'IdentificationIndexView',
 })
 
-const tiandituKey = import.meta.env.VITE_TIANDITU_KEY || ''
-const WORKSPACE_NAME = 'change-detection'
-const INITIAL_CENTER = fromLonLat([104, 35])
-const INITIAL_ZOOM = 4
 const SEGMENT_CLASS_ID_MAP: Readonly<Partial<Record<string, number>>> = Object.freeze({
   water: 1,
   forest: 2,
@@ -45,9 +44,8 @@ const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
 const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
 const resultOpacity = ref<number>(0.7)
 const checkedLegends = ref<string[]>(['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'])
-const imageCenter = ref<Coordinate>(INITIAL_CENTER)
-const imageZoom = ref<number>(INITIAL_ZOOM)
-const currentSelectedImage = ref<ImageRecord | null>(null)
+const imageCenter = ref<Coordinate>(DEFAULT_CENTER)
+const imageZoom = ref<number>(DEFAULT_ZOOM)
 const hasResult = computed(() => !!resultLayer.value)
 const selectedClassIds = computed<number[]>(() => (
   checkedLegends.value
@@ -56,52 +54,22 @@ const selectedClassIds = computed<number[]>(() => (
 ))
 let segmentRequestSeq: number = 0
 const isIdentifying = ref<boolean>(false)
-function initMap() {
-  if (map.value) {
-    return
-  }
-
-  map.value = new Map({
-    target: 'map',
-    controls: defaultControls({
-      attribution: false,
-      zoom: false,
-      rotate: false
-    }),
-    layers: [
-      new TileLayer<XYZ>({
-        source: new XYZ({
-          url: `https://t0.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-        }),
-      }),
-      new TileLayer<XYZ>({
-        source: new XYZ({
-          url: `https://t0.tianditu.gov.cn/cva_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cva&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${tiandituKey}`
-        }),
-      }),
-    ],
-    view: new View({
-      center: INITIAL_CENTER,
-      zoom: INITIAL_ZOOM,
-    }),
-  });
-}
 
 function removeSelectedImageLayer() {
-  if (!map.value || !selectedImageLayer.value) {
+  if (!selectedImageLayer.value) {
     return
   }
 
-  map.value.removeLayer(selectedImageLayer.value)
+  map.value?.removeLayer(selectedImageLayer.value)
   selectedImageLayer.value = null
 }
 
 function removeResultLayer() {
-  if (!map.value || !resultLayer.value) {
+  if (!resultLayer.value) {
     return
   }
 
-  map.value.removeLayer(resultLayer.value)
+  map.value?.removeLayer(resultLayer.value)
   resultLayer.value = null
 }
 
@@ -109,74 +77,6 @@ function clearResultLayer() {
   segmentRequestSeq += 1
   isIdentifying.value = false
   removeResultLayer()
-}
-
-function parseUrl(rawUrl: string): URL | null {
-  try {
-    return new URL(rawUrl, window.location.origin)
-  } catch {
-    return null
-  }
-}
-
-function extractGeoserverPath(pathname: string = ''): string {
-  const geoserverPrefix = '/geoserver'
-  const startIndex = pathname.indexOf(geoserverPrefix)
-  if (startIndex === -1) {
-    return ''
-  }
-
-  return pathname.slice(startIndex)
-}
-
-function normalizeWmsServiceUrl(parsedUrl: URL | null, rawUrl: string): string {
-  if (!parsedUrl) {
-    return rawUrl.split('?')[0]
-  }
-
-  const geoserverPath = extractGeoserverPath(parsedUrl.pathname)
-  if (geoserverPath) {
-    return geoserverPath
-  }
-
-  return parsedUrl.pathname
-}
-
-function resolveLayerName(layerName: string | null | undefined): string {
-  if (!layerName) {
-    return ''
-  }
-
-  if (layerName.includes(':')) {
-    return layerName
-  }
-
-  return `${WORKSPACE_NAME}:${layerName}`
-}
-
-function parseWmsConfig(currentImage: ImageRecord) {
-  const rawUrl = currentImage?.wms_url
-  const layerName = currentImage?.layer_name
-
-  if (!rawUrl || !layerName) {
-    return null
-  }
-
-  const parsedUrl = parseUrl(rawUrl)
-  const serviceUrl = normalizeWmsServiceUrl(parsedUrl, rawUrl)
-
-  const queryLayers = parsedUrl?.searchParams.get('layers') || parsedUrl?.searchParams.get('LAYERS')
-  const queryFormat = parsedUrl?.searchParams.get('format') || parsedUrl?.searchParams.get('FORMAT')
-  const queryTransparent = parsedUrl?.searchParams.get('transparent') || parsedUrl?.searchParams.get('TRANSPARENT')
-
-  return {
-    serviceUrl,
-    params: {
-      LAYERS: resolveLayerName(queryLayers || layerName),
-      FORMAT: queryFormat || 'image/png',
-      TRANSPARENT: queryTransparent ?? true,
-    },
-  }
 }
 
 function normalizeImageBbox(currentImage: ImageRecord): ImageBbox | null {
@@ -222,11 +122,7 @@ function fitToImageBbox(currentImage: ImageRecord) {
     return
   }
 
-  const view: View = map.value.getView()
-  const projection = view.getProjection()
-  const extent = transformExtent(extent4326, 'EPSG:4326', projection)
-
-  view.fit(extent, {
+  fitMapToBbox(map.value, extent4326, {
     padding: [40, 40, 40, 40],
     duration: 500,
     maxZoom: 11,
@@ -249,42 +145,31 @@ function fitToImageBbox(currentImage: ImageRecord) {
   })
 }
 
-function destroyMap() {
+function clearMapResources() {
   segmentRequestSeq += 1
+  isIdentifying.value = false
   removeResultLayer()
   removeSelectedImageLayer()
+}
 
-  if (!map.value) {
-    return
-  }
+function handleMapReady(mapInstance: Map) {
+  map.value = mapInstance
+}
 
-  map.value.setTarget()
+function handleMapDestroyed() {
+  clearMapResources()
   map.value = null
 }
 
-onMounted(() => {
-  initMap()
-})
-
-onActivated(() => {
-  nextTick(() => {
-    if (!map.value) {
-      initMap()
-      return
-    }
-    map.value.updateSize()
-  })
-})
-
 onBeforeUnmount(() => {
-  destroyMap()
+  clearMapResources()
+  map.value = null
 })
 
 //加载影像到地图
 function loadImageToMap(currentImage: ImageRecord | null) {
   segmentRequestSeq += 1
   isIdentifying.value = false
-  currentSelectedImage.value = currentImage ?? null
   if(!currentImage) {
     removeResultLayer()
     removeSelectedImageLayer()
@@ -409,7 +294,14 @@ watch(resultOpacity, (val: number) => {
         导出结果
       </el-button>
     </div>
-    <div id="map" />
+    <BaseOlMap
+      class="map-container"
+      scene="identification"
+      :initial-center="DEFAULT_CENTER"
+      :initial-zoom="DEFAULT_ZOOM"
+      @ready="handleMapReady"
+      @destroyed="handleMapDestroyed"
+    />
     <ControlPanel
       :is-identifying="isIdentifying"
       :has-result="hasResult"
@@ -423,7 +315,7 @@ watch(resultOpacity, (val: number) => {
         v-model:checked-legends="checkedLegends"
         :has-result="hasResult"
       />
-      <mapTools
+      <MapTools
         :map-instance="map"
         :initial-center="imageCenter"
         :initial-zoom="imageZoom"
@@ -438,7 +330,7 @@ watch(resultOpacity, (val: number) => {
     height: calc(100vh - 50px);
 }
 
-#map {
+.map-container {
     width: 100%;
     height: calc(100% - 50px);
 }
