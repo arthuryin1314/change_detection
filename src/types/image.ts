@@ -30,23 +30,42 @@ export interface ImagePage {
   totalPages: number
 }
 
-export interface UploadInitPayload {
-  file_hash: string
-  file_name: string
-  file_size: number
-  chunk_size: number
-  total_chunks: number
+export interface ImageMetadata {
+  imageName: string
+  resolution: string | number
+  captureDate: string | Date
+  satellite: string
+  imageType: string
+  regionCode: string
 }
 
-export interface UploadStatusParams {
-  upload_id?: string
-  file_hash?: string
+export interface CreateImageInput extends ImageMetadata {
+  imageFile: File
+  boundaryFiles: [File, File, File]
 }
 
-export interface UploadStatusData {
-  upload_id: string
-  file_hash: string
-  status: string
-  uploaded_chunks: number[]
-  total_chunks: number
+export interface EditImageInput extends ImageMetadata {
+  imageFile?: File
+  boundaryFiles?: [File, File, File]
+}
+
+export interface ImageUploadProgress {
+  phase: 'hashing' | 'uploading' | 'saving'
+  percentage: number
+  uploadedChunks: number
+  totalChunks: number
+}
+
+export interface BeginImageUploadInput {
+  fileName: string
+  fileSize: number
+  chunkSize: number
+  totalChunks: number
+  fileHash: string
+}
+
+export interface ImageUploadSession {
+  uploadId: string
+  uploadedChunks: number[]
+  totalChunks: number
 }

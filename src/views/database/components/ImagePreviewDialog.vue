@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue'
+import type Map from 'ol/Map'
+import type { Coordinate } from 'ol/coordinate'
+import TileLayer from 'ol/layer/Tile'
+import TileWMS from 'ol/source/TileWMS'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import MapTools from '@/components/map/MapTools.vue'
+import {
+  DEFAULT_CENTER,
+  DEFAULT_ZOOM,
+  fitMapToBbox,
+  parseWmsConfig,
+} from '@/components/map/openlayers'
+import type { ImageRecord } from '@/types/image'
+
+const props = defineProps<{
+  modelValue: boolean
+  image: ImageRecord | null
+}>()
+
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+}>()
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: value => emit('update:modelValue', value)
+})
+const mapInstance = shallowRef<Map | null>(null)
+const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
+const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
+  center: DEFAULT_CENTER,
+  zoom: DEFAULT_ZOOM,
+})
+
+function loadPreviewLayer(image: ImageRecord): void {
+  const map = mapInstance.value
+  const config = parseWmsConfig(image)
+  if (!map || !config) {
+    console.warn('无法加载图层，缺少 wms_url 或 layer_name', image)
+    return
+  }
+
+  if (wmsLayer.value) map.removeLayer(wmsLayer.value)
+  wmsLayer.value = new TileLayer({
+    source: new TileWMS({
+      url: config.serviceUrl,
+      params: { ...config.params, TILED: true },
+      serverType: 'geoserver',
+      crossOrigin: 'anonymous',
+    }),
+    opacity: 0.8,
+  })
+  map.addLayer(wmsLayer.value)
+  fitMapToBbox(map, image.bbox, {
+    padding: [50, 50, 50, 50],
+    duration: 1000,
+    maxZoom: 16,
+    callback: () => {
+      const center = map.getView().getCenter()
+      const zoom = map.getView().getZoom()
+      if (center && zoom != null) previewView.value = { center, zoom }
+    },
+  })
+}
+
+function handleMapReady(map: Map): void {
+  mapInstance.value = map
+  if (props.image) loadPreviewLayer(props.image)
+}
+
+function handleMapDestroyed(): void {
+  mapInstance.value = null
+  wmsLayer.value = null
+}
+
+watch(() => props.image, image => {
+  if (props.modelValue && image && mapInstance.value) loadPreviewLayer(image)
+})
+</script>
+
+<template>
+  <el-dialog
+    v-model="visible"
+    title="遥感影像预览"
+    width="800"
+    destroy-on-close
+  >
+    <div class="preview-map-wrap">
+      <MapTools
+        :map-instance="mapInstance"
+        :initial-center="previewView.center"
+        :initial-zoom="previewView.zoom"
+      />
+      <BaseOlMap
+        scene="databasePreview"
+        :initial-center="DEFAULT_CENTER"
+        :initial-zoom="DEFAULT_ZOOM"
+        @ready="handleMapReady"
+        @destroyed="handleMapDestroyed"
+      />
+    </div>
+  </el-dialog>
+</template>
+
+<style scoped>
+.preview-map-wrap {
+  position: relative;
+  width: 100%;
+  height: 400px;
+}
+</style>

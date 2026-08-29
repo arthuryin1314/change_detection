@@ -105,22 +105,49 @@ test('getImageDetails returns the unwrapped record', async () => {
   assert.equal(requests[0].method, 'get')
 })
 
-test('upload and segmentation keep their request configuration', async () => {
+test('image upload api keeps session, multipart and save configuration', async () => {
   requests.length = 0
-  responseData = { upload_id: 'upload-1', chunk_index: 0 }
-  const formData = new FormData()
-  formData.append('chunk', 'data')
-
-  await images.uploadImageChunk(formData)
-  assert.equal(requests[0].url, '/images/upload/chunk')
+  const beginInput = {
+    fileName: 'river.tif',
+    fileSize: 4,
+    chunkSize: 4,
+    totalChunks: 1,
+    fileHash: 'hash',
+  }
+  responseData = { uploadId: 'upload-1', uploadedChunks: [], totalChunks: 1 }
+  assert.deepEqual(await images.beginImageUpload(beginInput), responseData)
+  assert.equal(requests[0].url, '/images/uploads')
   assert.equal(requests[0].method, 'post')
-  assert.equal(requests[0].data, formData)
   assert.equal(requests[0].silentError, true)
-  assert.equal(requests[0].headers.get('Content-Type'), 'multipart/form-data')
+  assert.deepEqual(JSON.parse(requests[0].data), beginInput)
 
+  const chunk = new Blob(['data'])
+  responseData = { uploadId: 'upload-1', uploadedChunks: [0], totalChunks: 1 }
+  await images.uploadImageChunk('upload-1', 0, chunk)
+  assert.equal(requests[1].url, '/images/uploads/upload-1/chunks/0')
+  assert.equal(requests[1].method, 'put')
+  assert.equal(requests[1].silentError, true)
+  assert.equal(requests[1].data.get('chunk').size, chunk.size)
+
+  const data = new FormData()
+  data.append('imageName', '河流影像')
+  responseData = { id: 7, image_name: '河流影像' }
+  assert.deepEqual(await images.createImage(data), responseData)
+  assert.equal(requests[2].url, '/images')
+  assert.equal(requests[2].method, 'post')
+  assert.equal(requests[2].timeout, 300000)
+
+  await images.updateImage(7, data)
+  assert.equal(requests[3].url, '/images/7')
+  assert.equal(requests[3].method, 'put')
+  assert.equal(requests[3].timeout, 300000)
+})
+
+test('segmentation keeps its long timeout', async () => {
+  requests.length = 0
   const payload = { image_id: 1, bbox: '0,0,1,1', width: 1, height: 1, srs: 'EPSG:4326' }
   responseData = { image: 'result', bbox: payload.bbox }
   assert.deepEqual(await segmentImage(payload), responseData)
-  assert.equal(requests[1].timeout, 300000)
-  assert.deepEqual(JSON.parse(requests[1].data), payload)
+  assert.equal(requests[0].timeout, 300000)
+  assert.deepEqual(JSON.parse(requests[0].data), payload)
 })

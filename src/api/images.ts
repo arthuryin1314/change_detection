@@ -1,51 +1,36 @@
 import request from '@/utils/request'
 import type {
+  BeginImageUploadInput,
   ImagePage,
   ImageQuery,
   ImageRecord,
-  UploadInitPayload,
-  UploadStatusData,
-  UploadStatusParams,
+  ImageUploadSession,
 } from '@/types/image'
 
 export function queryImages(query: ImageQuery): Promise<ImagePage> {
   return request.get<ImagePage>('/images', { params: query })
 }
 
-export function upLoadImage(data: FormData): Promise<ImageRecord & { published: boolean }> {
-  return request.post<ImageRecord & { published: boolean }>('/images/upload', data)
-}
-
-export function initImageChunkUpload(data: UploadInitPayload): Promise<{ upload_id: string }> {
-  return request.post<{ upload_id: string }>('/images/upload/init', data, {
-    silentError: true
-  })
-}
-
-export function getImageChunkUploadStatus(params: UploadStatusParams): Promise<UploadStatusData> {
-  return request.get<UploadStatusData>('/images/upload/status', {
-    params,
+export function beginImageUpload(data: BeginImageUploadInput): Promise<ImageUploadSession> {
+  return request.post<ImageUploadSession>('/images/uploads', data, {
     silentError: true
   })
 }
 
 export function uploadImageChunk(
-  data: FormData,
-): Promise<{ upload_id: string; chunk_index: number }> {
-  return request.post<{ upload_id: string; chunk_index: number }>('/images/upload/chunk', data, {
-    silentError: true,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
+  uploadId: string,
+  chunkIndex: number,
+  chunk: Blob,
+): Promise<ImageUploadSession> {
+  const data = new FormData()
+  data.append('chunk', chunk)
+  return request.put<ImageUploadSession>(`/images/uploads/${uploadId}/chunks/${chunkIndex}`, data, {
+    silentError: true
   })
 }
 
-export function completeImageChunkUpload(
-  data: FormData,
-): Promise<ImageRecord & { published: boolean }> {
-  return request.post<ImageRecord & { published: boolean }>('/images/upload/complete', data, {
-    silentError: true
-  })
+export function createImage(data: FormData): Promise<ImageRecord> {
+  return request.post<ImageRecord>('/images', data, { timeout: 300000 })
 }
 
 export function getImageDetails(imageId: number): Promise<ImageRecord> {
@@ -53,11 +38,7 @@ export function getImageDetails(imageId: number): Promise<ImageRecord> {
 }
 
 export function updateImage(imageId: number, data: FormData): Promise<ImageRecord> {
-  return request.put<ImageRecord>(`/images/update/${imageId}`, data, {
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  })
+  return request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 })
 }
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {
