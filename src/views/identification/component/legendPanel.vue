@@ -2,16 +2,9 @@
 import { computed, shallowRef, watch } from 'vue'
 import type { CheckboxValueType } from 'element-plus'
 
-const props = defineProps<{
-  opacity: number
-  hasResult: boolean
-  checkedLegends: string[]
-}>()
-
-const emit = defineEmits<{
-  opacityChange: [value: number]
-  checkedLegendsChange: [value: string[]]
-}>()
+const props = defineProps<{ hasResult: boolean }>()
+const opacity = defineModel<number>('opacity', { required: true })
+const checkedLegends = defineModel<string[]>('checkedLegends', { required: true })
 
 const classLegendItems = [
   { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
@@ -26,19 +19,19 @@ const checkAll = shallowRef(true)
 const isIndeterminate = shallowRef(false)
 
 function handleCheckAllChange(val: CheckboxValueType) {
-  emit('checkedLegendsChange', val ? [...allLegendValues.value] : [])
+  checkedLegends.value = val ? [...allLegendValues.value] : []
   isIndeterminate.value = false
 }
 
 function handleCheckedLegendsChange(value: CheckboxValueType[]) {
-  emit('checkedLegendsChange', value as string[])
+  checkedLegends.value = value as string[]
 }
 
 function handleOpacityChange(value: number | number[]) {
-  if (typeof value === 'number') emit('opacityChange', value)
+  if (typeof value === 'number') opacity.value = value
 }
 
-watch(() => props.checkedLegends, value => {
+watch(checkedLegends, value => {
   const checkedCount = value.length
   const totalCount = allLegendValues.value.length
   checkAll.value = checkedCount === totalCount
@@ -61,7 +54,7 @@ watch(() => props.checkedLegends, value => {
         全选
       </el-checkbox>
       <el-checkbox-group
-        :model-value="props.checkedLegends"
+        :model-value="checkedLegends"
         class="legend-list"
         @update:model-value="handleCheckedLegendsChange"
       >
@@ -95,7 +88,7 @@ watch(() => props.checkedLegends, value => {
       >
         <span class="opacity-label">结果透明度</span>
         <el-slider
-          :model-value="props.opacity"
+          :model-value="opacity"
           :min="0"
           :max="1"
           :step="0.05"

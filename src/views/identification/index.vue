@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import type Map from 'ol/Map.js'
@@ -24,6 +24,14 @@ const session = createIdentificationSession({
   segmentImage,
 })
 const sessionView = session.view
+const resultOpacity = computed({
+  get: () => sessionView.value.resultOpacity,
+  set: session.setResultOpacity,
+})
+const checkedLegends = computed({
+  get: () => sessionView.value.checkedLegends,
+  set: session.setCheckedLegends,
+})
 
 interface SegmentErrorPayload {
   message?: string
@@ -132,11 +140,9 @@ onBeforeUnmount(() => {
     />
     <div class="right-panel-stack">
       <LegendPanel
-        :opacity="sessionView.resultOpacity"
-        :checked-legends="sessionView.checkedLegends"
+        v-model:opacity="resultOpacity"
+        v-model:checked-legends="checkedLegends"
         :has-result="sessionView.hasResult"
-        @opacity-change="session.setResultOpacity"
-        @checked-legends-change="session.setCheckedLegends"
       />
       <MapTools
         :map-instance="map"
