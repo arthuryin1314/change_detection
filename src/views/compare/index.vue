@@ -173,7 +173,7 @@ onBeforeUnmount(() => {
     </div>
   </div>
   <div
-    ref="mainRef"
+    ref="main"
     class="main"
     :class="{ 'is-wipe': mode === 'wipe' }"
   >
