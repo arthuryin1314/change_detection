@@ -62,6 +62,7 @@ function fakeMap() {
     zoom: 2,
     setCenterCalls: 0,
     setZoomCalls: 0,
+    cancelAnimationsCalls: 0,
     fit(...args) {
       fitCalls.push(args)
     },
@@ -83,6 +84,9 @@ function fakeMap() {
       this.setZoomCalls += 1
       this.zoom = zoom
       emit('change:resolution')
+    },
+    cancelAnimations() {
+      this.cancelAnimationsCalls += 1
     },
     on(type, listener) {
       const current = listeners.get(type) || []
@@ -326,8 +330,10 @@ test('快速换图后旧 bbox fit 回调不会覆盖当前共享视角', () => {
   session.attachMap('left', map)
   session.selectImage('left', image)
   const oldFitCallback = map.fitCalls[0][1].callback
+  const cancelCount = map.view.cancelAnimationsCalls
 
   session.selectImage('left', secondImage)
+  assert.equal(map.view.cancelAnimationsCalls, cancelCount + 1)
   const currentFitCallback = map.fitCalls[1][1].callback
   map.view.center = [50, 60]
   map.view.zoom = 10
@@ -397,6 +403,31 @@ test('detach 后会保留选择但解绑同步监听，重新挂载可恢复并�
 
   session.attachMap('right', rightMap)
   assert.equal(rightMap.layers.length, 1)
+  assert.deepEqual(rightMap.view.center, [30, 40])
+  assert.equal(rightMap.view.zoom, 6)
+})
+
+test('detach 左图后右图继续维护共享视角，重挂左图时由右图对齐且不重复 fit', () => {
+  const session = createCompareSession()
+  const oldLeftMap = fakeMap()
+  const rightMap = fakeMap()
+  const newLeftMap = fakeMap()
+  session.attachMap('left', oldLeftMap)
+  session.attachMap('right', rightMap)
+  session.selectImage('left', image)
+  session.setSyncEnabled(true)
+
+  session.detachMap('left')
+  rightMap.view.setCenter([30, 40])
+  rightMap.view.setZoom(6)
+  assert.deepEqual(session.view.value.comparisonCenter, [30, 40])
+  assert.equal(session.view.value.comparisonZoom, 6)
+
+  session.attachMap('left', newLeftMap)
+  assert.equal(newLeftMap.layers.length, 1)
+  assert.equal(newLeftMap.fitCalls.length, 0)
+  assert.deepEqual(newLeftMap.view.center, [30, 40])
+  assert.equal(newLeftMap.view.zoom, 6)
   assert.deepEqual(rightMap.view.center, [30, 40])
   assert.equal(rightMap.view.zoom, 6)
 })

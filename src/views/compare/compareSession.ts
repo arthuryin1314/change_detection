@@ -119,8 +119,11 @@ export function createCompareSession(): CompareSession {
   function syncMapView(sourceSide: CompareSide, targetSide: CompareSide): void {
     if (destroyed || !syncEnabled.value || syncing) return
     const sourceMap = slots[sourceSide].map.value
+    if (sourceMap === null) return
+    updateComparisonFromMap(sourceMap)
+
     const targetMap = slots[targetSide].map.value
-    if (sourceMap === null || targetMap === null) return
+    if (targetMap === null) return
 
     const sourceView = sourceMap.getView()
     const targetView = targetMap.getView()
@@ -128,7 +131,6 @@ export function createCompareSession(): CompareSession {
     const zoom = sourceView.getZoom()
     if (center === undefined || zoom === undefined) return
 
-    updateComparisonFromMap(sourceMap)
     syncing = true
     try {
       targetView.setCenter([...center])
@@ -153,16 +155,25 @@ export function createCompareSession(): CompareSession {
     clearSyncListeners()
     const leftMap = slots.left.map.value
     const rightMap = slots.right.map.value
-    if (leftMap === null || rightMap === null) return
+    if (leftMap !== null) {
+      const leftView = leftMap.getView()
+      syncListeners.push(
+        leftView.on('change:center', () => onViewChanged('left')),
+        leftView.on('change:resolution', () => onViewChanged('left')),
+      )
+    }
+    if (rightMap !== null) {
+      const rightView = rightMap.getView()
+      syncListeners.push(
+        rightView.on('change:center', () => onViewChanged('right')),
+        rightView.on('change:resolution', () => onViewChanged('right')),
+      )
+    }
+  }
 
-    const leftView = leftMap.getView()
-    const rightView = rightMap.getView()
-    syncListeners = [
-      leftView.on('change:center', () => onViewChanged('left')),
-      leftView.on('change:resolution', () => onViewChanged('left')),
-      rightView.on('change:center', () => onViewChanged('right')),
-      rightView.on('change:resolution', () => onViewChanged('right')),
-    ]
+  function cancelFit(side: CompareSide): void {
+    const map = slots[side].map.value
+    if (map !== null) map.getView().cancelAnimations()
   }
 
   function removeLayer(side: CompareSide): void {
@@ -213,7 +224,7 @@ export function createCompareSession(): CompareSession {
     })
   }
 
-  function restoreLayer(side: CompareSide): void {
+  function restoreLayer(side: CompareSide, shouldFit: boolean): void {
     const slot = slots[side]
     const map = slot.map.value
     const image = slot.selectedImage.value
@@ -222,30 +233,31 @@ export function createCompareSession(): CompareSession {
     const revision = slot.revision
     map.addLayer(layer)
     slot.layer.value = layer
-    fitSelectedImage(slot, map, image, revision)
+    if (shouldFit) fitSelectedImage(slot, map, image, revision)
   }
 
   function attachMap(side: CompareSide, map: Map): void {
     ensureActive()
+    cancelFit(side)
     slots[side].revision += 1
     removeLayer(side)
     slots[side].map.value = map
-    restoreLayer(side)
+    const otherSide: CompareSide = side === 'left' ? 'right' : 'left'
+    const otherMap = slots[otherSide].map.value
+    const alignToOtherMap = syncEnabled.value && otherMap !== null
+    restoreLayer(side, !alignToOtherMap)
     initSyncListeners()
-    if (syncEnabled.value) {
-      const leftMap = slots.left.map.value
-      const rightMap = slots.right.map.value
-      if (leftMap !== null && rightMap !== null) syncMapView('left', 'right')
-      else updateComparisonFromMap(map)
-    } else updateComparisonFromMap(map)
+    if (alignToOtherMap) syncMapView(otherSide, side)
+    else updateComparisonFromMap(map)
   }
 
   function detachMap(side: CompareSide): void {
     ensureActive()
+    cancelFit(side)
     slots[side].revision += 1
-    clearSyncListeners()
     removeLayer(side)
     slots[side].map.value = null
+    initSyncListeners()
     const remainingMap = side === 'left' ? slots.right.map.value : slots.left.map.value
     if (remainingMap !== null) updateComparisonFromMap(remainingMap)
   }
@@ -253,6 +265,7 @@ export function createCompareSession(): CompareSession {
   function selectImage(side: CompareSide, image: ImageRecord | null): void {
     ensureActive()
     if (image === null) {
+      cancelFit(side)
       slots[side].revision += 1
       removeLayer(side)
       slots[side].selectedImage.value = null
@@ -261,6 +274,7 @@ export function createCompareSession(): CompareSession {
 
     const layer = createLayer(image)
     const slot = slots[side]
+    cancelFit(side)
     slot.revision += 1
     const revision = slot.revision
     const oldLayer = slot.layer.value
@@ -326,6 +340,8 @@ export function createCompareSession(): CompareSession {
       nextRightLayer = leftLayer === null ? createLayer(leftImage) : leftLayer
     }
 
+    cancelFit('left')
+    cancelFit('right')
     slots.left.revision += 1
     slots.right.revision += 1
 
@@ -363,14 +379,16 @@ export function createCompareSession(): CompareSession {
 
   function destroy(): void {
     if (destroyed) return
+    destroyed = true
     clearSyncListeners()
+    cancelFit('left')
+    cancelFit('right')
     removeLayer('left')
     removeLayer('right')
     slots.left.map.value = null
     slots.right.map.value = null
     slots.left.selectedImage.value = null
     slots.right.selectedImage.value = null
-    destroyed = true
   }
 
   return {

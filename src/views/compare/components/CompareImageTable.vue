@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { queryImages } from '@/api/images'
 import type { ImageQuery, ImageRecord } from '@/types/image'
 
@@ -12,13 +12,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  select: [image: ImageRecord | null]
+  select: [image: ImageRecord]
 }>()
 
 const tableData = ref<ImageRecord[]>([])
-const total = ref(0)
-const isLoading = ref(false)
-const pagination = ref({
+const total = shallowRef(0)
+const isLoading = shallowRef(false)
+const pagination = reactive({
   page: 1,
   pageSize: 4,
 })
@@ -40,8 +40,8 @@ async function fetchImageList(params: ImageQuery): Promise<void> {
 }
 
 async function handlePageChange(page: number): Promise<void> {
-  pagination.value.page = page
-  await fetchImageList({ ...pagination.value })
+  pagination.page = page
+  await fetchImageList({ ...pagination })
 }
 
 function handleRowClick(row: ImageRecord): void {
@@ -53,7 +53,7 @@ function rowClassName(data: { row: ImageRecord; rowIndex: number }): string {
 }
 
 onMounted(() => {
-  void fetchImageList({ ...pagination.value })
+  void fetchImageList({ ...pagination })
 })
 
 onBeforeUnmount(() => {

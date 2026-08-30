@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onDeactivated,
+  shallowRef,
+  useTemplateRef,
+} from 'vue'
 import { ElMessage } from 'element-plus'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
@@ -18,8 +24,8 @@ defineOptions({
 
 const session = createCompareSession()
 const sessionView = session.view
-const mainRef = ref<HTMLElement | null>(null)
-const isDraggingWipe = ref(false)
+const mainRef = useTemplateRef<HTMLElement>('main')
+const isDraggingWipe = shallowRef(false)
 let activePointerId: number | null = null
 let activeSlider: HTMLElement | null = null
 
@@ -71,7 +77,7 @@ function imageTitle(image: ImageRecord | null): string {
   return image === null ? '未选择图像' : image.image_name
 }
 
-function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
+function handleImageSelected(side: CompareSide, image: ImageRecord): void {
   try {
     session.selectImage(side, image)
   } catch (error) {
