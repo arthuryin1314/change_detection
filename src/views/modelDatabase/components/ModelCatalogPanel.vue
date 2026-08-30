@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeUnmount, onMounted, reactive, shallowRef } from 'vue'
 import { deleteModel, getModelList } from '@/api/model'
 import type { ModelRecord } from '@/types/model'
+import { MODEL_TYPE_OPTIONS } from '../modelAssetEditor'
 
 const emit = defineEmits<{
   create: []
@@ -19,15 +20,14 @@ const page = reactive({ page: 1, pageSize: 10 })
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let refreshSequence = 0
 
-const modelTypeLabels: Record<string, string> = {
-  semantic_segmentation: '地物识别',
-  change_detection: '变化检测',
-  target_extraction: '目标提取',
-}
+const modelTypeFilters = MODEL_TYPE_OPTIONS.map(option => ({
+  text: option.label,
+  value: option.value,
+}))
 
 function formatModelType(row: ModelRecord): string {
-  const label = modelTypeLabels[row.model_type]
-  return label === undefined ? row.model_type : label
+  const option = MODEL_TYPE_OPTIONS.find(item => item.value === row.model_type)
+  return option === undefined ? row.model_type : option.label
 }
 
 function filterModelType(value: string, row: ModelRecord): boolean {
@@ -151,11 +151,7 @@ defineExpose({ refresh })
           prop="model_type"
           label="模型类型"
           align="center"
-          :filters="[
-            { text: '地物识别', value: 'semantic_segmentation' },
-            { text: '变化检测', value: 'change_detection' },
-            { text: '目标提取', value: 'target_extraction' },
-          ]"
+          :filters="modelTypeFilters"
           :filter-method="filterModelType"
         >
           <template #default="{ row }">

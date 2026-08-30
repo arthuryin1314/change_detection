@@ -7,7 +7,9 @@ import type { ModelRecord } from '@/types/model'
 import {
   createModelAssetEditor,
   FRAMEWORK_OPTIONS,
+  MODEL_FILE_ACCEPT,
   MODEL_TYPE_OPTIONS,
+  WEIGHT_FILE_ACCEPT,
   type AssetSlotName,
 } from '../modelAssetEditor'
 
@@ -176,7 +178,7 @@ watch(
           action="#"
           :auto-upload="false"
           :limit="1"
-          accept=".pth,.pt,.h5,.onnx,.pdparams"
+          :accept="WEIGHT_FILE_ACCEPT"
           @change="handleFileChange('weight', $event)"
           @remove="handleFileRemove('weight')"
           @exceed="handleUploadExceed"
@@ -203,7 +205,7 @@ watch(
           action="#"
           :auto-upload="false"
           :limit="1"
-          accept=".py,.zip"
+          :accept="MODEL_FILE_ACCEPT"
           @change="handleFileChange('model_file', $event)"
           @remove="handleFileRemove('model_file')"
           @exceed="handleUploadExceed"

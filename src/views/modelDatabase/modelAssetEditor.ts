@@ -28,6 +28,8 @@ export interface AssetSlotState {
 
 export const WEIGHT_FILE_EXTENSIONS = ['.pth', '.pt', '.h5', '.onnx', '.pdparams'] as const
 export const MODEL_FILE_EXTENSIONS = ['.py', '.zip'] as const
+export const WEIGHT_FILE_ACCEPT = WEIGHT_FILE_EXTENSIONS.join(',')
+export const MODEL_FILE_ACCEPT = MODEL_FILE_EXTENSIONS.join(',')
 export const MAX_WEIGHT_FILE_SIZE = 1024 ** 3
 export const MAX_MODEL_FILE_SIZE = 100 * 1024 ** 2
 export const MODEL_TYPE_OPTIONS = [
