@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { queryImages } from '@/api/images'
 import type { ImageQuery, ImageRecord } from '@/types/image'
-import type { TableInstance } from 'element-plus'
 
 defineOptions({
-  name: 'CompareTable',
+  name: 'CompareImageTable',
 })
-//加载数据
+
+const props = defineProps<{
+  selectedImageId: number | null
+}>()
+
+const emit = defineEmits<{
+  select: [image: ImageRecord | null]
+}>()
+
 const tableData = ref<ImageRecord[]>([])
 const total = ref(0)
 const isLoading = ref(false)
@@ -15,60 +22,54 @@ const pagination = ref({
   page: 1,
   pageSize: 4,
 })
+let requestSeq = 0
 
-async function fetchImageList(params: ImageQuery = pagination.value) {
+async function fetchImageList(params: ImageQuery): Promise<void> {
+  const currentRequestSeq = ++requestSeq
   isLoading.value = true
   try {
     const page = await queryImages(params)
+    if (currentRequestSeq !== requestSeq) return
     tableData.value = page.items
     total.value = page.total
+  } catch {
+    // request 层已展示 API 错误。
   } finally {
-    isLoading.value = false
+    if (currentRequestSeq === requestSeq) isLoading.value = false
   }
 }
 
-async function handlePageChange(page: number) {
+async function handlePageChange(page: number): Promise<void> {
   pagination.value.page = page
-  await fetchImageList()
+  await fetchImageList({ ...pagination.value })
 }
-onMounted(async () => {
-  await fetchImageList()
+
+function handleRowClick(row: ImageRecord): void {
+  emit('select', row)
+}
+
+function rowClassName(data: { row: ImageRecord; rowIndex: number }): string {
+  return data.row.id === props.selectedImageId ? 'compare-image-selected' : ''
+}
+
+onMounted(() => {
+  void fetchImageList({ ...pagination.value })
 })
-//传递选择的数据
-const emit = defineEmits<{
-  rowSelected: [row: ImageRecord | null]
-}>()
-function handleCurrentChange(currentRow: ImageRecord | null) {
-  emit('rowSelected', currentRow)
-}
 
-const tableRef = ref<TableInstance>()
-
-function clearCurrentRow() {
-  if (!tableRef.value) return
-  tableRef.value.setCurrentRow(null)
-}
-
-function setCurrentRow(row: ImageRecord | null) {
-  if (!tableRef.value) return
-  tableRef.value.setCurrentRow(row ?? null)
-}
-
-defineExpose({
-  clearCurrentRow,
-  setCurrentRow,
+onBeforeUnmount(() => {
+  requestSeq += 1
 })
 </script>
+
 <template>
   <div>
     <el-table
-      ref="tableRef"
       v-loading="isLoading"
       :data="tableData"
       row-key="id"
       style="width: 100%"
-      highlight-current-row
-      @current-change="handleCurrentChange"
+      :row-class-name="rowClassName"
+      @row-click="handleRowClick"
     >
       <el-table-column
         label="影像名称"
@@ -79,7 +80,7 @@ defineExpose({
         </template>
       </el-table-column>
       <el-table-column
-        property="name"
+        property="capture_date"
         label="拍摄日期"
         width="120"
       >
@@ -88,7 +89,7 @@ defineExpose({
         </template>
       </el-table-column>
       <el-table-column
-        property="address"
+        property="resolution"
         label="分辨率"
       >
         <template #default="{ row }">
@@ -109,10 +110,15 @@ defineExpose({
     </div>
   </div>
 </template>
+
 <style scoped>
 .pagination-wrap {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+:deep(.el-table__body tr.compare-image-selected > td.el-table__cell) {
+  background-color: var(--el-table-current-row-bg-color) !important;
 }
 </style>

@@ -1,403 +1,131 @@
 <script setup lang="ts">
-import { ref, shallowRef, onBeforeUnmount, watch, nextTick } from 'vue'
-import type Map from 'ol/Map.js';
-import TileLayer from 'ol/layer/Tile.js';
-import TileWMS from 'ol/source/TileWMS.js';
-import { unByKey } from 'ol/Observable.js';
-import type { Coordinate } from 'ol/coordinate.js'
-import type { EventsKey } from 'ol/events.js'
+import { computed, onBeforeUnmount, onDeactivated, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import {
   DEFAULT_CENTER,
   DEFAULT_ZOOM,
-  fitMapToBbox,
-  parseWmsConfig,
 } from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
-import Table from './components/table.vue'
+import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
+import CompareImageTable from './components/CompareImageTable.vue'
 
 defineOptions({
   name: 'CompareIndexView',
 })
 
-type CompareSide = 'left' | 'right'
-type CompareMode = 'twoScreen' | 'wipe'
-type CompareTableRef = {
-  clearCurrentRow: () => void
-  setCurrentRow: (row: ImageRecord | null) => void
-}
-// ===================== 状态变量 =====================
+const session = createCompareSession()
+const sessionView = session.view
+const mainRef = ref<HTMLElement | null>(null)
+const isDraggingWipe = ref(false)
+let activePointerId: number | null = null
+let activeSlider: HTMLElement | null = null
 
-const value1 = ref(false) // 是否开启同步缩放
-
-const leftMapInstance = shallowRef<Map | null>(null) // 左侧 OpenLayers 地图实例
-const rightMapInstance = shallowRef<Map | null>(null) // 右侧 OpenLayers 地图实例
-const leftSelectedLayer = shallowRef<TileLayer<TileWMS> | null>(null) // 左图当前加载的 WMS 图层引用
-const rightSelectedLayer = shallowRef<TileLayer<TileWMS> | null>(null) // 右图当前加载的 WMS 图层引用
-const leftSelectedRow = ref<ImageRecord | null>(null) // 左表格当前选中的数据行
-const rightSelectedRow = ref<ImageRecord | null>(null) // 右表格当前选中的数据行
-const leftTableRef = ref<CompareTableRef | null>(null) // 左 Table 组件 ref，用于控制高亮行
-const rightTableRef = ref<CompareTableRef | null>(null) // 右 Table 组件 ref，用于控制高亮行
-
-const syncListenerKeys = shallowRef<EventsKey[]>([]) // OL 视图同步事件的监听 key 集合，销毁时统一注销
-const isSyncingView = ref(false) // 防止左右地图同步时互相触发死循环的标志位
-
-// 最后一次 fitToRowBbox 后记录的视角，开启同步时用于对齐两图缩放级别
-const previewView = ref<{ center: Coordinate; zoom: number }>({
-  center: DEFAULT_CENTER,
-  zoom: DEFAULT_ZOOM,
+const mode = computed<CompareMode>({
+  get: () => sessionView.value.mode,
+  set: (nextMode) => {
+    void applyMode(nextMode)
+  },
 })
 
-const radio = ref<CompareMode>('twoScreen') // 对比模式：'twoScreen'（双屏）或 'wipe'（卷帘）
-const mainRef = ref<HTMLElement | null>(null) // 卷帘容器的 ref，用于计算鼠标相对位置
-const wipeRatio = ref(50) // 卷帘分割比例（0~100），表示右图可见宽度占总宽度的百分比
-const isDraggingWipe = ref(false) // 是否正在拖拽卷帘滑块
+const syncEnabled = computed({
+  get: () => sessionView.value.syncEnabled,
+  set: (enabled: boolean) => {
+    session.setSyncEnabled(enabled)
+  },
+})
 
-// ===================== 地图尺寸 =====================
-
-// 切换对比模式或布局变化后，通知两个地图重新计算容器尺寸
-function refreshMapSize() {
-  leftMapInstance.value?.updateSize()
-  rightMapInstance.value?.updateSize()
+function showSessionError(error: unknown, fallback: string): void {
+  ElMessage.error(error instanceof Error ? error.message : fallback)
 }
 
-// ===================== 卷帘拖拽 =====================
-
-// 兼容鼠标和触摸事件，统一获取横坐标
-function getPointerClientX(event: MouseEvent | TouchEvent) {
-  if ('touches' in event) {
-    if (event.touches.length) return event.touches[0].clientX
-    if (event.changedTouches.length) return event.changedTouches[0].clientX
-    return undefined
+async function applyMode(nextMode: CompareMode): Promise<void> {
+  if (nextMode === 'twoScreen') stopWipeDrag()
+  try {
+    await session.setMode(nextMode)
+  } catch (error) {
+    showSessionError(error, '切换对比模式失败')
   }
-  return event.clientX
 }
 
-// 根据鼠标/触摸位置计算并更新 wipeRatio
-// wipeRatio = (容器右边缘 - 鼠标X) / 容器宽度 * 100
-// 即：鼠标越靠左，右图露出越多；越靠右，左图露出越多
-function updateWipeRatio(event: MouseEvent | TouchEvent) {
-  if (!mainRef.value) return
-
-  const clientX = getPointerClientX(event)
-  if (clientX == null) return
-
-  const rect = mainRef.value.getBoundingClientRect()
-  if (!rect.width) return
-
-  const ratio = ((rect.right - clientX) / rect.width) * 100
-  wipeRatio.value = Math.min(100, Math.max(0, ratio))
+function handleMapReady(side: CompareSide, map: Map): void {
+  session.attachMap(side, map)
 }
 
-// 拖拽移动时更新卷帘比例
-function onWipeDrag(event: MouseEvent | TouchEvent) {
-  if (!isDraggingWipe.value) return
-  updateWipeRatio(event)
+function handleMapDestroyed(side: CompareSide): void {
+  const map = side === 'left' ? sessionView.value.left.map : sessionView.value.right.map
+  if (map === null) return
+  session.detachMap(side)
 }
 
-// 拖拽结束：重置标志位并移除全局事件监听
-function stopWipeDrag() {
-  isDraggingWipe.value = false
-  window.removeEventListener('mousemove', onWipeDrag)
-  window.removeEventListener('mouseup', stopWipeDrag)
-  window.removeEventListener('touchmove', onWipeDrag)
-  window.removeEventListener('touchend', stopWipeDrag)
-  window.removeEventListener('touchcancel', stopWipeDrag)
+function selectedImageId(side: CompareSide): number | null {
+  const image = side === 'left'
+    ? sessionView.value.left.selectedImage
+    : sessionView.value.right.selectedImage
+  return image === null ? null : image.id
 }
 
-// 拖拽开始：在 window 上注册移动/结束事件，确保鼠标移出容器仍能追踪
-function startWipeDrag(event: MouseEvent | TouchEvent) {
-  if (radio.value !== 'wipe') return
-  if (isDraggingWipe.value) return
+function imageTitle(image: ImageRecord | null): string {
+  return image === null ? '未选择图像' : image.image_name
+}
+
+function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
+  try {
+    session.selectImage(side, image)
+  } catch (error) {
+    showSessionError(error, '所选影像缺少有效的 WMS 配置')
+  }
+}
+
+function updateWipeRatio(event: PointerEvent): void {
+  const main = mainRef.value
+  if (main === null) return
+
+  const rect = main.getBoundingClientRect()
+  if (rect.width <= 0) return
+
+  const ratio = ((rect.right - event.clientX) / rect.width) * 100
+  session.setWipeRatio(ratio)
+}
+
+function startWipeDrag(event: PointerEvent): void {
+  if (mode.value !== 'wipe' || isDraggingWipe.value) return
+
+  const slider = event.currentTarget as HTMLElement
+  slider.setPointerCapture(event.pointerId)
+  activePointerId = event.pointerId
+  activeSlider = slider
   isDraggingWipe.value = true
   updateWipeRatio(event)
-  window.addEventListener('mousemove', onWipeDrag)
-  window.addEventListener('mouseup', stopWipeDrag)
-  window.addEventListener('touchmove', onWipeDrag)
-  window.addEventListener('touchend', stopWipeDrag)
-  window.addEventListener('touchcancel', stopWipeDrag)
 }
 
-// BaseOlMap 负责实例生命周期；页面只持有实例处理对比业务。
-function handleMapReady(side: CompareSide, mapInstance: Map) {
-  if (side === 'left') {
-    leftMapInstance.value = mapInstance
-  } else {
-    rightMapInstance.value = mapInstance
-  }
-  initSyncListeners()
+function onWipeDrag(event: PointerEvent): void {
+  if (!isDraggingWipe.value || event.pointerId !== activePointerId) return
+  updateWipeRatio(event)
 }
 
-function handleMapDestroyed(side: CompareSide) {
-  clearSyncListeners()
-  if (side === 'left') {
-    leftMapInstance.value = null
-    leftSelectedLayer.value = null
-  } else {
-    rightMapInstance.value = null
-    rightSelectedLayer.value = null
+function stopWipeDrag(event?: PointerEvent): void {
+  if (event !== undefined && event.pointerId !== activePointerId) return
+  const slider = activeSlider
+  const pointerId = activePointerId
+  activePointerId = null
+  activeSlider = null
+  isDraggingWipe.value = false
+  if (slider !== null && pointerId !== null) {
+    if (slider.hasPointerCapture(pointerId)) {
+      slider.releasePointerCapture(pointerId)
+    }
   }
 }
+
+onDeactivated(stopWipeDrag)
 
 onBeforeUnmount(() => {
   stopWipeDrag()
-  clearSyncListeners()
+  session.destroy()
 })
-
-// ===================== 同步缩放 watch =====================
-
-// 监听同步开关：开启时将两图缩放级别对齐到上次预览视角，再执行一次同步
-watch(value1, (enabled) => {
-  // 卷帘模式下强制锁定同步，不允许关闭
-  if (radio.value === 'wipe' && !enabled) {
-    value1.value = true
-    return
-  }
-
-  if (enabled) {
-    const leftView = leftMapInstance.value?.getView()
-    const rightView = rightMapInstance.value?.getView()
-    const previewZoom = previewView.value?.zoom
-
-    if (leftView && previewZoom != null) {
-      leftView.setZoom(previewZoom)
-    }
-
-    if (rightView && previewZoom != null) {
-      rightView.setZoom(previewZoom)
-    }
-
-    syncMapView(leftMapInstance.value, rightMapInstance.value)
-  }
-})
-
-// 监听对比模式切换：切换到卷帘时自动开启同步
-watch(radio, (mode) => {
-  if (mode === 'wipe' && !value1.value) {
-    value1.value = true
-  }
-})
-
-// 将地图视角定位到数据行的 bbox 范围，动画结束后记录视角供同步使用
-function fitToRowBbox(mapInstance: Map | null, row: ImageRecord | null) {
-  if (!mapInstance || !row?.bbox) return
-  fitMapToBbox(mapInstance, row.bbox, {
-    padding: [40, 40, 40, 40],
-    duration: 500,
-    maxZoom: 18,
-    callback: () => {
-      // 动画结束后保存当前视角，供同步另一张地图或开启同步时对齐缩放级别
-      const view = mapInstance.getView()
-      const center = view.getCenter()
-      const zoom = view.getZoom()
-      if (center && zoom) {
-        previewView.value = { center, zoom }
-      }
-    }
-  })
-}
-
-// ===================== 视图同步 =====================
-
-// 移除所有 OL 视图事件监听，防止重复注册或内存泄漏
-function clearSyncListeners() {
-  if (!syncListenerKeys.value.length) return
-  unByKey(syncListenerKeys.value)
-  syncListenerKeys.value = []
-}
-
-// 注册左右地图的视角变化监听（center / resolution），实现联动同步
-function initSyncListeners() {
-  clearSyncListeners()
-
-  const leftMap = leftMapInstance.value
-  const rightMap = rightMapInstance.value
-  if (!leftMap || !rightMap) return
-
-  const leftView = leftMap.getView()
-  const rightView = rightMap.getView()
-
-  syncListenerKeys.value = [
-    leftView.on('change:center', () => syncMapView(leftMap, rightMap)),
-    leftView.on('change:resolution', () => syncMapView(leftMap, rightMap)),
-    rightView.on('change:center', () => syncMapView(rightMap, leftMap)),
-    rightView.on('change:resolution', () => syncMapView(rightMap, leftMap)),
-  ]
-}
-
-// 将 sourceMap 的中心和缩放同步到 targetMap
-// isSyncingView 标志位防止 A→B 触发 B→A 的反向同步，形成死循环
-function syncMapView(sourceMap: Map | null, targetMap: Map | null) {
-  if (!value1.value || isSyncingView.value || !sourceMap || !targetMap) return
-
-  const sourceView = sourceMap.getView()
-  const targetView = targetMap.getView()
-
-  const sourceCenter = sourceView.getCenter()
-  const sourceZoom = sourceView.getZoom()
-  if (!sourceCenter || sourceZoom == null) return
-
-  isSyncingView.value = true
-  targetView.setCenter(sourceCenter)
-  targetView.setZoom(sourceZoom)
-  isSyncingView.value = false
-}
-
-// ===================== 图层管理 =====================
-
-// 移除指定侧地图上当前加载的 WMS 图层
-function removeSelectedLayer(side: CompareSide) {
-  const isLeft = side === 'left'
-  const mapRef = isLeft ? leftMapInstance : rightMapInstance
-  const layerRef = isLeft ? leftSelectedLayer : rightSelectedLayer
-  const mapInstance = mapRef.value
-
-  if (!mapInstance || !layerRef.value) return
-  mapInstance.removeLayer(layerRef.value)
-  layerRef.value = null
-}
-
-// 将指定地图的视角重置到初始状态
-function resetSingleMapView(mapInstance: Map | null) {
-  if (!mapInstance) return
-  const view = mapInstance.getView()
-  view.setCenter(DEFAULT_CENTER)
-  view.setZoom(DEFAULT_ZOOM)
-}
-
-// 更新指定侧当前选中的数据行记录
-function updateSelectedRow(side: CompareSide, row: ImageRecord | null) {
-  if (side === 'left') {
-    leftSelectedRow.value = row ?? null
-    return
-  }
-  rightSelectedRow.value = row ?? null
-}
-
-// 重置整个对比状态：移除两侧图层、清空选中行、重置视角
-function resetCompare() {
-  removeSelectedLayer('left')
-  removeSelectedLayer('right')
-
-  leftSelectedRow.value = null
-  rightSelectedRow.value = null
-
-  leftTableRef.value?.clearCurrentRow()
-  rightTableRef.value?.clearCurrentRow()
-
-  resetSingleMapView(leftMapInstance.value)
-  resetSingleMapView(rightMapInstance.value)
-}
-
-// 将数据行应用到指定侧：同步更新选中状态、表格高亮、地图图层
-// 由 swapCompare 调用，需要同时更新表格高亮，因此独立封装
-function applyRowToSide(side: CompareSide, row: ImageRecord | null) {
-  updateSelectedRow(side, row)
-
-  if (side === 'left') {
-    leftTableRef.value?.setCurrentRow(row ?? null)
-  } else {
-    rightTableRef.value?.setCurrentRow(row ?? null)
-  }
-
-  if (!row) {
-    removeSelectedLayer(side)
-    return
-  }
-
-  loadRowToMap(row, side)
-}
-
-// 交换左右两侧的影像
-// 先暂存两侧当前值再互换，避免引用被提前覆盖导致两侧变成同一影像
-function swapCompare() {
-  const currentLeftRow = leftSelectedRow.value
-  const currentRightRow = rightSelectedRow.value
-
-  applyRowToSide('left', currentRightRow)
-  applyRowToSide('right', currentLeftRow)
-}
-
-// 根据数据行创建 WMS 图层并加载到指定侧地图
-function loadRowToMap(row: ImageRecord | null, side: CompareSide) {
-  const isLeft = side === 'left'
-  const mapRef = isLeft ? leftMapInstance : rightMapInstance
-  const layerRef = isLeft ? leftSelectedLayer : rightSelectedLayer
-  const mapInstance = mapRef.value
-
-  if (!mapInstance || !row) return
-
-  const config = parseWmsConfig(row)
-  if (!config) {
-    console.warn('无法加载图层，缺少wms_url或layer_name', row)
-    return
-  }
-
-  // 先移除旧图层，再添加新图层，保证地图上只有一个 WMS 图层
-  if (layerRef.value) {
-    mapInstance.removeLayer(layerRef.value)
-    layerRef.value = null
-  }
-
-  const wmsLayer = new TileLayer({
-    source: new TileWMS({
-      url: config.serviceUrl,
-      params: config.params,
-      serverType: 'geoserver',
-      crossOrigin: 'anonymous',
-    }),
-  })
-
-  mapInstance.addLayer(wmsLayer)
-  layerRef.value = wmsLayer
-  // 图层加载后自动将视角定位到该影像的范围
-  fitToRowBbox(mapInstance, row)
-}
-
-// 表格选行事件回调：更新选中行并加载/移除对应图层
-function getrow(row: ImageRecord | null, side: CompareSide) {
-  updateSelectedRow(side, row)
-
-  if (!row) {
-    removeSelectedLayer(side)
-    return
-  }
-
-  loadRowToMap(row, side)
-}
-
-// ===================== 对比模式切换 =====================
-
-// 切换双屏/卷帘模式
-// 卷帘模式强制开启同步；切回双屏时停止卷帘拖拽
-// nextTick 后刷新地图尺寸，卷帘模式额外将右图视角对齐到左图
-function selectCompareMode(value: string | number | boolean | undefined) {
-  if (value === 'wipe') {
-    value1.value = true
-  }
-
-  if (value === 'twoScreen') {
-    stopWipeDrag()
-  }
-
-  nextTick(() => {
-    refreshMapSize()
-    if (value === 'wipe') {
-      // 强制将右图视角同步到左图，绕过 isSyncingView 锁，确保卷帘初始对齐
-      const leftView = leftMapInstance.value?.getView()
-      const rightView = rightMapInstance.value?.getView()
-      if (leftView && rightView) {
-        const center = leftView.getCenter()
-        const zoom = leftView.getZoom()
-        if (center && zoom != null) {
-          rightView.setCenter(center)
-          rightView.setZoom(zoom)
-        }
-      }
-    }
-  })
-}
 </script>
 <template>
   <div class="header">
@@ -405,14 +133,11 @@ function selectCompareMode(value: string | number | boolean | undefined) {
       <div class="header-sync">
         <span class="header-label">同步缩放</span>
         <el-switch
-          v-model="value1"
+          v-model="syncEnabled"
           inline-prompt
-          :disabled="radio === 'wipe'"
+          :disabled="mode === 'wipe'"
         />
-        <el-radio-group
-          v-model="radio"
-          @change="selectCompareMode"
-        >
+        <el-radio-group v-model="mode">
           <el-radio
             value="twoScreen"
             size="large"
@@ -428,14 +153,14 @@ function selectCompareMode(value: string | number | boolean | undefined) {
         </el-radio-group>
       </div>
       <h1 class="header-title">
-        对比模式：{{ leftSelectedRow?.image_name || '未选择图像' }} vs {{
-          rightSelectedRow?.image_name || '未选择图像' }}
+        对比模式：{{ imageTitle(sessionView.left.selectedImage) }} vs
+        {{ imageTitle(sessionView.right.selectedImage) }}
       </h1>
       <div class="header-actions">
-        <el-button @click="resetCompare">
+        <el-button @click="session.reset">
           重置对比
         </el-button>
-        <el-button @click="swapCompare">
+        <el-button @click="session.swap">
           交换左右
         </el-button>
       </div>
@@ -444,14 +169,14 @@ function selectCompareMode(value: string | number | boolean | undefined) {
   <div
     ref="mainRef"
     class="main"
-    :class="{ 'is-wipe': radio === 'wipe' }"
+    :class="{ 'is-wipe': mode === 'wipe' }"
   >
     <div class="left">
       <MapTools
-        :class="{ 'maptools-bottom-right': radio === 'wipe' }"
-        :map-instance="leftMapInstance"
-        :initial-center="previewView.center"
-        :initial-zoom="previewView.zoom"
+        :class="{ 'maptools-bottom-right': mode === 'wipe' }"
+        :map-instance="sessionView.left.map"
+        :initial-center="sessionView.comparisonCenter"
+        :initial-zoom="sessionView.comparisonZoom"
       />
       <BaseOlMap
         class="compare-map"
@@ -465,26 +190,26 @@ function selectCompareMode(value: string | number | boolean | undefined) {
         <div class="table-panel-title">
           表格A（左图）
         </div>
-        <Table
-          ref="leftTableRef"
-          @row-selected="(row) => getrow(row, 'left')"
+        <CompareImageTable
+          :selected-image-id="selectedImageId('left')"
+          @select="(image) => handleImageSelected('left', image)"
         />
       </div>
     </div>
     <el-divider
-      v-show="radio === 'twoScreen'"
+      v-show="mode === 'twoScreen'"
       class="map-divider"
       direction="vertical"
     />
     <div
       class="right"
-      :style="radio === 'wipe' ? { clipPath: `inset(0 0 0 ${100 - wipeRatio}%)` } : undefined"
+      :style="mode === 'wipe' ? { clipPath: `inset(0 0 0 ${100 - sessionView.wipeRatio}%)` } : undefined"
     >
       <MapTools
-        v-show="radio === 'twoScreen'"
-        :map-instance="rightMapInstance"
-        :initial-center="previewView.center"
-        :initial-zoom="previewView.zoom"
+        v-show="mode === 'twoScreen'"
+        :map-instance="sessionView.right.map"
+        :initial-center="sessionView.comparisonCenter"
+        :initial-zoom="sessionView.comparisonZoom"
       />
       <BaseOlMap
         class="compare-map"
@@ -496,23 +221,26 @@ function selectCompareMode(value: string | number | boolean | undefined) {
       />
       <div
         class="table-panel"
-        :class="{ 'table-panel-right': radio === 'wipe' }"
+        :class="{ 'table-panel-right': mode === 'wipe' }"
       >
         <div class="table-panel-title">
           表格B（右图）
         </div>
-        <Table
-          ref="rightTableRef"
-          @row-selected="(row) => getrow(row, 'right')"
+        <CompareImageTable
+          :selected-image-id="selectedImageId('right')"
+          @select="(image) => handleImageSelected('right', image)"
         />
       </div>
     </div>
     <div
-      v-show="radio === 'wipe'"
+      v-show="mode === 'wipe'"
       class="wipe-slider"
-      :style="{ left: `${100 - wipeRatio}%` }"
-      @mousedown="startWipeDrag"
-      @touchstart.prevent="startWipeDrag"
+      :style="{ left: `${100 - sessionView.wipeRatio}%` }"
+      @pointerdown.prevent="startWipeDrag"
+      @pointermove="onWipeDrag"
+      @pointerup="stopWipeDrag"
+      @pointercancel="stopWipeDrag"
+      @lostpointercapture="stopWipeDrag"
     >
       <div class="wipe-slider-handle" />
     </div>
