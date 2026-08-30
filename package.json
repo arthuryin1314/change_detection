@@ -8,6 +8,7 @@
     "build": "vite build",
     "test:image-catalog": "node --test tests/imageCatalog.test.mjs",
     "test:image-workflow": "node --test tests/imageWorkflow.test.mjs",
+    "test:identification-session": "node --test tests/identificationSession.test.mjs",
     "test:map": "node --import jiti/register --test tests/openlayers.test.mjs",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview",

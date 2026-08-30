@@ -1,0 +1,559 @@
+import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
+import type Map from 'ol/Map.js'
+import ImageLayer from 'ol/layer/Image.js'
+import ImageStatic from 'ol/source/ImageStatic.js'
+import ImageWMS from 'ol/source/ImageWMS.js'
+import type { Coordinate } from 'ol/coordinate.js'
+import { transformExtent } from 'ol/proj.js'
+import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
+import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image'
+import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
+import type { SegmentPayload, SegmentResult } from '@/types/segment'
+
+export type LegendName =
+  | 'buildingStructure'
+  | 'water'
+  | 'planting'
+  | 'forest'
+  | 'road'
+
+export type ImageBbox = [number, number, number, number]
+
+export interface InferenceSize {
+  width: number
+  height: number
+}
+
+export interface IdentificationSessionApi {
+  queryImages: (query: ImageQuery) => Promise<ImagePage>
+  getModelList: (params: ModelListParams) => Promise<ModelListData>
+  segmentImage: (payload: SegmentPayload) => Promise<SegmentResult>
+}
+
+export type IdentificationSessionState =
+  | { kind: 'empty' }
+  | { kind: 'model-selected'; model: ModelRecord }
+  | { kind: 'image-selected'; image: ImageRecord; bbox: ImageBbox; inferenceSize: InferenceSize }
+  | { kind: 'image-invalid'; image: ImageRecord; model: ModelRecord | null; reason: string }
+  | {
+      kind: 'ready'
+      image: ImageRecord
+      model: ModelRecord
+      bbox: ImageBbox
+      inferenceSize: InferenceSize
+    }
+  | {
+      kind: 'identifying'
+      image: ImageRecord
+      model: ModelRecord
+      bbox: ImageBbox
+      inferenceSize: InferenceSize
+      requestSeq: number
+    }
+  | {
+      kind: 'result'
+      image: ImageRecord
+      model: ModelRecord
+      bbox: ImageBbox
+      inferenceSize: InferenceSize
+      result: SegmentResult
+      requestSeq: number
+    }
+  | { kind: 'destroyed' }
+
+export interface IdentificationSessionView {
+  images: ImageRecord[]
+  models: ModelRecord[]
+  selectedImageId: number | null
+  selectedModelId: number | null
+  checkedLegends: LegendName[]
+  resultOpacity: number
+  imageCenter: Coordinate
+  imageZoom: number
+  hasResult: boolean
+  isIdentifying: boolean
+}
+
+export interface IdentificationSession {
+  readonly state: Readonly<Ref<IdentificationSessionState>>
+  readonly view: ComputedRef<IdentificationSessionView>
+  loadCatalogs(): Promise<void>
+  attachMap(map: Map): void
+  selectImage(imageId: number | null): void
+  selectModel(modelId: number | null): void
+  setCheckedLegends(values: string[]): void
+  setResultOpacity(value: number): void
+  identify(): Promise<SegmentResult | null>
+  clearResult(): void
+  destroy(): void
+}
+
+const SEGMENT_CLASS_ID_MAP: Readonly<Record<LegendName, number>> = Object.freeze({
+  water: 1,
+  forest: 2,
+  road: 3,
+  planting: 4,
+  buildingStructure: 5,
+})
+const LEGEND_NAMES: readonly LegendName[] = [
+  'buildingStructure',
+  'water',
+  'planting',
+  'forest',
+  'road',
+]
+const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
+const SEGMENT_LONG_SIDE = 1024
+const SEGMENT_MAX_SIZE = 4096
+
+export class IdentificationSessionError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'IdentificationSessionError'
+  }
+}
+
+function normalizeImageBbox(image: ImageRecord): ImageBbox | null {
+  const rawBbox = image.bbox
+  if (rawBbox === null) return null
+
+  const bbox = rawBbox.map(Number)
+  if (bbox.length !== 4 || bbox.some(value => !Number.isFinite(value))) return null
+
+  const [minX, minY, maxX, maxY] = bbox
+  if (maxX <= minX || maxY <= minY) return null
+
+  return [minX, minY, maxX, maxY]
+}
+
+function calculateInferenceSize(bbox: ImageBbox): InferenceSize {
+  const bboxWidth = bbox[2] - bbox[0]
+  const bboxHeight = bbox[3] - bbox[1]
+
+  if (bboxWidth >= bboxHeight) {
+    return {
+      width: SEGMENT_LONG_SIDE,
+      height: Math.min(
+        SEGMENT_MAX_SIZE,
+        Math.max(1, Math.round(SEGMENT_LONG_SIDE * bboxHeight / bboxWidth)),
+      ),
+    }
+  }
+
+  return {
+    width: Math.min(
+      SEGMENT_MAX_SIZE,
+      Math.max(1, Math.round(SEGMENT_LONG_SIDE * bboxWidth / bboxHeight)),
+    ),
+    height: SEGMENT_LONG_SIDE,
+  }
+}
+
+function isLegendName(value: string): value is LegendName {
+  return LEGEND_NAMES.includes(value as LegendName)
+}
+
+function selectedClassIds(values: readonly LegendName[]): number[] {
+  return values.map(name => SEGMENT_CLASS_ID_MAP[name])
+}
+
+function hasSupportedWeight(model: ModelRecord): boolean {
+  const weight = model.weight.toLowerCase()
+  return SUPPORTED_WEIGHT_SUFFIXES.some(suffix => weight.endsWith(suffix))
+}
+
+function findImage(images: readonly ImageRecord[], imageId: number): ImageRecord {
+  const image = images.find(item => item.id === imageId)
+  if (image === undefined) {
+    throw new IdentificationSessionError('所选影像不在当前目录中')
+  }
+  return image
+}
+
+function findModel(models: readonly ModelRecord[], modelId: number): ModelRecord {
+  const model = models.find(item => item.id === modelId)
+  if (model === undefined) {
+    throw new IdentificationSessionError('所选模型不在当前目录中')
+  }
+  return model
+}
+
+export function createIdentificationSession(api: IdentificationSessionApi): IdentificationSession {
+  const state = ref<IdentificationSessionState>({ kind: 'empty' })
+  const images = ref<ImageRecord[]>([])
+  const models = ref<ModelRecord[]>([])
+  const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
+  const resultOpacity = ref(0.7)
+  const imageCenter = ref<Coordinate>([...DEFAULT_CENTER])
+  const imageZoom = ref(DEFAULT_ZOOM)
+  const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
+  const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
+  let currentMap: Map | null = null
+  let requestSeq = 0
+
+  const selectedImageId = computed<number | null>(() => {
+    const current = state.value
+    if (
+      current.kind === 'image-selected'
+      || current.kind === 'image-invalid'
+      || current.kind === 'ready'
+      || current.kind === 'identifying'
+      || current.kind === 'result'
+    ) {
+      return current.image.id
+    }
+    return null
+  })
+  const selectedModelId = computed<number | null>(() => {
+    const current = state.value
+    if (
+      current.kind === 'model-selected'
+      || current.kind === 'ready'
+      || current.kind === 'identifying'
+      || current.kind === 'result'
+    ) {
+      return current.model.id
+    }
+    if (current.kind === 'image-invalid' && current.model !== null) {
+      return current.model.id
+    }
+    return null
+  })
+  const hasResult = computed(() => state.value.kind === 'result')
+  const isIdentifying = computed(() => state.value.kind === 'identifying')
+  const view = computed<IdentificationSessionView>(() => ({
+    images: images.value,
+    models: models.value,
+    selectedImageId: selectedImageId.value,
+    selectedModelId: selectedModelId.value,
+    checkedLegends: checkedLegendState.value,
+    resultOpacity: resultOpacity.value,
+    imageCenter: imageCenter.value,
+    imageZoom: imageZoom.value,
+    hasResult: hasResult.value,
+    isIdentifying: isIdentifying.value,
+  }))
+
+  function ensureActive(): void {
+    if (state.value.kind === 'destroyed') {
+      throw new IdentificationSessionError('识别会话已销毁')
+    }
+  }
+
+  function selectedImage(): ImageRecord | null {
+    const current = state.value
+    if (
+      current.kind === 'image-selected'
+      || current.kind === 'image-invalid'
+      || current.kind === 'ready'
+      || current.kind === 'identifying'
+      || current.kind === 'result'
+    ) {
+      return current.image
+    }
+    return null
+  }
+
+  function selectedModel(): ModelRecord | null {
+    const current = state.value
+    if (current.kind === 'model-selected') return current.model
+    if (current.kind === 'image-invalid') return current.model
+    if (
+      current.kind === 'ready'
+      || current.kind === 'identifying'
+      || current.kind === 'result'
+    ) {
+      return current.model
+    }
+    return null
+  }
+
+  function setSelection(image: ImageRecord | null, model: ModelRecord | null): void {
+    if (image === null) {
+      state.value = model === null
+        ? { kind: 'empty' }
+        : { kind: 'model-selected', model }
+      return
+    }
+
+    const imageBbox = normalizeImageBbox(image)
+    if (imageBbox === null) {
+      state.value = {
+        kind: 'image-invalid',
+        image,
+        model,
+        reason: '影像范围数据异常，无法进行地物识别',
+      }
+      return
+    }
+
+    const size = calculateInferenceSize(imageBbox)
+    state.value = model === null
+      ? { kind: 'image-selected', image, bbox: imageBbox, inferenceSize: size }
+      : { kind: 'ready', image, model, bbox: imageBbox, inferenceSize: size }
+  }
+
+  function removeSelectedImageLayer(): void {
+    const layer = selectedImageLayer.value
+    if (layer === null) return
+    if (currentMap !== null) currentMap.removeLayer(layer)
+    selectedImageLayer.value = null
+  }
+
+  function removeResultLayer(): void {
+    const layer = resultLayer.value
+    if (layer === null) return
+    if (currentMap !== null) currentMap.removeLayer(layer)
+    resultLayer.value = null
+  }
+
+  function invalidate(): void {
+    requestSeq += 1
+  }
+
+  function addImagePreviewLayer(image: ImageRecord): void {
+    if (currentMap === null) return
+    const wmsConfig = parseWmsConfig(image)
+    if (wmsConfig === null) return
+
+    const layer = new ImageLayer<ImageWMS>({
+      source: new ImageWMS({
+        url: wmsConfig.serviceUrl,
+        params: { ...wmsConfig.params },
+        serverType: 'geoserver',
+        crossOrigin: 'anonymous',
+        ratio: 1,
+      }),
+      opacity: 0.9,
+    })
+    selectedImageLayer.value = layer
+    currentMap.addLayer(layer)
+
+    const currentBbox = normalizeImageBbox(image)
+    if (currentBbox === null) return
+    fitMapToBbox(currentMap, currentBbox, {
+      padding: [40, 40, 40, 40],
+      duration: 500,
+      maxZoom: 11,
+      callback: isFinished => {
+        if (!isFinished || currentMap === null) return
+        const view = currentMap.getView()
+        const center = view.getCenter()
+        if (center !== undefined) imageCenter.value = center
+        const zoom = view.getZoom()
+        if (zoom !== undefined) imageZoom.value = zoom
+      },
+    })
+  }
+
+  function addResultLayer(result: SegmentResult, imageBbox: ImageBbox): void {
+    if (currentMap === null) return
+    const extent = transformExtent(imageBbox, 'EPSG:4326', 'EPSG:3857')
+    const layer = new ImageLayer<ImageStatic>({
+      source: new ImageStatic({
+        url: result.image,
+        imageExtent: extent,
+        projection: 'EPSG:3857',
+      }),
+      opacity: resultOpacity.value,
+      zIndex: 10,
+    })
+    resultLayer.value = layer
+    currentMap.addLayer(layer)
+  }
+
+  function attachMap(map: Map): void {
+    ensureActive()
+    if (currentMap !== null) {
+      removeResultLayer()
+      removeSelectedImageLayer()
+    }
+    currentMap = map
+
+    const image = selectedImage()
+    if (image !== null) addImagePreviewLayer(image)
+    const current = state.value
+    if (current.kind === 'result') addResultLayer(current.result, current.bbox)
+  }
+
+  async function loadCatalogs(): Promise<void> {
+    ensureActive()
+    const catalogRequestSeq = requestSeq
+    const [imagePage, modelPage] = await Promise.all([
+      api.queryImages({ page: 1, pageSize: 100 }),
+      api.getModelList({
+        page: 1,
+        pageSize: 100,
+        modelType: 'semantic_segmentation',
+        framework: 'PyTorch',
+      }),
+    ])
+    if (catalogRequestSeq !== requestSeq || state.value.kind === 'destroyed') return
+    images.value = imagePage.items
+    models.value = modelPage.items.filter(item => (
+      item.model_type === 'semantic_segmentation'
+      && item.framework === 'PyTorch'
+      && hasSupportedWeight(item)
+    ))
+  }
+
+  function selectImage(imageId: number | null): void {
+    ensureActive()
+    invalidate()
+    removeResultLayer()
+    removeSelectedImageLayer()
+
+    if (imageId === null) {
+      setSelection(null, selectedModel())
+      return
+    }
+
+    const image = findImage(images.value, imageId)
+    const model = selectedModel()
+    setSelection(image, model)
+    addImagePreviewLayer(image)
+  }
+
+  function selectModel(modelId: number | null): void {
+    ensureActive()
+    invalidate()
+    removeResultLayer()
+
+    const image = selectedImage()
+    if (modelId === null) {
+      setSelection(image, null)
+      return
+    }
+
+    const model = findModel(models.value, modelId)
+    setSelection(image, model)
+  }
+
+  function setCheckedLegends(values: string[]): void {
+    ensureActive()
+    const nextValues = values.filter(isLegendName)
+    const previousValues = checkedLegendState.value
+    if (
+      nextValues.length === previousValues.length
+      && nextValues.every((value, index) => value === previousValues[index])
+    ) return
+
+    invalidate()
+    removeResultLayer()
+    checkedLegendState.value = nextValues
+    setSelection(selectedImage(), selectedModel())
+  }
+
+  function setResultOpacity(value: number): void {
+    ensureActive()
+    resultOpacity.value = value
+    const layer = resultLayer.value
+    if (layer !== null) layer.setOpacity(value)
+  }
+
+  async function identify(): Promise<SegmentResult | null> {
+    ensureActive()
+    const current = state.value
+    if (current.kind === 'empty' || current.kind === 'model-selected') {
+      throw new IdentificationSessionError('请先选择影像再进行地物识别')
+    }
+    if (current.kind === 'image-invalid') {
+      throw new IdentificationSessionError(current.reason)
+    }
+    if (current.kind === 'image-selected') {
+      throw new IdentificationSessionError('请先选择模型再进行地物识别')
+    }
+    if (current.kind === 'identifying') {
+      throw new IdentificationSessionError('地物识别正在进行')
+    }
+    if (current.kind !== 'ready' && current.kind !== 'result') {
+      throw new IdentificationSessionError('请先选择影像和模型再进行地物识别')
+    }
+
+    const image = current.image
+    const model = current.model
+    const imageBbox = current.bbox
+    const size = current.inferenceSize
+    invalidate()
+    const currentRequestSeq = requestSeq
+    removeResultLayer()
+    state.value = {
+      kind: 'identifying',
+      image,
+      model,
+      bbox: imageBbox,
+      inferenceSize: size,
+      requestSeq: currentRequestSeq,
+    }
+
+    const payload: SegmentPayload = {
+      image_id: image.id,
+      model_id: model.id,
+      bbox: imageBbox.join(','),
+      width: size.width,
+      height: size.height,
+      srs: 'EPSG:4326',
+      classes: selectedClassIds(checkedLegendState.value),
+    }
+
+    try {
+      const result = await api.segmentImage(payload)
+      if (currentRequestSeq !== requestSeq) return null
+      if (!result.image) throw new IdentificationSessionError('推理结果数据格式异常')
+
+      state.value = {
+        kind: 'result',
+        image,
+        model,
+        bbox: imageBbox,
+        inferenceSize: size,
+        result,
+        requestSeq: currentRequestSeq,
+      }
+      addResultLayer(result, imageBbox)
+      return result
+    } catch (error) {
+      if (currentRequestSeq !== requestSeq) return null
+      state.value = {
+        kind: 'ready',
+        image,
+        model,
+        bbox: imageBbox,
+        inferenceSize: size,
+      }
+      throw error
+    }
+  }
+
+  function clearResult(): void {
+    ensureActive()
+    invalidate()
+    removeResultLayer()
+    setSelection(selectedImage(), selectedModel())
+  }
+
+  function destroy(): void {
+    if (state.value.kind === 'destroyed') return
+    invalidate()
+    removeResultLayer()
+    removeSelectedImageLayer()
+    currentMap = null
+    state.value = { kind: 'destroyed' }
+    images.value = []
+    models.value = []
+  }
+
+  return {
+    state,
+    view,
+    loadCatalogs,
+    attachMap,
+    selectImage,
+    selectModel,
+    setCheckedLegends,
+    setResultOpacity,
+    identify,
+    clearResult,
+    destroy,
+  }
+}

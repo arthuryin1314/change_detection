@@ -45,6 +45,7 @@ const server = await createServer({
 
 const { default: request } = await server.ssrLoadModule('/src/utils/request.ts')
 const images = await server.ssrLoadModule('/src/api/images.ts')
+const models = await server.ssrLoadModule('/src/api/model.ts')
 const { segmentImage } = await server.ssrLoadModule('/src/api/segment.ts')
 
 after(async () => {
@@ -105,6 +106,27 @@ test('getImageDetails returns the unwrapped record', async () => {
   assert.equal(requests[0].method, 'get')
 })
 
+test('getModelList delegates semantic segmentation filters', async () => {
+  requests.length = 0
+  responseData = {
+    items: [{ id: 10, model_name: '地物模型' }],
+    total: 1,
+    page: 1,
+    pageSize: 100,
+  }
+
+  const params = {
+    page: 1,
+    pageSize: 100,
+    modelType: 'semantic_segmentation',
+    framework: 'PyTorch',
+  }
+  assert.deepEqual(await models.getModelList(params), responseData)
+  assert.equal(requests[0].url, '/models/list')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, params)
+})
+
 test('image upload api keeps session, multipart and save configuration', async () => {
   requests.length = 0
   const beginInput = {
@@ -145,9 +167,18 @@ test('image upload api keeps session, multipart and save configuration', async (
 
 test('segmentation keeps its long timeout', async () => {
   requests.length = 0
-  const payload = { image_id: 1, bbox: '0,0,1,1', width: 1, height: 1, srs: 'EPSG:4326' }
+  const payload = {
+    image_id: 1,
+    model_id: 10,
+    bbox: '0,0,1,1',
+    width: 1,
+    height: 1,
+    srs: 'EPSG:4326',
+    classes: [1, 2],
+  }
   responseData = { image: 'result', bbox: payload.bbox }
   assert.deepEqual(await segmentImage(payload), responseData)
   assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].silentError, true)
   assert.deepEqual(JSON.parse(requests[0].data), payload)
 })

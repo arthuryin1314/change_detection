@@ -2,32 +2,26 @@
 import { computed, ref, watch } from 'vue'
 import type { CheckboxValueType } from 'element-plus'
 
-const props = withDefaults(defineProps<{
-  opacity?: number
-  hasResult?: boolean
-  checkedLegends?: string[]
-}>(), {
-  opacity: 0.7,
-  hasResult: false,
-  checkedLegends: () => ['buildingStructure', 'water', 'planting', 'forest', 'road', 'other'],
-})
+const props = defineProps<{
+  opacity: number
+  hasResult: boolean
+  checkedLegends: string[]
+}>()
 
 const emit = defineEmits<{
   'update:opacity': [value: number]
   'update:checkedLegends': [value: string[]]
 }>()
 
-// ===================== 静态页面搭建 =====================
-const legendItems = ref([
+const classLegendItems = [
   { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
   { value: 'water', color: '#1976d2', label: '水系' },
   { value: 'planting', color: '#fbc02d', label: '种植土地' },
   { value: 'forest', color: '#388e3c', label: '林地' },
   { value: 'road', color: '#6b7280', label: '道路' },
-  { value: 'other', color: '#d1d5db', label: '其他' },
-])
+]
 
-const allLegendValues = computed(() => legendItems.value.map(item => item.value))
+const allLegendValues = computed(() => classLegendItems.map(item => item.value))
 const checkAll = ref(true)
 const isIndeterminate = ref(false)
 
@@ -41,13 +35,11 @@ function handleCheckedLegendsChange(value: CheckboxValueType[]) {
 }
 
 function handleOpacityChange(value: number | number[]) {
-  if (typeof value === 'number') {
-    emit('update:opacity', value)
-  }
+  if (typeof value === 'number') emit('update:opacity', value)
 }
 
-watch(() => props.checkedLegends, (val) => {
-  const checkedCount = val.length
+watch(() => props.checkedLegends, value => {
+  const checkedCount = value.length
   const totalCount = allLegendValues.value.length
   checkAll.value = checkedCount === totalCount
   isIndeterminate.value = checkedCount > 0 && checkedCount < totalCount
@@ -74,7 +66,7 @@ watch(() => props.checkedLegends, (val) => {
         @update:model-value="handleCheckedLegendsChange"
       >
         <div
-          v-for="item in legendItems"
+          v-for="item in classLegendItems"
           :key="item.value"
           class="legend-item"
         >
@@ -91,6 +83,12 @@ watch(() => props.checkedLegends, (val) => {
           />
         </div>
       </el-checkbox-group>
+      <div class="legend-item transparent-legend-item">
+        <div class="legend-content">
+          <span class="transparent-swatch" />
+          <span class="legend-label">其他（透明背景）</span>
+        </div>
+      </div>
       <div
         v-if="props.hasResult"
         class="opacity-row"
@@ -148,6 +146,18 @@ watch(() => props.checkedLegends, (val) => {
 
 .legend-toggle :deep(.el-checkbox__label) {
     display: none;
+}
+
+.transparent-legend-item {
+    margin-top: 10px;
+}
+
+.transparent-swatch {
+    width: 14px;
+    height: 14px;
+    border: 1px dashed #9ca3af;
+    border-radius: 2px;
+    flex-shrink: 0;
 }
 
 .opacity-row {

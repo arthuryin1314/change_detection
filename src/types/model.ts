@@ -13,6 +13,8 @@ export interface ModelRecord {
 
 export interface ModelListParams extends PaginationParams {
   keyword?: string
+  modelType?: string
+  framework?: string
 }
 
 export interface ModelListData extends PaginatedData<ModelRecord> {

@@ -1,69 +1,49 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { getImageDetails, queryImages } from '@/api/images'
 import type { ImageRecord } from '@/types/image'
+import type { ModelRecord } from '@/types/model'
 
-withDefaults(defineProps<{
-  isIdentifying?: boolean
-  hasResult?: boolean
-}>(), {
-  isIdentifying: false,
-  hasResult: false,
-})
+const props = defineProps<{
+  images: ImageRecord[]
+  models: ModelRecord[]
+  selectedImageId: number | null
+  selectedModelId: number | null
+  isIdentifying: boolean
+  hasResult: boolean
+}>()
 
-// ===================== 静态页面搭建 =====================
-// 下拉选择框的值
-const selectedId = ref<number | ''>('')
-// 下拉选择框的选项
-const options = ref<Array<{ label: string; value: number }>>([])
-// 保存选中的影像
-const selectedImage = ref<ImageRecord | null>(null)
-// 获取影像列表
-async function fetchImageList() {
-  try {
-    const page = await queryImages({ page: 1, pageSize: 10 })
-    options.value = page.items.map(item => {
-      return {
-        label: item.image_name,
-        value: item.id
-      }
-    })
-  } catch {
-    ElMessage.error('获取影像列表失败')
-  }
-}
-onMounted(() => {
-  fetchImageList()
-})
-
-// ===================== 点击 select 加载对应影像 =====================
 const emit = defineEmits<{
-  selectImage: [image: ImageRecord | null]
-  identify: [image: ImageRecord | null]
+  'select-image': [imageId: number | null]
+  'select-model': [modelId: number | null]
+  identify: []
   'clear-result': []
 }>()
-async function handleChange(id: number | '') {
-  if (!id && id !== 0) {
-    return
-  }
-  try {
-    const currentImage = await getImageDetails(id)
-    selectedImage.value = currentImage
-    emit('selectImage', currentImage)
-  } catch {
-    ElMessage.error('获取影像详情失败')
-  }
+
+const canIdentify = computed(() => (
+  props.selectedImageId !== null
+  && props.selectedModelId !== null
+  && !props.isIdentifying
+))
+
+function handleImageChange(imageId: number | null) {
+  emit('select-image', imageId)
 }
-// ===================== 清除 select 选择的影像 =====================
-function removeImage() {
-  selectedImage.value = null
-  emit('selectImage', null)
+
+function handleModelChange(modelId: number | null) {
+  emit('select-model', modelId)
 }
-// ===================== 地物识别按钮点击事件 =====================
+
+function clearImage() {
+  emit('select-image', null)
+}
+
+function clearModel() {
+  emit('select-model', null)
+}
+
 function identify() {
-  emit('identify', selectedImage.value)
+  emit('identify')
 }
 </script>
 <template>
@@ -74,32 +54,50 @@ function identify() {
           <span>操作面板</span>
         </div>
       </template>
-      <el-select
-        v-model="selectedId"
-        clearable
-        placeholder="请选择影像"
-        style="width: 240px"
-        @change="handleChange"
-        @clear="removeImage"
-      >
-        <el-option
-          v-for="item in options"
-          :key="item.value"
-          :label="item.label"
-          :value="item.value"
-        />
-      </el-select>
+      <div class="select-list">
+        <el-select
+          :model-value="props.selectedImageId"
+          clearable
+          placeholder="请选择影像"
+          style="width: 240px"
+          @change="handleImageChange"
+          @clear="clearImage"
+        >
+          <el-option
+            v-for="item in props.images"
+            :key="item.id"
+            :label="item.image_name"
+            :value="item.id"
+          />
+        </el-select>
+        <el-select
+          :model-value="props.selectedModelId"
+          clearable
+          placeholder="请选择模型"
+          style="width: 240px"
+          @change="handleModelChange"
+          @clear="clearModel"
+        >
+          <el-option
+            v-for="item in props.models"
+            :key="item.id"
+            :label="item.model_name"
+            :value="item.id"
+          />
+        </el-select>
+      </div>
       <template #footer>
         <el-button
           type="primary"
           :icon="Pointer"
-          :loading="isIdentifying"
+          :loading="props.isIdentifying"
+          :disabled="!canIdentify"
           @click="identify"
         >
           地物识别
         </el-button>
         <el-button
-          v-if="hasResult"
+          v-if="props.hasResult"
           @click="emit('clear-result')"
         >
           清除结果
@@ -118,5 +116,11 @@ function identify() {
 
 .control-panel-card {
     width: 320px;
+}
+
+.select-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 </style>
