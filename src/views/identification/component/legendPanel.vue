@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import type { CheckboxValueType } from 'element-plus'
 
 const props = defineProps<{
@@ -9,8 +9,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  'update:opacity': [value: number]
-  'update:checkedLegends': [value: string[]]
+  opacityChange: [value: number]
+  checkedLegendsChange: [value: string[]]
 }>()
 
 const classLegendItems = [
@@ -22,20 +22,20 @@ const classLegendItems = [
 ]
 
 const allLegendValues = computed(() => classLegendItems.map(item => item.value))
-const checkAll = ref(true)
-const isIndeterminate = ref(false)
+const checkAll = shallowRef(true)
+const isIndeterminate = shallowRef(false)
 
 function handleCheckAllChange(val: CheckboxValueType) {
-  emit('update:checkedLegends', val ? [...allLegendValues.value] : [])
+  emit('checkedLegendsChange', val ? [...allLegendValues.value] : [])
   isIndeterminate.value = false
 }
 
 function handleCheckedLegendsChange(value: CheckboxValueType[]) {
-  emit('update:checkedLegends', value as string[])
+  emit('checkedLegendsChange', value as string[])
 }
 
 function handleOpacityChange(value: number | number[]) {
-  if (typeof value === 'number') emit('update:opacity', value)
+  if (typeof value === 'number') emit('opacityChange', value)
 }
 
 watch(() => props.checkedLegends, value => {

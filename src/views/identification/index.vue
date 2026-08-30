@@ -135,8 +135,8 @@ onBeforeUnmount(() => {
         :opacity="sessionView.resultOpacity"
         :checked-legends="sessionView.checkedLegends"
         :has-result="sessionView.hasResult"
-        @update:opacity="session.setResultOpacity"
-        @update:checked-legends="session.setCheckedLegends"
+        @opacity-change="session.setResultOpacity"
+        @checked-legends-change="session.setCheckedLegends"
       />
       <MapTools
         :map-instance="map"

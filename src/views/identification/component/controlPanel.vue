@@ -14,10 +14,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  'select-image': [imageId: number | null]
-  'select-model': [modelId: number | null]
+  selectImage: [imageId: number | null]
+  selectModel: [modelId: number | null]
   identify: []
-  'clear-result': []
+  clearResult: []
 }>()
 
 const canIdentify = computed(() => (
@@ -27,19 +27,19 @@ const canIdentify = computed(() => (
 ))
 
 function handleImageChange(imageId: number | null) {
-  emit('select-image', imageId)
+  emit('selectImage', imageId)
 }
 
 function handleModelChange(modelId: number | null) {
-  emit('select-model', modelId)
+  emit('selectModel', modelId)
 }
 
 function clearImage() {
-  emit('select-image', null)
+  emit('selectImage', null)
 }
 
 function clearModel() {
-  emit('select-model', null)
+  emit('selectModel', null)
 }
 
 function identify() {
@@ -98,7 +98,7 @@ function identify() {
         </el-button>
         <el-button
           v-if="props.hasResult"
-          @click="emit('clear-result')"
+          @click="emit('clearResult')"
         >
           清除结果
         </el-button>

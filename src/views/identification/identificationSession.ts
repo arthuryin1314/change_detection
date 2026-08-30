@@ -183,41 +183,21 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
   const images = ref<ImageRecord[]>([])
   const models = ref<ModelRecord[]>([])
   const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
-  const resultOpacity = ref(0.7)
-  const imageCenter = ref<Coordinate>([...DEFAULT_CENTER])
-  const imageZoom = ref(DEFAULT_ZOOM)
+  const resultOpacity = shallowRef(0.7)
+  const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
+  const imageZoom = shallowRef(DEFAULT_ZOOM)
   const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
   let currentMap: Map | null = null
   let requestSeq = 0
 
   const selectedImageId = computed<number | null>(() => {
-    const current = state.value
-    if (
-      current.kind === 'image-selected'
-      || current.kind === 'image-invalid'
-      || current.kind === 'ready'
-      || current.kind === 'identifying'
-      || current.kind === 'result'
-    ) {
-      return current.image.id
-    }
-    return null
+    const image = selectedImage()
+    return image === null ? null : image.id
   })
   const selectedModelId = computed<number | null>(() => {
-    const current = state.value
-    if (
-      current.kind === 'model-selected'
-      || current.kind === 'ready'
-      || current.kind === 'identifying'
-      || current.kind === 'result'
-    ) {
-      return current.model.id
-    }
-    if (current.kind === 'image-invalid' && current.model !== null) {
-      return current.model.id
-    }
-    return null
+    const model = selectedModel()
+    return model === null ? null : model.id
   })
   const hasResult = computed(() => state.value.kind === 'result')
   const isIdentifying = computed(() => state.value.kind === 'identifying')
@@ -242,30 +222,12 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
 
   function selectedImage(): ImageRecord | null {
     const current = state.value
-    if (
-      current.kind === 'image-selected'
-      || current.kind === 'image-invalid'
-      || current.kind === 'ready'
-      || current.kind === 'identifying'
-      || current.kind === 'result'
-    ) {
-      return current.image
-    }
-    return null
+    return 'image' in current ? current.image : null
   }
 
   function selectedModel(): ModelRecord | null {
     const current = state.value
-    if (current.kind === 'model-selected') return current.model
-    if (current.kind === 'image-invalid') return current.model
-    if (
-      current.kind === 'ready'
-      || current.kind === 'identifying'
-      || current.kind === 'result'
-    ) {
-      return current.model
-    }
-    return null
+    return 'model' in current ? current.model : null
   }
 
   function setSelection(image: ImageRecord | null, model: ModelRecord | null): void {
