@@ -96,9 +96,7 @@ function identify() {
 }
 
 function loadCatalogs() {
-  session.loadCatalogs().catch(() => {
-    ElMessage.error('获取影像或模型列表失败')
-  })
+  session.loadCatalogs().catch(() => undefined)
 }
 
 onMounted(loadCatalogs)

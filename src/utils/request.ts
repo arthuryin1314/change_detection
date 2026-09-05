@@ -70,10 +70,11 @@ axiosInstance.interceptors.response.use(function (response) {
   const message = getErrorMessage(error.response?.data)
 
   if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
-    if (!isRedirectingToLogin) {
+    const usersStore = useUsersStore()
+    if (usersStore.token !== null) {
       ElMessage.error('登录已过期，请重新登录')
+      redirectToLogin()
     }
-    redirectToLogin()
     return Promise.reject(error)
   }
 

@@ -6,7 +6,7 @@ const modelDatabaseRouter = {
   meta: {
     title: '模型仓库',
     keepAlive: true,
-    componentName: 'modelDatabasePage',
+    componentName: 'ModelDatabasePage',
   },
   component:()=>import('@/views/modelDatabase/index.vue')
 } satisfies RouteRecordRaw
