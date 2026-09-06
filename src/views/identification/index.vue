@@ -7,8 +7,12 @@ import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
 import { queryImages } from '@/api/images'
+import {
+  createIdentificationResult,
+  getIdentificationResult,
+  renderIdentificationResult,
+} from '@/api/identificationResults'
 import { getModelList } from '@/api/model'
-import { segmentImage } from '@/api/segment'
 import ControlPanel from './component/controlPanel.vue'
 import LegendPanel from './component/legendPanel.vue'
 import { createIdentificationSession } from './identificationSession'
@@ -21,7 +25,9 @@ const map = shallowRef<Map | null>(null)
 const session = createIdentificationSession({
   queryImages,
   getModelList,
-  segmentImage,
+  createIdentificationResult,
+  getIdentificationResult,
+  renderIdentificationResult,
 })
 const sessionView = session.view
 const resultOpacity = computed({

@@ -62,6 +62,7 @@ axiosInstance.interceptors.request.use(function (config) {
 // 添加响应拦截器
 axiosInstance.interceptors.response.use(function (response) {
   // 2xx 范围内的状态码都会触发该函数。
+  if (response.config.responseType === 'blob') return response.data
   return (response.data as ApiResponse<unknown>).data as typeof response
 }, function (error: AxiosError<ErrorPayload>) {
   // 超出 2xx 范围的状态码都会触发该函数。

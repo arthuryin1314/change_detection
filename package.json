@@ -8,6 +8,7 @@
     "build": "vite build",
     "test:image-catalog": "node --test tests/imageCatalog.test.mjs",
     "test:image-workflow": "node --test tests/imageWorkflow.test.mjs",
+    "test:identification-results": "node --test tests/identificationResults.test.mjs",
     "test:identification-session": "node --test tests/identificationSession.test.mjs",
     "test:compare-session": "node --test tests/compareSession.test.mjs",
     "test:model-asset-editor": "node --test tests/modelAssetEditor.test.mjs",

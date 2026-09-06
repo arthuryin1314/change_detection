@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import test, { after } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import axios from 'axios'
+import { createServer } from 'vite'
+
+const requests = []
+let responseData
+const originalAdapter = axios.defaults.adapter
+
+axios.defaults.adapter = async config => {
+  requests.push(config)
+  return {
+    data: config.responseType === 'blob'
+      ? responseData
+      : { code: 200, message: 'success', data: responseData },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  }
+}
+
+const server = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+  server: { middlewareMode: true },
+  plugins: [{
+    name: 'request-dependencies',
+    enforce: 'pre',
+    resolveId(id) {
+      const normalized = id.replaceAll('\\', '/')
+      if (id === '@/stores/users' || normalized.endsWith('/src/stores/users')) return '\0mock:store'
+      if (id === '@/router' || normalized.endsWith('/src/router')) return '\0mock:router'
+    },
+    load(id) {
+      if (id === '\0mock:store') {
+        return 'export const useUsersStore = () => ({ token: null, userInfo: null })'
+      }
+      if (id === '\0mock:router') {
+        return 'export default { replace: async () => {} }'
+      }
+    },
+  }],
+})
+
+const identificationResults = await server.ssrLoadModule(
+  '/src/api/identificationResults.ts',
+)
+
+after(async () => {
+  await server.close()
+  axios.defaults.adapter = originalAdapter
+})
+
+test('创建识别结果提交影像和模型标识', async () => {
+  requests.length = 0
+  responseData = { result_id: 'result-1', status: 'PROCESSING' }
+
+  assert.deepEqual(
+    await identificationResults.createIdentificationResult({ image_id: 1, model_id: 10 }),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/identification-results')
+  assert.equal(requests[0].method, 'post')
+  assert.deepEqual(JSON.parse(requests[0].data), { image_id: 1, model_id: 10 })
+  assert.equal(requests[0].silentError, true)
+})
+
+test('通过稳定结果标识读取识别状态', async () => {
+  requests.length = 0
+  responseData = {
+    result_id: 'result-1',
+    status: 'SUCCEEDED',
+    failure_detail: null,
+  }
+
+  assert.deepEqual(
+    await identificationResults.getIdentificationResult('result-1'),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/identification-results/result-1')
+  assert.equal(requests[0].method, 'get')
+  assert.equal(requests[0].silentError, true)
+})
+
+test('按当前视图和类别读取识别结果色块', async () => {
+  requests.length = 0
+  responseData = new Blob(['png'], { type: 'image/png' })
+
+  const image = await identificationResults.renderIdentificationResult('result-1', {
+    bbox: '100,30,102,31',
+    width: 1024,
+    height: 512,
+    srs: 'EPSG:4326',
+    classes: [1, 3],
+  })
+
+  assert.equal(image, responseData)
+  assert.equal(requests[0].url, '/identification-results/result-1/render')
+  assert.equal(requests[0].method, 'get')
+  assert.equal(requests[0].responseType, 'blob')
+  assert.equal(requests[0].silentError, true)
+  assert.equal(requests[0].params.get('bbox'), '100,30,102,31')
+  assert.equal(requests[0].params.get('width'), '1024')
+  assert.equal(requests[0].params.get('height'), '512')
+  assert.equal(requests[0].params.get('srs'), 'EPSG:4326')
+  assert.deepEqual(requests[0].params.getAll('classes'), ['1', '3'])
+})
