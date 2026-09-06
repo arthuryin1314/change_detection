@@ -39,13 +39,13 @@ const checkedLegends = computed({
   set: session.setCheckedLegends,
 })
 
-interface SegmentErrorPayload {
+interface IdentificationResultErrorPayload {
   message?: string
   detail?: string | Array<{ msg?: string }>
 }
 
 function getErrorMessage(error: unknown): string {
-  if (isAxiosError<SegmentErrorPayload>(error)) {
+  if (isAxiosError<IdentificationResultErrorPayload>(error)) {
     const response = error.response
     if (response !== undefined) {
       const data = response.data

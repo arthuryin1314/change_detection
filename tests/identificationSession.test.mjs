@@ -281,6 +281,18 @@ test('未选择任何类别时保存结果但不显示色块', async () => {
   assert.equal(context.map.layers.length, 1)
 })
 
+test('非法选择不会破坏当前识别结果', async () => {
+  const context = await readySession()
+  await context.session.identify()
+
+  assert.throws(() => context.session.selectImage(999), /当前目录/)
+
+  assert.equal(context.session.state.value.kind, 'result')
+  assert.equal(context.session.view.value.hasResult, true)
+  assert.equal(context.map.layers.length, 2)
+  assert.deepEqual(context.revokedUrls, [])
+})
+
 test('选择变化会使在途识别失效且不会写入过期结果', async () => {
   const context = await readySession()
   const pending = deferred()

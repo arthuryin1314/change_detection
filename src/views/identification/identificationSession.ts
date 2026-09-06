@@ -216,7 +216,6 @@ export function createIdentificationSession(
   const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
   let currentMap: Map | null = null
-  let resultImageUrl: string | null = null
   let requestSeq = 0
 
   const selectedImageId = computed<number | null>(() => {
@@ -298,10 +297,10 @@ export function createIdentificationSession(
   }
 
   function releaseResultImage(): void {
+    const current = state.value
+    const imageUrl = current.kind === 'result' ? current.imageUrl : null
     removeResultLayer()
-    if (resultImageUrl === null) return
-    runtime.revokeObjectUrl(resultImageUrl)
-    resultImageUrl = null
+    if (imageUrl !== null) runtime.revokeObjectUrl(imageUrl)
   }
 
   function invalidate(): void {
@@ -398,33 +397,33 @@ export function createIdentificationSession(
 
   function selectImage(imageId: number | null): void {
     ensureActive()
+    const image = imageId === null ? null : findImage(images.value, imageId)
+    const model = selectedModel()
     invalidate()
     releaseResultImage()
     removeSelectedImageLayer()
 
-    if (imageId === null) {
-      setSelection(null, selectedModel())
+    if (image === null) {
+      setSelection(null, model)
       return
     }
 
-    const image = findImage(images.value, imageId)
-    const model = selectedModel()
     setSelection(image, model)
     addImagePreviewLayer(image)
   }
 
   function selectModel(modelId: number | null): void {
     ensureActive()
+    const model = modelId === null ? null : findModel(models.value, modelId)
+    const image = selectedImage()
     invalidate()
     releaseResultImage()
 
-    const image = selectedImage()
-    if (modelId === null) {
+    if (model === null) {
       setSelection(image, null)
       return
     }
 
-    const model = findModel(models.value, modelId)
     setSelection(image, model)
   }
 
@@ -518,7 +517,6 @@ export function createIdentificationSession(
         const imageBlob = await api.renderIdentificationResult(created.result_id, renderParams)
         if (currentRequestSeq !== requestSeq) return null
         imageUrl = runtime.createObjectUrl(imageBlob)
-        resultImageUrl = imageUrl
       }
 
       state.value = {
@@ -535,6 +533,7 @@ export function createIdentificationSession(
       return created.result_id
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
+      if (state.value.kind === 'result') releaseResultImage()
       state.value = {
         kind: 'ready',
         image,
