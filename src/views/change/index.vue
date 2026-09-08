@@ -1,4 +1,222 @@
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import {
+  calculateIdentificationResultAreas,
+  resolveIdentificationResult,
+} from '@/api/identificationResults'
+import { getModelList } from '@/api/model'
+import type { ImageRecord } from '@/types/image'
+import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
+import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
+import { createChangeSession, type ChangePeriod } from './changeSession'
+
+const session = createChangeSession({
+  getModelList,
+  resolveIdentificationResult,
+  calculateIdentificationResultAreas,
+})
+const sessionView = session.view
+
+const selectedModelId = computed<number | null>({
+  get: () => sessionView.value.selectedModelId,
+  set: modelId => {
+    session.selectModel(modelId).catch(error => {
+      ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
+    })
+  },
+})
+const selectedUnit = computed<AreaUnit>({
+  get: () => sessionView.value.unit,
+  set: session.setUnit,
+})
+const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
+
+function selectImage(period: ChangePeriod, image: ImageRecord): void {
+  void session.selectImage(period, image)
+}
+
+function refresh(period: ChangePeriod): void {
+  void session.refresh(period)
+}
+
+function retryAreas(period: ChangePeriod): void {
+  void session.retryAreas(period)
+}
+
+onMounted(() => {
+  session.loadModels().catch(error => {
+    ElMessage.error(error instanceof Error ? error.message : '加载识别模型失败')
+  })
+})
+
+onBeforeUnmount(session.destroy)
+</script>
+
 <template>
-  <div>变化检测功能开发中</div>
+  <main class="change-page">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">
+          CHANGE ANALYSIS
+        </p>
+        <h1>地物分类面积对照</h1>
+        <p class="subtitle">
+          两期影像使用同一模型，自动关联完整身份匹配的已有识别结果。
+        </p>
+      </div>
+      <div class="page-controls">
+        <label>
+          <span>共用识别模型</span>
+          <el-select
+            v-model="selectedModelId"
+            :loading="sessionView.isLoadingModels"
+            clearable
+            :value-on-clear="null"
+            placeholder="请选择模型"
+          >
+            <el-option
+              v-for="model in sessionView.models"
+              :key="model.id"
+              :label="model.model_name"
+              :value="model.id"
+            />
+          </el-select>
+        </label>
+        <label>
+          <span>显示单位</span>
+          <el-select v-model="selectedUnit">
+            <el-option
+              v-for="unit in unitOptions"
+              :key="unit"
+              :label="AREA_UNIT_LABELS[unit]"
+              :value="unit"
+            />
+          </el-select>
+        </label>
+      </div>
+    </header>
+
+    <div class="period-grid">
+      <ChangePeriodPanel
+        title="变化前"
+        :state="sessionView.before"
+        :selected-image="sessionView.beforeImage"
+        :model-selected="sessionView.selectedModelId !== null"
+        :unit="sessionView.unit"
+        @select="selectImage('before', $event)"
+        @refresh="refresh('before')"
+        @retry-areas="retryAreas('before')"
+      />
+      <ChangePeriodPanel
+        title="变化后"
+        :state="sessionView.after"
+        :selected-image="sessionView.afterImage"
+        :model-selected="sessionView.selectedModelId !== null"
+        :unit="sessionView.unit"
+        @select="selectImage('after', $event)"
+        @refresh="refresh('after')"
+        @retry-areas="retryAreas('after')"
+      />
+    </div>
+  </main>
 </template>
+
+<style scoped>
+.change-page {
+  min-height: calc(100vh - 50px);
+  padding: 26px;
+  background:
+    radial-gradient(circle at 90% 0, rgba(37, 99, 235, 0.09), transparent 28%),
+    #f3f6fa;
+}
+
+.page-header {
+  display: flex;
+  max-width: 1500px;
+  margin: 0 auto 22px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+}
+
+.eyebrow,
+h1,
+.subtitle {
+  margin: 0;
+}
+
+.eyebrow {
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+h1 {
+  margin-top: 5px;
+  color: #172033;
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin-top: 7px;
+  color: #667085;
+}
+
+.page-controls {
+  display: flex;
+  gap: 14px;
+}
+
+.page-controls label {
+  display: grid;
+  gap: 6px;
+  color: #475467;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.page-controls label:first-child :deep(.el-select) {
+  width: 240px;
+}
+
+.page-controls label:last-child :deep(.el-select) {
+  width: 130px;
+}
+
+.period-grid {
+  display: grid;
+  max-width: 1500px;
+  margin: 0 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+@media (max-width: 1050px) {
+  .page-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .period-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .change-page {
+    padding: 16px;
+  }
+
+  .page-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .page-controls label :deep(.el-select) {
+    width: 100% !important;
+  }
+}
+</style>

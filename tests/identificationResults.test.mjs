@@ -108,3 +108,38 @@ test('按当前视图和类别读取识别结果色块', async () => {
   assert.equal(requests[0].params.get('srs'), 'EPSG:4326')
   assert.deepEqual(requests[0].params.getAll('classes'), ['1', '3'])
 })
+
+test('按影像和模型完整身份只读解析已有结果', async () => {
+  requests.length = 0
+  responseData = { status: 'MISSING' }
+
+  assert.deepEqual(
+    await identificationResults.resolveIdentificationResult(1, 10),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/identification-results/resolve')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { image_id: 1, model_id: 10 })
+  assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].silentError, true)
+})
+
+test('按稳定结果标识单独计算面积', async () => {
+  requests.length = 0
+  responseData = {
+    result_id: 'result-1',
+    area_status: 'SUCCEEDED',
+    class_area_m2: [1, 2, 3, 4, 5, 6],
+    area_completed_at: '2026-09-08T00:00:00Z',
+    area_failure_detail: null,
+  }
+
+  assert.deepEqual(
+    await identificationResults.calculateIdentificationResultAreas('result-1'),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/identification-results/result-1/areas')
+  assert.equal(requests[0].method, 'post')
+  assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].silentError, true)
+})

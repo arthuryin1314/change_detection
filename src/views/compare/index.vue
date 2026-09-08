@@ -16,7 +16,7 @@ import {
 } from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
-import CompareImageTable from './components/CompareImageTable.vue'
+import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 
 defineOptions({
   name: 'CompareIndexView',
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
         <div class="table-panel-title">
           表格A（左图）
         </div>
-        <CompareImageTable
+        <ImageSelectionTable
           :selected-image-id="selectedImageId('left')"
           @select="(image) => handleImageSelected('left', image)"
         />
@@ -232,7 +232,7 @@ onBeforeUnmount(() => {
         <div class="table-panel-title">
           表格B（右图）
         </div>
-        <CompareImageTable
+        <ImageSelectionTable
           :selected-image-id="selectedImageId('right')"
           @select="(image) => handleImageSelected('right', image)"
         />

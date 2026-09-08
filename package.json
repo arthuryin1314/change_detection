@@ -17,7 +17,9 @@
     "preview": "vite preview",
     "lint": "run-s lint:*",
     "lint:oxlint": "oxlint . --fix",
-    "lint:eslint": "eslint . --fix --cache"
+    "lint:eslint": "eslint . --fix --cache",
+    "test:change-session": "node --test tests/changeSession.test.mjs",
+    "test:area-units": "node --test tests/areaUnits.test.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
