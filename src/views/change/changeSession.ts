@@ -1,5 +1,4 @@
 import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
-import { isAxiosError } from 'axios'
 import type { ImageRecord } from '@/types/image'
 import type {
   IdentificationAreaSummary,
@@ -9,6 +8,7 @@ import type {
 } from '@/types/identificationResult'
 import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
 import type { AreaUnit } from '@/utils/areaUnits'
+import { getApiErrorMessage } from '@/utils/apiError'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -80,23 +80,6 @@ function createSlot(): PeriodSlot {
     state: shallowRef<ChangePeriodState>({ kind: 'empty' }),
     revision: 0,
   }
-}
-
-interface ApiErrorPayload {
-  message?: string
-  detail?: string | Array<{ msg?: string }>
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (isAxiosError<ApiErrorPayload>(error)) {
-    const data = error.response?.data
-    if (typeof data?.message === 'string') return data.message
-    if (typeof data?.detail === 'string') return data.detail
-    if (Array.isArray(data?.detail) && typeof data.detail[0]?.msg === 'string') {
-      return data.detail[0].msg
-    }
-  }
-  return error instanceof Error && error.message ? error.message : fallback
 }
 
 function validAreaValues(values: number[] | null): values is number[] {
@@ -191,7 +174,7 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
       setState(period, {
         kind: 'area-failed',
         ...matched,
-        reason: errorMessage(error, '面积统计失败'),
+        reason: getApiErrorMessage(error, '面积统计失败'),
       })
     }
   }
@@ -283,7 +266,7 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
       setState(period, {
         kind: 'failed',
         ...selection,
-        reason: errorMessage(error, '查询识别结果失败'),
+        reason: getApiErrorMessage(error, '查询识别结果失败'),
       })
     }
   }

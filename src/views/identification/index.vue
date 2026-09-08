@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import { isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
@@ -13,6 +12,7 @@ import {
   renderIdentificationResult,
 } from '@/api/identificationResults'
 import { getModelList } from '@/api/model'
+import { getApiErrorMessage } from '@/utils/apiError'
 import ControlPanel from './component/controlPanel.vue'
 import LegendPanel from './component/legendPanel.vue'
 import { createIdentificationSession } from './identificationSession'
@@ -38,31 +38,6 @@ const checkedLegends = computed({
   get: () => sessionView.value.checkedLegends,
   set: session.setCheckedLegends,
 })
-
-interface IdentificationResultErrorPayload {
-  message?: string
-  detail?: string | Array<{ msg?: string }>
-}
-
-function getErrorMessage(error: unknown): string {
-  if (isAxiosError<IdentificationResultErrorPayload>(error)) {
-    const response = error.response
-    if (response !== undefined) {
-      const data = response.data
-      if (data !== undefined && typeof data.message === 'string') return data.message
-      if (data !== undefined && typeof data.detail === 'string') return data.detail
-      if (
-        data !== undefined
-        && Array.isArray(data.detail)
-        && data.detail.length > 0
-        && typeof data.detail[0].msg === 'string'
-      ) return data.detail[0].msg
-    }
-    if (error.message) return error.message
-  }
-  if (error instanceof Error && error.message) return error.message
-  return '地物识别失败'
-}
 
 function handleMapReady(mapInstance: Map) {
   map.value = mapInstance
@@ -97,7 +72,7 @@ function identify() {
   }
 
   session.identify().catch(error => {
-    ElMessage.error(getErrorMessage(error))
+    ElMessage.error(getApiErrorMessage(error, '地物识别失败'))
   })
 }
 
