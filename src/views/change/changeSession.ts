@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
+import { isAxiosError } from 'axios'
 import type { ImageRecord } from '@/types/image'
 import type {
   IdentificationAreaSummary,
@@ -39,7 +40,10 @@ export interface ChangeSessionApi {
     imageId: number,
     modelId: number,
   ): Promise<IdentificationResultResolution>
-  calculateIdentificationResultAreas(resultId: string): Promise<IdentificationAreaSummary>
+  calculateIdentificationResultAreas(
+    resultId: string,
+    identitySha256: string,
+  ): Promise<IdentificationAreaSummary>
 }
 
 export interface ChangeSessionView {
@@ -78,7 +82,20 @@ function createSlot(): PeriodSlot {
   }
 }
 
+interface ApiErrorPayload {
+  message?: string
+  detail?: string | Array<{ msg?: string }>
+}
+
 function errorMessage(error: unknown, fallback: string): string {
+  if (isAxiosError<ApiErrorPayload>(error)) {
+    const data = error.response?.data
+    if (typeof data?.message === 'string') return data.message
+    if (typeof data?.detail === 'string') return data.detail
+    if (Array.isArray(data?.detail) && typeof data.detail[0]?.msg === 'string') {
+      return data.detail[0].msg
+    }
+  }
   return error instanceof Error && error.message ? error.message : fallback
 }
 
@@ -151,9 +168,16 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
   ): Promise<void> {
     setState(period, { kind: 'calculating', ...matched })
     try {
-      const summary = await api.calculateIdentificationResultAreas(matched.resultId)
+      const summary = await api.calculateIdentificationResultAreas(
+        matched.resultId,
+        matched.identitySha256,
+      )
       if (!current(period, revision, matched)) return
-      if (summary.result_id !== matched.resultId || !validAreaValues(summary.class_area_m2)) {
+      if (
+        summary.result_id !== matched.resultId
+        || summary.identity_sha256 !== matched.identitySha256
+        || !validAreaValues(summary.class_area_m2)
+      ) {
         setState(period, {
           kind: 'area-failed',
           ...matched,

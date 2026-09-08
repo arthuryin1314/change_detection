@@ -37,6 +37,7 @@ export type IdentificationResultResolution =
 
 export interface IdentificationAreaSummary {
   result_id: string
+  identity_sha256: string
   area_status: 'SUCCEEDED'
   class_area_m2: number[]
   area_completed_at: string

@@ -101,10 +101,11 @@ function setup(resolveImpl = async (imageId, modelId) => resolvedResult(imageId,
       resolveCalls.push({ imageId, modelId })
       return resolveImpl(imageId, modelId)
     },
-    calculateIdentificationResultAreas: async resultId => {
-      areaCalls.push(resultId)
+    calculateIdentificationResultAreas: async (resultId, identitySha256) => {
+      areaCalls.push({ resultId, identitySha256 })
       return {
         result_id: resultId,
+        identity_sha256: identitySha256,
         area_status: 'SUCCEEDED',
         class_area_m2: [1, 2, 3, 4, 5, 6],
         area_completed_at: '2026-09-08T00:00:00Z',
@@ -222,7 +223,10 @@ test('仅缺面积时单独统计并保留结果标识和原始平方米', async
   await context.session.selectModel(10)
   await context.session.selectImage('before', beforeImage)
 
-  assert.deepEqual(context.areaCalls, ['result-1-10'])
+  assert.deepEqual(context.areaCalls, [{
+    resultId: 'result-1-10',
+    identitySha256: '1-10-identity',
+  }])
   assert.equal(context.session.view.value.before.kind, 'ready')
   assert.equal(context.session.view.value.before.identitySha256, '1-10-identity')
   assert.deepEqual(context.session.view.value.before.classAreaM2, [1, 2, 3, 4, 5, 6])
@@ -242,11 +246,12 @@ test('面积统计失败可重试，切换显示单位不会重新查询或统�
         area_completed_at: null,
       })
     },
-    calculateIdentificationResultAreas: async resultId => {
-      areaCalls.push(resultId)
+    calculateIdentificationResultAreas: async (resultId, identitySha256) => {
+      areaCalls.push({ resultId, identitySha256 })
       if (shouldFail) throw new Error('面积统计失败')
       return {
         result_id: resultId,
+        identity_sha256: identitySha256,
         area_status: 'SUCCEEDED',
         class_area_m2: [1, 2, 3, 4, 5, 6],
         area_completed_at: '2026-09-08T00:00:00Z',
@@ -267,5 +272,65 @@ test('面积统计失败可重试，切换显示单位不会重新查询或统�
   session.setUnit('km2')
   assert.equal(session.view.value.unit, 'km2')
   assert.equal(resolveCalls.length, 1)
-  assert.deepEqual(areaCalls, ['result-1-10', 'result-1-10'])
+  assert.deepEqual(areaCalls, [
+    { resultId: 'result-1-10', identitySha256: '1-10-identity' },
+    { resultId: 'result-1-10', identitySha256: '1-10-identity' },
+  ])
+})
+
+
+test('面积响应必须与解析所得结果标识和完整身份一致', async () => {
+  const resolution = resolvedResult(1, 10, {
+    area_status: 'NOT_COMPUTED',
+    class_area_m2: null,
+    area_completed_at: null,
+  })
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async () => resolution,
+    calculateIdentificationResultAreas: async resultId => ({
+      result_id: resultId,
+      identity_sha256: 'stale-identity',
+      area_status: 'SUCCEEDED',
+      class_area_m2: [1, 2, 3, 4, 5, 6],
+      area_completed_at: '2026-09-08T00:00:00Z',
+      area_failure_detail: null,
+    }),
+  })
+
+  await session.loadModels()
+  await session.selectModel(10)
+  await session.selectImage('before', beforeImage)
+
+  assert.equal(session.view.value.before.kind, 'area-failed')
+  assert.equal(
+    session.view.value.before.reason,
+    '面积统计结果与当前识别结果不一致',
+  )
+})
+
+test('静默面积请求失败时显示后端返回的具体原因', async () => {
+  const resolution = resolvedResult(1, 10, {
+    area_status: 'NOT_COMPUTED',
+    class_area_m2: null,
+    area_completed_at: null,
+  })
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async () => resolution,
+    calculateIdentificationResultAreas: async () => {
+      throw {
+        isAxiosError: true,
+        message: 'Request failed with status code 422',
+        response: { data: { detail: '有效掩膜损坏' } },
+      }
+    },
+  })
+
+  await session.loadModels()
+  await session.selectModel(10)
+  await session.selectImage('before', beforeImage)
+
+  assert.equal(session.view.value.before.kind, 'area-failed')
+  assert.equal(session.view.value.before.reason, '有效掩膜损坏')
 })

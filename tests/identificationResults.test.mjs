@@ -128,6 +128,7 @@ test('按稳定结果标识单独计算面积', async () => {
   requests.length = 0
   responseData = {
     result_id: 'result-1',
+    identity_sha256: 'a'.repeat(64),
     area_status: 'SUCCEEDED',
     class_area_m2: [1, 2, 3, 4, 5, 6],
     area_completed_at: '2026-09-08T00:00:00Z',
@@ -135,11 +136,15 @@ test('按稳定结果标识单独计算面积', async () => {
   }
 
   assert.deepEqual(
-    await identificationResults.calculateIdentificationResultAreas('result-1'),
+    await identificationResults.calculateIdentificationResultAreas(
+      'result-1',
+      'a'.repeat(64),
+    ),
     responseData,
   )
   assert.equal(requests[0].url, '/identification-results/result-1/areas')
   assert.equal(requests[0].method, 'post')
+  assert.deepEqual(requests[0].params, { identity_sha256: 'a'.repeat(64) })
   assert.equal(requests[0].timeout, 300000)
   assert.equal(requests[0].silentError, true)
 })

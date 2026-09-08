@@ -36,8 +36,10 @@ export function resolveIdentificationResult(
 
 export function calculateIdentificationResultAreas(
   resultId: string,
+  identitySha256: string,
 ): Promise<IdentificationAreaSummary> {
   return request.post<IdentificationAreaSummary>(`/identification-results/${resultId}/areas`, undefined, {
+    params: { identity_sha256: identitySha256 },
     timeout: 300000,
     silentError: true,
   })
