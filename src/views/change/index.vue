@@ -5,16 +5,20 @@ import {
   calculateIdentificationResultAreas,
   resolveIdentificationResult,
 } from '@/api/identificationResults'
+import { createChangeResult, getChangeResult } from '@/api/changeResults'
 import { getModelList } from '@/api/model'
 import type { ImageRecord } from '@/types/image'
 import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
+import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const session = createChangeSession({
   getModelList,
   resolveIdentificationResult,
   calculateIdentificationResultAreas,
+  createChangeResult,
+  getChangeResult,
 })
 const sessionView = session.view
 
@@ -44,6 +48,14 @@ function retryAreas(period: ChangePeriod): void {
   void session.retryAreas(period)
 }
 
+function detectChange(): void {
+  void session.detectChange()
+}
+
+function refreshChange(): void {
+  void session.refreshChange()
+}
+
 onMounted(() => {
   session.loadModels().catch(error => {
     ElMessage.error(error instanceof Error ? error.message : '加载识别模型失败')
@@ -60,9 +72,9 @@ onBeforeUnmount(session.destroy)
         <p class="eyebrow">
           CHANGE ANALYSIS
         </p>
-        <h1>地物分类面积对照</h1>
+        <h1>地物分类变化分析</h1>
         <p class="subtitle">
-          两期影像使用同一模型，自动关联完整身份匹配的已有识别结果。
+          关联两期完整分类结果，查看整幅面积与共同有效区域的类别转移。
         </p>
       </div>
       <div class="page-controls">
@@ -119,6 +131,14 @@ onBeforeUnmount(session.destroy)
         @retry-areas="retryAreas('after')"
       />
     </div>
+
+    <ChangeMatrixPanel
+      :state="sessionView.change"
+      :unit="sessionView.unit"
+      :can-detect="sessionView.canDetectChange"
+      @detect="detectChange"
+      @refresh="refreshChange"
+    />
   </main>
 </template>
 

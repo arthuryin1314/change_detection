@@ -48,6 +48,9 @@ const server = await createServer({
 const identificationResults = await server.ssrLoadModule(
   '/src/api/identificationResults.ts',
 )
+const changeResults = await server.ssrLoadModule(
+  '/src/api/changeResults.ts',
+)
 
 after(async () => {
   await server.close()
@@ -147,4 +150,32 @@ test('按稳定结果标识单独计算面积', async () => {
   assert.deepEqual(requests[0].params, { identity_sha256: 'a'.repeat(64) })
   assert.equal(requests[0].timeout, 300000)
   assert.equal(requests[0].silentError, true)
+})
+
+
+test('变化矩阵请求使用客户端请求标识、长超时和静默错误', async () => {
+  requests.length = 0
+  const payload = {
+    request_id: '90f0bdba-6b7e-4a45-a078-dce12340f6d2',
+    before_image_id: 1,
+    after_image_id: 2,
+    model_id: 10,
+    before_result_id: 'before-result',
+    before_identity_sha256: 'a'.repeat(64),
+    after_result_id: 'after-result',
+    after_identity_sha256: 'b'.repeat(64),
+  }
+  responseData = { request_id: payload.request_id, status: 'PROCESSING' }
+
+  assert.deepEqual(await changeResults.createChangeResult(payload), responseData)
+  assert.equal(requests[0].url, '/change-results')
+  assert.equal(requests[0].method, 'post')
+  assert.deepEqual(JSON.parse(requests[0].data), payload)
+  assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].silentError, true)
+
+  await changeResults.getChangeResult(payload.request_id)
+  assert.equal(requests[1].url, `/change-results/${payload.request_id}`)
+  assert.equal(requests[1].method, 'get')
+  assert.equal(requests[1].silentError, true)
 })

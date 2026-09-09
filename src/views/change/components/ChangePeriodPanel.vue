@@ -47,6 +47,7 @@ const statusMessage = computed(() => {
   case 'processing':
     return '匹配的识别结果仍在处理中，请稍后重新查询。'
   case 'failed':
+  case 'busy':
   case 'unavailable':
   case 'area-failed':
     return props.state.reason

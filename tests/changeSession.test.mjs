@@ -88,9 +88,44 @@ function resolvedResult(imageId, modelId, overrides = {}) {
   }
 }
 
+function succeededChange(payload) {
+  const matrix = Array.from({ length: 6 }, (_, row) => (
+    Array.from({ length: 6 }, (_, column) => row === column ? 10_000 : 0)
+  ))
+  return {
+    request_id: payload.request_id,
+    status: 'SUCCEEDED',
+    started_at: '2026-09-09T00:00:00Z',
+    heartbeat_at: '2026-09-09T00:00:01Z',
+    completed_at: '2026-09-09T00:00:01Z',
+    calculated_at: '2026-09-09T00:00:01Z',
+    classes,
+    before: {
+      result_id: payload.before_result_id,
+      identity_sha256: payload.before_identity_sha256,
+    },
+    after: {
+      result_id: payload.after_result_id,
+      identity_sha256: payload.after_identity_sha256,
+    },
+    matrix_m2: matrix,
+    common_valid_area_m2: 60_000,
+    grid: {
+      crs: 'EPSG:4326',
+      transform: [0.01, 0, 110, 0, -0.01, 30],
+      width: 6,
+      height: 1,
+      bounds: [110, 29.99, 110.06, 30],
+    },
+    before_window: [0, 0, 6, 1],
+    after_window: [0, 0, 6, 1],
+  }
+}
+
 function setup(resolveImpl = async (imageId, modelId) => resolvedResult(imageId, modelId)) {
   const resolveCalls = []
   const areaCalls = []
+  const changeCalls = []
   let modelParams
   const session = createChangeSession({
     getModelList: async params => {
@@ -112,8 +147,19 @@ function setup(resolveImpl = async (imageId, modelId) => resolvedResult(imageId,
         area_failure_detail: null,
       }
     },
+    createChangeResult: async payload => {
+      changeCalls.push(payload)
+      return succeededChange(payload)
+    },
+    getChangeResult: async requestId => succeededChange({
+      request_id: requestId,
+      before_result_id: 'result-1-10',
+      before_identity_sha256: '1-10-identity',
+      after_result_id: 'result-2-10',
+      after_identity_sha256: '2-10-identity',
+    }),
   })
-  return { session, resolveCalls, areaCalls, getModelParams: () => modelParams }
+  return { session, resolveCalls, areaCalls, changeCalls, getModelParams: () => modelParams }
 }
 
 test('默认公顷并用一个语义分割 PyTorch 模型供前后两侧共享', async () => {
@@ -333,4 +379,279 @@ test('静默面积请求失败时显示后端返回的具体原因', async () =>
 
   assert.equal(session.view.value.before.kind, 'area-failed')
   assert.equal(session.view.value.before.reason, '有效掩膜损坏')
+})
+
+
+test('两期身份可用时检测并保存 6x6 平方米矩阵', async () => {
+  const context = setup()
+  await context.session.loadModels()
+  await context.session.selectModel(10)
+  await Promise.all([
+    context.session.selectImage('before', beforeImage),
+    context.session.selectImage('after', afterImage),
+  ])
+
+  await context.session.detectChange()
+
+  assert.equal(context.changeCalls.length, 1)
+  assert.deepEqual(
+    {
+      ...context.changeCalls[0],
+      request_id: '<uuid>',
+    },
+    {
+      request_id: '<uuid>',
+      before_image_id: 1,
+      after_image_id: 2,
+      model_id: 10,
+      before_result_id: 'result-1-10',
+      before_identity_sha256: '1-10-identity',
+      after_result_id: 'result-2-10',
+      after_identity_sha256: '2-10-identity',
+    },
+  )
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.equal(context.session.view.value.change.result.matrix_m2.length, 6)
+})
+
+test('面积统计仍在进行时可按完整分类身份执行检测', async () => {
+  const areaPending = deferred()
+  const changeCalls = []
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => resolvedResult(imageId, modelId, {
+      area_status: 'NOT_COMPUTED',
+      class_area_m2: null,
+      area_completed_at: null,
+    }),
+    calculateIdentificationResultAreas: async () => areaPending.promise,
+    createChangeResult: async payload => {
+      changeCalls.push(payload)
+      return succeededChange(payload)
+    },
+    getChangeResult: async () => { throw new Error('unexpected GET') },
+  })
+  await session.loadModels()
+  await session.selectModel(10)
+  const selectingBefore = session.selectImage('before', beforeImage)
+  const selectingAfter = session.selectImage('after', afterImage)
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  assert.equal(session.view.value.before.kind, 'calculating')
+  assert.equal(session.view.value.after.kind, 'calculating')
+  await session.detectChange()
+  assert.equal(changeCalls.length, 1)
+
+  areaPending.resolve({
+    result_id: 'unused',
+    identity_sha256: 'unused',
+    area_status: 'SUCCEEDED',
+    class_area_m2: [1, 2, 3, 4, 5, 6],
+    area_completed_at: '2026-09-09T00:00:00Z',
+    area_failure_detail: null,
+  })
+  await Promise.all([selectingBefore, selectingAfter])
+})
+
+test('POST 网络超时后按同一请求标识查询，不宣告计算失败', async () => {
+  let payload
+  let getResult = {
+    request_id: 'pending',
+    status: 'PROCESSING',
+    started_at: '2026-09-09T00:00:00Z',
+    heartbeat_at: '2026-09-09T00:00:01Z',
+    completed_at: null,
+  }
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => resolvedResult(imageId, modelId),
+    calculateIdentificationResultAreas: async () => { throw new Error('unexpected areas') },
+    createChangeResult: async value => {
+      payload = value
+      throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
+    },
+    getChangeResult: async requestId => ({ ...getResult, request_id: requestId }),
+  })
+  await session.loadModels()
+  await session.selectModel(10)
+  await Promise.all([
+    session.selectImage('before', beforeImage),
+    session.selectImage('after', afterImage),
+  ])
+
+  await session.detectChange()
+  assert.equal(session.view.value.change.kind, 'confirming')
+  assert.equal(session.view.value.change.requestId, payload.request_id)
+
+  getResult = succeededChange(payload)
+  await session.refreshChange()
+  assert.equal(session.view.value.change.kind, 'ready')
+})
+
+test('解析刷新期间挂起矩阵，身份相同后才展示', async () => {
+  const refreshResolution = deferred()
+  const changeResponse = deferred()
+  let resolveCount = 0
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => {
+      resolveCount += 1
+      if (imageId === 1 && resolveCount > 2) return refreshResolution.promise
+      return resolvedResult(imageId, modelId)
+    },
+    calculateIdentificationResultAreas: async () => { throw new Error('unexpected areas') },
+    createChangeResult: async () => changeResponse.promise,
+    getChangeResult: async () => { throw new Error('unexpected GET') },
+  })
+  await session.loadModels()
+  await session.selectModel(10)
+  await Promise.all([
+    session.selectImage('before', beforeImage),
+    session.selectImage('after', afterImage),
+  ])
+  const detecting = session.detectChange()
+  const refreshing = session.refresh('before')
+  const payload = {
+    request_id: session.view.value.change.requestId,
+    before_result_id: 'result-1-10',
+    before_identity_sha256: '1-10-identity',
+    after_result_id: 'result-2-10',
+    after_identity_sha256: '2-10-identity',
+  }
+  changeResponse.resolve(succeededChange(payload))
+  await detecting
+  assert.equal(session.view.value.change.kind, 'calculating')
+
+  refreshResolution.resolve(resolvedResult(1, 10))
+  await refreshing
+  assert.equal(session.view.value.change.kind, 'ready')
+
+})
+
+test('解析刷新发现身份变化时丢弃现有矩阵', async () => {
+  let beforeIdentity = '1-10-identity'
+  const context = setup(async (imageId, modelId) => {
+    const resolution = resolvedResult(imageId, modelId)
+    if (imageId === 1) resolution.result.identity_sha256 = beforeIdentity
+    return resolution
+  })
+  await context.session.loadModels()
+  await context.session.selectModel(10)
+  await Promise.all([
+    context.session.selectImage('before', beforeImage),
+    context.session.selectImage('after', afterImage),
+  ])
+  await context.session.detectChange()
+  assert.equal(context.session.view.value.change.kind, 'ready')
+
+  beforeIdentity = 'new-before-identity'
+  await context.session.refresh('before')
+
+  assert.equal(context.session.view.value.change.kind, 'idle')
+})
+
+test('销毁会话后丢弃迟到的矩阵响应', async () => {
+  const pending = deferred()
+  const context = setup()
+  context.session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => resolvedResult(imageId, modelId),
+    calculateIdentificationResultAreas: async () => { throw new Error('unexpected areas') },
+    createChangeResult: async () => pending.promise,
+    getChangeResult: async () => { throw new Error('unexpected GET') },
+  })
+  await context.session.loadModels()
+  await context.session.selectModel(10)
+  await Promise.all([
+    context.session.selectImage('before', beforeImage),
+    context.session.selectImage('after', afterImage),
+  ])
+  const detecting = context.session.detectChange()
+  const requestId = context.session.view.value.change.requestId
+  context.session.destroy()
+  pending.resolve(succeededChange({
+    request_id: requestId,
+    before_result_id: 'result-1-10',
+    before_identity_sha256: '1-10-identity',
+    after_result_id: 'result-2-10',
+    after_identity_sha256: '2-10-identity',
+  }))
+  await detecting
+
+  assert.equal(context.session.view.value.change.kind, 'idle')
+})
+
+
+test('POST 超时后的首次 GET 为 404 时仍保留待确认状态', async () => {
+  let requestId
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => resolvedResult(imageId, modelId),
+    calculateIdentificationResultAreas: async () => { throw new Error('unexpected areas') },
+    createChangeResult: async payload => {
+      requestId = payload.request_id
+      throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
+    },
+    getChangeResult: async () => {
+      throw {
+        isAxiosError: true,
+        message: 'Request failed with status code 404',
+        response: { status: 404, data: { detail: '变化分析结果不存在' } },
+      }
+    },
+  })
+  await session.loadModels()
+  await session.selectModel(10)
+  await Promise.all([
+    session.selectImage('before', beforeImage),
+    session.selectImage('after', afterImage),
+  ])
+
+  await session.detectChange()
+
+  assert.equal(session.view.value.change.kind, 'confirming')
+  assert.equal(session.view.value.change.requestId, requestId)
+})
+
+
+test('矩阵成功响应遇单期刷新失败时仍结束计算状态', async () => {
+  const refreshResolution = deferred()
+  const changeResponse = deferred()
+  let resolveCount = 0
+  const session = createChangeSession({
+    getModelList: async () => ({ items: [modelA], total: 1, page: 1, pageSize: 100 }),
+    resolveIdentificationResult: async (imageId, modelId) => {
+      resolveCount += 1
+      if (imageId === 1 && resolveCount > 2) return refreshResolution.promise
+      return resolvedResult(imageId, modelId)
+    },
+    calculateIdentificationResultAreas: async () => { throw new Error('unexpected areas') },
+    createChangeResult: async () => changeResponse.promise,
+    getChangeResult: async () => { throw new Error('unexpected GET') },
+  })
+  await session.loadModels()
+  await session.selectModel(10)
+  await Promise.all([
+    session.selectImage('before', beforeImage),
+    session.selectImage('after', afterImage),
+  ])
+
+  const detecting = session.detectChange()
+  const refreshing = session.refresh('before')
+  const payload = {
+    request_id: session.view.value.change.requestId,
+    before_result_id: 'result-1-10',
+    before_identity_sha256: '1-10-identity',
+    after_result_id: 'result-2-10',
+    after_identity_sha256: '2-10-identity',
+  }
+  changeResponse.resolve(succeededChange(payload))
+  await detecting
+  assert.equal(session.view.value.change.kind, 'calculating')
+
+  refreshResolution.reject(new Error('刷新失败'))
+  await refreshing
+
+  assert.equal(session.view.value.before.kind, 'failed')
+  assert.equal(session.view.value.change.kind, 'ready')
 })
