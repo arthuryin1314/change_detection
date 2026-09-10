@@ -40,8 +40,21 @@ export interface ChangeResultDetail extends ChangeResultReference {
     height: number
     bounds: number[]
   }
-  before_window: number[]
-  after_window: number[]
+  before_window?: number[] | null
+  after_window?: number[] | null
+  analysis?: {
+    calculation_version: string
+    grid_policy_version: string
+    identity_sha256: string | null
+    alignment_mode?: 'DIRECT' | 'WARPED'
+    reference_period?: 'before' | 'after'
+    resolution?: number[]
+    resampling?: 'none' | 'nearest'
+    coordinate_transform_tolerance?: number
+    alignment_tolerance_pixels?: number
+    pixel_size_rtol?: number
+    edge_rule?: 'target_pixel_center_full_cell'
+  }
 }
 
 export interface ChangeResultErrorData {

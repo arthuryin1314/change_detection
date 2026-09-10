@@ -40,6 +40,20 @@ const commonArea = computed(() => (
     : ''
 ))
 
+const analysisGrid = computed(() => {
+  const state = props.state
+  if (state.kind !== 'ready' || state.result.analysis === undefined) return null
+  const analysis = state.result.analysis
+  return {
+    crs: state.result.grid.crs,
+    resolution: analysis.resolution?.join(' × '),
+    reference: analysis.reference_period === undefined
+      ? undefined
+      : analysis.reference_period === 'before' ? '变化前' : '变化后',
+    aligned: analysis.alignment_mode === 'WARPED',
+  }
+})
+
 const periodFailures = computed(() => {
   if (props.state.kind !== 'failed' || props.state.periods === undefined) return []
   return Object.entries(props.state.periods).map(([period, detail]) => ({
@@ -87,6 +101,23 @@ const periodFailures = computed(() => {
         <strong>{{ commonArea }}</strong>
         <small>{{ AREA_UNIT_LABELS[unit] }}</small>
       </div>
+      <dl
+        v-if="analysisGrid !== null"
+        class="grid-summary"
+      >
+        <div>
+          <dt>分析坐标系</dt>
+          <dd>{{ analysisGrid.crs }}</dd>
+        </div>
+        <div v-if="analysisGrid.resolution !== undefined">
+          <dt>分析分辨率</dt>
+          <dd>{{ analysisGrid.resolution }}</dd>
+        </div>
+        <div v-if="analysisGrid.reference !== undefined">
+          <dt>参考网格</dt>
+          <dd>{{ analysisGrid.reference }}{{ analysisGrid.aligned ? '（已自动统一网格）' : '（同网格直接读取）' }}</dd>
+        </div>
+      </dl>
       <div class="matrix-scroll">
         <table>
           <thead>
@@ -156,7 +187,9 @@ const periodFailures = computed(() => {
     </div>
 
     <p class="registration-notice">
-      输入影像须已配准；同一网格只表示像元位置一致，不保证两期内容已经配准。
+      输入影像须已完成内容配准；系统仅统一坐标系、分辨率与网格原点，不会纠正内容位置偏移。
+      单期面积按各期原始分类网格统计；矩阵按共同有效区的统一分析网格统计，范围和最近邻重采样均可能造成面积差异。
+      分析网格以目标像元中心判断有效性，选中的像元按完整像元地表面积计入。
     </p>
   </section>
 </template>
@@ -220,6 +253,38 @@ const periodFailures = computed(() => {
   border-radius: 10px;
   background: #eff6ff;
   color: #1e3a8a;
+}
+
+.grid-summary {
+  display: flex;
+  margin: 14px 0 0;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.grid-summary div {
+  min-width: 180px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.grid-summary dt,
+.grid-summary dd {
+  margin: 0;
+}
+
+.grid-summary dt {
+  color: #667085;
+  font-size: 12px;
+}
+
+.grid-summary dd {
+  margin-top: 4px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .summary-card strong {
