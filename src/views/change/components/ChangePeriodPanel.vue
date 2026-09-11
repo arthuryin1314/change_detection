@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { ImageRecord } from '@/types/image'
-import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
+import type { AreaUnit } from '@/utils/areaUnits'
 import type { ChangePeriodState } from '../changeSession'
 
 const props = defineProps<{
@@ -18,8 +19,6 @@ const emit = defineEmits<{
   refresh: []
   retryAreas: []
 }>()
-
-const CLASS_COLORS = ['#000000', '#0000ff', '#008000', '#808080', '#00ff00', '#ff0000']
 
 const isBusy = computed(() => (
   props.state.kind === 'queued'
@@ -58,16 +57,6 @@ const statusMessage = computed(() => {
   throw new Error('未知的面积状态')
 })
 
-const areaRows = computed(() => {
-  const state = props.state
-  if (state.kind !== 'ready') return []
-  return state.classes.map((classDefinition, index) => ({
-    id: classDefinition.id,
-    name: classDefinition.name,
-    color: CLASS_COLORS[classDefinition.id],
-    value: formatAreaFromM2(state.classAreaM2[index], props.unit),
-  }))
-})
 </script>
 
 <template>
@@ -94,42 +83,26 @@ const areaRows = computed(() => {
       @select="emit('select', $event)"
     />
 
-    <div class="area-section">
+    <ClassAreaSummary
+      v-if="state.kind === 'ready'"
+      class="area-section"
+      :classes="state.classes"
+      :class-area-m2="state.classAreaM2"
+      area-status="SUCCEEDED"
+      :unit="unit"
+    />
+
+    <div
+      v-else
+      class="area-section"
+    >
       <div class="area-heading">
         <div>
           <h3>六类面积</h3>
           <p>统计范围：整幅有效区域</p>
         </div>
-        <el-tag
-          v-if="state.kind === 'ready'"
-          type="success"
-          effect="plain"
-        >
-          已匹配
-        </el-tag>
       </div>
-
       <div
-        v-if="state.kind === 'ready'"
-        class="area-list"
-      >
-        <div
-          v-for="row in areaRows"
-          :key="row.id"
-          class="area-row"
-        >
-          <span
-            class="class-swatch"
-            :style="{ backgroundColor: row.color }"
-          />
-          <span class="class-name">{{ row.name }}</span>
-          <strong>{{ row.value }}</strong>
-          <span class="unit-label">{{ AREA_UNIT_LABELS[unit] }}</span>
-        </div>
-      </div>
-
-      <div
-        v-else
         v-loading="isBusy"
         class="status-card"
       >
@@ -158,8 +131,7 @@ const areaRows = computed(() => {
 }
 
 .period-heading,
-.area-heading,
-.area-row {
+.area-heading {
   display: flex;
   align-items: center;
 }
@@ -208,46 +180,6 @@ h2 {
   margin-top: 4px;
   color: #667085;
   font-size: 13px;
-}
-
-.area-list {
-  display: grid;
-  gap: 9px;
-  margin-top: 16px;
-}
-
-.area-row {
-  min-height: 42px;
-  padding: 0 12px;
-  border-radius: 9px;
-  background: #f7f9fc;
-}
-
-.class-swatch {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 12px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  border-radius: 3px;
-}
-
-.class-name {
-  flex: 1;
-  margin-left: 10px;
-  color: #344054;
-}
-
-.area-row strong {
-  color: #172033;
-  font-variant-numeric: tabular-nums;
-}
-
-.unit-label {
-  width: 58px;
-  margin-left: 8px;
-  color: #667085;
-  font-size: 12px;
-  text-align: right;
 }
 
 .status-card {

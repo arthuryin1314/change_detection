@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import MapTools from '@/components/map/MapTools.vue'
@@ -22,6 +23,7 @@ defineOptions({
 })
 
 const map = shallowRef<Map | null>(null)
+const router = useRouter()
 const session = createIdentificationSession({
   queryImages,
   getModelList,
@@ -90,6 +92,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="map-wrap">
     <div class="header">
+      <el-button
+        plain
+        @click="router.push({ name: 'IdentificationHistory' })"
+      >
+        识别历史
+      </el-button>
       <el-button
         type="primary"
         class="export-btn"

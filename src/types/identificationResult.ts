@@ -16,16 +16,61 @@ export interface IdentificationClassDefinition {
   name: string
 }
 
+export interface ResultSourceSnapshot {
+  image: {
+    id: number
+    name: string | null
+  }
+  model: {
+    id: number
+    name: string | null
+  }
+}
+
+export interface IdentificationResultGrid {
+  crs: string
+  transform: number[]
+  width: number
+  height: number
+  resolution: number[]
+  bounds: number[]
+}
+
 export interface IdentificationResultDetail extends IdentificationResultReference {
-  source_image_id: number
-  source_model_id: number
+  source_image_id: number | null
+  source_model_id: number | null
+  source: ResultSourceSnapshot | null
   identity_sha256: string
+  image_content_sha256: string
+  weight_content_sha256: string
+  inference_parameters: Record<string, unknown>
+  classification_scheme_version: string
+  pipeline_version: string
+  grid_policy_version: string
   classes: IdentificationClassDefinition[]
+  started_at: string
+  completed_at: string | null
   failure_detail: string | null
   area_status: IdentificationAreaStatus
   class_area_m2: number[] | null
   area_completed_at: string | null
   area_failure_detail: string | null
+  grid?: IdentificationResultGrid
+  render_status?: 'AVAILABLE' | 'UNAVAILABLE'
+}
+
+export interface IdentificationHistoryItem {
+  result_id: string
+  source: ResultSourceSnapshot | null
+  completed_at: string
+  area_status: IdentificationAreaStatus
+}
+
+export interface IdentificationHistoryPage {
+  items: IdentificationHistoryItem[]
+  total: number
+  page: number
+  page_size: number
 }
 
 export type IdentificationResultResolution =

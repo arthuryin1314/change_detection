@@ -106,6 +106,16 @@ test('getImageDetails returns the unwrapped record', async () => {
   assert.equal(requests[0].method, 'get')
 })
 
+test('getImageDetails can require the historical content version', async () => {
+  requests.length = 0
+  responseData = { id: 9 }
+
+  await images.getImageDetails(9, 'f'.repeat(64))
+
+  assert.equal(requests[0].url, '/images/9')
+  assert.deepEqual(requests[0].params, { expected_sha256: 'f'.repeat(64) })
+})
+
 test('getModelList delegates semantic segmentation filters', async () => {
   requests.length = 0
   responseData = {

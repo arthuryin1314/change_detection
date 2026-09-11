@@ -33,8 +33,17 @@ export function createImage(data: FormData): Promise<ImageRecord> {
   return request.post<ImageRecord>('/images', data, { timeout: 300000 })
 }
 
-export function getImageDetails(imageId: number): Promise<ImageRecord> {
-  return request.get<ImageRecord>(`/images/${imageId}`)
+export function getImageDetails(
+  imageId: number,
+  expectedSha256?: string,
+): Promise<ImageRecord> {
+  if (expectedSha256 === undefined) {
+    return request.get<ImageRecord>(`/images/${imageId}`)
+  }
+  return request.get<ImageRecord>(`/images/${imageId}`, {
+    params: { expected_sha256: expectedSha256 },
+    silentError: true,
+  })
 }
 
 export function updateImage(imageId: number, data: FormData): Promise<ImageRecord> {

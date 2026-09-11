@@ -2,11 +2,30 @@ import request from '@/utils/request'
 import type {
   CreateIdentificationResultPayload,
   IdentificationAreaSummary,
+  IdentificationHistoryPage,
   IdentificationResultDetail,
   IdentificationResultReference,
   IdentificationResultResolution,
   RenderIdentificationResultParams,
 } from '@/types/identificationResult'
+
+export function listIdentificationHistory(
+  page: number,
+  pageSize: number,
+): Promise<IdentificationHistoryPage> {
+  return request.get<IdentificationHistoryPage>('/identification-results/history', {
+    params: { page, page_size: pageSize },
+    silentError: true,
+  })
+}
+
+export function getIdentificationHistory(
+  resultId: string,
+): Promise<IdentificationResultDetail> {
+  return request.get<IdentificationResultDetail>(`/identification-results/history/${resultId}`, {
+    silentError: true,
+  })
+}
 
 export function createIdentificationResult(
   data: CreateIdentificationResultPayload,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identificationResults'
 import {
   createChangeResult,
@@ -16,6 +17,7 @@ import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const usersStore = useUsersStore()
+const router = useRouter()
 const session = createChangeSession({
   getModelList,
   calculateIdentificationResultAreas,
@@ -83,6 +85,13 @@ onBeforeUnmount(session.destroy)
         </p>
       </div>
       <div class="page-controls">
+        <el-button
+          class="history-button"
+          plain
+          @click="router.push({ name: 'ChangeHistory' })"
+        >
+          变化历史
+        </el-button>
         <label>
           <span>共用识别模型</span>
           <el-select
@@ -192,7 +201,12 @@ h1 {
 
 .page-controls {
   display: flex;
+  align-items: flex-end;
   gap: 14px;
+}
+
+.history-button {
+  margin-bottom: 1px;
 }
 
 .page-controls label {

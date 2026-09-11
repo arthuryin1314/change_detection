@@ -14,10 +14,17 @@ import {
 } from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: boolean
   image: ImageRecord | null
-}>()
+  title?: string
+  loading?: boolean
+  error?: string | null
+}>(), {
+  title: '遥感影像预览',
+  loading: false,
+  error: null,
+})
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -83,11 +90,14 @@ watch(() => props.image, image => {
 <template>
   <el-dialog
     v-model="visible"
-    title="遥感影像预览"
+    :title="title"
     width="800"
     destroy-on-close
   >
-    <div class="preview-map-wrap">
+    <div
+      v-loading="loading"
+      class="preview-map-wrap"
+    >
       <MapTools
         :map-instance="mapInstance"
         :initial-center="previewView.center"
@@ -100,6 +110,17 @@ watch(() => props.image, image => {
         @ready="handleMapReady"
         @destroyed="handleMapDestroyed"
       />
+      <div
+        v-if="error !== null"
+        class="preview-error"
+      >
+        <el-alert
+          :title="error"
+          type="error"
+          :closable="false"
+          show-icon
+        />
+      </div>
     </div>
   </el-dialog>
 </template>
@@ -109,5 +130,15 @@ watch(() => props.image, image => {
   position: relative;
   width: 100%;
   height: 400px;
+}
+
+.preview-error {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  padding: 24px;
+  place-items: center;
+  background: rgba(248, 250, 252, 0.92);
 }
 </style>

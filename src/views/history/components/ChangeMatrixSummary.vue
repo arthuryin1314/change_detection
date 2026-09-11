@@ -1,0 +1,259 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { ChangeResultDetail } from '@/types/changeResult'
+import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+
+const props = defineProps<{
+  result: ChangeResultDetail
+  unit: AreaUnit
+}>()
+
+const matrixRows = computed(() => props.result.classes.map((classDefinition, rowIndex) => ({
+  id: classDefinition.id,
+  name: classDefinition.name,
+  values: props.result.matrix_m2[rowIndex].map(
+    value => formatAreaFromM2(value, props.unit),
+  ),
+})))
+
+const commonArea = computed(() => (
+  formatAreaFromM2(props.result.common_valid_area_m2, props.unit)
+))
+
+const gridDetails = computed(() => {
+  const grid = props.result.grid
+  const analysis = props.result.analysis
+  if (grid === undefined && analysis === undefined) return null
+  let resolution = analysis === undefined ? null : analysis.resolution
+  if (resolution === null && grid !== undefined) {
+    resolution = [Math.abs(grid.transform[0]), Math.abs(grid.transform[4])]
+  }
+  return {
+    crs: grid === undefined ? null : grid.crs,
+    resolution,
+    size: grid === undefined ? null : `${grid.width} × ${grid.height}`,
+    bounds: grid === undefined ? null : grid.bounds.join(', '),
+    transform: grid === undefined ? null : grid.transform.join(', '),
+    reference: analysis === undefined || analysis.reference_period === undefined
+      ? null
+      : analysis.reference_period === 'before' ? '变化前' : '变化后',
+    alignmentMode: analysis === undefined || analysis.alignment_mode === undefined
+      ? null
+      : analysis.alignment_mode,
+  }
+})
+</script>
+
+<template>
+  <div class="matrix-content">
+    <div class="summary-card">
+      <span>共同有效面积</span>
+      <strong>{{ commonArea }}</strong>
+      <small>{{ AREA_UNIT_LABELS[unit] }}</small>
+    </div>
+    <dl
+      v-if="gridDetails !== null"
+      class="grid-summary"
+    >
+      <div v-if="gridDetails.crs !== null">
+        <dt>分析坐标系</dt>
+        <dd>{{ gridDetails.crs }}</dd>
+      </div>
+      <div v-if="gridDetails.resolution !== null">
+        <dt>分析分辨率</dt>
+        <dd>{{ gridDetails.resolution.join(' × ') }}</dd>
+      </div>
+      <div v-if="gridDetails.size !== null">
+        <dt>分析栅格尺寸</dt>
+        <dd>{{ gridDetails.size }}</dd>
+      </div>
+      <div v-if="gridDetails.reference !== null">
+        <dt>参考网格</dt>
+        <dd>
+          {{ gridDetails.reference }}{{ gridDetails.alignmentMode === 'WARPED' ? '（已自动统一网格）' : gridDetails.alignmentMode === 'DIRECT' ? '（同网格直接读取）' : '' }}
+        </dd>
+      </div>
+      <div
+        v-if="gridDetails.bounds !== null"
+        class="wide-detail"
+      >
+        <dt>分析范围</dt>
+        <dd>{{ gridDetails.bounds }}</dd>
+      </div>
+      <div
+        v-if="gridDetails.transform !== null"
+        class="wide-detail"
+      >
+        <dt>仿射变换</dt>
+        <dd>{{ gridDetails.transform }}</dd>
+      </div>
+    </dl>
+    <p
+      v-else
+      class="missing-grid"
+    >
+      分析网格信息未记录
+    </p>
+    <div class="matrix-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th class="axis-cell">
+              前期 ＼ 后期
+            </th>
+            <th
+              v-for="item in result.classes"
+              :key="item.id"
+            >
+              {{ item.name }}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in matrixRows"
+            :key="row.id"
+          >
+            <th>{{ row.name }}</th>
+            <td
+              v-for="(value, columnIndex) in row.values"
+              :key="columnIndex"
+              :class="{ diagonal: row.id === columnIndex }"
+            >
+              <strong>{{ value }}</strong>
+              <small>{{ AREA_UNIT_LABELS[unit] }}</small>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="matrix-note">
+      对角线表示类别未变化面积；矩阵总和仅覆盖双方有效掩膜的交集。
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.matrix-content {
+  min-width: 0;
+}
+
+.summary-card {
+  display: inline-flex;
+  padding: 10px 14px;
+  align-items: baseline;
+  gap: 8px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+.summary-card strong {
+  font-size: 19px;
+}
+
+.summary-card small,
+td small {
+  color: #667085;
+}
+
+.grid-summary {
+  display: flex;
+  margin: 14px 0 0;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.grid-summary div {
+  min-width: 180px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.grid-summary .wide-detail {
+  flex: 1 1 360px;
+}
+
+.grid-summary dt,
+.grid-summary dd {
+  margin: 0;
+}
+
+.grid-summary dt {
+  color: #667085;
+  font-size: 12px;
+}
+
+.grid-summary dd {
+  margin-top: 4px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.missing-grid {
+  margin: 14px 0 0;
+  color: #667085;
+  font-size: 13px;
+}
+
+.matrix-scroll {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 920px;
+  border-spacing: 0;
+  border-collapse: separate;
+  border: 1px solid #dbe3ee;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+th,
+td {
+  padding: 11px 9px;
+  border-right: 1px solid #e5eaf1;
+  border-bottom: 1px solid #e5eaf1;
+  text-align: right;
+}
+
+th {
+  background: #f8fafc;
+  color: #344054;
+}
+
+thead th,
+tbody th {
+  text-align: left;
+}
+
+tr:last-child > * {
+  border-bottom: 0;
+}
+
+tr > *:last-child {
+  border-right: 0;
+}
+
+td strong,
+td small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+td.diagonal {
+  background: #ecfdf3;
+  color: #166534;
+}
+
+.matrix-note {
+  margin: 12px 0 0;
+  color: #667085;
+  font-size: 13px;
+}
+</style>

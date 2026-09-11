@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import ChangeMatrixSummary from '@/views/history/components/ChangeMatrixSummary.vue'
+import type { AreaUnit } from '@/utils/areaUnits'
 import type { ChangeMatrixState } from '../changeSession'
-import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
 
 const props = defineProps<{
   state: ChangeMatrixState
@@ -17,42 +18,6 @@ const emit = defineEmits<{
 const isBusy = computed(() => (
   props.state.kind === 'calculating' || props.state.kind === 'confirming'
 ))
-
-const matrixRows = computed(() => {
-  const state = props.state
-  if (state.kind !== 'ready') return []
-  return state.result.classes.map((classDefinition, rowIndex) => ({
-    id: classDefinition.id,
-    name: classDefinition.name,
-    values: state.result.matrix_m2[rowIndex].map(
-      value => formatAreaFromM2(value, props.unit),
-    ),
-  }))
-})
-
-const classes = computed(() => (
-  props.state.kind === 'ready' ? props.state.result.classes : []
-))
-
-const commonArea = computed(() => (
-  props.state.kind === 'ready'
-    ? formatAreaFromM2(props.state.result.common_valid_area_m2, props.unit)
-    : ''
-))
-
-const analysisGrid = computed(() => {
-  const state = props.state
-  if (state.kind !== 'ready' || state.result.analysis === undefined) return null
-  const analysis = state.result.analysis
-  return {
-    crs: state.result.grid.crs,
-    resolution: analysis.resolution?.join(' × '),
-    reference: analysis.reference_period === undefined
-      ? undefined
-      : analysis.reference_period === 'before' ? '变化前' : '变化后',
-    aligned: analysis.alignment_mode === 'WARPED',
-  }
-})
 
 const periodFailures = computed(() => {
   if (props.state.kind !== 'failed' || props.state.periods === undefined) return []
@@ -92,69 +57,12 @@ const periodFailures = computed(() => {
       </div>
     </div>
 
-    <div
+    <ChangeMatrixSummary
       v-if="state.kind === 'ready'"
-      class="matrix-content"
-    >
-      <div class="summary-card">
-        <span>共同有效面积</span>
-        <strong>{{ commonArea }}</strong>
-        <small>{{ AREA_UNIT_LABELS[unit] }}</small>
-      </div>
-      <dl
-        v-if="analysisGrid !== null"
-        class="grid-summary"
-      >
-        <div>
-          <dt>分析坐标系</dt>
-          <dd>{{ analysisGrid.crs }}</dd>
-        </div>
-        <div v-if="analysisGrid.resolution !== undefined">
-          <dt>分析分辨率</dt>
-          <dd>{{ analysisGrid.resolution }}</dd>
-        </div>
-        <div v-if="analysisGrid.reference !== undefined">
-          <dt>参考网格</dt>
-          <dd>{{ analysisGrid.reference }}{{ analysisGrid.aligned ? '（已自动统一网格）' : '（同网格直接读取）' }}</dd>
-        </div>
-      </dl>
-      <div class="matrix-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th class="axis-cell">
-                前期 ＼ 后期
-              </th>
-              <th
-                v-for="item in classes"
-                :key="item.id"
-              >
-                {{ item.name }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in matrixRows"
-              :key="row.id"
-            >
-              <th>{{ row.name }}</th>
-              <td
-                v-for="(value, columnIndex) in row.values"
-                :key="columnIndex"
-                :class="{ diagonal: row.id === columnIndex }"
-              >
-                <strong>{{ value }}</strong>
-                <small>{{ AREA_UNIT_LABELS[unit] }}</small>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="matrix-note">
-        对角线表示类别未变化面积；矩阵总和仅覆盖双方有效掩膜的交集。
-      </p>
-    </div>
+      class="matrix-result"
+      :result="state.result"
+      :unit="unit"
+    />
 
     <div
       v-else
@@ -244,121 +152,8 @@ const periodFailures = computed(() => {
   gap: 10px;
 }
 
-.matrix-content {
+.matrix-result {
   margin-top: 20px;
-}
-
-.summary-card {
-  display: inline-flex;
-  padding: 10px 14px;
-  align-items: baseline;
-  gap: 8px;
-  border-radius: 10px;
-  background: #eff6ff;
-  color: #1e3a8a;
-}
-
-.grid-summary {
-  display: flex;
-  margin: 14px 0 0;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.grid-summary div {
-  min-width: 180px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-.grid-summary dt,
-.grid-summary dd {
-  margin: 0;
-}
-
-.grid-summary dt {
-  color: #667085;
-  font-size: 12px;
-}
-
-.grid-summary dd {
-  margin-top: 4px;
-  color: #344054;
-  font-size: 13px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.summary-card strong {
-  font-size: 19px;
-}
-
-.summary-card small,
-td small {
-  color: #667085;
-}
-
-.matrix-scroll {
-  margin-top: 14px;
-  overflow-x: auto;
-}
-
-table {
-  width: 100%;
-  min-width: 920px;
-  border-spacing: 0;
-  border-collapse: separate;
-  border: 1px solid #dbe3ee;
-  border-radius: 10px;
-  font-size: 13px;
-}
-
-th,
-td {
-  padding: 11px 9px;
-  border-right: 1px solid #e5eaf1;
-  border-bottom: 1px solid #e5eaf1;
-  text-align: right;
-}
-
-th {
-  background: #f8fafc;
-  color: #344054;
-}
-
-thead th,
-tbody th {
-  text-align: left;
-}
-
-tr:last-child > * {
-  border-bottom: 0;
-}
-
-tr > *:last-child {
-  border-right: 0;
-}
-
-td strong,
-td small {
-  display: block;
-  font-variant-numeric: tabular-nums;
-}
-
-td.diagonal {
-  background: #ecfdf3;
-  color: #166534;
-}
-
-.matrix-note,
-.registration-notice {
-  color: #667085;
-  font-size: 13px;
-}
-
-.matrix-note {
-  margin: 12px 0 0;
 }
 
 .matrix-status {
@@ -391,6 +186,8 @@ td.diagonal {
 
 .registration-notice {
   margin: 14px 0 0;
+  color: #667085;
+  font-size: 13px;
 }
 
 @media (max-width: 720px) {

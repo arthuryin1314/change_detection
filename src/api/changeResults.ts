@@ -1,10 +1,27 @@
 import request from '@/utils/request'
 import type {
+  ChangeHistoryPage,
   ChangeResultDetail,
   ChangeResultReference,
   CreateChangeResultPayload,
   RetryChangeResultPayload,
 } from '@/types/changeResult'
+
+export function listChangeHistory(
+  page: number,
+  pageSize: number,
+): Promise<ChangeHistoryPage> {
+  return request.get<ChangeHistoryPage>('/change-results/history', {
+    params: { page, page_size: pageSize },
+    silentError: true,
+  })
+}
+
+export function getChangeHistory(resultId: number): Promise<ChangeResultDetail> {
+  return request.get<ChangeResultDetail>(`/change-results/history/${resultId}`, {
+    silentError: true,
+  })
+}
 
 export function createChangeResult(
   data: CreateChangeResultPayload,

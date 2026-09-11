@@ -152,6 +152,29 @@ test('按稳定结果标识单独计算面积', async () => {
   assert.equal(requests[0].silentError, true)
 })
 
+test('分页读取识别历史并按保存结果标识读取详情', async () => {
+  requests.length = 0
+  responseData = { items: [], total: 0, page: 2, page_size: 20 }
+
+  assert.deepEqual(
+    await identificationResults.listIdentificationHistory(2, 20),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/identification-results/history')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 2, page_size: 20 })
+  assert.equal(requests[0].silentError, true)
+
+  responseData = { result_id: 'result-1', status: 'SUCCEEDED' }
+  assert.deepEqual(
+    await identificationResults.getIdentificationHistory('result-1'),
+    responseData,
+  )
+  assert.equal(requests[1].url, '/identification-results/history/result-1')
+  assert.equal(requests[1].method, 'get')
+  assert.equal(requests[1].silentError, true)
+})
+
 
 test('变化任务仅提交输入标识，并使用短提交超时和静默错误', async () => {
   requests.length = 0
@@ -182,4 +205,21 @@ test('变化任务仅提交输入标识，并使用短提交超时和静默错�
   assert.equal(requests[2].method, 'post')
   assert.equal(requests[2].timeout, 15000)
   assert.equal(requests[2].silentError, true)
+})
+
+test('分页读取变化历史并以稳定结果主键读取详情', async () => {
+  requests.length = 0
+  responseData = { items: [], total: 0, page: 3, page_size: 20 }
+
+  assert.deepEqual(await changeResults.listChangeHistory(3, 20), responseData)
+  assert.equal(requests[0].url, '/change-results/history')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 3, page_size: 20 })
+  assert.equal(requests[0].silentError, true)
+
+  responseData = { result_id: 41, status: 'SUCCEEDED' }
+  assert.deepEqual(await changeResults.getChangeHistory(41), responseData)
+  assert.equal(requests[1].url, '/change-results/history/41')
+  assert.equal(requests[1].method, 'get')
+  assert.equal(requests[1].silentError, true)
 })

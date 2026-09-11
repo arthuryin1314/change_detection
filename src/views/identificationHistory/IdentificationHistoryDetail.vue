@@ -1,0 +1,378 @@
+<script setup lang="ts">
+import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import ImageLayer from 'ol/layer/Image.js'
+import ImageStatic from 'ol/source/ImageStatic.js'
+import type Map from 'ol/Map.js'
+import { transformExtent } from 'ol/proj.js'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import { renderIdentificationResult } from '@/api/identificationResults'
+import { getImageDetails } from '@/api/images'
+import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
+import type { IdentificationResultDetail } from '@/types/identificationResult'
+import { getApiErrorMessage } from '@/utils/apiError'
+import type { AreaUnit } from '@/utils/areaUnits'
+import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
+import ResultSourceSummary from '@/views/history/components/ResultSourceSummary.vue'
+import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
+
+const props = defineProps<{
+  detail: IdentificationResultDetail
+  unit: AreaUnit
+}>()
+
+const emit = defineEmits<{
+  back: []
+  refresh: []
+}>()
+
+const map = shallowRef<Map | null>(null)
+const layer = shallowRef<ImageLayer<ImageStatic> | null>(null)
+const renderStatus = shallowRef<'idle' | 'loading' | 'ready' | 'error'>('idle')
+const renderError = shallowRef<string | null>(null)
+const imagePreview = createHistoryImagePreview(
+  getImageDetails,
+  error => getApiErrorMessage(error, '源影像不存在或无权访问'),
+)
+const imagePreviewView = imagePreview.view
+let imageUrl: string | null = null
+let renderRevision = 0
+
+function formatDate(value: string | null): string {
+  if (value === null) return '未记录'
+  return new Intl.DateTimeFormat('zh-CN', {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+    hour12: false,
+  }).format(new Date(value))
+}
+
+function renderSize(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1200 / width, 620 / height, 1)
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
+}
+
+function clearLayer(): void {
+  if (map.value !== null && layer.value !== null) map.value.removeLayer(layer.value)
+  layer.value = null
+  if (imageUrl !== null) URL.revokeObjectURL(imageUrl)
+  imageUrl = null
+}
+
+async function loadRender(): Promise<void> {
+  const currentMap = map.value
+  const grid = props.detail.grid
+  const requestRevision = ++renderRevision
+  clearLayer()
+  renderError.value = null
+  if (props.detail.render_status !== 'AVAILABLE' || grid === undefined || currentMap === null) {
+    renderStatus.value = 'idle'
+    return
+  }
+  renderStatus.value = 'loading'
+  try {
+    const size = renderSize(grid.width, grid.height)
+    const blob = await renderIdentificationResult(props.detail.result_id, {
+      bbox: grid.bounds.join(','),
+      width: size.width,
+      height: size.height,
+      srs: grid.crs,
+      classes: props.detail.classes.map(item => item.id),
+    })
+    if (requestRevision !== renderRevision || map.value !== currentMap) return
+    const extent = transformExtent(
+      grid.bounds as [number, number, number, number],
+      grid.crs,
+      currentMap.getView().getProjection(),
+    )
+    imageUrl = URL.createObjectURL(blob)
+    const resultLayer = new ImageLayer<ImageStatic>({
+      source: new ImageStatic({
+        url: imageUrl,
+        imageExtent: extent,
+        projection: currentMap.getView().getProjection(),
+      }),
+      opacity: 0.78,
+      zIndex: 10,
+    })
+    layer.value = resultLayer
+    currentMap.addLayer(resultLayer)
+    currentMap.getView().fit(extent, {
+      padding: [32, 32, 32, 32],
+      duration: 350,
+      maxZoom: 16,
+    })
+    renderStatus.value = 'ready'
+  } catch (error) {
+    if (requestRevision !== renderRevision) return
+    renderStatus.value = 'error'
+    renderError.value = getApiErrorMessage(error, '读取分类图失败')
+  }
+}
+
+function handleMapReady(mapInstance: Map): void {
+  map.value = mapInstance
+  void loadRender()
+}
+
+function handleMapDestroyed(): void {
+  renderRevision += 1
+  clearLayer()
+  map.value = null
+}
+
+function setImagePreviewVisible(value: boolean): void {
+  if (!value) imagePreview.close()
+}
+
+watch(() => props.detail, () => {
+  void loadRender()
+})
+
+onBeforeUnmount(() => {
+  renderRevision += 1
+  clearLayer()
+  map.value = null
+})
+</script>
+
+<template>
+  <article class="detail-panel">
+    <header class="detail-heading">
+      <div>
+        <p class="eyebrow">
+          CLASSIFICATION RESULT
+        </p>
+        <h2>{{ detail.source?.image.name || '历史名称未记录' }}</h2>
+        <p>完成于 {{ formatDate(detail.completed_at) }}</p>
+      </div>
+      <div class="actions">
+        <el-button @click="emit('back')">
+          返回列表
+        </el-button>
+        <el-button
+          type="primary"
+          plain
+          @click="emit('refresh')"
+        >
+          刷新
+        </el-button>
+      </div>
+    </header>
+
+    <ResultSourceSummary
+      title="计算时来源"
+      :source="detail.source"
+      :image-id="detail.source_image_id"
+      :image-version="detail.image_content_sha256"
+      :model-version="detail.weight_content_sha256"
+      :pipeline-version="detail.pipeline_version"
+      :scheme-version="detail.classification_scheme_version"
+      @open-image="imagePreview.open"
+    />
+
+    <section class="map-card">
+      <div class="section-heading">
+        <div>
+          <h3>分类图</h3>
+          <p>从已保存分类栅格只读渲染</p>
+        </div>
+        <el-tag
+          :type="detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
+          effect="plain"
+        >
+          {{ detail.render_status === 'AVAILABLE' ? '可读取' : '分类图不可用' }}
+        </el-tag>
+      </div>
+      <div class="map-frame">
+        <BaseOlMap
+          scene="identificationHistory"
+          @ready="handleMapReady"
+          @destroyed="handleMapDestroyed"
+        />
+        <div
+          v-if="renderStatus !== 'ready'"
+          v-loading="renderStatus === 'loading'"
+          class="map-message"
+        >
+          <p v-if="detail.render_status === 'UNAVAILABLE'">
+            已保存分类文件不可读取
+          </p>
+          <p v-else-if="detail.grid === undefined">
+            空间网格信息未记录
+          </p>
+          <p v-else-if="renderStatus === 'error'">
+            {{ renderError }}
+          </p>
+        </div>
+      </div>
+      <dl
+        v-if="detail.grid !== undefined"
+        class="grid-meta"
+      >
+        <div>
+          <dt>坐标系</dt>
+          <dd>{{ detail.grid.crs }}</dd>
+        </div>
+        <div>
+          <dt>分辨率</dt>
+          <dd>{{ detail.grid.resolution.join(' × ') }}</dd>
+        </div>
+        <div>
+          <dt>栅格尺寸</dt>
+          <dd>{{ detail.grid.width }} × {{ detail.grid.height }}</dd>
+        </div>
+        <div class="wide-meta">
+          <dt>结果范围</dt>
+          <dd>{{ detail.grid.bounds.join(', ') }}</dd>
+        </div>
+        <div>
+          <dt>结果身份</dt>
+          <dd>{{ detail.identity_sha256 }}</dd>
+        </div>
+      </dl>
+    </section>
+
+    <ClassAreaSummary
+      class="area-card"
+      :classes="detail.classes"
+      :class-area-m2="detail.class_area_m2"
+      :area-status="detail.area_status"
+      :unit="unit"
+    />
+
+    <ImagePreviewDialog
+      :model-value="imagePreviewView.visible"
+      :image="imagePreviewView.image"
+      title="历史结果源影像"
+      :loading="imagePreviewView.status === 'loading'"
+      :error="imagePreviewView.error"
+      @update:model-value="setImagePreviewVisible"
+    />
+  </article>
+</template>
+
+<style scoped>
+.detail-panel {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+.detail-heading,
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detail-heading h2,
+.detail-heading p,
+.section-heading h3,
+.section-heading p {
+  margin: 0;
+}
+
+.detail-heading h2 {
+  margin-top: 4px;
+  color: #172033;
+  font-size: 24px;
+}
+
+.detail-heading p:not(.eyebrow),
+.section-heading p {
+  margin-top: 4px;
+  color: #667085;
+  font-size: 13px;
+}
+
+.eyebrow {
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.map-card,
+.area-card {
+  padding: 18px;
+  border: 1px solid #e5eaf1;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.map-frame {
+  position: relative;
+  height: 380px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #e8eef5;
+}
+
+.map-message {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: rgba(248, 250, 252, 0.88);
+  color: #667085;
+}
+
+.grid-meta {
+  display: grid;
+  margin: 14px 0 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.grid-meta div {
+  min-width: 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.grid-meta .wide-meta,
+.grid-meta div:last-child {
+  grid-column: 1 / -1;
+}
+
+.grid-meta dt,
+.grid-meta dd {
+  margin: 0;
+}
+
+.grid-meta dt {
+  color: #667085;
+  font-size: 12px;
+}
+
+.grid-meta dd {
+  margin-top: 3px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .detail-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .grid-meta {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
