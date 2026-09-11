@@ -3,12 +3,11 @@ import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
-import { transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import { renderIdentificationResult } from '@/api/identificationResults'
 import { getImageDetails } from '@/api/images'
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
-import type { IdentificationResultDetail } from '@/types/identificationResult'
+import type { IdentificationHistoryDetail } from '@/types/identificationResult'
 import { getApiErrorMessage } from '@/utils/apiError'
 import type { AreaUnit } from '@/utils/areaUnits'
 import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
@@ -16,7 +15,7 @@ import ResultSourceSummary from '@/views/history/components/ResultSourceSummary.
 import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
 
 const props = defineProps<{
-  detail: IdentificationResultDetail
+  detail: IdentificationHistoryDetail
   unit: AreaUnit
 }>()
 
@@ -47,7 +46,7 @@ function formatDate(value: string | null): string {
 }
 
 function renderSize(width: number, height: number): { width: number; height: number } {
-  const scale = Math.min(1200 / width, 620 / height, 1)
+  const scale = Math.min(1200 / width, 620 / height)
   return {
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale)),
@@ -63,17 +62,23 @@ function clearLayer(): void {
 
 async function loadRender(): Promise<void> {
   const currentMap = map.value
-  const grid = props.detail.grid
+  const grid = props.detail.render_grid
   const requestRevision = ++renderRevision
   clearLayer()
   renderError.value = null
-  if (props.detail.render_status !== 'AVAILABLE' || grid === undefined || currentMap === null) {
+  if (props.detail.render_status !== 'AVAILABLE' || currentMap === null) {
     renderStatus.value = 'idle'
+    return
+  }
+  if (grid === null) {
+    renderStatus.value = 'error'
+    renderError.value = props.detail.render_error
     return
   }
   renderStatus.value = 'loading'
   try {
-    const size = renderSize(grid.width, grid.height)
+    const extent = grid.bounds
+    const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
     const blob = await renderIdentificationResult(props.detail.result_id, {
       bbox: grid.bounds.join(','),
       width: size.width,
@@ -82,17 +87,12 @@ async function loadRender(): Promise<void> {
       classes: props.detail.classes.map(item => item.id),
     })
     if (requestRevision !== renderRevision || map.value !== currentMap) return
-    const extent = transformExtent(
-      grid.bounds as [number, number, number, number],
-      grid.crs,
-      currentMap.getView().getProjection(),
-    )
     imageUrl = URL.createObjectURL(blob)
     const resultLayer = new ImageLayer<ImageStatic>({
       source: new ImageStatic({
         url: imageUrl,
         imageExtent: extent,
-        projection: currentMap.getView().getProjection(),
+        projection: grid.crs,
       }),
       opacity: 0.78,
       zIndex: 10,
@@ -180,10 +180,10 @@ onBeforeUnmount(() => {
           <p>从已保存分类栅格只读渲染</p>
         </div>
         <el-tag
-          :type="detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
+          :type="renderStatus === 'error' ? 'danger' : detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
           effect="plain"
         >
-          {{ detail.render_status === 'AVAILABLE' ? '可读取' : '分类图不可用' }}
+          {{ renderStatus === 'error' ? '显示失败' : detail.render_status === 'AVAILABLE' ? '可读取' : '分类图不可用' }}
         </el-tag>
       </div>
       <div class="map-frame">
@@ -214,19 +214,19 @@ onBeforeUnmount(() => {
       >
         <div>
           <dt>坐标系</dt>
-          <dd>{{ detail.grid.crs }}</dd>
+          <dd>{{ detail.grid.crs === null ? '未记录' : detail.grid.crs }}</dd>
         </div>
         <div>
           <dt>分辨率</dt>
-          <dd>{{ detail.grid.resolution.join(' × ') }}</dd>
+          <dd>{{ detail.grid.resolution === null ? '未记录' : detail.grid.resolution.join(' × ') }}</dd>
         </div>
         <div>
           <dt>栅格尺寸</dt>
-          <dd>{{ detail.grid.width }} × {{ detail.grid.height }}</dd>
+          <dd>{{ detail.grid.width === null ? '未记录' : detail.grid.width }} × {{ detail.grid.height === null ? '未记录' : detail.grid.height }}</dd>
         </div>
         <div class="wide-meta">
           <dt>结果范围</dt>
-          <dd>{{ detail.grid.bounds.join(', ') }}</dd>
+          <dd>{{ detail.grid.bounds === null ? '未记录' : detail.grid.bounds.join(', ') }}</dd>
         </div>
         <div>
           <dt>结果身份</dt>

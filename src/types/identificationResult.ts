@@ -28,12 +28,12 @@ export interface ResultSourceSnapshot {
 }
 
 export interface IdentificationResultGrid {
-  crs: string
-  transform: number[]
-  width: number
-  height: number
-  resolution: number[]
-  bounds: number[]
+  crs: string | null
+  transform: number[] | null
+  width: number | null
+  height: number | null
+  resolution: number[] | null
+  bounds: number[] | null
 }
 
 export interface IdentificationResultDetail extends IdentificationResultReference {
@@ -56,7 +56,15 @@ export interface IdentificationResultDetail extends IdentificationResultReferenc
   area_completed_at: string | null
   area_failure_detail: string | null
   grid?: IdentificationResultGrid
-  render_status?: 'AVAILABLE' | 'UNAVAILABLE'
+}
+
+export interface IdentificationHistoryDetail extends IdentificationResultDetail {
+  render_status: 'AVAILABLE' | 'UNAVAILABLE'
+  render_grid: {
+    crs: 'EPSG:3857'
+    bounds: [number, number, number, number]
+  } | null
+  render_error: string | null
 }
 
 export interface IdentificationHistoryItem {

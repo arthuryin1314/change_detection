@@ -3,6 +3,7 @@ import type {
   CreateIdentificationResultPayload,
   IdentificationAreaSummary,
   IdentificationHistoryPage,
+  IdentificationHistoryDetail,
   IdentificationResultDetail,
   IdentificationResultReference,
   IdentificationResultResolution,
@@ -21,8 +22,8 @@ export function listIdentificationHistory(
 
 export function getIdentificationHistory(
   resultId: string,
-): Promise<IdentificationResultDetail> {
-  return request.get<IdentificationResultDetail>(`/identification-results/history/${resultId}`, {
+): Promise<IdentificationHistoryDetail> {
+  return request.get<IdentificationHistoryDetail>(`/identification-results/history/${resultId}`, {
     silentError: true,
   })
 }
