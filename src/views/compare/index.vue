@@ -35,7 +35,9 @@ const mode = computed<CompareMode>({
     void applyMode(nextMode)
   },
 })
-
+const modeLabel = computed(() =>
+  mode.value === 'twoScreen' ? '双屏比对' : '卷帘比对',
+)
 const syncEnabled = computed({
   get: () => sessionView.value.syncEnabled,
   set: (enabled: boolean) => {
@@ -159,7 +161,7 @@ onBeforeUnmount(() => {
         </el-radio-group>
       </div>
       <h1 class="header-title">
-        对比模式：{{ imageTitle(sessionView.left.selectedImage) }} vs
+        {{ modeLabel }}:{{ imageTitle(sessionView.left.selectedImage) }} vs
         {{ imageTitle(sessionView.right.selectedImage) }}
       </h1>
       <div class="header-actions">
