@@ -92,7 +92,7 @@ onBeforeUnmount(session.destroy)
         >
           变化历史
         </el-button>
-        <label>
+        <label class="model-control">
           <span>共用识别模型</span>
           <el-select
             v-model="selectedModelId"
@@ -217,8 +217,8 @@ h1 {
   font-weight: 600;
 }
 
-.page-controls label:first-child :deep(.el-select) {
-  width: 240px;
+.page-controls .model-control :deep(.el-select) {
+  width: 300px;
 }
 
 .page-controls label:last-child :deep(.el-select) {
