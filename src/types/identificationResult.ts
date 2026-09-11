@@ -59,6 +59,7 @@ export interface IdentificationResultDetail extends IdentificationResultReferenc
 }
 
 export interface IdentificationHistoryDetail extends IdentificationResultDetail {
+  crs_label: string
   render_status: 'AVAILABLE' | 'UNAVAILABLE'
   render_grid: {
     crs: 'EPSG:3857'

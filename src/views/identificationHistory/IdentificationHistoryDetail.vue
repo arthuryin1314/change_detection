@@ -214,7 +214,13 @@ onBeforeUnmount(() => {
       >
         <div>
           <dt>坐标系</dt>
-          <dd>{{ detail.grid.crs === null ? '未记录' : detail.grid.crs }}</dd>
+          <dd>{{ detail.crs_label }}</dd>
+          <dd v-if="detail.grid.crs !== null">
+            <details class="crs-definition">
+              <summary>查看完整定义</summary>
+              <p>{{ detail.grid.crs }}</p>
+            </details>
+          </dd>
         </div>
         <div>
           <dt>分辨率</dt>
@@ -350,6 +356,21 @@ onBeforeUnmount(() => {
 .grid-meta dt,
 .grid-meta dd {
   margin: 0;
+}
+
+.crs-definition summary {
+  margin-top: 6px;
+  color: #2563eb;
+  cursor: pointer;
+}
+
+.crs-definition p {
+  max-height: 180px;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 400;
 }
 
 .grid-meta dt {
