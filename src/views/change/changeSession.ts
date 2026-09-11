@@ -4,14 +4,14 @@ import type {
   ChangeResultDetail,
   ChangeResultErrorData,
   ChangeResultReference,
+  ChangeResultSnapshot,
   CreateChangeResultPayload,
+  RetryChangeResultPayload,
 } from '@/types/changeResult'
 import type { ImageRecord } from '@/types/image'
 import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
-  IdentificationResultDetail,
-  IdentificationResultResolution,
 } from '@/types/identificationResult'
 import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
 import type { AreaUnit } from '@/utils/areaUnits'
@@ -32,12 +32,9 @@ type MatchedResult = Selection & {
 
 export type ChangePeriodState =
   | { kind: 'empty' }
-  | ({ kind: 'resolving' } & Selection)
-  | ({ kind: 'missing' } & Selection)
+  | ({ kind: 'queued' } & Selection)
   | ({ kind: 'processing' } & Selection)
-  | ({ kind: 'failed'; reason: string } & Selection)
-  | ({ kind: 'busy'; reason: string } & Selection)
-  | ({ kind: 'unavailable'; reason: string } & Selection)
+  | ({ kind: 'prepared'; resultId: string; identitySha256: string } & Selection)
   | ({ kind: 'calculating' } & MatchedResult)
   | ({ kind: 'area-failed'; reason: string } & MatchedResult)
   | ({ kind: 'ready'; classAreaM2: number[] } & MatchedResult)
@@ -45,22 +42,19 @@ export type ChangePeriodState =
 export type ChangeMatrixState =
   | { kind: 'idle' }
   | { kind: 'calculating'; requestId: string }
-  | { kind: 'confirming'; requestId: string; reason: string }
+  | { kind: 'confirming'; requestId: string; phase: string; reason: string }
   | {
     kind: 'failed'
     requestId: string
     reason: string
     errorCode: string | null
+    retryable: boolean
     periods: ChangeResultErrorData['periods']
   }
   | { kind: 'ready'; requestId: string; result: ChangeResultDetail }
 
 export interface ChangeSessionApi {
   getModelList(params: ModelListParams): Promise<ModelListData>
-  resolveIdentificationResult(
-    imageId: number,
-    modelId: number,
-  ): Promise<IdentificationResultResolution>
   calculateIdentificationResultAreas(
     resultId: string,
     identitySha256: string,
@@ -68,9 +62,30 @@ export interface ChangeSessionApi {
   createChangeResult(
     payload: CreateChangeResultPayload,
   ): Promise<ChangeResultDetail | ChangeResultReference>
+  retryChangeResult(
+    requestId: string,
+    payload: RetryChangeResultPayload,
+  ): Promise<ChangeResultDetail | ChangeResultReference>
   getChangeResult(
     requestId: string,
   ): Promise<ChangeResultDetail | ChangeResultReference>
+}
+
+export interface ChangeSessionScheduler {
+  setTimeout(callback: () => void | Promise<void>, delay: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+export interface ChangeSessionStorage {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+export interface ChangeSessionOptions {
+  userId?: number
+  scheduler?: ChangeSessionScheduler
+  storage?: ChangeSessionStorage
 }
 
 export interface ChangeSessionView {
@@ -102,27 +117,47 @@ export interface ChangeSession {
 type PeriodSlot = {
   image: ShallowRef<ImageRecord | null>
   state: ShallowRef<ChangePeriodState>
-  confirmed: MatchedResult | null
-  revision: number
 }
 
 type ChangeInputs = {
   modelId: number
-  before: MatchedResult
-  after: MatchedResult
+  beforeImage: ImageRecord
+  afterImage: ImageRecord
 }
 
-type PendingChange = {
-  inputs: ChangeInputs
-  result: ChangeResultDetail
+type ActiveJob = ChangeInputs & {
+  requestId: string
+  revision: number
+}
+
+type StoredJob = {
+  requestId: string
+  modelId: number
+  beforeImage: ImageRecord
+  afterImage: ImageRecord
+}
+
+const POLL_INTERVAL_MS = 2000
+
+const defaultScheduler: ChangeSessionScheduler = {
+  setTimeout(callback, delay) {
+    return globalThis.setTimeout(() => {
+      void callback()
+    }, delay)
+  },
+  clearTimeout(handle) {
+    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>)
+  },
+}
+
+function browserStorage(): ChangeSessionStorage | undefined {
+  return typeof sessionStorage === 'undefined' ? undefined : sessionStorage
 }
 
 function createSlot(): PeriodSlot {
   return {
     image: shallowRef<ImageRecord | null>(null),
     state: shallowRef<ChangePeriodState>({ kind: 'empty' }),
-    confirmed: null,
-    revision: 0,
   }
 }
 
@@ -138,22 +173,32 @@ function validClassDefinitions(values: IdentificationClassDefinition[]): boolean
 
 function sameInputs(left: ChangeInputs, right: ChangeInputs): boolean {
   return left.modelId === right.modelId
-    && left.before.image.id === right.before.image.id
-    && left.before.resultId === right.before.resultId
-    && left.before.identitySha256 === right.before.identitySha256
-    && left.after.image.id === right.after.image.id
-    && left.after.resultId === right.after.resultId
-    && left.after.identitySha256 === right.after.identitySha256
+    && left.beforeImage.id === right.beforeImage.id
+    && left.afterImage.id === right.afterImage.id
 }
 
-function validChangeResult(result: ChangeResultDetail, inputs: ChangeInputs): boolean {
+function responseMatchesInputs(
+  response: ChangeResultReference,
+  inputs: ChangeInputs,
+): boolean {
+  return response.inputs.model_id === inputs.modelId
+    && response.inputs.before_image_id === inputs.beforeImage.id
+    && response.inputs.after_image_id === inputs.afterImage.id
+}
+
+function validChangeResult(
+  result: ChangeResultDetail,
+  inputs: ChangeInputs,
+): boolean {
   return result.status === 'SUCCEEDED'
-    && result.classes.length === 6
-    && result.classes.every((item, index) => item.id === index)
-    && result.before.result_id === inputs.before.resultId
-    && result.before.identity_sha256 === inputs.before.identitySha256
-    && result.after.result_id === inputs.after.resultId
-    && result.after.identity_sha256 === inputs.after.identitySha256
+    && responseMatchesInputs(result, inputs)
+    && validClassDefinitions(result.classes)
+    && result.periods.before.status === 'SUCCEEDED'
+    && result.periods.after.status === 'SUCCEEDED'
+    && result.periods.before.result_id === result.before.result_id
+    && result.periods.before.identity_sha256 === result.before.identity_sha256
+    && result.periods.after.result_id === result.after.result_id
+    && result.periods.after.identity_sha256 === result.after.identity_sha256
     && result.matrix_m2.length === 6
     && result.matrix_m2.every(row => (
       row.length === 6 && row.every(value => Number.isFinite(value) && value >= 0)
@@ -162,35 +207,66 @@ function validChangeResult(result: ChangeResultDetail, inputs: ChangeInputs): bo
     && result.common_valid_area_m2 > 0
 }
 
-function changeFailure(error: unknown, fallback: string): {
+function phaseMessage(phase: string): string {
+  const messages: Record<string, string> = {
+    PREPARING: '正在冻结并核对提交时的输入版本…',
+    WAITING_BEFORE: '正在准备变化前识别结果…',
+    ENSURING_BEFORE: '正在生成或复用变化前识别结果…',
+    ENSURING_AFTER: '正在生成或复用变化后识别结果…',
+    COMPUTING_MATRIX: '两期识别结果已就绪，正在计算变化矩阵…',
+  }
+  return messages[phase] || '变化分析正在后台处理…'
+}
+
+function parseFailure(error: unknown, fallback: string): {
   reason: string
   errorCode: string | null
+  retryable: boolean
   periods: ChangeResultErrorData['periods']
-  hasResponse: boolean
   status: number | null
+  hasResponse: boolean
 } {
   if (!isAxiosError(error)) {
     return {
       reason: getApiErrorMessage(error, fallback),
       errorCode: null,
+      retryable: false,
       periods: undefined,
-      hasResponse: false,
       status: null,
+      hasResponse: false,
     }
   }
   const envelope = error.response?.data as {
+    message?: string
     data?: ChangeResultErrorData
   } | undefined
   return {
-    reason: getApiErrorMessage(error, fallback),
+    reason: envelope?.message || getApiErrorMessage(error, fallback),
     errorCode: envelope?.data?.error_code || null,
+    retryable: envelope?.data?.retryable === true,
     periods: envelope?.data?.periods,
-    hasResponse: error.response !== undefined,
     status: error.response?.status || null,
+    hasResponse: error.response !== undefined,
   }
 }
 
-export function createChangeSession(api: ChangeSessionApi): ChangeSession {
+function isStoredJob(value: unknown): value is StoredJob {
+  if (typeof value !== 'object' || value === null) return false
+  const job = value as Partial<StoredJob>
+  return typeof job.requestId === 'string'
+    && typeof job.modelId === 'number'
+    && typeof job.beforeImage === 'object'
+    && job.beforeImage !== null
+    && typeof job.beforeImage.id === 'number'
+    && typeof job.afterImage === 'object'
+    && job.afterImage !== null
+    && typeof job.afterImage.id === 'number'
+}
+
+export function createChangeSession(
+  api: ChangeSessionApi,
+  options: ChangeSessionOptions = {},
+): ChangeSession {
   const models = ref<ModelRecord[]>([])
   const selectedModelId = shallowRef<number | null>(null)
   const unit = shallowRef<AreaUnit>('ha')
@@ -200,10 +276,15 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
     before: createSlot(),
     after: createSlot(),
   }
+  const scheduler = options.scheduler || defaultScheduler
+  const storage = options.storage || browserStorage()
+  const storageKey = options.userId === undefined
+    ? undefined
+    : `change-analysis:${options.userId}`
   let destroyed = false
-  let changeRevision = 0
-  let activeChangeInputs: ChangeInputs | null = null
-  let pendingChange: PendingChange | null = null
+  let revision = 0
+  let activeJob: ActiveJob | null = null
+  let pollHandle: unknown
 
   const view = computed<ChangeSessionView>(() => ({
     models: models.value,
@@ -218,234 +299,277 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
     canDetectChange: currentInputs() !== null,
   }))
 
-  function current(period: ChangePeriod, revision: number, selection: Selection): boolean {
-    const slot = slots[period]
-    return !destroyed
-      && slot.revision === revision
-      && slot.image.value !== null
-      && slot.image.value.id === selection.image.id
-      && selectedModelId.value === selection.modelId
-  }
-
-  function setState(period: ChangePeriod, state: ChangePeriodState): void {
-    slots[period].state.value = state
-  }
-
   function currentInputs(): ChangeInputs | null {
     const modelId = selectedModelId.value
-    const before = slots.before.confirmed
-    const after = slots.after.confirmed
-    if (modelId === null || before === null || after === null) return null
-    if (before.modelId !== modelId || after.modelId !== modelId) return null
-    return { modelId, before, after }
+    const beforeImage = slots.before.image.value
+    const afterImage = slots.after.image.value
+    if (modelId === null || beforeImage === null || afterImage === null) return null
+    return { modelId, beforeImage, afterImage }
   }
 
-  function clearChange(): void {
-    changeRevision += 1
-    activeChangeInputs = null
-    pendingChange = null
+  function current(job: ActiveJob): boolean {
+    const inputs = currentInputs()
+    return !destroyed
+      && activeJob === job
+      && job.revision === revision
+      && inputs !== null
+      && sameInputs(job, inputs)
+  }
+
+  function cancelPoll(): void {
+    if (pollHandle === undefined) return
+    scheduler.clearTimeout(pollHandle)
+    pollHandle = undefined
+  }
+
+  function removeStoredJob(): void {
+    if (storage !== undefined && storageKey !== undefined) {
+      storage.removeItem(storageKey)
+    }
+  }
+
+  function persist(job: ActiveJob): void {
+    if (storage === undefined || storageKey === undefined) return
+    const stored: StoredJob = {
+      requestId: job.requestId,
+      modelId: job.modelId,
+      beforeImage: job.beforeImage,
+      afterImage: job.afterImage,
+    }
+    storage.setItem(storageKey, JSON.stringify(stored))
+  }
+
+  function clearForSelectionChange(): void {
+    revision += 1
+    activeJob = null
+    cancelPoll()
+    removeStoredJob()
     change.value = { kind: 'idle' }
   }
 
-  function hasResolvingPeriod(): boolean {
-    return slots.before.state.value.kind === 'resolving'
-      || slots.after.state.value.kind === 'resolving'
+  function schedulePoll(job: ActiveJob, delay = POLL_INTERVAL_MS): void {
+    cancelPoll()
+    if (!current(job)) return
+    pollHandle = scheduler.setTimeout(async () => {
+      pollHandle = undefined
+      await poll(job)
+    }, delay)
   }
 
-  function acceptPendingChange(): void {
-    if (pendingChange === null || hasResolvingPeriod()) return
-    const inputs = currentInputs()
-    if (inputs === null || !sameInputs(inputs, pendingChange.inputs)) {
-      clearChange()
+  function updatePeriodProgress(
+    period: ChangePeriod,
+    response: ChangeResultReference,
+    job: ActiveJob,
+  ): void {
+    const progress = response.periods[period]
+    const selection: Selection = {
+      image: period === 'before' ? job.beforeImage : job.afterImage,
+      modelId: job.modelId,
+    }
+    if (progress.status === 'PROCESSING') {
+      slots[period].state.value = { kind: 'processing', ...selection }
       return
     }
-    change.value = {
-      kind: 'ready',
-      requestId: pendingChange.result.request_id,
-      result: pendingChange.result,
-    }
-    pendingChange = null
-  }
-
-  function reconcileChange(): void {
-    if (activeChangeInputs !== null) {
-      const inputs = currentInputs()
-      if (inputs === null || !sameInputs(inputs, activeChangeInputs)) {
-        clearChange()
-        return
-      }
-    }
-    acceptPendingChange()
-  }
-
-  function matchedResult(
-    selection: Selection,
-    result: IdentificationResultDetail,
-  ): MatchedResult | null {
     if (
-      result.source_image_id !== selection.image.id
-      || result.source_model_id !== selection.modelId
-      || !validClassDefinitions(result.classes)
-    ) return null
-    return {
-      ...selection,
-      resultId: result.result_id,
-      identitySha256: result.identity_sha256,
-      classes: result.classes,
+      progress.status === 'SUCCEEDED'
+      && progress.result_id !== undefined
+      && progress.identity_sha256 !== undefined
+    ) {
+      slots[period].state.value = {
+        kind: 'prepared',
+        ...selection,
+        resultId: progress.result_id,
+        identitySha256: progress.identity_sha256,
+      }
+      return
+    }
+    slots[period].state.value = { kind: 'queued', ...selection }
+  }
+
+  function failJob(
+    job: ActiveJob,
+    failure: {
+      reason: string
+      errorCode: string | null
+      retryable: boolean
+      periods: ChangeResultErrorData['periods']
+    },
+  ): void {
+    if (!current(job)) return
+    cancelPoll()
+    removeStoredJob()
+    change.value = {
+      kind: 'failed',
+      requestId: job.requestId,
+      reason: failure.reason,
+      errorCode: failure.errorCode,
+      retryable: failure.retryable,
+      periods: failure.periods,
     }
   }
 
   async function calculateAreas(
     period: ChangePeriod,
-    revision: number,
+    job: ActiveJob,
     matched: MatchedResult,
   ): Promise<void> {
-    setState(period, { kind: 'calculating', ...matched })
+    slots[period].state.value = { kind: 'calculating', ...matched }
     try {
       const summary = await api.calculateIdentificationResultAreas(
         matched.resultId,
         matched.identitySha256,
       )
-      if (!current(period, revision, matched)) return
+      if (!current(job)) return
       if (
         summary.result_id !== matched.resultId
         || summary.identity_sha256 !== matched.identitySha256
         || !validAreaValues(summary.class_area_m2)
       ) {
-        setState(period, {
+        slots[period].state.value = {
           kind: 'area-failed',
           ...matched,
           reason: '面积统计结果与当前识别结果不一致',
-        })
+        }
         return
       }
-      setState(period, { kind: 'ready', ...matched, classAreaM2: summary.class_area_m2 })
+      slots[period].state.value = {
+        kind: 'ready',
+        ...matched,
+        classAreaM2: summary.class_area_m2,
+      }
     } catch (error) {
-      if (!current(period, revision, matched)) return
-      setState(period, {
+      if (!current(job)) return
+      slots[period].state.value = {
         kind: 'area-failed',
         ...matched,
         reason: getApiErrorMessage(error, '面积统计失败'),
-      })
+      }
     }
   }
 
-  async function acceptResolution(
+  async function acceptAreaSnapshot(
     period: ChangePeriod,
-    revision: number,
-    selection: Selection,
-    resolution: IdentificationResultResolution,
+    job: ActiveJob,
+    matched: MatchedResult,
+    snapshot: ChangeResultSnapshot,
   ): Promise<void> {
-    if (!current(period, revision, selection)) return
-    if (resolution.status === 'MISSING') {
-      slots[period].confirmed = null
-      setState(period, { kind: 'missing', ...selection })
-      reconcileChange()
-      return
-    }
-    if (resolution.status === 'PROCESSING') {
-      slots[period].confirmed = null
-      setState(period, { kind: 'processing', ...selection })
-      reconcileChange()
-      return
-    }
-    if (resolution.status === 'FAILED') {
-      slots[period].confirmed = null
-      setState(period, {
-        kind: 'failed',
-        ...selection,
-        reason: resolution.failure_detail || '识别结果生成失败',
-      })
-      reconcileChange()
-      return
-    }
-    if (resolution.status === 'UNAVAILABLE') {
-      slots[period].confirmed = null
-      setState(period, {
-        kind: 'unavailable',
-        ...selection,
-        reason: '识别结果文件不可用',
-      })
-      reconcileChange()
-      return
-    }
-
-    const matched = matchedResult(selection, resolution.result)
-    if (matched === null) {
-      slots[period].confirmed = null
-      setState(period, {
-        kind: 'unavailable',
-        ...selection,
-        reason: '返回结果与当前影像或模型不一致',
-      })
-      reconcileChange()
-      return
-    }
-    slots[period].confirmed = matched
-    reconcileChange()
-    if (resolution.result.area_status === 'SUCCEEDED') {
-      if (!validAreaValues(resolution.result.class_area_m2)) {
-        setState(period, {
+    if (snapshot.area_status === 'SUCCEEDED') {
+      const values = snapshot.class_area_m2 ?? null
+      if (validAreaValues(values)) {
+        slots[period].state.value = {
+          kind: 'ready',
+          ...matched,
+          classAreaM2: values,
+        }
+      } else {
+        slots[period].state.value = {
           kind: 'area-failed',
           ...matched,
           reason: '已保存的面积统计无效',
-        })
-        return
+        }
       }
-      setState(period, {
-        kind: 'ready',
-        ...matched,
-        classAreaM2: resolution.result.class_area_m2,
-      })
-      acceptPendingChange()
       return
     }
-    if (resolution.result.area_status === 'FAILED') {
-      setState(period, {
+    if (snapshot.area_status === 'FAILED') {
+      slots[period].state.value = {
         kind: 'area-failed',
         ...matched,
-        reason: resolution.result.area_failure_detail || '面积统计失败',
-      })
-      acceptPendingChange()
+        reason: snapshot.area_failure_detail || '面积统计失败',
+      }
       return
     }
-    acceptPendingChange()
-    await calculateAreas(period, revision, matched)
+    await calculateAreas(period, job, matched)
   }
 
-  async function resolvePeriod(period: ChangePeriod): Promise<void> {
-    const slot = slots[period]
-    const image = slot.image.value
-    const modelId = selectedModelId.value
-    if (image === null || modelId === null) {
-      slot.confirmed = null
-      setState(period, { kind: 'empty' })
-      reconcileChange()
+  async function acceptResponse(
+    response: ChangeResultDetail | ChangeResultReference,
+    job: ActiveJob,
+  ): Promise<void> {
+    if (!current(job)) return
+    if (response.request_id !== job.requestId || !responseMatchesInputs(response, job)) {
+      failJob(job, {
+        reason: '变化分析响应与当前输入不一致',
+        errorCode: null,
+        retryable: false,
+        periods: undefined,
+      })
       return
     }
-    const revision = slot.revision
-    const selection = { image, modelId }
-    setState(period, { kind: 'resolving', ...selection })
-    try {
-      const resolution = await api.resolveIdentificationResult(image.id, modelId)
-      await acceptResolution(period, revision, selection, resolution)
-    } catch (error) {
-      if (!current(period, revision, selection)) return
-      const status = isAxiosError(error) ? error.response?.status : undefined
-      if (status === 409) {
-        setState(period, {
-          kind: 'busy',
-          ...selection,
-          reason: getApiErrorMessage(error, '识别结果正在使用，请稍后重新查询'),
-        })
-      } else {
-        setState(period, {
-          kind: 'failed',
-          ...selection,
-          reason: getApiErrorMessage(error, '查询识别结果失败'),
-        })
+    updatePeriodProgress('before', response, job)
+    updatePeriodProgress('after', response, job)
+    if (response.status === 'PROCESSING') {
+      change.value = {
+        kind: 'confirming',
+        requestId: job.requestId,
+        phase: response.phase,
+        reason: phaseMessage(response.phase),
       }
-      reconcileChange()
+      persist(job)
+      schedulePoll(job)
+      return
+    }
+    if (response.status === 'FAILED') {
+      failJob(job, {
+        reason: response.error_message || '变化分析未完成',
+        errorCode: response.error_code || null,
+        retryable: response.error_data?.retryable === true,
+        periods: response.error_data?.periods,
+      })
+      return
+    }
+    if (!validChangeResult(response as ChangeResultDetail, job)) {
+      failJob(job, {
+        reason: '变化分析结果与当前输入或分类身份不一致',
+        errorCode: null,
+        retryable: false,
+        periods: undefined,
+      })
+      return
+    }
+
+    cancelPoll()
+    removeStoredJob()
+    const result = response as ChangeResultDetail
+    change.value = { kind: 'ready', requestId: job.requestId, result }
+    const before: MatchedResult = {
+      image: job.beforeImage,
+      modelId: job.modelId,
+      resultId: result.before.result_id,
+      identitySha256: result.before.identity_sha256,
+      classes: result.classes,
+    }
+    const after: MatchedResult = {
+      image: job.afterImage,
+      modelId: job.modelId,
+      resultId: result.after.result_id,
+      identitySha256: result.after.identity_sha256,
+      classes: result.classes,
+    }
+    await Promise.all([
+      acceptAreaSnapshot('before', job, before, result.before),
+      acceptAreaSnapshot('after', job, after, result.after),
+    ])
+  }
+
+  async function poll(job: ActiveJob): Promise<void> {
+    if (!current(job)) return
+    try {
+      const response = await api.getChangeResult(job.requestId)
+      await acceptResponse(response, job)
+    } catch (error) {
+      if (!current(job)) return
+      const failure = parseFailure(error, '查询变化分析结果失败')
+      if (failure.status === 404) {
+        change.value = {
+          kind: 'confirming',
+          requestId: job.requestId,
+          phase: 'CONFIRMING_SUBMISSION',
+          reason: '正在确认任务是否已被服务端接收…',
+        }
+        schedulePoll(job)
+        return
+      }
+      failJob(job, failure)
     }
   }
 
@@ -462,6 +586,17 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
       models.value = response.items.filter(model => (
         model.model_type === 'semantic_segmentation' && model.framework === 'PyTorch'
       ))
+      if (
+        selectedModelId.value !== null
+        && !models.value.some(model => model.id === selectedModelId.value)
+      ) {
+        selectedModelId.value = null
+        slots.before.image.value = null
+        slots.after.image.value = null
+        slots.before.state.value = { kind: 'empty' }
+        slots.after.state.value = { kind: 'empty' }
+        clearForSelectionChange()
+      }
     } finally {
       if (!destroyed) isLoadingModels.value = false
     }
@@ -471,189 +606,169 @@ export function createChangeSession(api: ChangeSessionApi): ChangeSession {
     if (modelId !== null && !models.value.some(model => model.id === modelId)) {
       throw new Error('所选模型不在当前目录中')
     }
+    clearForSelectionChange()
     selectedModelId.value = modelId
-    clearChange()
-    for (const slot of Object.values(slots)) {
-      slot.revision += 1
-      slot.confirmed = null
-      slot.state.value = { kind: 'empty' }
-    }
-    if (modelId !== null) await Promise.all([resolvePeriod('before'), resolvePeriod('after')])
+    slots.before.state.value = { kind: 'empty' }
+    slots.after.state.value = { kind: 'empty' }
   }
 
-  async function selectImage(period: ChangePeriod, image: ImageRecord | null): Promise<void> {
-    const slot = slots[period]
-    slot.revision += 1
-    slot.image.value = image
-    slot.confirmed = null
-    slot.state.value = { kind: 'empty' }
-    clearChange()
-    if (image !== null && selectedModelId.value !== null) await resolvePeriod(period)
+  async function selectImage(
+    period: ChangePeriod,
+    image: ImageRecord | null,
+  ): Promise<void> {
+    clearForSelectionChange()
+    slots[period].image.value = image
+    slots[period].state.value = { kind: 'empty' }
   }
 
   async function refresh(period: ChangePeriod): Promise<void> {
-    slots[period].revision += 1
-    await resolvePeriod(period)
+    if (
+      slots[period].state.value.kind === 'area-failed'
+      || slots[period].state.value.kind === 'ready'
+    ) {
+      await retryAreas(period)
+      return
+    }
+    await refreshChange()
   }
 
   async function retryAreas(period: ChangePeriod): Promise<void> {
-    const slot = slots[period]
-    if (slot.state.value.kind !== 'area-failed') return
-    const matched = {
-      image: slot.state.value.image,
-      modelId: slot.state.value.modelId,
-      resultId: slot.state.value.resultId,
-      identitySha256: slot.state.value.identitySha256,
-      classes: slot.state.value.classes,
+    const state = slots[period].state.value
+    if (state.kind !== 'area-failed' && state.kind !== 'ready') return
+    const job = activeJob
+    if (job === null || !current(job)) return
+    const matched: MatchedResult = {
+      image: state.image,
+      modelId: state.modelId,
+      resultId: state.resultId,
+      identitySha256: state.identitySha256,
+      classes: state.classes,
     }
-    slot.revision += 1
-    await calculateAreas(period, slot.revision, matched)
+    await calculateAreas(period, job, matched)
   }
 
-  function payloadFor(requestId: string, inputs: ChangeInputs): CreateChangeResultPayload {
-    return {
-      request_id: requestId,
-      before_image_id: inputs.before.image.id,
-      after_image_id: inputs.after.image.id,
-      model_id: inputs.modelId,
-      before_result_id: inputs.before.resultId,
-      before_identity_sha256: inputs.before.identitySha256,
-      after_result_id: inputs.after.resultId,
-      after_identity_sha256: inputs.after.identitySha256,
+  function beginJob(inputs: ChangeInputs): ActiveJob {
+    revision += 1
+    cancelPoll()
+    const job: ActiveJob = {
+      ...inputs,
+      requestId: globalThis.crypto.randomUUID(),
+      revision,
     }
-  }
-
-  function acceptChangeResponse(
-    response: ChangeResultDetail | ChangeResultReference,
-    inputs: ChangeInputs,
-    revision: number,
-  ): void {
-    if (destroyed || revision !== changeRevision || activeChangeInputs === null) return
-    if (!sameInputs(inputs, activeChangeInputs)) return
-    if (change.value.kind === 'idle') return
-    const expectedRequestId = change.value.requestId
-    if (response.request_id !== expectedRequestId) {
-      change.value = {
-        kind: 'failed',
-        requestId: expectedRequestId,
-        reason: '变化分析响应的请求标识不一致',
-        errorCode: null,
-        periods: undefined,
-      }
-      return
+    activeJob = job
+    slots.before.state.value = {
+      kind: 'queued',
+      image: inputs.beforeImage,
+      modelId: inputs.modelId,
     }
-    if (response.status === 'PROCESSING') {
-      change.value = {
-        kind: 'confirming',
-        requestId: response.request_id,
-        reason: '变化分析仍在计算，请继续查询。',
-      }
-      return
+    slots.after.state.value = {
+      kind: 'queued',
+      image: inputs.afterImage,
+      modelId: inputs.modelId,
     }
-    if (!validChangeResult(response as ChangeResultDetail, inputs)) {
-      change.value = {
-        kind: 'failed',
-        requestId: response.request_id,
-        reason: '变化分析结果与当前两期身份不一致',
-        errorCode: null,
-        periods: undefined,
-      }
-      return
-    }
-    if (hasResolvingPeriod()) {
-      pendingChange = { inputs, result: response as ChangeResultDetail }
-      return
-    }
-    change.value = {
-      kind: 'ready',
-      requestId: response.request_id,
-      result: response as ChangeResultDetail,
-    }
-  }
-
-  async function refreshChange(): Promise<void> {
-    if (activeChangeInputs === null || change.value.kind === 'idle') return
-    const inputs = activeChangeInputs
-    const revision = changeRevision
-    const requestId = change.value.requestId
-    change.value = {
-      kind: 'confirming',
-      requestId,
-      reason: '正在确认变化分析执行结果…',
-    }
-    try {
-      const response = await api.getChangeResult(requestId)
-      acceptChangeResponse(response, inputs, revision)
-    } catch (error) {
-      if (destroyed || revision !== changeRevision) return
-      const failure = changeFailure(error, '暂时无法确认变化分析结果')
-      if (!failure.hasResponse || failure.status === 404) {
-        change.value = {
-          kind: 'confirming',
-          requestId,
-          reason: failure.reason,
-        }
-      } else {
-        change.value = {
-          kind: 'failed',
-          requestId,
-          reason: failure.reason,
-          errorCode: failure.errorCode,
-          periods: failure.periods,
-        }
-      }
-    }
+    change.value = { kind: 'calculating', requestId: job.requestId }
+    persist(job)
+    return job
   }
 
   async function detectChange(): Promise<void> {
     const inputs = currentInputs()
     if (inputs === null) return
-    changeRevision += 1
-    const revision = changeRevision
-    const requestId = globalThis.crypto.randomUUID()
-    activeChangeInputs = inputs
-    pendingChange = null
-    change.value = { kind: 'calculating', requestId }
+    const failed = change.value.kind === 'failed' && change.value.retryable
+      && activeJob !== null && sameInputs(activeJob, inputs)
+      ? activeJob
+      : null
+    const originalRequestId = failed?.requestId
+    const job = beginJob(inputs)
     try {
-      const response = await api.createChangeResult(payloadFor(requestId, inputs))
-      acceptChangeResponse(response, inputs, revision)
+      const response = originalRequestId === undefined
+        ? await api.createChangeResult({
+          request_id: job.requestId,
+          before_image_id: job.beforeImage.id,
+          after_image_id: job.afterImage.id,
+          model_id: job.modelId,
+        })
+        : await api.retryChangeResult(originalRequestId, {
+          request_id: job.requestId,
+        })
+      await acceptResponse(response, job)
     } catch (error) {
-      if (destroyed || revision !== changeRevision) return
-      const failure = changeFailure(error, '变化分析失败')
+      if (!current(job)) return
+      const failure = parseFailure(error, '提交变化分析任务失败')
       if (!failure.hasResponse) {
         change.value = {
           kind: 'confirming',
-          requestId,
-          reason: '请求已中断，正在确认服务端执行结果…',
+          requestId: job.requestId,
+          phase: 'CONFIRMING_SUBMISSION',
+          reason: '提交响应未返回，正在按同一请求标识确认…',
         }
-        await refreshChange()
+        schedulePoll(job)
         return
       }
-      change.value = {
-        kind: 'failed',
-        requestId,
-        reason: failure.reason,
-        errorCode: failure.errorCode,
-        periods: failure.periods,
-      }
+      failJob(job, failure)
     }
   }
 
-  function setUnit(nextUnit: AreaUnit): void {
-    unit.value = nextUnit
+  async function refreshChange(): Promise<void> {
+    const job = activeJob
+    if (job === null || !current(job)) return
+    cancelPoll()
+    await poll(job)
+  }
+
+  function setUnit(value: AreaUnit): void {
+    unit.value = value
   }
 
   function destroy(): void {
-    if (destroyed) return
     destroyed = true
-    clearChange()
-    for (const slot of Object.values(slots)) {
-      slot.revision += 1
-      slot.image.value = null
-      slot.confirmed = null
-      slot.state.value = { kind: 'empty' }
-    }
+    revision += 1
+    cancelPoll()
   }
+
+  function restore(): void {
+    if (storage === undefined || storageKey === undefined) return
+    const raw = storage.getItem(storageKey)
+    if (raw === null) return
+    let value: unknown
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      removeStoredJob()
+      return
+    }
+    if (!isStoredJob(value)) {
+      removeStoredJob()
+      return
+    }
+    selectedModelId.value = value.modelId
+    slots.before.image.value = value.beforeImage
+    slots.after.image.value = value.afterImage
+    slots.before.state.value = {
+      kind: 'queued',
+      image: value.beforeImage,
+      modelId: value.modelId,
+    }
+    slots.after.state.value = {
+      kind: 'queued',
+      image: value.afterImage,
+      modelId: value.modelId,
+    }
+    const job: ActiveJob = {
+      ...value,
+      revision,
+    }
+    activeJob = job
+    change.value = {
+      kind: 'confirming',
+      requestId: value.requestId,
+      phase: 'RESTORING',
+      reason: '正在恢复上次未完成的变化分析…',
+    }
+    schedulePoll(job)
+  }
+
+  restore()
 
   return {
     view,

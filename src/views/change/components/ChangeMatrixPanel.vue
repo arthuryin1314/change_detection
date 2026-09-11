@@ -87,7 +87,7 @@ const periodFailures = computed(() => {
           :disabled="!canDetect || isBusy"
           @click="emit('detect')"
         >
-          {{ state.kind === 'ready' || state.kind === 'failed' ? '重新检测' : '开始检测' }}
+          {{ state.kind === 'failed' && state.retryable ? '重试任务' : state.kind === 'ready' || state.kind === 'failed' ? '重新检测' : '开始检测' }}
         </el-button>
       </div>
     </div>
@@ -162,12 +162,12 @@ const periodFailures = computed(() => {
       class="matrix-status"
     >
       <template v-if="state.kind === 'idle'">
-        <strong>等待两期完整识别结果</strong>
-        <p>两期结果身份均可用后即可计算；单期面积统计失败不影响检测。</p>
+        <strong>等待选择两期输入</strong>
+        <p>选择两期影像和共用模型后，系统会在一个任务中完成识别复用、缺失补算与变化矩阵。</p>
       </template>
       <template v-else-if="state.kind === 'calculating'">
-        <strong>正在计算变化矩阵…</strong>
-        <p>页面会按本次请求标识保存结果。</p>
+        <strong>正在提交变化分析任务…</strong>
+        <p>页面会保存本次请求标识，并在后台继续执行。</p>
       </template>
       <template v-else-if="state.kind === 'confirming'">
         <strong>正在确认服务端执行结果</strong>
@@ -176,6 +176,9 @@ const periodFailures = computed(() => {
       <template v-else>
         <strong>变化分析未完成</strong>
         <p>{{ state.reason }}</p>
+        <p v-if="state.retryable">
+          此任务可以重试，重试会使用新的请求标识并保留原任务记录。
+        </p>
         <p
           v-for="item in periodFailures"
           :key="item.period"

@@ -32,6 +32,7 @@ function btnOk() {
     if (valid) {
       const auth = await login(form.value)
       usersStore.token = auth.token
+      usersStore.userInfo = auth.userInfo
 
       ElMessage.success('登录成功')
       router.push('/')

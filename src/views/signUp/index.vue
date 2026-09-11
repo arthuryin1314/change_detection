@@ -57,6 +57,7 @@ function btnOk() {
     if (valid) {
       const auth = await register(form.value)
       usersStore.token = auth.token
+      usersStore.userInfo = auth.userInfo
       ElMessage({
         message: '注册成功',
         type: 'success',

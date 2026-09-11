@@ -153,17 +153,13 @@ test('按稳定结果标识单独计算面积', async () => {
 })
 
 
-test('变化矩阵请求使用客户端请求标识、长超时和静默错误', async () => {
+test('变化任务仅提交输入标识，并使用短提交超时和静默错误', async () => {
   requests.length = 0
   const payload = {
     request_id: '90f0bdba-6b7e-4a45-a078-dce12340f6d2',
     before_image_id: 1,
     after_image_id: 2,
     model_id: 10,
-    before_result_id: 'before-result',
-    before_identity_sha256: 'a'.repeat(64),
-    after_result_id: 'after-result',
-    after_identity_sha256: 'b'.repeat(64),
   }
   responseData = { request_id: payload.request_id, status: 'PROCESSING' }
 
@@ -171,11 +167,19 @@ test('变化矩阵请求使用客户端请求标识、长超时和静默错误',
   assert.equal(requests[0].url, '/change-results')
   assert.equal(requests[0].method, 'post')
   assert.deepEqual(JSON.parse(requests[0].data), payload)
-  assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].timeout, 15000)
   assert.equal(requests[0].silentError, true)
 
   await changeResults.getChangeResult(payload.request_id)
   assert.equal(requests[1].url, `/change-results/${payload.request_id}`)
   assert.equal(requests[1].method, 'get')
   assert.equal(requests[1].silentError, true)
+
+  await changeResults.retryChangeResult(payload.request_id, {
+    request_id: '16328ca2-acde-4f57-a8f5-201cbeec84f1',
+  })
+  assert.equal(requests[2].url, `/change-results/${payload.request_id}/retry`)
+  assert.equal(requests[2].method, 'post')
+  assert.equal(requests[2].timeout, 15000)
+  assert.equal(requests[2].silentError, true)
 })

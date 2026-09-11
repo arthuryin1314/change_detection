@@ -22,7 +22,9 @@ const emit = defineEmits<{
 const CLASS_COLORS = ['#000000', '#0000ff', '#008000', '#808080', '#00ff00', '#ff0000']
 
 const isBusy = computed(() => (
-  props.state.kind === 'resolving' || props.state.kind === 'calculating'
+  props.state.kind === 'queued'
+  || props.state.kind === 'processing'
+  || props.state.kind === 'calculating'
 ))
 const canRefresh = computed(() => (
   props.selectedImage !== null && props.modelSelected && !isBusy.value
@@ -39,20 +41,17 @@ const statusMessage = computed(() => {
   if (!props.modelSelected) return '请选择两期共用的识别模型。'
   switch (props.state.kind) {
   case 'empty':
-    return '等待查询识别结果。'
-  case 'resolving':
-    return '正在按完整身份查询已有识别结果…'
-  case 'missing':
-    return '未找到与当前影像及模型完整匹配的识别结果。'
+    return '选择两期影像后开始检测，系统会自动复用或生成分类结果。'
+  case 'queued':
+    return '已加入变化分析任务，等待本期分类结果。'
   case 'processing':
-    return '匹配的识别结果仍在处理中，请稍后重新查询。'
-  case 'failed':
-  case 'busy':
-  case 'unavailable':
-  case 'area-failed':
-    return props.state.reason
+    return '正在生成本期分类结果…'
+  case 'prepared':
+    return '本期分类结果已就绪，正在等待变化矩阵。'
   case 'calculating':
     return '正在从已保存的分类栅格统计面积…'
+  case 'area-failed':
+    return props.state.reason
   case 'ready':
     return ''
   }

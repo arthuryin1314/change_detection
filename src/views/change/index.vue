@@ -1,24 +1,29 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { calculateIdentificationResultAreas } from '@/api/identificationResults'
 import {
-  calculateIdentificationResultAreas,
-  resolveIdentificationResult,
-} from '@/api/identificationResults'
-import { createChangeResult, getChangeResult } from '@/api/changeResults'
+  createChangeResult,
+  getChangeResult,
+  retryChangeResult,
+} from '@/api/changeResults'
 import { getModelList } from '@/api/model'
+import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image'
 import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
+const usersStore = useUsersStore()
 const session = createChangeSession({
   getModelList,
-  resolveIdentificationResult,
   calculateIdentificationResultAreas,
   createChangeResult,
+  retryChangeResult,
   getChangeResult,
+}, {
+  userId: usersStore.userInfo?.id,
 })
 const sessionView = session.view
 
@@ -74,7 +79,7 @@ onBeforeUnmount(session.destroy)
         </p>
         <h1>地物分类变化分析</h1>
         <p class="subtitle">
-          关联两期完整分类结果，查看整幅面积与共同有效区域的类别转移。
+          选择两期影像和一个模型，系统会自动复用或生成分类结果并计算类别转移。
         </p>
       </div>
       <div class="page-controls">

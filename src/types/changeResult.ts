@@ -5,23 +5,48 @@ export interface CreateChangeResultPayload {
   before_image_id: number
   after_image_id: number
   model_id: number
-  before_result_id: string
-  before_identity_sha256: string
-  after_result_id: string
-  after_identity_sha256: string
+}
+
+export interface RetryChangeResultPayload {
+  request_id: string
+}
+
+export interface ChangeResultInputs {
+  before_image_id: number
+  after_image_id: number
+  model_id: number
+}
+
+export interface ChangePeriodProgress {
+  status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED'
+  result_id?: string
+  identity_sha256?: string
 }
 
 export interface ChangeResultReference {
   request_id: string
   status: ChangeResultStatus
+  phase: string
+  inputs: ChangeResultInputs
+  periods: {
+    before: ChangePeriodProgress
+    after: ChangePeriodProgress
+  }
   started_at: string
   heartbeat_at: string
   completed_at: string | null
+  error_code?: string
+  error_message?: string
+  error_data?: ChangeResultErrorData
 }
 
 export interface ChangeResultSnapshot {
   result_id: string
   identity_sha256: string
+  area_status?: 'NOT_COMPUTED' | 'SUCCEEDED' | 'FAILED'
+  class_area_m2?: number[] | null
+  area_completed_at?: string | null
+  area_failure_detail?: string | null
 }
 
 export interface ChangeResultDetail extends ChangeResultReference {
@@ -59,6 +84,9 @@ export interface ChangeResultDetail extends ChangeResultReference {
 
 export interface ChangeResultErrorData {
   request_id?: string
+  status?: 'FAILED'
+  phase?: string
   error_code?: string
+  retryable?: boolean
   periods?: Record<string, { reason: string; status: string }>
 }
