@@ -51,7 +51,7 @@ function btnOk() {
         shadow="always"
       >
         <h2 class="form-title">
-          南通遥感监测系统
+          遥感影像变化检测系统
         </h2>
         <el-form
           ref="loginForm"
