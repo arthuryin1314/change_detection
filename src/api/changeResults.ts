@@ -1,0 +1,55 @@
+import request from '@/utils/request'
+import type {
+  ChangeHistoryPage,
+  ChangeResultDetail,
+  ChangeResultReference,
+  CreateChangeResultPayload,
+  RetryChangeResultPayload,
+} from '@/types/changeResult'
+
+export function listChangeHistory(
+  page: number,
+  pageSize: number,
+): Promise<ChangeHistoryPage> {
+  return request.get<ChangeHistoryPage>('/change-results/history', {
+    params: { page, page_size: pageSize },
+    silentError: true,
+  })
+}
+
+export function getChangeHistory(resultId: number): Promise<ChangeResultDetail> {
+  return request.get<ChangeResultDetail>(`/change-results/history/${resultId}`, {
+    silentError: true,
+  })
+}
+
+export function createChangeResult(
+  data: CreateChangeResultPayload,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.post<ChangeResultDetail | ChangeResultReference>('/change-results', data, {
+    timeout: 15000,
+    silentError: true,
+  })
+}
+
+export function retryChangeResult(
+  requestId: string,
+  data: RetryChangeResultPayload,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.post<ChangeResultDetail | ChangeResultReference>(
+    `/change-results/${requestId}/retry`,
+    data,
+    {
+      timeout: 15000,
+      silentError: true,
+    },
+  )
+}
+
+export function getChangeResult(
+  requestId: string,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.get<ChangeResultDetail | ChangeResultReference>(`/change-results/${requestId}`, {
+    silentError: true,
+  })
+}

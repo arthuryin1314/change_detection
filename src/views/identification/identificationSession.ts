@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
+import { isAxiosError } from 'axios'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
@@ -7,8 +8,13 @@ import type { Coordinate } from 'ol/coordinate.js'
 import { transformExtent } from 'ol/proj.js'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
 import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image'
+import type {
+  CreateIdentificationResultPayload,
+  IdentificationResultDetail,
+  IdentificationResultReference,
+  RenderIdentificationResultParams,
+} from '@/types/identificationResult'
 import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
-import type { SegmentPayload, SegmentResult } from '@/types/segment'
 
 export type LegendName =
   | 'buildingStructure'
@@ -27,7 +33,20 @@ export interface InferenceSize {
 export interface IdentificationSessionApi {
   queryImages: (query: ImageQuery) => Promise<ImagePage>
   getModelList: (params: ModelListParams) => Promise<ModelListData>
-  segmentImage: (payload: SegmentPayload) => Promise<SegmentResult>
+  createIdentificationResult: (
+    payload: CreateIdentificationResultPayload,
+  ) => Promise<IdentificationResultReference>
+  getIdentificationResult: (resultId: string) => Promise<IdentificationResultDetail>
+  renderIdentificationResult: (
+    resultId: string,
+    params: RenderIdentificationResultParams,
+  ) => Promise<Blob>
+}
+
+export interface IdentificationSessionRuntime {
+  waitForPoll(): Promise<void>
+  createObjectUrl(image: Blob): string
+  revokeObjectUrl(url: string): void
 }
 
 export type IdentificationSessionState =
@@ -56,7 +75,8 @@ export type IdentificationSessionState =
       model: ModelRecord
       bbox: ImageBbox
       inferenceSize: InferenceSize
-      result: SegmentResult
+      resultId: string
+      imageUrl: string | null
       requestSeq: number
     }
   | { kind: 'destroyed' }
@@ -83,7 +103,7 @@ export interface IdentificationSession {
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
-  identify(): Promise<SegmentResult | null>
+  identify(): Promise<string | null>
   clearResult(): void
   destroy(): void
 }
@@ -105,12 +125,25 @@ const LEGEND_NAMES: readonly LegendName[] = [
 const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
+const RESULT_POLL_INTERVAL = 1000
+const STATUS_QUERY_MAX_RETRIES = 3
 
 export class IdentificationSessionError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'IdentificationSessionError'
   }
+}
+
+function isRetryableStatusError(error: unknown): boolean {
+  if (!isAxiosError(error)) return false
+  if (error.response !== undefined) {
+    return [500, 502, 503, 504].includes(error.response.status)
+  }
+  return error.code === 'ERR_NETWORK'
+    || error.code === 'ECONNABORTED'
+    || error.code === 'ETIMEDOUT'
+    || error.code === 'ECONNRESET'
 }
 
 function normalizeImageBbox(image: ImageRecord): ImageBbox | null {
@@ -178,7 +211,14 @@ function findModel(models: readonly ModelRecord[], modelId: number): ModelRecord
   return model
 }
 
-export function createIdentificationSession(api: IdentificationSessionApi): IdentificationSession {
+export function createIdentificationSession(
+  api: IdentificationSessionApi,
+  runtime: IdentificationSessionRuntime = {
+    waitForPoll: () => new Promise(resolve => setTimeout(resolve, RESULT_POLL_INTERVAL)),
+    createObjectUrl: image => URL.createObjectURL(image),
+    revokeObjectUrl: url => URL.revokeObjectURL(url),
+  },
+): IdentificationSession {
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
   const models = ref<ModelRecord[]>([])
@@ -269,6 +309,13 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     resultLayer.value = null
   }
 
+  function releaseResultImage(): void {
+    const current = state.value
+    const imageUrl = current.kind === 'result' ? current.imageUrl : null
+    removeResultLayer()
+    if (imageUrl !== null) runtime.revokeObjectUrl(imageUrl)
+  }
+
   function invalidate(): void {
     requestSeq += 1
   }
@@ -308,12 +355,12 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     })
   }
 
-  function addResultLayer(result: SegmentResult, imageBbox: ImageBbox): void {
+  function addResultLayer(imageUrl: string, imageBbox: ImageBbox): void {
     if (currentMap === null) return
     const extent = transformExtent(imageBbox, 'EPSG:4326', 'EPSG:3857')
     const layer = new ImageLayer<ImageStatic>({
       source: new ImageStatic({
-        url: result.image,
+        url: imageUrl,
         imageExtent: extent,
         projection: 'EPSG:3857',
       }),
@@ -335,7 +382,9 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     const image = selectedImage()
     if (image !== null) addImagePreviewLayer(image)
     const current = state.value
-    if (current.kind === 'result') addResultLayer(current.result, current.bbox)
+    if (current.kind === 'result' && current.imageUrl !== null) {
+      addResultLayer(current.imageUrl, current.bbox)
+    }
   }
 
   async function loadCatalogs(): Promise<void> {
@@ -361,33 +410,33 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
 
   function selectImage(imageId: number | null): void {
     ensureActive()
+    const image = imageId === null ? null : findImage(images.value, imageId)
+    const model = selectedModel()
     invalidate()
-    removeResultLayer()
+    releaseResultImage()
     removeSelectedImageLayer()
 
-    if (imageId === null) {
-      setSelection(null, selectedModel())
+    if (image === null) {
+      setSelection(null, model)
       return
     }
 
-    const image = findImage(images.value, imageId)
-    const model = selectedModel()
     setSelection(image, model)
     addImagePreviewLayer(image)
   }
 
   function selectModel(modelId: number | null): void {
     ensureActive()
-    invalidate()
-    removeResultLayer()
-
+    const model = modelId === null ? null : findModel(models.value, modelId)
     const image = selectedImage()
-    if (modelId === null) {
+    invalidate()
+    releaseResultImage()
+
+    if (model === null) {
       setSelection(image, null)
       return
     }
 
-    const model = findModel(models.value, modelId)
     setSelection(image, model)
   }
 
@@ -401,7 +450,7 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     ) return
 
     invalidate()
-    removeResultLayer()
+    releaseResultImage()
     checkedLegendState.value = nextValues
     setSelection(selectedImage(), selectedModel())
   }
@@ -413,7 +462,7 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     if (layer !== null) layer.setOpacity(value)
   }
 
-  async function identify(): Promise<SegmentResult | null> {
+  async function identify(): Promise<string | null> {
     ensureActive()
     const current = state.value
     if (current.kind === 'empty' || current.kind === 'model-selected') {
@@ -438,7 +487,7 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
     const size = current.inferenceSize
     invalidate()
     const currentRequestSeq = requestSeq
-    removeResultLayer()
+    releaseResultImage()
     state.value = {
       kind: 'identifying',
       image,
@@ -448,9 +497,7 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
       requestSeq: currentRequestSeq,
     }
 
-    const payload: SegmentPayload = {
-      image_id: image.id,
-      model_id: model.id,
+    const renderParams: RenderIdentificationResultParams = {
       bbox: imageBbox.join(','),
       width: size.width,
       height: size.height,
@@ -458,10 +505,49 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
       classes: selectedClassIds(checkedLegendState.value),
     }
 
+    const payload: CreateIdentificationResultPayload = {
+      image_id: image.id,
+      model_id: model.id,
+    }
+
     try {
-      const result = await api.segmentImage(payload)
+      const created = await api.createIdentificationResult(payload)
       if (currentRequestSeq !== requestSeq) return null
-      if (!result.image) throw new IdentificationSessionError('推理结果数据格式异常')
+
+      let result: IdentificationResultDetail
+      let consecutiveFailures = 0
+      while (true) {
+        if (currentRequestSeq !== requestSeq) return null
+        try {
+          result = await api.getIdentificationResult(created.result_id)
+          consecutiveFailures = 0
+        } catch (error) {
+          if (currentRequestSeq !== requestSeq) return null
+          if (!isRetryableStatusError(error)) throw error
+          consecutiveFailures += 1
+          if (consecutiveFailures > STATUS_QUERY_MAX_RETRIES) {
+            throw new IdentificationSessionError(
+              '查询识别进度失败，后台任务可能仍在继续，请稍后重试',
+            )
+          }
+          await runtime.waitForPoll()
+          continue
+        }
+        if (currentRequestSeq !== requestSeq) return null
+        if (result.status !== 'PROCESSING') break
+        await runtime.waitForPoll()
+      }
+      if (currentRequestSeq !== requestSeq) return null
+      if (result.status === 'FAILED') {
+        throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
+      }
+
+      let imageUrl: string | null = null
+      if (renderParams.classes.length > 0) {
+        const imageBlob = await api.renderIdentificationResult(created.result_id, renderParams)
+        if (currentRequestSeq !== requestSeq) return null
+        imageUrl = runtime.createObjectUrl(imageBlob)
+      }
 
       state.value = {
         kind: 'result',
@@ -469,13 +555,15 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
         model,
         bbox: imageBbox,
         inferenceSize: size,
-        result,
+        resultId: created.result_id,
+        imageUrl,
         requestSeq: currentRequestSeq,
       }
-      addResultLayer(result, imageBbox)
-      return result
+      if (imageUrl !== null) addResultLayer(imageUrl, imageBbox)
+      return created.result_id
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
+      if (state.value.kind === 'result') releaseResultImage()
       state.value = {
         kind: 'ready',
         image,
@@ -490,14 +578,14 @@ export function createIdentificationSession(api: IdentificationSessionApi): Iden
   function clearResult(): void {
     ensureActive()
     invalidate()
-    removeResultLayer()
+    releaseResultImage()
     setSelection(selectedImage(), selectedModel())
   }
 
   function destroy(): void {
     if (state.value.kind === 'destroyed') return
     invalidate()
-    removeResultLayer()
+    releaseResultImage()
     removeSelectedImageLayer()
     currentMap = null
     state.value = { kind: 'destroyed' }

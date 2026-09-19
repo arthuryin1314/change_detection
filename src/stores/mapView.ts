@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-export type MapScene = 'databasePreview' | 'identification' | 'compareLeft' | 'compareRight'
+export type MapScene = 'databasePreview' | 'identification' | 'identificationHistory' | 'compareLeft' | 'compareRight'
 
 export interface MapViewState {
   center: [number, number]
@@ -14,6 +14,7 @@ export const useMapViewStore = defineStore('mapView', () => {
   const views = ref<MapViews>({
     databasePreview: null,
     identification: null,
+    identificationHistory: null,
     compareLeft: null,
     compareRight: null,
   })

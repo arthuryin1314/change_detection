@@ -4,11 +4,7 @@ import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users'
 import router from '@/router'
 import type { ApiResponse } from '@/types/common'
-
-interface ErrorPayload {
-  message?: string
-  detail?: string | Array<{ msg?: string }>
-}
+import { getApiErrorMessage } from '@/utils/apiError'
 
 interface RequestClient {
   get<T>(url: string, config?: AxiosRequestConfig): Promise<T>
@@ -24,12 +20,6 @@ const axiosInstance = axios.create({
 })
 
 let isRedirectingToLogin = false
-
-function getErrorMessage(payload?: ErrorPayload): string {
-  if (payload?.message) return payload.message
-  if (typeof payload?.detail === 'string') return payload.detail
-  return payload?.detail?.[0]?.msg || '请求失败'
-}
 
 export async function redirectToLogin(): Promise<void> {
   if (isRedirectingToLogin) {
@@ -62,12 +52,13 @@ axiosInstance.interceptors.request.use(function (config) {
 // 添加响应拦截器
 axiosInstance.interceptors.response.use(function (response) {
   // 2xx 范围内的状态码都会触发该函数。
+  if (response.config.responseType === 'blob') return response.data
   return (response.data as ApiResponse<unknown>).data as typeof response
-}, function (error: AxiosError<ErrorPayload>) {
+}, function (error: AxiosError) {
   // 超出 2xx 范围的状态码都会触发该函数。
   // 对响应错误做点什么
   const status = error.response?.status
-  const message = getErrorMessage(error.response?.data)
+  const message = getApiErrorMessage(error, '请求失败')
 
   if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
     const usersStore = useUsersStore()

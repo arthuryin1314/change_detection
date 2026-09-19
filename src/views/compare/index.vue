@@ -16,7 +16,7 @@ import {
 } from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
-import CompareImageTable from './components/CompareImageTable.vue'
+import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 
 defineOptions({
   name: 'CompareIndexView',
@@ -35,7 +35,9 @@ const mode = computed<CompareMode>({
     void applyMode(nextMode)
   },
 })
-
+const modeLabel = computed(() =>
+  mode.value === 'twoScreen' ? '双屏比对' : '卷帘比对',
+)
 const syncEnabled = computed({
   get: () => sessionView.value.syncEnabled,
   set: (enabled: boolean) => {
@@ -159,7 +161,7 @@ onBeforeUnmount(() => {
         </el-radio-group>
       </div>
       <h1 class="header-title">
-        对比模式：{{ imageTitle(sessionView.left.selectedImage) }} vs
+        {{ modeLabel }}:{{ imageTitle(sessionView.left.selectedImage) }} vs
         {{ imageTitle(sessionView.right.selectedImage) }}
       </h1>
       <div class="header-actions">
@@ -181,8 +183,8 @@ onBeforeUnmount(() => {
       <MapTools
         :class="{ 'maptools-bottom-right': mode === 'wipe' }"
         :map-instance="sessionView.left.map"
-        :initial-center="sessionView.comparisonCenter"
-        :initial-zoom="sessionView.comparisonZoom"
+        :initial-center="sessionView.left.resetCenter"
+        :initial-zoom="sessionView.left.resetZoom"
       />
       <BaseOlMap
         class="compare-map"
@@ -196,7 +198,7 @@ onBeforeUnmount(() => {
         <div class="table-panel-title">
           表格A（左图）
         </div>
-        <CompareImageTable
+        <ImageSelectionTable
           :selected-image-id="selectedImageId('left')"
           @select="(image) => handleImageSelected('left', image)"
         />
@@ -214,8 +216,8 @@ onBeforeUnmount(() => {
       <MapTools
         v-show="mode === 'twoScreen'"
         :map-instance="sessionView.right.map"
-        :initial-center="sessionView.comparisonCenter"
-        :initial-zoom="sessionView.comparisonZoom"
+        :initial-center="sessionView.right.resetCenter"
+        :initial-zoom="sessionView.right.resetZoom"
       />
       <BaseOlMap
         class="compare-map"
@@ -232,7 +234,7 @@ onBeforeUnmount(() => {
         <div class="table-panel-title">
           表格B（右图）
         </div>
-        <CompareImageTable
+        <ImageSelectionTable
           :selected-image-id="selectedImageId('right')"
           @select="(image) => handleImageSelected('right', image)"
         />

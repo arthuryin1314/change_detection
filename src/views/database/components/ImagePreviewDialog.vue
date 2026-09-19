@@ -14,10 +14,17 @@ import {
 } from '@/components/map/openlayers'
 import type { ImageRecord } from '@/types/image'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: boolean
   image: ImageRecord | null
-}>()
+  title?: string
+  loading?: boolean
+  error?: string | null
+}>(), {
+  title: '遥感影像预览',
+  loading: false,
+  error: null,
+})
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -33,6 +40,9 @@ const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
 })
+
+let dialogOpened = false
+let fitRevision = 0
 
 function loadPreviewLayer(image: ImageRecord): void {
   const map = mapInstance.value
@@ -53,16 +63,42 @@ function loadPreviewLayer(image: ImageRecord): void {
     opacity: 0.8,
   })
   map.addLayer(wmsLayer.value)
+  if (dialogOpened) fitPreview(image)
+}
+
+function fitPreview(image: ImageRecord): void {
+  const map = mapInstance.value
+  if (map === null) return
+  const revision = ++fitRevision
+  map.getView().cancelAnimations()
+  map.updateSize()
   fitMapToBbox(map, image.bbox, {
     padding: [50, 50, 50, 50],
     duration: 1000,
     maxZoom: 16,
-    callback: () => {
+    callback: isFinished => {
+      if (
+        !isFinished || !dialogOpened || !props.modelValue
+        || revision !== fitRevision || mapInstance.value !== map || props.image !== image
+      ) return
       const center = map.getView().getCenter()
       const zoom = map.getView().getZoom()
-      if (center && zoom != null) previewView.value = { center, zoom }
+      if (center && zoom != null) previewView.value = { center: [...center], zoom }
     },
   })
+}
+
+function handleOpened(): void {
+  if (!props.modelValue) return
+  dialogOpened = true
+  if (props.image !== null) fitPreview(props.image)
+}
+
+function handleClose(): void {
+  dialogOpened = false
+  fitRevision += 1
+  const map = mapInstance.value
+  if (map !== null) map.getView().cancelAnimations()
 }
 
 function handleMapReady(map: Map): void {
@@ -71,6 +107,7 @@ function handleMapReady(map: Map): void {
 }
 
 function handleMapDestroyed(): void {
+  handleClose()
   mapInstance.value = null
   wmsLayer.value = null
 }
@@ -83,11 +120,16 @@ watch(() => props.image, image => {
 <template>
   <el-dialog
     v-model="visible"
-    title="遥感影像预览"
+    :title="title"
     width="800"
     destroy-on-close
+    @opened="handleOpened"
+    @close="handleClose"
   >
-    <div class="preview-map-wrap">
+    <div
+      v-loading="loading"
+      class="preview-map-wrap"
+    >
       <MapTools
         :map-instance="mapInstance"
         :initial-center="previewView.center"
@@ -100,6 +142,17 @@ watch(() => props.image, image => {
         @ready="handleMapReady"
         @destroyed="handleMapDestroyed"
       />
+      <div
+        v-if="error !== null"
+        class="preview-error"
+      >
+        <el-alert
+          :title="error"
+          type="error"
+          :closable="false"
+          show-icon
+        />
+      </div>
     </div>
   </el-dialog>
 </template>
@@ -109,5 +162,15 @@ watch(() => props.image, image => {
   position: relative;
   width: 100%;
   height: 400px;
+}
+
+.preview-error {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  padding: 24px;
+  place-items: center;
+  background: rgba(248, 250, 252, 0.92);
 }
 </style>

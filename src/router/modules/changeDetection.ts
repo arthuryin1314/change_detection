@@ -1,6 +1,8 @@
 import compareRouter from './compare'
 import identifyRouter from './identification'
 import changeRouter from './change'
+import identificationHistoryRouter from './identificationHistory'
+import changeHistoryRouter from './changeHistory'
 import type { RouteRecordRaw } from 'vue-router'
 
 const changeDetectionRouter = {
@@ -17,6 +19,8 @@ const changeDetectionRouter = {
     compareRouter,
     identifyRouter,
     changeRouter,
+    identificationHistoryRouter,
+    changeHistoryRouter,
   ]
 } satisfies RouteRecordRaw
 

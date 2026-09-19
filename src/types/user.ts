@@ -17,7 +17,7 @@ export interface LoginPayload {
 
 export interface AuthResult {
   token: string
-  userInfo?: User
+  userInfo: User
 }
 
 export interface UpdateUserInfoPayload {

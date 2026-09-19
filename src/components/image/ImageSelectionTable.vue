@@ -4,7 +4,7 @@ import { queryImages } from '@/api/images'
 import type { ImageQuery, ImageRecord } from '@/types/image'
 
 defineOptions({
-  name: 'CompareImageTable',
+  name: 'ImageSelectionTable',
 })
 
 const props = defineProps<{
@@ -49,7 +49,7 @@ function handleRowClick(row: ImageRecord): void {
 }
 
 function rowClassName(data: { row: ImageRecord; rowIndex: number }): string {
-  return data.row.id === props.selectedImageId ? 'compare-image-selected' : ''
+  return data.row.id === props.selectedImageId ? 'image-row-selected' : ''
 }
 
 onMounted(() => {
@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 
-:deep(.el-table__body tr.compare-image-selected > td.el-table__cell) {
+:deep(.el-table__body tr.image-row-selected > td.el-table__cell) {
   background-color: var(--el-table-current-row-bg-color) !important;
 }
 </style>
