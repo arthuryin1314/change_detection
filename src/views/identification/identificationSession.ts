@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
+import { isAxiosError } from 'axios'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
@@ -125,12 +126,24 @@ const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
+const STATUS_QUERY_MAX_RETRIES = 3
 
 export class IdentificationSessionError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'IdentificationSessionError'
   }
+}
+
+function isRetryableStatusError(error: unknown): boolean {
+  if (!isAxiosError(error)) return false
+  if (error.response !== undefined) {
+    return [500, 502, 503, 504].includes(error.response.status)
+  }
+  return error.code === 'ERR_NETWORK'
+    || error.code === 'ECONNABORTED'
+    || error.code === 'ETIMEDOUT'
+    || error.code === 'ECONNRESET'
 }
 
 function normalizeImageBbox(image: ImageRecord): ImageBbox | null {
@@ -501,11 +514,28 @@ export function createIdentificationSession(
       const created = await api.createIdentificationResult(payload)
       if (currentRequestSeq !== requestSeq) return null
 
-      let result = await api.getIdentificationResult(created.result_id)
-      while (result.status === 'PROCESSING') {
-        await runtime.waitForPoll()
+      let result: IdentificationResultDetail
+      let consecutiveFailures = 0
+      while (true) {
         if (currentRequestSeq !== requestSeq) return null
-        result = await api.getIdentificationResult(created.result_id)
+        try {
+          result = await api.getIdentificationResult(created.result_id)
+          consecutiveFailures = 0
+        } catch (error) {
+          if (currentRequestSeq !== requestSeq) return null
+          if (!isRetryableStatusError(error)) throw error
+          consecutiveFailures += 1
+          if (consecutiveFailures > STATUS_QUERY_MAX_RETRIES) {
+            throw new IdentificationSessionError(
+              '查询识别进度失败，后台任务可能仍在继续，请稍后重试',
+            )
+          }
+          await runtime.waitForPoll()
+          continue
+        }
+        if (currentRequestSeq !== requestSeq) return null
+        if (result.status !== 'PROCESSING') break
+        await runtime.waitForPoll()
       }
       if (currentRequestSeq !== requestSeq) return null
       if (result.status === 'FAILED') {

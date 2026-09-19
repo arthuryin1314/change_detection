@@ -18,6 +18,8 @@ export type CompareSide = 'left' | 'right'
 export type CompareMode = 'twoScreen' | 'wipe'
 
 export interface CompareSideView {
+  resetCenter: Coordinate
+  resetZoom: number
   map: Map | null
   selectedImage: ImageRecord | null
 }
@@ -53,6 +55,8 @@ export class CompareSessionError extends Error {
 }
 
 type Slot = {
+  resetCenter: ShallowRef<Coordinate>
+  resetZoom: ShallowRef<number>
   map: ShallowRef<Map | null>
   layer: ShallowRef<TileLayer<TileWMS> | null>
   selectedImage: ShallowRef<ImageRecord | null>
@@ -61,6 +65,8 @@ type Slot = {
 
 function createSlot(): Slot {
   return {
+    resetCenter: shallowRef<Coordinate>([...DEFAULT_CENTER]),
+    resetZoom: shallowRef(DEFAULT_ZOOM),
     map: shallowRef<Map | null>(null),
     layer: shallowRef<TileLayer<TileWMS> | null>(null),
     selectedImage: shallowRef<ImageRecord | null>(null),
@@ -88,10 +94,14 @@ export function createCompareSession(): CompareSession {
     syncEnabled: syncEnabled.value,
     wipeRatio: wipeRatio.value,
     left: {
+      resetCenter: slots.left.resetCenter.value,
+      resetZoom: slots.left.resetZoom.value,
       map: slots.left.map.value,
       selectedImage: slots.left.selectedImage.value,
     },
     right: {
+      resetCenter: slots.right.resetCenter.value,
+      resetZoom: slots.right.resetZoom.value,
       map: slots.right.map.value,
       selectedImage: slots.right.selectedImage.value,
     },
@@ -219,6 +229,13 @@ export function createCompareSession(): CompareSession {
           || currentImage === null
           || currentImage.id !== image.id
         ) return
+        const mapView = map.getView()
+        const center = mapView.getCenter()
+        const zoom = mapView.getZoom()
+        if (center !== undefined && zoom !== undefined) {
+          slot.resetCenter.value = [...center]
+          slot.resetZoom.value = zoom
+        }
         updateComparisonFromMap(map)
       },
     })
@@ -269,6 +286,8 @@ export function createCompareSession(): CompareSession {
       slots[side].revision += 1
       removeLayer(side)
       slots[side].selectedImage.value = null
+      slots[side].resetCenter.value = [...DEFAULT_CENTER]
+      slots[side].resetZoom.value = DEFAULT_ZOOM
       return
     }
 
@@ -285,6 +304,8 @@ export function createCompareSession(): CompareSession {
     }
     slot.layer.value = map === null ? null : layer
     slot.selectedImage.value = image
+    slot.resetCenter.value = [...DEFAULT_CENTER]
+    slot.resetZoom.value = DEFAULT_ZOOM
     if (map !== null) fitSelectedImage(slot, map, image, revision)
   }
 
@@ -348,6 +369,12 @@ export function createCompareSession(): CompareSession {
     if (leftMap !== null && leftLayer !== null) leftMap.removeLayer(leftLayer)
     if (rightMap !== null && rightLayer !== null) rightMap.removeLayer(rightLayer)
 
+    const leftResetCenter = slots.left.resetCenter.value
+    const leftResetZoom = slots.left.resetZoom.value
+    slots.left.resetCenter.value = slots.right.resetCenter.value
+    slots.left.resetZoom.value = slots.right.resetZoom.value
+    slots.right.resetCenter.value = leftResetCenter
+    slots.right.resetZoom.value = leftResetZoom
     slots.left.selectedImage.value = rightImage
     slots.right.selectedImage.value = leftImage
     slots.left.layer.value = nextLeftLayer

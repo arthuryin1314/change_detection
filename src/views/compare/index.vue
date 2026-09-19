@@ -183,8 +183,8 @@ onBeforeUnmount(() => {
       <MapTools
         :class="{ 'maptools-bottom-right': mode === 'wipe' }"
         :map-instance="sessionView.left.map"
-        :initial-center="sessionView.comparisonCenter"
-        :initial-zoom="sessionView.comparisonZoom"
+        :initial-center="sessionView.left.resetCenter"
+        :initial-zoom="sessionView.left.resetZoom"
       />
       <BaseOlMap
         class="compare-map"
@@ -216,8 +216,8 @@ onBeforeUnmount(() => {
       <MapTools
         v-show="mode === 'twoScreen'"
         :map-instance="sessionView.right.map"
-        :initial-center="sessionView.comparisonCenter"
-        :initial-zoom="sessionView.comparisonZoom"
+        :initial-center="sessionView.right.resetCenter"
+        :initial-zoom="sessionView.right.resetZoom"
       />
       <BaseOlMap
         class="compare-map"
