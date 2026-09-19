@@ -1,0 +1,260 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1782813166004,
+  "projectRoot": "E:\\change_detection\\change_detection",
+  "techStack": {
+    "languages": [
+      {
+        "name": "JavaScript/TypeScript",
+        "version": "^20.19.0 || >=22.12.0",
+        "confidence": "high",
+        "markers": [
+          "package.json"
+        ]
+      },
+      {
+        "name": "JavaScript",
+        "version": null,
+        "confidence": "high",
+        "markers": [
+          "jsconfig.json"
+        ]
+      }
+    ],
+    "frameworks": [
+      {
+        "name": "vue",
+        "version": "3.5.29",
+        "category": "frontend"
+      },
+      {
+        "name": "vite",
+        "version": "7.3.1",
+        "category": "build"
+      }
+    ],
+    "packageManager": "npm",
+    "runtime": "Node.js 20.19.0||22.12.0"
+  },
+  "build": {
+    "buildCommand": "npm run build",
+    "testCommand": null,
+    "lintCommand": "npm run lint",
+    "devCommand": "npm run dev",
+    "scripts": {
+      "dev": "vite",
+      "build": "vite build",
+      "preview": "vite preview",
+      "lint": "run-s lint:*",
+      "lint:oxlint": "oxlint . --fix",
+      "lint:eslint": "eslint . --fix --cache"
+    }
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": "type-based"
+  },
+  "structure": {
+    "isMonorepo": false,
+    "workspaces": [],
+    "mainDirectories": [
+      "public",
+      "src"
+    ],
+    "gitBranches": {
+      "defaultBranch": "main",
+      "branchingStrategy": null
+    }
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "dist": {
+      "path": "dist",
+      "purpose": "Distribution/build output",
+      "fileCount": 3,
+      "lastAccessed": 1782813165971,
+      "keyFiles": [
+        "favicon.ico",
+        "index.html",
+        "weixing.png"
+      ]
+    },
+    "public": {
+      "path": "public",
+      "purpose": "Public files",
+      "fileCount": 2,
+      "lastAccessed": 1782813165971,
+      "keyFiles": [
+        "favicon.ico",
+        "weixing.png"
+      ]
+    },
+    "src": {
+      "path": "src",
+      "purpose": "Source code",
+      "fileCount": 2,
+      "lastAccessed": 1782813165978,
+      "keyFiles": [
+        "App.vue",
+        "main.js"
+      ]
+    },
+    "dist\\assets": {
+      "path": "dist\\assets",
+      "purpose": "Static assets",
+      "fileCount": 32,
+      "lastAccessed": 1782813165978,
+      "keyFiles": [
+        "el-card-DGFn2Dlf.css",
+        "el-checkbox-M6O0On-C.css",
+        "el-form-item-DdFfujyr.css"
+      ]
+    },
+    "src\\api": {
+      "path": "src\\api",
+      "purpose": "API routes",
+      "fileCount": 4,
+      "lastAccessed": 1782813165979,
+      "keyFiles": [
+        "images.js",
+        "model.js",
+        "segment.js"
+      ]
+    },
+    "src\\assets": {
+      "path": "src\\assets",
+      "purpose": "Static assets",
+      "fileCount": 1,
+      "lastAccessed": 1782813165979,
+      "keyFiles": [
+        "地球图.jpeg"
+      ]
+    },
+    "src\\components": {
+      "path": "src\\components",
+      "purpose": "UI components",
+      "fileCount": 1,
+      "lastAccessed": 1782813165979,
+      "keyFiles": [
+        "mapTools.vue"
+      ]
+    },
+    "src\\utils": {
+      "path": "src\\utils",
+      "purpose": "Utility functions",
+      "fileCount": 1,
+      "lastAccessed": 1782813165979,
+      "keyFiles": [
+        "request.js"
+      ]
+    },
+    "src\\views": {
+      "path": "src\\views",
+      "purpose": "View templates",
+      "fileCount": 0,
+      "lastAccessed": 1782813165979,
+      "keyFiles": []
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "src\\views\\modelDatabase\\index.vue",
+      "accessCount": 15,
+      "lastAccessed": 1780922650046,
+      "type": "file"
+    },
+    {
+      "path": "src\\api\\segment.js",
+      "accessCount": 4,
+      "lastAccessed": 1779888730571,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\identification\\index.vue",
+      "accessCount": 4,
+      "lastAccessed": 1779888730663,
+      "type": "directory"
+    },
+    {
+      "path": "",
+      "accessCount": 4,
+      "lastAccessed": 1780915272930,
+      "type": "directory"
+    },
+    {
+      "path": "vite.config.js",
+      "accessCount": 3,
+      "lastAccessed": 1779874304995,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\layout\\index.vue",
+      "accessCount": 3,
+      "lastAccessed": 1780891647451,
+      "type": "file"
+    },
+    {
+      "path": "src\\router\\modules\\modelDatabase.js",
+      "accessCount": 2,
+      "lastAccessed": 1780891660050,
+      "type": "file"
+    },
+    {
+      "path": "src",
+      "accessCount": 1,
+      "lastAccessed": 1779874215948,
+      "type": "directory"
+    },
+    {
+      "path": "src\\views\\identification\\component\\controlPanel.vue",
+      "accessCount": 1,
+      "lastAccessed": 1779888730626,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\identification\\component\\legendPanel.vue",
+      "accessCount": 1,
+      "lastAccessed": 1779888730724,
+      "type": "file"
+    },
+    {
+      "path": "src\\router\\modules\\layout.js",
+      "accessCount": 1,
+      "lastAccessed": 1780891631285,
+      "type": "file"
+    },
+    {
+      "path": "src\\views\\database\\index.vue",
+      "accessCount": 1,
+      "lastAccessed": 1780891631470,
+      "type": "file"
+    },
+    {
+      "path": "C:\\Users\\Administrator\\Desktop\\ai 工作流prompt\\claude根据需求指定plan.md",
+      "accessCount": 1,
+      "lastAccessed": 1780915200972,
+      "type": "file"
+    },
+    {
+      "path": "src\\api\\model.js",
+      "accessCount": 1,
+      "lastAccessed": 1780915250302,
+      "type": "file"
+    },
+    {
+      "path": "src\\utils\\request.js",
+      "accessCount": 1,
+      "lastAccessed": 1780915277131,
+      "type": "file"
+    },
+    {
+      "path": "plan.md",
+      "accessCount": 1,
+      "lastAccessed": 1780915491232,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}

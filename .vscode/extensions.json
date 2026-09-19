@@ -4,5 +4,8 @@
     "dbaeumer.vscode-eslint",
     "EditorConfig.EditorConfig",
     "oxc.oxc-vscode"
+  ],
+  "unwantedRecommendations": [
+    "octref.vetur"
   ]
 }

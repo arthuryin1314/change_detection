@@ -1,75 +1,143 @@
-<script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import Map from 'ol/Map.js';
-import OSM from 'ol/source/OSM.js';
-import TileLayer from 'ol/layer/Tile.js';
-import View from 'ol/View.js';
-import { defaults as defaultControls } from 'ol/control';
-import mapTools from '@/components/mapTools.vue';
-//初始化页面
-const map = ref(null)
-const isDrawerShow = ref(false)
-const drawerDirection = 'ltr'
-function initMap() {
-    if (map.value) {
-        return
-    }
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import type Map from 'ol/Map.js'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import MapTools from '@/components/map/MapTools.vue'
+import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
+import { queryImages } from '@/api/images'
+import {
+  createIdentificationResult,
+  getIdentificationResult,
+  renderIdentificationResult,
+} from '@/api/identificationResults'
+import { getModelList } from '@/api/model'
+import { getApiErrorMessage } from '@/utils/apiError'
+import ControlPanel from './component/controlPanel.vue'
+import LegendPanel from './component/legendPanel.vue'
+import { createIdentificationSession } from './identificationSession'
 
-    map.value = new Map({
-        target: 'map',
-        controls: defaultControls({
-            attribution: false, // 关闭版权控件
-            zoom: false,      // 如果你也想自定义缩放按钮，这里也关掉
-            rotate: false     // 关闭旋转控件
-        }),
-        layers: [
-            new TileLayer({
-                source: new OSM(),
-            }),
-        ],
-        view: new View({
-            center: [0, 0],
-            zoom: 2,
-        }),
-    });
-}
-
-function destroyMap() {
-    if (!map.value) {
-        return
-    }
-
-    map.value.setTarget(null)
-    map.value = null
-}
-
-onMounted(() => {
-    initMap()
+defineOptions({
+  name: 'IdentificationIndexView',
 })
 
+const map = shallowRef<Map | null>(null)
+const router = useRouter()
+const session = createIdentificationSession({
+  queryImages,
+  getModelList,
+  createIdentificationResult,
+  getIdentificationResult,
+  renderIdentificationResult,
+})
+const sessionView = session.view
+const resultOpacity = computed({
+  get: () => sessionView.value.resultOpacity,
+  set: session.setResultOpacity,
+})
+const checkedLegends = computed({
+  get: () => sessionView.value.checkedLegends,
+  set: session.setCheckedLegends,
+})
+
+function handleMapReady(mapInstance: Map) {
+  map.value = mapInstance
+  session.attachMap(mapInstance)
+}
+
+function handleMapDestroyed() {
+  session.destroy()
+  map.value = null
+}
+
+function handleImageSelected(imageId: number | null) {
+  try {
+    session.selectImage(imageId)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '选择影像失败')
+  }
+}
+
+function handleModelSelected(modelId: number | null) {
+  try {
+    session.selectModel(modelId)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
+  }
+}
+
+function identify() {
+  if (map.value === null) {
+    ElMessage.warning('地图尚未初始化完成')
+    return
+  }
+
+  session.identify().catch(error => {
+    ElMessage.error(getApiErrorMessage(error, '地物识别失败'))
+  })
+}
+
+function loadCatalogs() {
+  session.loadCatalogs().catch(() => undefined)
+}
+
+onMounted(loadCatalogs)
+
 onBeforeUnmount(() => {
-    destroyMap()
+  session.destroy()
+  map.value = null
 })
 </script>
 <template>
-    <div class="map-wrap">
-        <div class="header">
-            <el-button type="primary" @click="isDrawerShow = true">模型参数</el-button>
-            <el-button type="primary">导出结果</el-button>
-        </div>
-        <div id="map"></div>
-        <mapTools :mapInstance="map" :initialCenter="[0, 0]" :initialZoom="2" />
-        <el-drawer
-            v-model="isDrawerShow"
-            title="模型参数"
-            :direction="drawerDirection"
-            :append-to-body="false"
-            :modal="false"
-            class="identification-drawer"
-        >
-            <span>Hi, there!</span>
-        </el-drawer>
+  <div class="map-wrap">
+    <div class="header">
+      <el-button
+        plain
+        @click="router.push({ name: 'IdentificationHistory' })"
+      >
+        识别历史
+      </el-button>
+      <el-button
+        type="primary"
+        class="export-btn"
+      >
+        导出结果
+      </el-button>
     </div>
+    <BaseOlMap
+      class="map-container"
+      scene="identification"
+      :initial-center="DEFAULT_CENTER"
+      :initial-zoom="DEFAULT_ZOOM"
+      @ready="handleMapReady"
+      @destroyed="handleMapDestroyed"
+    />
+    <ControlPanel
+      :images="sessionView.images"
+      :models="sessionView.models"
+      :selected-image-id="sessionView.selectedImageId"
+      :selected-model-id="sessionView.selectedModelId"
+      :is-identifying="sessionView.isIdentifying"
+      :has-result="sessionView.hasResult"
+      @select-image="handleImageSelected"
+      @select-model="handleModelSelected"
+      @identify="identify"
+      @clear-result="session.clearResult"
+    />
+    <div class="right-panel-stack">
+      <LegendPanel
+        v-model:opacity="resultOpacity"
+        v-model:checked-legends="checkedLegends"
+        :has-result="sessionView.hasResult"
+      />
+      <MapTools
+        :map-instance="map"
+        :initial-center="sessionView.imageCenter"
+        :initial-zoom="sessionView.imageZoom"
+      />
+    </div>
+  </div>
 </template>
 <style scoped>
 .map-wrap {
@@ -78,7 +146,7 @@ onBeforeUnmount(() => {
     height: calc(100vh - 50px);
 }
 
-#map {
+.map-container {
     width: 100%;
     height: calc(100% - 50px);
 }
@@ -91,18 +159,24 @@ onBeforeUnmount(() => {
     background-color: #1d283a;
 }
 
-.map-wrap :deep(.maptools) {
-    top: 60px;
-    right: 10px;
-}
-
-.map-wrap :deep(.el-drawer__container) {
+.right-panel-stack {
     position: absolute;
-    inset: 0;
-    height: 100%;
+    top: 60px;
+    right: 12px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
 }
 
-.map-wrap :deep(.el-drawer) {
-    height: 100%;
+.right-panel-stack :deep(.maptools) {
+    position: static;
+    top: auto;
+    right: auto;
+}
+
+.export-btn {
+    margin-left: auto;
 }
 </style>

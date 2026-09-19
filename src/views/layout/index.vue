@@ -1,491 +1,659 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
-    PieChart,
-    View,
-    QuestionFilled,
-    HomeFilled,
-    DataAnalysis,
-    Setting
+  PieChart,
+  View,
+  QuestionFilled,
+  HomeFilled,
+  DataAnalysis,
+  Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
-import { ElMessage,ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
+import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
+
+interface PasswordForm extends UpdatePasswordPayload {
+  confirmPassword: string
+}
+
+type UserCommand = 'revise' | 'logout' | 'password' | 'deleteUser'
+
 defineOptions({
-    name: 'LayoutPage'
+  name: 'LayoutPage'
 })
 // 页面初始化
 const userStore = useUsersStore()
-const userInfo = ref({})
+const userInfo = ref<User | null>(null)
 const route = useRoute()
+const router = useRouter()
+
+const keepAliveNames = computed(() =>
+  router.getRoutes()
+    .map(r => r.meta.componentName)
+    .filter((name): name is string => Boolean(name))
+)
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
 const breadcrumbs = computed(() => {
-    const matchedItems = route.matched
-        .filter(item => item.name !== 'Layout' && item.meta?.title)
-        .map(item => ({
-            title: item.meta.title,
-            path: item.path,
-        }))
+  const matchedItems = route.matched
+    .filter(item => item.name !== 'Layout' && item.meta?.title)
+    .map(item => ({
+      title: item.meta.title!,
+      path: item.path,
+    }))
 
-    return [{ title: '首页', path: '/database' }, ...matchedItems]
+  return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
+/**
+ * 拉取当前登录用户信息，同步更新 userInfo、store 及表单初始值
+ */
 async function getInfo() {
-    const res = await getUserInfo()
-    console.log(res.data.data);
-    userInfo.value = res.data.data
-    userStore.userInfo = res.data.data
-    userInfoForm.value.username = res.data.data?.username || ''
-    userInfoForm.value.telNum = res.data.data?.telNum || ''
+  const user = await getUserInfo()
+  userInfo.value = user
+  userStore.userInfo = user
+  userInfoForm.value.username = user.username || ''
+  userInfoForm.value.telNum = user.telNum || ''
 }
 onMounted(async () => {
-    await getInfo()
+  await getInfo()
 })
 const avatarText = computed(() => {
-    const username = userInfo.value.username || ''
-    return username.charAt(0).toUpperCase()
+  const username = userInfo.value?.username || ''
+  return username.charAt(0).toUpperCase()
 })
 //用户信息设置和退出登录和修改密码
-const formRef = ref(null)
-const passFormRef = ref(null)
+const formRef = ref<FormInstance>()
+const passFormRef = ref<FormInstance>()
 const dialogFormVisible = ref(false)
 const passDialogFormVisible = ref(false)
-const userInfoForm = ref({
-    username: '',
-    telNum: '',
+const userInfoForm = ref<UpdateUserInfoPayload>({
+  username: '',
+  telNum: '',
 })
-const passWordForm = ref({
-    oldPassword: '',
-    password: '',
-    confirmPassword: ''
+const passWordForm = ref<PasswordForm>({
+  oldPassword: '',
+  password: '',
+  confirmPassword: ''
 })
-const userInfoRules = ref({
-    username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-    telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
-})
-const passWordRules = ref({
-    oldPassword: [
-        { required: true, message: '请输入原密码', trigger: 'blur' },
-        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-        {
-            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-            message: '密码必须包含字母和数字',
-            trigger: 'blur'
-        }
-    ],
-    password: [
-        { required: true, message: '请输入密码', trigger: 'blur' },
-        { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-        {
-            pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-            message: '密码必须包含字母和数字',
-            trigger: 'blur'
-        }
-    ],
-    confirmPassword: [
-        { required: true, message: '请确认密码', trigger: 'blur' },
-        {
-            validator: (rule, value, callback) => {
-                if (value !== passWordForm.value.password) {
-                    callback(new Error('两次输入的密码不一致'))
-                } else {
-                    callback()
-                }
-            },
-            trigger: 'blur'
-        }
-    ]
-})
-async function handleUserCommand(command) {
-    if (command === 'revise') {
-        // 处理修改用户资料的逻辑
-        dialogFormVisible.value = true
-    } else if (command === 'logout') {
-        await logout()
-        await redirectToLogin()
-    } else if (command === 'password') {
-        // 处理修改密码的逻辑
-        passDialogFormVisible.value = true
-    } else if (command === 'deleteUser') {
-        // 处理删除用户的逻辑
-        ElMessageBox.confirm(
-            '确认删除用户么？此操作不可恢复',
-            '警告',
-            {
-                confirmButtonText: '确认删除',
-                cancelButtonText: '取消',
-                type: 'warning',
-            }
-        ).then(async () => {
-             await deleteUser()
-             await redirectToLogin()
-        }).catch(() => {
-            ElMessage.info('已取消删除')
-        })
+const userInfoRules: FormRules<UpdateUserInfoPayload> = {
+  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+  telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
+}
+const passWordRules: FormRules<PasswordForm> = {
+  oldPassword: [
+    { required: true, message: '请输入原密码', trigger: 'blur' },
+    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+    {
+      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+      message: '密码必须包含字母和数字',
+      trigger: 'blur'
     }
+  ],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
+    {
+      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
+      message: '密码必须包含字母和数字',
+      trigger: 'blur'
+    }
+  ],
+  confirmPassword: [
+    { required: true, message: '请确认密码', trigger: 'blur' },
+    {
+      validator: (rule, value, callback) => {
+        if (value !== passWordForm.value.password) {
+          callback(new Error('两次输入的密码不一致'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur'
+    }
+  ]
 }
+/**
+ * 顶部用户下拉菜单的统一指令处理器
+ * @param {'revise'|'logout'|'password'|'deleteUser'} command - 菜单项指令
+ */
+async function handleUserCommand(command: UserCommand) {
+  if (command === 'revise') {
+    // 处理修改用户资料的逻辑
+    dialogFormVisible.value = true
+  } else if (command === 'logout') {
+    ElMessageBox.confirm(
+      '确定退出登录么',
+      '提醒',
+      {
+        confirmButtonText: '确认退出登录',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    ).then(async () => {
+      await logout()
+      ElMessage.success('退出登录')
+      await redirectToLogin()
+
+    }).catch(() => {
+      ElMessage.info('已取消')
+    })
+
+  } else if (command === 'password') {
+    // 处理修改密码的逻辑
+    passDialogFormVisible.value = true
+  } else if (command === 'deleteUser') {
+    // 处理删除用户的逻辑
+    ElMessageBox.confirm(
+      '确认删除用户么？此操作不可恢复',
+      '警告',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    ).then(async () => {
+      await deleteUser()
+      ElMessage.success('用户删除成功')
+      await redirectToLogin()
+
+    }).catch(() => {
+      ElMessage.info('已取消删除')
+    })
+  }
+}
+/**
+ * 关闭修改用户资料弹窗并重置表单
+ */
 function infoBtnCancle() {
-    formRef.value.resetFields()
-    dialogFormVisible.value = false
+  formRef.value?.resetFields()
+  dialogFormVisible.value = false
 }
+/**
+ * 关闭修改密码弹窗并重置表单
+ */
 function passBtnCancle() {
-    passFormRef.value.resetFields()
-    passDialogFormVisible.value = false
+  passFormRef.value?.resetFields()
+  passDialogFormVisible.value = false
 }
 const formLabelWidth = '88px'
+/**
+ * 提交修改用户资料：校验通过后调接口并同步更新 store
+ */
 async function infoBtnOk() {
-    formRef.value.validate(async (valid) => {
-        if (valid) {
-            const res = await updateUserInfo(userInfoForm.value)
-            if (res.data.code === 200) {
-                userStore.userInfo.username = res.data.data.username
-                userStore.userInfo.telNum = res.data.data.telNum
-                dialogFormVisible.value = false
-                getInfo()
-            }
-        } else {
-            ElMessage.error('请填写完整信息')
-            return false
-        }
-    })
+  formRef.value?.validate(async (valid) => {
+    if (valid) {
+      const user = await updateUserInfo(userInfoForm.value)
+      userStore.userInfo = user
+      dialogFormVisible.value = false
+      getInfo()
+    } else {
+      ElMessage.error('请填写完整信息')
+      return
+    }
+  })
 }
+/**
+ * 提交修改密码：校验通过后调接口，成功后重定向到登录页
+ */
 function passBtnOk() {
-    passFormRef.value.validate(async (valid) => {
-        if (valid) {
-            const res = await updatePassword(passWordForm.value)
-            if (res.data.code === 200) {
-                ElMessage.success('修改密码成功')
-                passDialogFormVisible.value = false
-                passFormRef.value.resetFields()
-                await redirectToLogin()
-            }
-        } else {
-            ElMessage.error('请填写完整信息')
-            return false
-        }
-    })
+  passFormRef.value?.validate(async (valid) => {
+    if (valid) {
+      await updatePassword(passWordForm.value)
+      ElMessage.success('修改密码成功')
+      passDialogFormVisible.value = false
+      passFormRef.value?.resetFields()
+      await redirectToLogin()
+    } else {
+      ElMessage.error('请填写完整信息')
+      return
+    }
+  })
 }
 </script>
 
 <template>
-    <div class="layout-page">
-        <aside class="layout-aside">
-            <div class="brand">
-                <i class="iconfont icon-weixing brand-icon"></i>
-                南通市检测系统
-            </div>
-            <div class="menu-title">核心业务</div>
-            <el-menu class="layout-menu" router>
-                <el-menu-item index="/database">
-                    <el-icon>
-                        <DataAnalysis />
-                    </el-icon>
-                    <span>遥感影像数据管理</span>
-                </el-menu-item>
-                <el-sub-menu index="/changeDetection">
-                    <template #title>
-                        <el-icon>
-                            <View />
-                        </el-icon>
-                        <span>遥感影像变化检测</span>
-                    </template>
-                    <el-menu-item index="/changeDetection/compare">影像比对</el-menu-item>
-                    <el-menu-item index="/changeDetection/identification">地物识别</el-menu-item>
-                    <el-menu-item index="/changeDetection/change">变化检测</el-menu-item>
-                </el-sub-menu>
-                <el-menu-item index="/statistic">
-                    <el-icon>
-                        <PieChart />
-                    </el-icon>
-                    <span>变化检测结果统计分析</span>
-                </el-menu-item>
-            </el-menu>
-        </aside>
+  <div class="layout-page">
+    <aside class="layout-aside">
+      <div class="brand">
+        <i class="iconfont icon-weixing brand-icon" />
+        南通市检测系统
+      </div>
+      <div class="menu-title">
+        核心业务
+      </div>
+      <el-menu
+        class="layout-menu"
+        router
+      >
+        <el-menu-item index="/database">
+          <el-icon>
+            <DataAnalysis />
+          </el-icon>
+          <span>遥感影像数据管理</span>
+        </el-menu-item>
+        <el-menu-item index="/modelDatabase">
+          <el-icon>
+            <View />
+          </el-icon>
+          <span>模型仓库</span>
+        </el-menu-item>
+        <el-sub-menu index="/changeDetection">
+          <template #title>
+            <el-icon>
+              <View />
+            </el-icon>
+            <span>遥感影像分析模块</span>
+          </template>
+          <el-menu-item index="/changeDetection/compare">
+            影像比对
+          </el-menu-item>
+          <el-menu-item index="/changeDetection/identification">
+            地物识别
+          </el-menu-item>
+          <el-menu-item index="/changeDetection/change">
+            变化检测
+          </el-menu-item>
+        </el-sub-menu>
+        <el-menu-item index="/statistic">
+          <el-icon>
+            <PieChart />
+          </el-icon>
+          <span>变化检测结果统计分析</span>
+        </el-menu-item>
+      </el-menu>
+    </aside>
 
-        <section class="layout-main">
-            <header class="layout-header">
-                <div class="header-left">
-                    <el-breadcrumb separator=">">
-                        <el-breadcrumb-item v-for="(item, index) in breadcrumbs" :key="item.path"
-                            :to="index === breadcrumbs.length - 1 ? undefined : { path: item.path }">
-                            <el-icon v-if="index === 0">
-                                <HomeFilled />
-                            </el-icon>
-                            <span class="crumb-text">{{ item.title }}</span>
-                        </el-breadcrumb-item>
-                    </el-breadcrumb>
-                </div>
+    <section class="layout-main">
+      <header class="layout-header">
+        <div class="header-left">
+          <el-breadcrumb separator=">">
+            <el-breadcrumb-item
+              v-for="(item, index) in breadcrumbs"
+              :key="item.path"
+              :to="index === breadcrumbs.length - 1 ? undefined : { path: item.path }"
+            >
+              <el-icon v-if="index === 0">
+                <HomeFilled />
+              </el-icon>
+              <span class="crumb-text">{{ item.title }}</span>
+            </el-breadcrumb-item>
+          </el-breadcrumb>
+        </div>
 
-                <div class="header-right">
-                    <el-icon class="header-icon">
-                        <QuestionFilled />
-                    </el-icon>
-                    <el-avatar :size="40" class="user-avatar">{{ avatarText }}</el-avatar>
-                    <el-dropdown class="user-dropdown" popper-class="user-dropdown-menu" trigger="hover"
-                        @command="handleUserCommand">
-                        <div class="dropdown-trigger">
-                            <el-icon class="dropdown-icon">
-                                <Setting />
-                            </el-icon>
-                        </div>
-                        <template #dropdown>
-                            <el-dropdown-menu>
-                                <el-dropdown-item command="revise">修改用户资料</el-dropdown-item>
-                                <el-dropdown-item command="password">修改密码</el-dropdown-item>
-                                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
-                                <el-dropdown-item command="deleteUser">删除用户</el-dropdown-item>
-                            </el-dropdown-menu>
-                        </template>
-                    </el-dropdown>
-                </div>
-            </header>
+        <div class="header-right">
+          <el-icon class="header-icon">
+            <QuestionFilled />
+          </el-icon>
+          <el-avatar
+            :size="40"
+            class="user-avatar"
+          >
+            {{ avatarText }}
+          </el-avatar>
+          <el-dropdown
+            class="user-dropdown"
+            popper-class="user-dropdown-menu"
+            trigger="hover"
+            @command="handleUserCommand"
+          >
+            <div class="dropdown-trigger">
+              <el-icon class="dropdown-icon">
+                <Setting />
+              </el-icon>
+            </div>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="revise">
+                  修改用户资料
+                </el-dropdown-item>
+                <el-dropdown-item command="password">
+                  修改密码
+                </el-dropdown-item>
+                <el-dropdown-item command="logout">
+                  退出登录
+                </el-dropdown-item>
+                <el-dropdown-item command="deleteUser">
+                  删除用户
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </header>
 
-            <main class="layout-content" :class="{ 'no-padding': isNoPaddingContent }">
-                <router-view />
-            </main>
-        </section>
-    </div>
-    <el-dialog v-model="dialogFormVisible" title="修改用户资料" width="520" class="profile-dialog">
-        <el-form :model="userInfoForm" :rules="userInfoRules" ref="formRef" class="profile-form" label-position="right">
-            <el-form-item label="用户名" :label-width="formLabelWidth" prop="username" class="profile-form-item">
-                <el-input v-model="userInfoForm.username" autocomplete="off" />
-            </el-form-item>
-            <el-form-item label="电话号码" :label-width="formLabelWidth" prop="telNum" class="profile-form-item">
-                <el-input v-model="userInfoForm.telNum" autocomplete="off" />
-            </el-form-item>
-        </el-form>
-        <template #footer>
-            <div class="dialog-footer">
-                <el-button type="primary" @click="infoBtnOk">
-                    确认
-                </el-button>
-                <el-button @click="infoBtnCancle">取消</el-button>
-            </div>
-        </template>
-    </el-dialog>
-    <el-dialog v-model="passDialogFormVisible" title="修改密码" width="520" class="profile-dialog">
-        <el-form :model="passWordForm" :rules="passWordRules" ref="passFormRef" class="profile-form"
-            label-position="right" label-width="120px">
-            <el-form-item label="原密码" prop="oldPassword" class="profile-form-item">
-                <el-input v-model="passWordForm.oldPassword" autocomplete="off" type="password" show-password />
-            </el-form-item>
-            <el-form-item label="新密码" prop="password" class="profile-form-item">
-                <el-input v-model="passWordForm.password" autocomplete="off" type="password" show-password />
-            </el-form-item>
-            <el-form-item label="确认新密码" prop="confirmPassword" class="profile-form-item">
-                <el-input v-model="passWordForm.confirmPassword" autocomplete="off" type="password" show-password />
-            </el-form-item>
-        </el-form>
-        <template #footer>
-            <div class="dialog-footer">
-                <el-button type="primary" @click="passBtnOk">
-                    确认
-                </el-button>
-                <el-button @click="passBtnCancle">取消</el-button>
-            </div>
-        </template>
-    </el-dialog>
+      <main
+        class="layout-content"
+        :class="{ 'no-padding': isNoPaddingContent }"
+      >
+        <router-view v-slot="{ Component }">
+          <keep-alive :include="keepAliveNames">
+            <component
+              :is="Component"
+              :key="route.matched[1]?.name || route.name"
+            />
+          </keep-alive>
+        </router-view>
+      </main>
+    </section>
+  </div>
+  <el-dialog
+    v-model="dialogFormVisible"
+    title="修改用户资料"
+    width="520"
+    class="profile-dialog"
+  >
+    <el-form
+      ref="formRef"
+      :model="userInfoForm"
+      :rules="userInfoRules"
+      class="profile-form"
+      label-position="right"
+    >
+      <el-form-item
+        label="用户名"
+        :label-width="formLabelWidth"
+        prop="username"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="userInfoForm.username"
+          autocomplete="off"
+        />
+      </el-form-item>
+      <el-form-item
+        label="电话号码"
+        :label-width="formLabelWidth"
+        prop="telNum"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="userInfoForm.telNum"
+          autocomplete="off"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <div class="dialog-footer">
+        <el-button
+          type="primary"
+          @click="infoBtnOk"
+        >
+          确认
+        </el-button>
+        <el-button @click="infoBtnCancle">
+          取消
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
+  <el-dialog
+    v-model="passDialogFormVisible"
+    title="修改密码"
+    width="520"
+    class="profile-dialog"
+  >
+    <el-form
+      ref="passFormRef"
+      :model="passWordForm"
+      :rules="passWordRules"
+      class="profile-form"
+      label-position="right"
+      label-width="120px"
+    >
+      <el-form-item
+        label="原密码"
+        prop="oldPassword"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.oldPassword"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+      <el-form-item
+        label="新密码"
+        prop="password"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.password"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+      <el-form-item
+        label="确认新密码"
+        prop="confirmPassword"
+        class="profile-form-item"
+      >
+        <el-input
+          v-model="passWordForm.confirmPassword"
+          autocomplete="off"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <div class="dialog-footer">
+        <el-button
+          type="primary"
+          @click="passBtnOk"
+        >
+          确认
+        </el-button>
+        <el-button @click="passBtnCancle">
+          取消
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .layout-page {
-    min-height: 100vh;
-    display: flex;
-    background: #f4f6fa;
+  min-height: 100vh;
+  display: flex;
+  background: #f4f6fa;
 }
 
 .layout-aside {
-    width: 230px;
-    border-right: 1px solid #e8edf2;
-    background: #fff;
+  width: 230px;
+  border-right: 1px solid #e8edf2;
+  background: #fff;
 }
 
 .brand {
-    height: 74px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 16px;
-    border-bottom: 1px solid #eef2f6;
+  height: 74px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid #eef2f6;
 }
 
 .brand-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    background: #409eff;
-    color: #fff;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-weight: 700;
-    font-size: 20px;
-    line-height: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #409eff;
+  color: #fff;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
 }
 
 .brand-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: #25324b;
+  font-size: 18px;
+  font-weight: 600;
+  color: #25324b;
 }
 
 .brand-sub {
-    font-size: 12px;
-    color: #a0afc5;
+  font-size: 12px;
+  color: #a0afc5;
 }
 
 .menu-title {
-    padding: 16px 18px 6px;
-    font-size: 12px;
-    color: #8a98ad;
-    letter-spacing: 1px;
+  padding: 16px 18px 6px;
+  font-size: 12px;
+  color: #8a98ad;
+  letter-spacing: 1px;
 }
 
 .layout-menu {
-    border-right: none;
+  border-right: none;
 }
 
 .layout-main {
-    flex: 1;
-    min-width: 0;
+  flex: 1;
+  min-width: 0;
 }
 
 .layout-header {
-    height: 74px;
-    padding: 0 28px;
-    border-bottom: 1px solid #e8edf2;
-    background: #fff;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  height: 74px;
+  padding: 0 28px;
+  border-bottom: 1px solid #e8edf2;
+  background: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 
 
 .header-right {
-    justify-self: end;
-    display: flex;
-    align-items: center;
-    gap: 14px;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .header-icon {
-    font-size: 36px;
-    color: #70829b;
-    cursor: pointer;
+  font-size: 36px;
+  color: #70829b;
+  cursor: pointer;
 }
 
 .user-avatar :deep(.el-avatar__text) {
-    font-size: 32px;
-    font-weight: 800;
+  font-size: 32px;
+  font-weight: 800;
 }
 
 .user-dropdown {
-    display: flex;
-    align-items: center;
+  display: flex;
+  align-items: center;
 }
 
 .dropdown-trigger {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    border: 1px solid #e8edf2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: all 0.2s;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid #e8edf2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
 }
 
 .dropdown-trigger:hover {
-    border-color: transparent;
-    background: #f4f6fa;
+  border-color: transparent;
+  background: #f4f6fa;
 }
 
 .dropdown-trigger:focus,
 .dropdown-trigger:focus-visible {
-    outline: none;
-    box-shadow: none;
+  outline: none;
+  box-shadow: none;
 }
 
 :deep(.user-dropdown .el-tooltip__trigger:focus),
 :deep(.user-dropdown .el-tooltip__trigger:focus-visible) {
-    outline: none;
-    box-shadow: none;
+  outline: none;
+  box-shadow: none;
 }
 
 .dropdown-icon {
-    font-size: 18px;
-    color: #70829b;
+  font-size: 18px;
+  color: #70829b;
 }
 
 :deep(.user-dropdown-menu) {
-    border-radius: 10px;
-    padding: 6px;
+  border-radius: 10px;
+  padding: 6px;
 }
 
 :deep(.user-dropdown-menu .el-dropdown-menu__item) {
-    border-radius: 6px;
-    min-width: 120px;
+  border-radius: 6px;
+  min-width: 120px;
 }
 
 .crumb-text {
-    margin-left: 4px;
+  margin-left: 4px;
 }
 
 .layout-content {
-    padding: 20px;
+  padding: 20px;
 }
 
 .layout-content.no-padding {
-    padding: 0;
+  padding: 0;
 }
 
 :deep(.profile-dialog .el-dialog) {
-    border-radius: 12px;
+  border-radius: 12px;
 }
 
 :deep(.profile-dialog .el-dialog__header) {
-    margin-right: 0;
-    padding: 20px 24px 12px;
-    border-bottom: 1px solid #eef2f6;
+  margin-right: 0;
+  padding: 20px 24px 12px;
+  border-bottom: 1px solid #eef2f6;
 }
 
 :deep(.profile-dialog .el-dialog__title) {
-    font-size: 16px;
-    font-weight: 600;
-    color: #25324b;
+  font-size: 16px;
+  font-weight: 600;
+  color: #25324b;
 }
 
 :deep(.profile-dialog .el-dialog__body) {
-    padding: 18px 24px 8px;
+  padding: 18px 24px 8px;
 }
 
 .profile-form {
-    padding-right: 12px;
+  padding-right: 12px;
 }
 
 .profile-form-item {
-    margin-bottom: 18px;
+  margin-bottom: 18px;
 }
 
 :deep(.profile-form .el-form-item__label) {
-    color: #53627a;
-    font-weight: 500;
+  color: #53627a;
+  font-weight: 500;
 }
 
 :deep(.profile-form .el-input__wrapper) {
-    width: 100%;
+  width: 100%;
 }
 
 :deep(.profile-dialog .el-dialog__footer) {
-    padding: 8px 24px 20px;
-    border-top: 1px solid #f2f5f9;
+  padding: 8px 24px 20px;
+  border-top: 1px solid #f2f5f9;
 }
 
 .dialog-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>

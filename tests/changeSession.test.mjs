@@ -1,0 +1,459 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+
+const server = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+  server: { middlewareMode: true },
+})
+
+const { createChangeSession } = await server.ssrLoadModule(
+  '/src/views/change/changeSession.ts',
+)
+
+test.after(async () => {
+  await server.close()
+})
+
+const modelA = {
+  id: 10,
+  model_name: '地物模型 A',
+  model_type: 'semantic_segmentation',
+  framework: 'PyTorch',
+  weight: 'a.pth',
+  model_file: 'a.py',
+  description: null,
+  update_date: null,
+}
+const modelB = { ...modelA, id: 11, model_name: '地物模型 B', weight: 'b.pth' }
+
+const beforeImage = {
+  id: 1,
+  image_name: '变化前影像',
+  resolution: 10,
+  capture_date: '2026-01-01',
+  satellite: '高分一号',
+  image_type: '多光谱',
+  region_code: '330100',
+  img_path: null,
+  bbox: [100, 30, 102, 31],
+  layer_name: 'before',
+  wms_url: 'http://localhost/geoserver/wms',
+  shp_path: null,
+  dbf_path: null,
+  prj_path: null,
+  upload_time: null,
+}
+const afterImage = { ...beforeImage, id: 2, image_name: '变化后影像', layer_name: 'after' }
+
+const classes = [
+  { id: 0, name: '其他／背景' },
+  { id: 1, name: '水系' },
+  { id: 2, name: '林地' },
+  { id: 3, name: '道路' },
+  { id: 4, name: '种植土地' },
+  { id: 5, name: '房屋建筑' },
+]
+
+class ManualScheduler {
+  nextId = 1
+  tasks = new Map()
+  delays = []
+
+  setTimeout(callback, delay) {
+    const id = this.nextId
+    this.nextId += 1
+    this.tasks.set(id, callback)
+    this.delays.push(delay)
+    return id
+  }
+
+  clearTimeout(id) {
+    this.tasks.delete(id)
+  }
+
+  async runNext() {
+    const entry = this.tasks.entries().next().value
+    assert.notEqual(entry, undefined, 'expected a scheduled poll')
+    const [id, callback] = entry
+    this.tasks.delete(id)
+    await callback()
+  }
+}
+
+class MemoryStorage {
+  values = new Map()
+
+  getItem(key) {
+    return this.values.get(key) ?? null
+  }
+
+  setItem(key, value) {
+    this.values.set(key, value)
+  }
+
+  removeItem(key) {
+    this.values.delete(key)
+  }
+}
+
+function processingChange(requestId, {
+  phase = 'PREPARING',
+  before = 'PENDING',
+  after = 'PENDING',
+} = {}) {
+  const period = (name, status) => status === 'SUCCEEDED'
+    ? { status, result_id: `${name}-result`, identity_sha256: `${name}-identity` }
+    : { status }
+  return {
+    request_id: requestId,
+    status: 'PROCESSING',
+    phase,
+    inputs: {
+      before_image_id: 1,
+      after_image_id: 2,
+      model_id: 10,
+    },
+    periods: {
+      before: period('before', before),
+      after: period('after', after),
+    },
+    started_at: '2026-09-10T00:00:00Z',
+    heartbeat_at: '2026-09-10T00:00:01Z',
+    completed_at: null,
+  }
+}
+
+function succeededChange(requestId) {
+  const matrix = Array.from({ length: 6 }, (_, row) => (
+    Array.from({ length: 6 }, (_, column) => row === column ? 10_000 : 0)
+  ))
+  return {
+    ...processingChange(requestId, {
+      phase: 'SUCCEEDED',
+      before: 'SUCCEEDED',
+      after: 'SUCCEEDED',
+    }),
+    status: 'SUCCEEDED',
+    completed_at: '2026-09-10T00:00:05Z',
+    calculated_at: '2026-09-10T00:00:05Z',
+    classes,
+    before: {
+      result_id: 'before-result',
+      identity_sha256: 'before-identity',
+    },
+    after: {
+      result_id: 'after-result',
+      identity_sha256: 'after-identity',
+    },
+    matrix_m2: matrix,
+    common_valid_area_m2: 60_000,
+    grid: {
+      crs: 'EPSG:4326',
+      transform: [0.01, 0, 110, 0, -0.01, 30],
+      width: 6,
+      height: 1,
+      bounds: [110, 29.99, 110.06, 30],
+    },
+  }
+}
+
+function backendFailure({
+  errorCode = 'IDENTIFICATION_EXECUTION_FAILED',
+  retryable = true,
+} = {}) {
+  return {
+    isAxiosError: true,
+    message: 'Request failed',
+    response: {
+      status: 422,
+      data: {
+        message: '识别执行失败',
+        data: {
+          status: 'FAILED',
+          phase: 'FAILED',
+          error_code: errorCode,
+          retryable,
+          periods: {
+            after: { status: 'FAILED', reason: '模型推理失败' },
+          },
+        },
+      },
+    },
+  }
+}
+
+function setup({
+  createImpl,
+  getImpl,
+  retryImpl,
+  areaImpl,
+  scheduler = new ManualScheduler(),
+  storage = new MemoryStorage(),
+  userId = 7,
+} = {}) {
+  const calls = {
+    create: [],
+    get: [],
+    retry: [],
+    area: [],
+  }
+  const api = {
+    getModelList: async params => ({
+      items: [modelA, modelB],
+      total: 2,
+      page: params.page,
+      pageSize: params.pageSize,
+    }),
+    createChangeResult: async payload => {
+      calls.create.push(payload)
+      return createImpl === undefined
+        ? processingChange(payload.request_id)
+        : createImpl(payload)
+    },
+    getChangeResult: async requestId => {
+      calls.get.push(requestId)
+      return getImpl === undefined
+        ? succeededChange(requestId)
+        : getImpl(requestId)
+    },
+    retryChangeResult: async (requestId, payload) => {
+      calls.retry.push({ requestId, payload })
+      return retryImpl === undefined
+        ? processingChange(payload.request_id)
+        : retryImpl(requestId, payload)
+    },
+    calculateIdentificationResultAreas: async (resultId, identitySha256) => {
+      calls.area.push({ resultId, identitySha256 })
+      return areaImpl === undefined
+        ? {
+          result_id: resultId,
+          identity_sha256: identitySha256,
+          area_status: 'SUCCEEDED',
+          class_area_m2: [1, 2, 3, 4, 5, 6],
+          area_completed_at: '2026-09-10T00:00:06Z',
+          area_failure_detail: null,
+        }
+        : areaImpl(resultId, identitySha256)
+    },
+  }
+  const session = createChangeSession(api, { userId, scheduler, storage })
+  return { session, scheduler, storage, calls, api }
+}
+
+async function selectInputs(session) {
+  await session.loadModels()
+  await session.selectModel(10)
+  await session.selectImage('before', beforeImage)
+  await session.selectImage('after', afterImage)
+}
+
+test('选定共用模型和两期影像后即可一键检测，无需预先解析识别结果', async () => {
+  const context = setup()
+  await selectInputs(context.session)
+
+  assert.equal(context.session.view.value.unit, 'ha')
+  assert.deepEqual(context.session.view.value.models.map(model => model.id), [10, 11])
+  assert.equal(context.session.view.value.before.kind, 'empty')
+  assert.equal(context.session.view.value.after.kind, 'empty')
+  assert.equal(context.session.view.value.canDetectChange, true)
+})
+
+test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵和面积就绪', async () => {
+  const responses = []
+  const context = setup({
+    getImpl: async requestId => responses.shift() ?? succeededChange(requestId),
+  })
+  await selectInputs(context.session)
+  responses.push(
+    processingChange('replace', {
+      phase: 'ENSURING_BEFORE',
+      before: 'PROCESSING',
+      after: 'PENDING',
+    }),
+  )
+
+  await context.session.detectChange()
+  const requestId = context.calls.create[0].request_id
+  responses[0].request_id = requestId
+
+  assert.deepEqual(context.calls.create[0], {
+    request_id: requestId,
+    before_image_id: 1,
+    after_image_id: 2,
+    model_id: 10,
+  })
+  assert.equal(context.session.view.value.change.kind, 'confirming')
+  assert.equal(context.scheduler.tasks.size, 1)
+
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.before.kind, 'processing')
+  assert.equal(context.session.view.value.after.kind, 'queued')
+
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.equal(context.session.view.value.before.kind, 'ready')
+  assert.equal(context.session.view.value.after.kind, 'ready')
+  assert.deepEqual(context.calls.area, [
+    { resultId: 'before-result', identitySha256: 'before-identity' },
+    { resultId: 'after-result', identitySha256: 'after-identity' },
+  ])
+  assert.equal(context.scheduler.tasks.size, 0)
+})
+
+test('POST 即使重放已完成任务也按响应内容直接完成且不再排轮询', async () => {
+  const context = setup({
+    createImpl: async payload => succeededChange(payload.request_id),
+  })
+  await selectInputs(context.session)
+
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.equal(context.scheduler.tasks.size, 0)
+  assert.equal(context.calls.area.length, 2)
+})
+
+test('复用结果已有面积时直接展示，仅对缺失面积的一期调用统计', async () => {
+  const reused = succeededChange('replace')
+  reused.before.area_status = 'SUCCEEDED'
+  reused.before.class_area_m2 = [10, 20, 30, 40, 50, 60]
+  reused.before.area_completed_at = '2026-09-10T00:00:03Z'
+  reused.before.area_failure_detail = null
+  const context = setup({
+    createImpl: async payload => ({ ...reused, request_id: payload.request_id }),
+  })
+  await selectInputs(context.session)
+
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.before.kind, 'ready')
+  assert.deepEqual(context.session.view.value.before.classAreaM2, [10, 20, 30, 40, 50, 60])
+  assert.equal(context.session.view.value.after.kind, 'ready')
+  assert.deepEqual(context.calls.area, [
+    { resultId: 'after-result', identitySha256: 'after-identity' },
+  ])
+})
+
+test('POST 网络超时后保留同一 request_id 并自动 GET 确认', async () => {
+  const context = setup({
+    createImpl: async () => {
+      throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
+    },
+  })
+  await selectInputs(context.session)
+
+  await context.session.detectChange()
+  const requestId = context.calls.create[0].request_id
+
+  assert.equal(context.session.view.value.change.kind, 'confirming')
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.get, [requestId])
+  assert.equal(context.session.view.value.change.kind, 'ready')
+})
+
+test('失败任务展示逐期原因，重试端点使用新 request_id 后继续自动轮询', async () => {
+  let shouldFail = true
+  const context = setup({
+    getImpl: async requestId => {
+      if (shouldFail) throw backendFailure()
+      return succeededChange(requestId)
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const originalRequestId = context.calls.create[0].request_id
+
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'failed')
+  assert.equal(context.session.view.value.change.retryable, true)
+  assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
+
+  shouldFail = false
+  await context.session.detectChange()
+  assert.equal(context.calls.retry.length, 1)
+  assert.equal(context.calls.retry[0].requestId, originalRequestId)
+  assert.notEqual(context.calls.retry[0].payload.request_id, originalRequestId)
+
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'ready')
+})
+
+test('处理中任务按用户写入 sessionStorage，重新创建同用户会话后继续轮询', async () => {
+  const storage = new MemoryStorage()
+  const first = setup({ storage, userId: 7 })
+  await selectInputs(first.session)
+  await first.session.detectChange()
+  const requestId = first.calls.create[0].request_id
+  first.session.destroy()
+
+  assert.equal(storage.values.has('change-analysis:7'), true)
+  assert.equal(storage.values.has('change-analysis:8'), false)
+
+  const otherUser = setup({ storage, userId: 8 })
+  assert.equal(otherUser.session.view.value.change.kind, 'idle')
+
+  const restored = setup({ storage, userId: 7 })
+  assert.equal(restored.session.view.value.change.kind, 'confirming')
+  assert.equal(restored.session.view.value.beforeImage.id, 1)
+  assert.equal(restored.session.view.value.afterImage.id, 2)
+  await restored.scheduler.runNext()
+
+  assert.deepEqual(restored.calls.get, [requestId])
+  assert.equal(restored.session.view.value.change.kind, 'ready')
+  assert.equal(storage.values.has('change-analysis:7'), false)
+  otherUser.session.destroy()
+})
+
+test('切换输入会取消旧轮询、清除恢复记录并忽略迟到结果', async () => {
+  const pending = Promise.withResolvers()
+  const context = setup({
+    getImpl: async () => pending.promise,
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const polling = context.scheduler.runNext()
+
+  await context.session.selectImage('after', { ...afterImage, id: 3, image_name: '新后期影像' })
+  pending.resolve(succeededChange(context.calls.create[0].request_id))
+  await polling
+
+  assert.equal(context.session.view.value.change.kind, 'idle')
+  assert.equal(context.session.view.value.after.kind, 'empty')
+  assert.equal(context.storage.values.has('change-analysis:7'), false)
+  assert.equal(context.scheduler.tasks.size, 0)
+})
+
+test('面积统计失败可单期重试，切换显示单位不会重新请求', async () => {
+  let failArea = true
+  const context = setup({
+    createImpl: async payload => succeededChange(payload.request_id),
+    areaImpl: async (resultId, identitySha256) => {
+      if (failArea && resultId === 'before-result') throw new Error('面积统计失败')
+      return {
+        result_id: resultId,
+        identity_sha256: identitySha256,
+        area_status: 'SUCCEEDED',
+        class_area_m2: [1, 2, 3, 4, 5, 6],
+        area_completed_at: '2026-09-10T00:00:06Z',
+        area_failure_detail: null,
+      }
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.before.kind, 'area-failed')
+  assert.equal(context.session.view.value.after.kind, 'ready')
+  failArea = false
+  await context.session.retryAreas('before')
+  assert.equal(context.session.view.value.before.kind, 'ready')
+
+  context.session.setUnit('m2')
+  context.session.setUnit('km2')
+  assert.equal(context.session.view.value.unit, 'km2')
+  assert.equal(context.calls.area.length, 3)
+})

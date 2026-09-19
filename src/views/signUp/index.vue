@@ -1,20 +1,27 @@
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { register } from '@/api/users'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import type { RegisterPayload } from '@/types/user'
+
+interface SignUpForm extends RegisterPayload {
+  confirmPassword: string
+}
+
 const usersStore = useUsersStore()
 //注册必备数据
-const form = ref({
+const form = ref<SignUpForm>({
   name: '',
   telNum: '',
   password: '',
   confirmPassword: ''
 })
-const signForm = ref(null)
-const rules = {
+const signForm = ref<FormInstance>()
+const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 2, max: 10, message: '用户名长度应在 2-10 字符之间', trigger: 'blur' }
@@ -30,26 +37,27 @@ const rules = {
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
     { validator: (rule, value, callback) => {
-        if (value !== form.value.password) {
-          callback(new Error('两次输入的密码不一致'))
-        } else {
-          callback()
-        }
-      }, trigger: 'blur' }
+      if (value !== form.value.password) {
+        callback(new Error('两次输入的密码不一致'))
+      } else {
+        callback()
+      }
+    }, trigger: 'blur' }
   ]
 }
 //返回按钮功能
 const router = useRouter()
 function backToLogin() {
-  signForm.value.resetFields()
+  signForm.value?.resetFields()
   router.push('/login')
 }
 //注册按钮功能
 function btnOk() {
-  signForm.value.validate(async (valid) => {
+  signForm.value?.validate(async (valid) => {
     if (valid) {
-      const res = await register(form.value)
-      usersStore.token = res.data.data.token
+      const auth = await register(form.value)
+      usersStore.token = auth.token
+      usersStore.userInfo = auth.userInfo
       ElMessage({
         message: '注册成功',
         type: 'success',
@@ -57,7 +65,7 @@ function btnOk() {
       router.push('/')
     } else {
       console.log('注册表单验证失败')
-      return false
+      return
     }
   })
 }
@@ -65,15 +73,38 @@ function btnOk() {
 
 <template>
   <div class="login-container">
-    <div class="logo-panel"></div>
+    <div class="logo-panel" />
 
     <div class="login-form-wrap">
-      <el-card class="login-card" shadow="always">
-        <el-button :icon="Back" class="back-btn" @click="backToLogin">返回</el-button>
-        <h2 class="form-title">用户注册</h2>
-        <el-form class="login-form" ref="signForm" :model="form" :rules="rules">
-          <el-form-item class="form-item-wrap" prop="name">
-            <el-input v-model="form.name" class="form-item" placeholder="请输入用户名">
+      <el-card
+        class="login-card"
+        shadow="always"
+      >
+        <el-button
+          :icon="Back"
+          class="back-btn"
+          @click="backToLogin"
+        >
+          返回
+        </el-button>
+        <h2 class="form-title">
+          用户注册
+        </h2>
+        <el-form
+          ref="signForm"
+          class="login-form"
+          :model="form"
+          :rules="rules"
+        >
+          <el-form-item
+            class="form-item-wrap"
+            prop="name"
+          >
+            <el-input
+              v-model="form.name"
+              class="form-item"
+              placeholder="请输入用户名"
+            >
               <template #prefix>
                 <el-icon>
                   <Avatar />
@@ -81,8 +112,15 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="telNum">
-            <el-input v-model="form.telNum" class="form-item" placeholder="请输入手机号">
+          <el-form-item
+            class="form-item-wrap"
+            prop="telNum"
+          >
+            <el-input
+              v-model="form.telNum"
+              class="form-item"
+              placeholder="请输入手机号"
+            >
               <template #prefix>
                 <el-icon>
                   <Cellphone />
@@ -90,8 +128,17 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="password">
-            <el-input v-model="form.password" class="form-item" placeholder="请输入密码" type="password" show-password>
+          <el-form-item
+            class="form-item-wrap"
+            prop="password"
+          >
+            <el-input
+              v-model="form.password"
+              class="form-item"
+              placeholder="请输入密码"
+              type="password"
+              show-password
+            >
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -99,9 +146,17 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item class="form-item-wrap" prop="confirmPassword">
-            <el-input v-model="form.confirmPassword" class="form-item" placeholder="请再次输入密码" type="password"
-              show-password>
+          <el-form-item
+            class="form-item-wrap"
+            prop="confirmPassword"
+          >
+            <el-input
+              v-model="form.confirmPassword"
+              class="form-item"
+              placeholder="请再次输入密码"
+              type="password"
+              show-password
+            >
               <template #prefix>
                 <el-icon>
                   <Key />
@@ -110,7 +165,13 @@ function btnOk() {
             </el-input>
           </el-form-item>
           <div class="action-row single-action-row">
-            <el-button type="primary" class="action-btn" @click="btnOk()">注册完成</el-button>
+            <el-button
+              type="primary"
+              class="action-btn"
+              @click="btnOk()"
+            >
+              注册完成
+            </el-button>
           </div>
         </el-form>
       </el-card>

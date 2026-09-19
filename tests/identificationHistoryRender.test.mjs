@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import { createRenderer, defineComponent, h, nextTick } from 'vue'
+import { get as getProjection } from 'ol/proj.js'
+
+const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
+const calls = []
+const layers = []
+const fits = []
+const map = {
+  getView: () => ({ getProjection: () => getProjection('EPSG:3857'), fit: extent => fits.push(extent) }),
+  addLayer: layer => layers.push(layer), removeLayer: () => {},
+}
+globalThis.__historyRenderTest = { calls, map }
+const stub = 'import { defineComponent, h } from "vue"; export default defineComponent({ setup(_, { slots }) { return () => h("div", slots.default ? slots.default() : []) } })'
+const server = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  server: { middlewareMode: true, hmr: false },
+  plugins: [{
+    name: 'history-render-component-test',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id.startsWith('@/')) return '\0history-test:' + id
+    },
+    async load(id) {
+      if (id === componentPath || id.replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {
+        const { descriptor } = parse(await readFile(componentPath, 'utf8'))
+        return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
+      }
+      if (!id.startsWith('\0history-test:')) return
+      if (id.endsWith('BaseOlMap.vue')) return 'import { defineComponent, onMounted, h } from "vue"; export default defineComponent({ emits: ["ready", "destroyed"], setup(_, { emit }) { onMounted(() => emit("ready", globalThis.__historyRenderTest.map)); return () => h("div") } })'
+      if (id.endsWith('.vue')) return stub
+      if (id.endsWith('api/identificationResults')) return 'export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }'
+      if (id.endsWith('api/images')) return 'export const getImageDetails = () => {}'
+      if (id.endsWith('utils/apiError')) return 'export const getApiErrorMessage = e => e.message'
+      if (id.endsWith('historyImagePreview')) return 'export const createHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
+    },
+    async transform(code, id) {
+      if (id.split('?')[0].replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {
+        const { transformWithEsbuild } = await import('vite')
+        return transformWithEsbuild(code, componentPath + '.ts', { loader: 'ts' })
+      }
+    },
+  }],
+})
+const { default: Detail } = await server.ssrLoadModule(componentPath)
+const renderer = createRenderer({
+  createElement: tag => ({ tag, children: [] }), createText: text => ({ text }), createComment: text => ({ text }),
+  setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
+  parentNode: node => node.parent, nextSibling: () => null, patchProp: (node, key, previous, value) => { node[key] = value },
+  insert(node, parent) { node.parent = parent; parent.children.push(node) }, remove: () => {},
+})
+const detail = {
+  result_id: 'result-1', status: 'SUCCEEDED', source: null, classes: [{ id: 0 }, { id: 1 }],
+  completed_at: null, area_completed_at: null, area_status: 'SUCCEEDED', class_area_m2: [1, 2, 0, 0, 0, 0],
+  render_status: 'AVAILABLE', render_error: null, crs_label: 'EPSG:4528 · CGCS2000 / 3-degree Gauss-Kruger zone 40',
+  grid: { crs: 'EPSG:4528', bounds: [40558753.6, 3571462.4, 40558755.2, 3571463.2], width: 2, height: 1, resolution: [0.8, 0.8] },
+  render_grid: { crs: 'EPSG:3857', bounds: [13000000, 3700000, 13002000, 3701000] },
+}
+const mounted = []
+function mount(data) {
+  const root = { children: [] }
+  const app = renderer.createApp(Detail, { detail: data, unit: 'm2' })
+  const element = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default ? slots.default() : []) } })
+  app.component('ElTag', element)
+  app.component('ElButton', element)
+  app.directive('loading', {})
+  app.mount(root)
+  mounted.push(app)
+  return root
+}
+async function settle() { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
+function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
+test.after(async () => { mounted.forEach(app => app.unmount()); await server.close(); delete globalThis.__historyRenderTest })
+
+test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和定位', async () => {
+  const root = mount(detail)
+  await settle()
+  assert.equal(calls[0].params.srs, 'EPSG:3857')
+  assert.equal(calls[0].params.bbox, detail.render_grid.bounds.join(','))
+  assert.equal(calls[0].params.width / calls[0].params.height, 2)
+  assert.deepEqual(layers[0].getSource().getImageExtent(), detail.render_grid.bounds)
+  assert.equal(layers[0].getSource().getProjection().getCode(), 'EPSG:3857')
+  assert.deepEqual(fits[0], detail.render_grid.bounds)
+  assert.ok(!textOf(root).includes('getCode'))
+})
+
+test('投影不可用时显示中文原因且不请求 PNG', async () => {
+  const count = calls.length
+  const message = '分类图坐标系或范围无法转换为地图坐标，请检查空间网格信息'
+  const root = mount({ ...detail, render_grid: null, render_error: message })
+  await settle()
+  assert.equal(calls.length, count)
+  assert.ok(textOf(root).includes(message))
+})
+
+
+test('缺失原始网格字段时仍能查看详情和投影错误原因', async () => {
+  const message = '分类图坐标系或范围无法转换为地图坐标，请检查空间网格信息'
+  const root = mount({ ...detail, grid: { ...detail.grid, crs: null, bounds: null, resolution: null, width: null, height: null }, render_grid: null, render_error: message })
+  await settle()
+  assert.ok(textOf(root).includes(message))
+  assert.ok(textOf(root).includes('未记录'))
+})
+
+
+test('坐标系显示简短名称，原始定义放在默认折叠的详情中', async () => {
+  const definition = 'PROJCS["CGCS2000 / 3-degree Gauss-Kruger zone 40",AUTHORITY["EPSG","4528"]]'
+  const root = mount({ ...detail, grid: { ...detail.grid, crs: definition } })
+  await settle()
+  const nodes = []
+  function walk(node) { nodes.push(node); (node.children || []).forEach(walk) }
+  walk(root)
+  const disclosure = nodes.find(node => node.tag === 'details')
+  assert.ok(disclosure, '完整定义应放入原生 details')
+  assert.ok(!disclosure.open, '默认折叠')
+  assert.ok(textOf(disclosure).includes('查看完整定义'))
+  assert.ok(textOf(disclosure).includes(definition))
+  assert.ok(nodes.some(node => node.tag === 'dd' && node.text === detail.crs_label))
+})
