@@ -53,3 +53,13 @@ export function getChangeResult(
     silentError: true,
   })
 }
+
+export type ChangeReportUnit = 'm2' | 'ha' | 'km2'
+
+export function getChangeHistoryReport(resultId: number, unit: ChangeReportUnit): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
+    params: { unit },
+    responseType: 'blob',
+    silentError: true,
+  })
+}

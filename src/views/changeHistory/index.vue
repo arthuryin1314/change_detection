@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getChangeHistory, listChangeHistory } from '@/api/changeResults'
 import { getImageDetails } from '@/api/images'
@@ -12,12 +12,14 @@ import ResultSourceSummary from '@/views/history/components/ResultSourceSummary.
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
 import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
 import { useResultHistoryPage } from '@/views/history/useResultHistoryPage'
+import ChangeReportPreview from './ChangeReportPreview.vue'
 
 defineOptions({
   name: 'ChangeHistoryView',
 })
 
 const router = useRouter()
+const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 
 const {
   session,
@@ -65,6 +67,10 @@ function formatDate(value: string | null): string {
     timeStyle: 'medium',
     hour12: false,
   }).format(new Date(value))
+}
+
+function openReport(): void {
+  if (sessionView.value.detail !== null && reportPreview.value !== null) reportPreview.value.open()
 }
 
 function setImagePreviewVisible(value: boolean): void {
@@ -120,13 +126,8 @@ function setImagePreviewVisible(value: boolean): void {
           <el-button @click="backToList">
             返回列表
           </el-button>
-          <el-button
-            type="primary"
-            plain
-            @click="session.refreshDetail"
-          >
-            刷新
-          </el-button>
+          <el-button type="primary" plain @click="openReport">预览 PDF 报告</el-button>
+          <el-button @click="session.refreshDetail">刷新</el-button>
         </div>
       </header>
 
@@ -165,6 +166,13 @@ function setImagePreviewVisible(value: boolean): void {
       </section>
     </article>
   </ResultHistoryPage>
+
+  <ChangeReportPreview
+    ref="reportPreview"
+    v-if="sessionView.detail !== null"
+    :result-id="sessionView.detail.result_id"
+    :unit="sessionView.unit"
+  />
 
   <ImagePreviewDialog
     :model-value="imagePreviewView.visible"
