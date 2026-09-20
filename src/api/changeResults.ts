@@ -60,6 +60,7 @@ export function getChangeHistoryReport(resultId: number, unit: ChangeReportUnit)
   return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
     params: { unit },
     responseType: 'blob',
+    timeout: 120000,
     silentError: true,
   })
 }
