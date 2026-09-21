@@ -1,61 +1,86 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
-import { getChangeHistoryReport, type ChangeReportUnit } from '@/api/changeResults'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { computed, shallowRef } from 'vue'
+import { getChangeReport, type ChangeReportUnit } from '@/api/changeResults'
+import { useChangeReport } from '@/views/change/useChangeReport'
 
 const props = defineProps<{ resultId: number; unit: ChangeReportUnit }>()
-const visible = ref(false)
-const loading = ref(false)
-const error = ref<string | null>(null)
-const blobUrl = ref<string | null>(null)
-let requestId = 0
+const visible = shallowRef(false)
+const report = useChangeReport({
+  api: { getReport: getChangeReport },
+})
+const reportError = computed(() => report.error.value)
+const reportLoading = computed(() => report.isLoading.value)
+const reportUrl = computed(() => report.blobUrl.value)
+const filename = computed(() => `变化检测报告-${report.resultId.value || props.resultId}-${report.unit.value || props.unit}.pdf`)
 
-function release(): void {
-  if (blobUrl.value !== null) {
-    URL.revokeObjectURL(blobUrl.value)
-    blobUrl.value = null
-  }
-}
 async function open(): Promise<void> {
-  const currentRequestId = ++requestId
-  loading.value = true
-  error.value = null
   visible.value = true
-  release()
-  try {
-    const data = await getChangeHistoryReport(props.resultId, props.unit)
-    if (currentRequestId !== requestId) return
-    const blob = data.type === 'application/pdf' ? data : new Blob([data], { type: 'application/pdf' })
-    blobUrl.value = URL.createObjectURL(blob)
-    visible.value = true
-  } catch (cause) {
-    if (currentRequestId === requestId) {
-      error.value = getApiErrorMessage(cause, '生成 PDF 报告失败')
-      visible.value = true
-    }
-  } finally {
-    if (currentRequestId === requestId) { loading.value = false }
-  }
+  await report.open(props.resultId, props.unit)
 }
+
 function close(): void {
-  requestId += 1
   visible.value = false
-  release()
+  report.close()
 }
-onBeforeUnmount(close)
-defineExpose({ open, loading, error })
+
+function retry(): void {
+  void report.retry()
+}
+
+defineExpose({
+  open,
+  loading: reportLoading,
+  error: reportError,
+})
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="PDF 报告预览" width="min(1100px, 92vw)" @closed="release">
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <div v-else-if="loading" class="pdf-loading" role="status">正在生成 PDF 报告，请稍候…</div>
-    <div v-else-if="blobUrl" class="pdf-frame">
-      <iframe :src="blobUrl" title="PDF 报告预览" />
+  <el-dialog
+    v-model="visible"
+    title="PDF 报告预览"
+    width="min(1100px, 92vw)"
+    @closed="close"
+  >
+    <el-alert
+      v-if="reportError"
+      :title="reportError"
+      type="error"
+      :closable="false"
+    />
+    <div
+      v-else-if="reportLoading"
+      class="pdf-loading"
+      role="status"
+    >
+      正在生成 PDF 报告，请稍候…
+    </div>
+    <div
+      v-else-if="reportUrl"
+      class="pdf-frame"
+    >
+      <iframe
+        :src="reportUrl"
+        title="PDF 报告预览"
+      />
     </div>
     <template #footer>
-      <a v-if="blobUrl" class="download-link" :href="blobUrl" download="变化检测报告.pdf">导出 PDF</a>
-      <el-button @click="close">关闭</el-button>
+      <el-button
+        v-if="reportError"
+        @click="retry"
+      >
+        重试
+      </el-button>
+      <el-button
+        v-if="reportUrl"
+        class="download-link"
+        link
+        @click="report.download(filename)"
+      >
+        导出 PDF
+      </el-button>
+      <el-button @click="close">
+        关闭
+      </el-button>
     </template>
   </el-dialog>
 </template>

@@ -88,6 +88,13 @@ export interface ChangeSessionOptions {
   storage?: ChangeSessionStorage
 }
 
+export interface ChangeReportReference {
+  changeResultId: number
+  beforeImageName: string
+  afterImageName: string
+  detectedAt: string
+}
+
 export interface ChangeSessionView {
   models: ModelRecord[]
   selectedModelId: number | null
@@ -99,6 +106,7 @@ export interface ChangeSessionView {
   after: ChangePeriodState
   change: ChangeMatrixState
   canDetectChange: boolean
+  lastSuccessfulReport: ChangeReportReference | null
 }
 
 export interface ChangeSession {
@@ -272,6 +280,7 @@ export function createChangeSession(
   const unit = shallowRef<AreaUnit>('ha')
   const isLoadingModels = shallowRef(false)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
+  const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
   const slots: Record<ChangePeriod, PeriodSlot> = {
     before: createSlot(),
     after: createSlot(),
@@ -297,6 +306,7 @@ export function createChangeSession(
     after: slots.after.state.value,
     change: change.value,
     canDetectChange: currentInputs() !== null,
+    lastSuccessfulReport: lastSuccessfulReport.value,
   }))
 
   function currentInputs(): ChangeInputs | null {
@@ -531,6 +541,12 @@ export function createChangeSession(
     removeStoredJob()
     const result = response as ChangeResultDetail
     change.value = { kind: 'ready', requestId: job.requestId, result }
+    lastSuccessfulReport.value = {
+      changeResultId: result.result_id,
+      beforeImageName: job.beforeImage.image_name,
+      afterImageName: job.afterImage.image_name,
+      detectedAt: result.calculated_at,
+    }
     const before: MatchedResult = {
       image: job.beforeImage,
       modelId: job.modelId,

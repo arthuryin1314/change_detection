@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identificationResults'
@@ -14,6 +14,7 @@ import type { ImageRecord } from '@/types/image'
 import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
+import ChangeReportPreview from '@/views/changeHistory/ChangeReportPreview.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const usersStore = useUsersStore()
@@ -28,6 +29,7 @@ const session = createChangeSession({
   userId: usersStore.userInfo?.id,
 })
 const sessionView = session.view
+const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 
 const selectedModelId = computed<number | null>({
   get: () => sessionView.value.selectedModelId,
@@ -61,6 +63,12 @@ function detectChange(): void {
 
 function refreshChange(): void {
   void session.refreshChange()
+}
+
+function openReport(): void {
+  if (sessionView.value.lastSuccessfulReport !== null && reportPreview.value !== null) {
+    void reportPreview.value.open()
+  }
 }
 
 onMounted(() => {
@@ -152,6 +160,32 @@ onBeforeUnmount(session.destroy)
       :can-detect="sessionView.canDetectChange"
       @detect="detectChange"
       @refresh="refreshChange"
+    />
+    <section
+      v-if="sessionView.lastSuccessfulReport !== null"
+      class="report-card"
+    >
+      <div>
+        <p class="report-kicker">
+          最近一次成功结果
+        </p>
+        <h2>{{ sessionView.lastSuccessfulReport.beforeImageName }} → {{ sessionView.lastSuccessfulReport.afterImageName }}</h2>
+        <p>结果 #{{ sessionView.lastSuccessfulReport.changeResultId }} · 检测时间 {{ sessionView.lastSuccessfulReport.detectedAt }}</p>
+      </div>
+      <el-button
+        type="primary"
+        plain
+        @click="openReport"
+      >
+        预览 PDF 报告
+      </el-button>
+    </section>
+
+    <ChangeReportPreview
+      v-if="sessionView.lastSuccessfulReport !== null"
+      ref="reportPreview"
+      :result-id="sessionView.lastSuccessfulReport.changeResultId"
+      :unit="sessionView.unit"
     />
   </main>
 </template>
@@ -258,4 +292,23 @@ h1 {
     width: 100% !important;
   }
 }
+
+.report-card {
+  display: flex;
+  max-width: 1500px;
+  margin: 20px auto 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid #dbe5f0;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.report-card h2,
+.report-card p { margin: 0; }
+.report-card h2 { margin-top: 4px; color: #172033; font-size: 18px; }
+.report-card p:last-child { margin-top: 6px; color: #667085; font-size: 13px; }
+.report-kicker { color: #2563eb; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
 </style>

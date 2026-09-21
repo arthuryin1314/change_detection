@@ -56,11 +56,12 @@ export function getChangeResult(
 
 export type ChangeReportUnit = 'm2' | 'ha' | 'km2'
 
-export function getChangeHistoryReport(resultId: number, unit: ChangeReportUnit): Promise<Blob> {
+export function getChangeReport(resultId: number, unit: ChangeReportUnit, signal?: AbortSignal): Promise<Blob> {
   return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
     params: { unit },
     responseType: 'blob',
     timeout: 120000,
+    signal,
     silentError: true,
   })
 }

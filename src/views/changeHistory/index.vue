@@ -126,8 +126,16 @@ function setImagePreviewVisible(value: boolean): void {
           <el-button @click="backToList">
             返回列表
           </el-button>
-          <el-button type="primary" plain @click="openReport">预览 PDF 报告</el-button>
-          <el-button @click="session.refreshDetail">刷新</el-button>
+          <el-button
+            type="primary"
+            plain
+            @click="openReport"
+          >
+            预览 PDF 报告
+          </el-button>
+          <el-button @click="session.refreshDetail">
+            刷新
+          </el-button>
         </div>
       </header>
 
@@ -168,8 +176,8 @@ function setImagePreviewVisible(value: boolean): void {
   </ResultHistoryPage>
 
   <ChangeReportPreview
-    ref="reportPreview"
     v-if="sessionView.detail !== null"
+    ref="reportPreview"
     :result-id="sessionView.detail.result_id"
     :unit="sessionView.unit"
   />
