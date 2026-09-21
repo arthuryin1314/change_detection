@@ -66,3 +66,53 @@ test('legacy report errors are parsed from blob JSON', async () => {
   assert.equal(context.report.status.value, 'error')
   assert.match(context.report.error.value, /before：area/)
 })
+
+test('new request clears old blob before the replacement arrives', async () => {
+  const context = setup()
+  const first = context.report.open(150, 'ha')
+  context.pending[0].resolve(new Blob(['old'], { type: 'application/pdf' }))
+  await first
+  assert.equal(context.report.status.value, 'ready')
+
+  const second = context.report.open(150, 'm2')
+  assert.equal(context.report.blobUrl.value, null)
+  assert.equal(context.report.blob.value, null)
+  context.pending[1].resolve(new Blob(['new'], { type: 'application/pdf' }))
+  await second
+  assert.equal(await context.report.blob.value.text(), 'new')
+})
+
+test('download uses the current blob URL without requesting another report', async () => {
+  const context = setup()
+  const originalCreateObjectURL = URL.createObjectURL
+  const originalRevokeObjectURL = URL.revokeObjectURL
+  const originalDocument = globalThis.document
+  let createdBlob = null
+  const anchors = []
+  URL.createObjectURL = blob => {
+    createdBlob = blob
+    return 'blob:current-report'
+  }
+  URL.revokeObjectURL = () => {}
+  globalThis.document = {
+    createElement() {
+      const anchor = { href: '', download: '', click() { anchors.push(this) } }
+      return anchor
+    },
+  }
+  try {
+    const request = context.report.open(150, 'ha')
+    context.pending[0].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
+    await request
+    context.report.download('report.pdf')
+    assert.equal(anchors.length, 1)
+    assert.equal(anchors[0].href, 'blob:current-report')
+    assert.equal(anchors[0].download, 'report.pdf')
+    assert.equal(createdBlob.type, 'application/pdf')
+    assert.equal(context.calls.length, 1)
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL
+    URL.revokeObjectURL = originalRevokeObjectURL
+    globalThis.document = originalDocument
+  }
+})
