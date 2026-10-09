@@ -1,0 +1,555 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import type Map from 'ol/Map.js'
+import ImageLayer from 'ol/layer/Image.js'
+import ImageStatic from 'ol/source/ImageStatic.js'
+import { transformExtent } from 'ol/proj.js'
+import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import type { MapScene } from '@/stores/mapView'
+import {
+  getChangeResultArtifact,
+  getChangeResultArtifacts,
+} from '@/api/changeResults'
+import { renderIdentificationResult } from '@/api/identificationResults'
+import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+import type {
+  ChangeArtifactDescriptor,
+  ChangeResultArtifacts,
+  ChangeResultDetail,
+} from '@/types/changeResult'
+import {
+  buildTransitionEntries,
+  hasTransitionSnapshot,
+  legacyTransitionMessage,
+  transitionTotals,
+  type TransitionEntry,
+  type TransitionLegendItem,
+} from './changeResultVisualization'
+
+type VisualizationMode = 'transition' | 'before' | 'after' | 'overlay'
+
+const props = defineProps<{
+  result: ChangeResultDetail
+  unit: AreaUnit
+  scene: MapScene
+}>()
+
+const mapInstance = shallowRef<Map | null>(null)
+const activeMode = shallowRef<VisualizationMode>('transition')
+const selectedCode = shallowRef<number | null>(null)
+const transitionUrl = shallowRef<string | null>(null)
+const highlightedTransitionUrl = shallowRef<string | null>(null)
+const transitionBlob = shallowRef<Blob | null>(null)
+const beforeUrl = shallowRef<string | null>(null)
+const afterUrl = shallowRef<string | null>(null)
+const legend = shallowRef<TransitionLegendItem[] | null>(null)
+const artifacts = shallowRef<ChangeResultArtifacts | null>(null)
+const loading = shallowRef(false)
+const error = shallowRef<string | null>(null)
+const transitionLayers: ImageLayer<ImageStatic>[] = []
+const ownedUrls = new Set<string>()
+let requestRevision = 0
+let highlightRevision = 0
+let abortController: AbortController | null = null
+let mapFitted = false
+type ArtifactKey = 'transition_geotiff' | 'visualization_png' | 'legend'
+
+const resultGrid = computed(() => {
+  const grid = props.result.grid
+  if (
+    grid === undefined
+    || typeof grid.crs !== 'string'
+    || !Array.isArray(grid.bounds)
+    || grid.bounds.length !== 4
+    || grid.bounds.some(value => !Number.isFinite(value))
+  ) return null
+  const [minX, minY, maxX, maxY] = grid.bounds
+  if (maxX <= minX || maxY <= minY) return null
+  return { crs: grid.crs, bounds: [minX, minY, maxX, maxY] as [number, number, number, number] }
+})
+
+const legacyMessage = computed(() => legacyTransitionMessage(props.result))
+const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.result, legend.value))
+const totals = computed(() => transitionTotals(props.result))
+const hasVisualArtifact = computed(() => transitionUrl.value !== null)
+const hasClassificationImages = computed(() => beforeUrl.value !== null || afterUrl.value !== null)
+
+function descriptor(name: ArtifactKey): ChangeArtifactDescriptor | null {
+  const value = artifacts.value?.[name]
+  return value === undefined ? null : value
+}
+
+function releaseUrl(target: { value: string | null }): void {
+  const url = target.value
+  if (url === null) return
+  URL.revokeObjectURL(url)
+  ownedUrls.delete(url)
+  target.value = null
+}
+
+function releaseImages(): void {
+  releaseUrl(transitionUrl)
+  releaseUrl(highlightedTransitionUrl)
+  transitionBlob.value = null
+  releaseUrl(beforeUrl)
+  releaseUrl(afterUrl)
+}
+
+function createUrl(blob: Blob): string {
+  const url = URL.createObjectURL(blob)
+  ownedUrls.add(url)
+  return url
+}
+
+function parseLegend(value: unknown): TransitionLegendItem[] | null {
+  if (typeof value !== 'object' || value === null) return null
+  const transitions = (value as { transitions?: unknown }).transitions
+  if (!Array.isArray(transitions)) return null
+  const parsed: TransitionLegendItem[] = []
+  for (const item of transitions) {
+    if (typeof item !== 'object' || item === null) continue
+    const candidate = item as Record<string, unknown>
+    const before = candidate.before
+    const after = candidate.after
+    if (
+      typeof candidate.code !== 'number'
+      || typeof candidate.color !== 'string'
+      || typeof before !== 'object' || before === null
+      || typeof after !== 'object' || after === null
+    ) continue
+    const beforeValue = before as Record<string, unknown>
+    const afterValue = after as Record<string, unknown>
+    if (
+      typeof beforeValue.id !== 'number' || typeof beforeValue.name !== 'string'
+      || typeof afterValue.id !== 'number' || typeof afterValue.name !== 'string'
+    ) continue
+    parsed.push({
+      code: candidate.code,
+      color: candidate.color,
+      before: { id: beforeValue.id, name: beforeValue.name, color: typeof beforeValue.color === 'string' ? beforeValue.color : undefined },
+      after: { id: afterValue.id, name: afterValue.name, color: typeof afterValue.color === 'string' ? afterValue.color : undefined },
+    })
+  }
+  return parsed
+}
+
+function renderSize(): { width: number; height: number } {
+  const visual = descriptor('visualization_png')
+  const grid = props.result.grid
+  const width = visual?.width || grid?.width || 1024
+  const height = visual?.height || grid?.height || 1024
+  const scale = Math.min(1, 1600 / Math.max(width, height))
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
+}
+
+async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
+  let metadata = result.artifacts || null
+  if (metadata === null) metadata = await getChangeResultArtifacts(result.request_id)
+  if (revision !== requestRevision || signal.aborted) return
+  artifacts.value = metadata
+
+  const visual = metadata?.visualization_png
+  if (visual !== undefined) {
+    const blob = await getChangeResultArtifact(result.request_id, visual.filename, signal)
+    if (revision !== requestRevision || signal.aborted) return
+    transitionBlob.value = blob
+    transitionUrl.value = createUrl(blob)
+  }
+
+  const legendDescriptor = metadata?.legend
+  if (legendDescriptor !== undefined) {
+    const blob = await getChangeResultArtifact(result.request_id, legendDescriptor.filename, signal)
+    if (revision !== requestRevision || signal.aborted) return
+    legend.value = parseLegend(JSON.parse(await blob.text()))
+  }
+}
+
+async function loadClassificationImages(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
+  const grid = resultGrid.value
+  if (grid === null) return
+  const size = renderSize()
+  const classes = result.classes.map(item => item.id)
+  const params = {
+    bbox: grid.bounds.join(','),
+    width: size.width,
+    height: size.height,
+    srs: grid.crs,
+    classes,
+  }
+  const [before, after] = await Promise.all([
+    renderIdentificationResult(result.before.result_id, params),
+    renderIdentificationResult(result.after.result_id, params),
+  ])
+  if (revision !== requestRevision || signal.aborted) return
+  beforeUrl.value = createUrl(before)
+  afterUrl.value = createUrl(after)
+}
+
+async function loadResources(result: ChangeResultDetail): Promise<void> {
+  requestRevision += 1
+  const revision = requestRevision
+  abortController?.abort()
+  const controller = new AbortController()
+  abortController = controller
+  releaseImages()
+  artifacts.value = null
+  legend.value = null
+  selectedCode.value = null
+  highlightRevision += 1
+  mapFitted = false
+  error.value = null
+  loading.value = true
+  if (!hasTransitionSnapshot(result)) {
+    loading.value = false
+    return
+  }
+  try {
+    const outcomes = await Promise.allSettled([
+      loadVisualization(result, controller.signal, revision),
+      loadClassificationImages(result, controller.signal, revision),
+    ])
+    if (outcomes.every(outcome => outcome.status === 'rejected') && revision === requestRevision) {
+      const rejected = outcomes.find(outcome => outcome.status === 'rejected')
+      if (rejected !== undefined && rejected.status === 'rejected') throw rejected.reason
+    }
+  } catch (reason) {
+    if (revision === requestRevision && !controller.signal.aborted) {
+      error.value = reason instanceof Error ? reason.message : '变化结果可视化加载失败'
+    }
+  } finally {
+    if (revision === requestRevision) loading.value = false
+  }
+}
+
+function onMapReady(map: Map): void {
+  mapInstance.value = map
+}
+
+function removeLayers(): void {
+  const map = mapInstance.value
+  if (map === null) return
+  for (const layer of transitionLayers.splice(0)) map.removeLayer(layer)
+}
+
+function addLayer(url: string | null, opacity: number, zIndex: number): void {
+  const map = mapInstance.value
+  const grid = resultGrid.value
+  if (map === null || grid === null || url === null) return
+  const extent = transformExtent(grid.bounds, grid.crs, 'EPSG:3857')
+  const layer = new ImageLayer({
+    source: new ImageStatic({ url, imageExtent: extent, projection: 'EPSG:3857' }),
+    opacity,
+    zIndex,
+  })
+  map.addLayer(layer)
+  transitionLayers.push(layer)
+}
+
+function updateMapLayers(): void {
+  removeLayers()
+  const transitionOpacity = selectedCode.value === null ? 0.9 : 1
+  if (activeMode.value === 'transition') addLayer(highlightedTransitionUrl.value || transitionUrl.value, transitionOpacity, 20)
+  if (activeMode.value === 'before') addLayer(beforeUrl.value, 0.95, 20)
+  if (activeMode.value === 'after') addLayer(afterUrl.value, 0.95, 20)
+  if (activeMode.value === 'overlay') {
+    addLayer(beforeUrl.value, 0.48, 20)
+    addLayer(afterUrl.value, 0.64, 21)
+  }
+  const map = mapInstance.value
+  const grid = resultGrid.value
+  if (map !== null && grid !== null && !mapFitted) {
+    map.getView().fit(transformExtent(grid.bounds, grid.crs, 'EPSG:3857'), {
+      padding: [42, 42, 42, 42],
+      maxZoom: 16,
+      duration: 0,
+    })
+    mapFitted = true
+  }
+}
+
+function selectEntry(entry: TransitionEntry): void {
+  selectedCode.value = entry.code
+  activeMode.value = 'transition'
+  highlightRevision += 1
+  void buildHighlight(entry, highlightRevision)
+  updateMapLayers()
+  const row = document.getElementById(`transition-row-${entry.code}`)
+  row?.scrollIntoView({ block: 'nearest' })
+}
+
+function parseHexColor(value: string): [number, number, number] | null {
+  const match = /^#([0-9a-f]{6})$/i.exec(value)
+  if (match === null) return null
+  return [
+    Number.parseInt(match[1].slice(0, 2), 16),
+    Number.parseInt(match[1].slice(2, 4), 16),
+    Number.parseInt(match[1].slice(4, 6), 16),
+  ]
+}
+
+async function buildHighlight(entry: TransitionEntry, revision: number): Promise<void> {
+  const source = transitionBlob.value
+  const sourceUrl = transitionUrl.value
+  if (source === null || sourceUrl === null || typeof createImageBitmap !== 'function') return
+  const color = parseHexColor(entry.color)
+  if (color === null) return
+  try {
+    const bitmap = await createImageBitmap(source)
+    if (revision !== highlightRevision) {
+      bitmap.close()
+      return
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext('2d')
+    if (context === null) {
+      bitmap.close()
+      return
+    }
+    context.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    const image = context.getImageData(0, 0, canvas.width, canvas.height)
+    for (let index = 0; index < image.data.length; index += 4) {
+      const matches = image.data[index] === color[0]
+        && image.data[index + 1] === color[1]
+        && image.data[index + 2] === color[2]
+        && image.data[index + 3] > 0
+      if (!matches) image.data[index + 3] = Math.round(image.data[index + 3] * 0.12)
+    }
+    context.putImageData(image, 0, 0)
+    const highlightedBlob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (highlightedBlob === null || revision !== highlightRevision || transitionUrl.value !== sourceUrl) return
+    releaseUrl(highlightedTransitionUrl)
+    highlightedTransitionUrl.value = createUrl(highlightedBlob)
+    updateMapLayers()
+  } catch {
+    // The original artifact remains visible when a browser lacks canvas support.
+  }
+}
+
+function formatCount(value: number): string {
+  return new Intl.NumberFormat('zh-CN').format(value)
+}
+
+watch(
+  () => props.result.request_id,
+  () => { void loadResources(props.result) },
+  { immediate: true },
+)
+watch(
+  [mapInstance, transitionUrl, beforeUrl, afterUrl, activeMode, selectedCode],
+  updateMapLayers,
+)
+
+onBeforeUnmount(() => {
+  requestRevision += 1
+  highlightRevision += 1
+  abortController?.abort()
+  removeLayers()
+  releaseImages()
+  for (const url of ownedUrls) URL.revokeObjectURL(url)
+  ownedUrls.clear()
+})
+</script>
+
+<template>
+  <section class="visualization-panel">
+    <header class="visualization-heading">
+      <div>
+        <p class="visualization-kicker">
+          DIRECTED TRANSITIONS
+        </p>
+        <h3>变化结果可视化</h3>
+        <p>主图显示实际发生的有向类别转移；可切换前后分类图检查对照关系。</p>
+      </div>
+      <div
+        class="mode-tabs"
+        role="tablist"
+        aria-label="变化结果图层"
+      >
+        <button
+          :class="{ active: activeMode === 'transition' }"
+          type="button"
+          @click="activeMode = 'transition'"
+        >
+          转移主图
+        </button>
+        <button
+          :class="{ active: activeMode === 'before' }"
+          type="button"
+          @click="activeMode = 'before'"
+        >
+          变化前分类
+        </button>
+        <button
+          :class="{ active: activeMode === 'after' }"
+          type="button"
+          @click="activeMode = 'after'"
+        >
+          变化后分类
+        </button>
+        <button
+          :class="{ active: activeMode === 'overlay' }"
+          type="button"
+          @click="activeMode = 'overlay'"
+        >
+          前后叠加
+        </button>
+      </div>
+    </header>
+
+    <div
+      v-if="loading"
+      class="visualization-state"
+    >
+      正在加载变化结果图层…
+    </div>
+    <div
+      v-else-if="error !== null"
+      class="visualization-state error-state"
+    >
+      {{ error }}
+    </div>
+    <div
+      v-else-if="legacyMessage !== ''"
+      class="visualization-state legacy-state"
+    >
+      {{ legacyMessage }}
+    </div>
+    <div
+      v-else
+      class="visualization-body"
+    >
+      <div class="map-frame">
+        <BaseOlMap
+          :scene="scene"
+          :initial-zoom="4"
+          @ready="onMapReady"
+        />
+        <span
+          v-if="!hasVisualArtifact && activeMode === 'transition'"
+          class="map-note"
+        >未找到转移可视化 artifact</span>
+        <span
+          v-if="!hasClassificationImages && activeMode !== 'transition'"
+          class="map-note"
+        >未找到前后分类图</span>
+      </div>
+      <aside class="transition-sidebar">
+        <div class="summary-grid">
+          <div><span>未变化</span><strong>{{ formatCount(totals.unchangedPixelCount) }}</strong><small>像元</small><em>{{ formatAreaFromM2(totals.unchangedAreaM2, unit) }} {{ AREA_UNIT_LABELS[unit] }}</em></div>
+          <div><span>NoData</span><strong>{{ formatCount(totals.nodataPixelCount) }}</strong><small>像元</small><em>{{ formatAreaFromM2(totals.nodataAreaM2, unit) }} {{ AREA_UNIT_LABELS[unit] }}</em></div>
+        </div>
+        <div class="legend-heading">
+          <h4>实际转移图例</h4><span>{{ entries.length }} 项</span>
+        </div>
+        <p
+          v-if="entries.length === 0"
+          class="empty-legend"
+        >
+          当前结果没有可展示的有向转移。
+        </p>
+        <ul
+          v-else
+          class="legend-list"
+        >
+          <li
+            v-for="entry in entries"
+            :key="entry.code"
+            :class="{ selected: selectedCode === entry.code }"
+          >
+            <button
+              type="button"
+              @click="selectEntry(entry)"
+            >
+              <span
+                class="legend-swatch"
+                :style="{ backgroundColor: entry.color }"
+              />
+              <span class="legend-label">{{ entry.before.name }} → {{ entry.after.name }}</span>
+              <span class="legend-count">{{ formatCount(entry.pixelCount) }}</span>
+            </button>
+          </li>
+        </ul>
+        <div class="stats-heading">
+          <h4>转移统计</h4><span>单位：{{ AREA_UNIT_LABELS[unit] }}</span>
+        </div>
+        <div class="stats-scroll">
+          <table>
+            <thead><tr><th>变化前 → 变化后</th><th>像元数</th><th>面积</th></tr></thead>
+            <tbody>
+              <tr
+                v-for="entry in entries"
+                :id="`transition-row-${entry.code}`"
+                :key="entry.code"
+                :class="{ selected: selectedCode === entry.code }"
+              >
+                <td>
+                  <span
+                    class="table-color"
+                    :style="{ backgroundColor: entry.color }"
+                  />{{ entry.before.name }} → {{ entry.after.name }}
+                </td>
+                <td>{{ formatCount(entry.pixelCount) }}</td>
+                <td>{{ formatAreaFromM2(entry.areaM2, unit) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.visualization-panel { margin-top: 18px; padding: 18px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fbfdff; }
+.visualization-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.visualization-kicker { margin: 0 0 4px; color: #2563eb; font-size: 11px; font-weight: 800; letter-spacing: .12em; }
+.visualization-heading h3, .visualization-heading p { margin: 0; }
+.visualization-heading h3 { color: #172033; font-size: 18px; }
+.visualization-heading p:not(.visualization-kicker) { margin-top: 5px; color: #667085; font-size: 13px; }
+.mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.mode-tabs button { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #475467; cursor: pointer; font-size: 12px; }
+.mode-tabs button.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; font-weight: 700; }
+.visualization-state { display: grid; min-height: 250px; margin-top: 14px; place-items: center; border: 1px dashed #cbd5e1; border-radius: 9px; color: #667085; }
+.error-state { color: #b42318; }
+.legacy-state { color: #8a4b08; background: #fffaeb; }
+.visualization-body { display: grid; margin-top: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(360px, .75fr); gap: 14px; }
+.map-frame { position: relative; min-height: 450px; overflow: hidden; border: 1px solid #dbe3ee; border-radius: 9px; background: #eef3f8; }
+.map-frame :deep(.base-ol-map) { min-height: 450px; }
+.map-note { position: absolute; top: 12px; left: 12px; padding: 6px 9px; border-radius: 6px; background: rgba(255,255,255,.9); color: #667085; font-size: 12px; }
+.transition-sidebar { min-width: 0; }
+.summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.summary-grid > div { display: grid; padding: 9px 10px; border-radius: 8px; background: #eff6ff; color: #1e3a8a; grid-template-columns: 1fr auto; }
+.summary-grid span { grid-column: 1 / -1; color: #475467; font-size: 12px; }
+.summary-grid strong { margin-top: 4px; font-size: 18px; }
+.summary-grid small { align-self: end; margin: 0 0 2px 5px; color: #667085; }
+.summary-grid em { grid-column: 1 / -1; margin-top: 3px; color: #667085; font-size: 11px; font-style: normal; }
+.legend-heading, .stats-heading { display: flex; margin-top: 14px; align-items: baseline; justify-content: space-between; gap: 10px; }
+.legend-heading h4, .stats-heading h4 { margin: 0; color: #344054; font-size: 14px; }
+.legend-heading span, .stats-heading span { color: #667085; font-size: 12px; }
+.legend-list { max-height: 190px; margin: 7px 0 0; padding: 0 4px 0 0; overflow: auto; list-style: none; }
+.legend-list li { border-radius: 6px; }
+.legend-list li.selected { background: #dbeafe; }
+.legend-list button { display: flex; width: 100%; padding: 6px 7px; align-items: center; gap: 8px; border: 0; background: transparent; color: #344054; text-align: left; cursor: pointer; }
+.legend-swatch, .table-color { display: inline-block; flex: 0 0 auto; width: 12px; height: 12px; border-radius: 3px; }
+.legend-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.legend-count { color: #667085; font-size: 12px; font-variant-numeric: tabular-nums; }
+.empty-legend { margin: 8px 0; color: #667085; font-size: 12px; }
+.stats-scroll { max-height: 210px; margin-top: 7px; overflow: auto; }
+table { width: 100%; border-spacing: 0; border-collapse: separate; border: 1px solid #e5eaf1; border-radius: 7px; font-size: 12px; }
+th, td { padding: 7px 6px; border-right: 1px solid #e5eaf1; border-bottom: 1px solid #e5eaf1; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+tr:last-child > * { border-bottom: 0; }
+tr > *:last-child { border-right: 0; }
+th { background: #f8fafc; color: #667085; font-weight: 700; }
+td { color: #344054; font-variant-numeric: tabular-nums; }
+tbody tr.selected td { background: #eff6ff; color: #1d4ed8; font-weight: 700; }
+.table-color { margin-right: 5px; vertical-align: -1px; }
+@media (max-width: 950px) { .visualization-heading { align-items: stretch; flex-direction: column; } .visualization-body { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .visualization-panel { padding: 12px; } .summary-grid { grid-template-columns: 1fr; } .map-frame, .map-frame :deep(.base-ol-map) { min-height: 340px; } }
+</style>

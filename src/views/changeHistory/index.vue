@@ -13,6 +13,7 @@ import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.v
 import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
 import { useResultHistoryPage } from '@/views/history/useResultHistoryPage'
 import ChangeReportPreview from './ChangeReportPreview.vue'
+import ChangeResultVisualization from '@/views/change/components/ChangeResultVisualization.vue'
 
 defineOptions({
   name: 'ChangeHistoryView',
@@ -170,6 +171,11 @@ function setImagePreviewVisible(value: boolean): void {
         <ChangeMatrixSummary
           :result="sessionView.detail"
           :unit="sessionView.unit"
+        />
+        <ChangeResultVisualization
+          :result="sessionView.detail"
+          :unit="sessionView.unit"
+          scene="identificationHistory"
         />
       </section>
     </article>

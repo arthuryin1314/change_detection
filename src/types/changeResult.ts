@@ -73,6 +73,8 @@ export interface ChangeResultDetail extends ChangeResultReference {
   after: ChangeResultSnapshot
   matrix_m2: number[][]
   common_valid_area_m2: number
+  transition?: ChangeTransitionSnapshot | null
+  artifacts?: ChangeResultArtifacts | null
   grid?: {
     crs: string
     transform: number[]
@@ -95,6 +97,34 @@ export interface ChangeResultDetail extends ChangeResultReference {
     pixel_size_rtol?: number
     edge_rule?: 'target_pixel_center_full_cell'
   }
+}
+
+export interface ChangeTransitionSnapshot {
+  classification_scheme_version?: string | null
+  nodata_value?: number | null
+  transition_pixel_counts?: number[] | null
+  transition_area_m2?: number[] | null
+  unchanged_pixel_count?: number | null
+  unchanged_area_m2?: number | null
+  nodata_pixel_count?: number | null
+  nodata_area_m2?: number | null
+}
+
+export interface ChangeArtifactDescriptor {
+  filename: string
+  media_type: string
+  url?: string
+  width?: number
+  height?: number
+  max_edge?: number
+  nodata_value?: number
+}
+
+export interface ChangeResultArtifacts {
+  artifact_version?: string | null
+  transition_geotiff?: ChangeArtifactDescriptor
+  visualization_png?: ChangeArtifactDescriptor
+  legend?: ChangeArtifactDescriptor
 }
 
 export interface ChangeHistoryItem {
