@@ -5,6 +5,7 @@ import type {
   ChangeResultReference,
   CreateChangeResultPayload,
   RetryChangeResultPayload,
+  ChangeResultArtifacts,
 } from '@/types/changeResult'
 
 export function listChangeHistory(
@@ -61,6 +62,24 @@ export function getChangeReport(resultId: number, unit: ChangeReportUnit, signal
     params: { unit },
     responseType: 'blob',
     timeout: 120000,
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifacts(requestId: string): Promise<ChangeResultArtifacts | null> {
+  return request.get<ChangeResultArtifacts | null>(`/change-results/${requestId}/artifacts`, {
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifact(
+  requestId: string,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
     signal,
     silentError: true,
   })

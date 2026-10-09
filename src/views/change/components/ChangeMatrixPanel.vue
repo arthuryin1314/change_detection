@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ChangeMatrixSummary from '@/views/history/components/ChangeMatrixSummary.vue'
+import ChangeResultVisualization from './ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/utils/areaUnits'
 import type { ChangeMatrixState } from '../changeSession'
 
@@ -62,6 +63,12 @@ const periodFailures = computed(() => {
       class="matrix-result"
       :result="state.result"
       :unit="unit"
+    />
+    <ChangeResultVisualization
+      v-if="state.kind === 'ready'"
+      :result="state.result"
+      :unit="unit"
+      scene="identification"
     />
 
     <div
