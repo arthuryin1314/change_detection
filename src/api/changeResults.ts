@@ -84,3 +84,37 @@ export function getChangeResultArtifact(
     silentError: true,
   })
 }
+
+export function getChangeResultDownloadZip(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/download.zip`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryArtifact(
+  resultId: number,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryDownloadZip(
+  resultId: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/download.zip`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}

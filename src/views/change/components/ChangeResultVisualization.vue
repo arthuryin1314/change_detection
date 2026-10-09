@@ -3,12 +3,15 @@ import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
-import { transformExtent } from 'ol/proj.js'
+import { get as getProjection, transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import type { MapScene } from '@/stores/mapView'
 import {
+  getChangeHistoryArtifact,
+  getChangeHistoryDownloadZip,
   getChangeResultArtifact,
   getChangeResultArtifacts,
+  getChangeResultDownloadZip,
 } from '@/api/changeResults'
 import { renderIdentificationResult } from '@/api/identificationResults'
 import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
@@ -46,6 +49,8 @@ const legend = shallowRef<TransitionLegendItem[] | null>(null)
 const artifacts = shallowRef<ChangeResultArtifacts | null>(null)
 const loading = shallowRef(false)
 const error = shallowRef<string | null>(null)
+const downloadBusy = shallowRef<ArtifactKey | 'zip' | null>(null)
+const downloadError = shallowRef<string | null>(null)
 const transitionLayers: ImageLayer<ImageStatic>[] = []
 const ownedUrls = new Set<string>()
 let requestRevision = 0
@@ -73,6 +78,21 @@ const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.r
 const totals = computed(() => transitionTotals(props.result))
 const hasVisualArtifact = computed(() => transitionUrl.value !== null)
 const hasClassificationImages = computed(() => beforeUrl.value !== null || afterUrl.value !== null)
+const mapExtent = computed(() => {
+  const grid = resultGrid.value
+  if (grid === null) return null
+  const projection = getProjection(grid.crs)
+  if (projection === null) return null
+  try {
+    return transformExtent(grid.bounds, projection, 'EPSG:3857')
+  } catch {
+    return null
+  }
+})
+const projectionUnavailable = computed(() => resultGrid.value !== null && mapExtent.value === null)
+const legendUnavailable = computed(() => (
+  hasTransitionSnapshot(props.result) && !loading.value && legend.value === null
+))
 
 function descriptor(name: ArtifactKey): ChangeArtifactDescriptor | null {
   const value = artifacts.value?.[name]
@@ -179,13 +199,17 @@ async function loadClassificationImages(result: ChangeResultDetail, signal: Abor
     srs: grid.crs,
     classes,
   }
-  const [before, after] = await Promise.all([
+  const outcomes = await Promise.allSettled([
     renderIdentificationResult(result.before.result_id, params),
     renderIdentificationResult(result.after.result_id, params),
   ])
   if (revision !== requestRevision || signal.aborted) return
-  beforeUrl.value = createUrl(before)
-  afterUrl.value = createUrl(after)
+  const rejected = outcomes.find(outcome => outcome.status === 'rejected')
+  if (outcomes[0].status === 'fulfilled') beforeUrl.value = createUrl(outcomes[0].value)
+  if (outcomes[1].status === 'fulfilled') afterUrl.value = createUrl(outcomes[1].value)
+  if (outcomes.every(outcome => outcome.status === 'rejected') && rejected !== undefined && rejected.status === 'rejected') {
+    throw rejected.reason
+  }
 }
 
 async function loadResources(result: ChangeResultDetail): Promise<void> {
@@ -238,9 +262,10 @@ function addLayer(url: string | null, opacity: number, zIndex: number): void {
   const map = mapInstance.value
   const grid = resultGrid.value
   if (map === null || grid === null || url === null) return
-  const extent = transformExtent(grid.bounds, grid.crs, 'EPSG:3857')
+  const projection = getProjection(grid.crs)
+  if (projection === null) return
   const layer = new ImageLayer({
-    source: new ImageStatic({ url, imageExtent: extent, projection: 'EPSG:3857' }),
+    source: new ImageStatic({ url, imageExtent: grid.bounds, projection }),
     opacity,
     zIndex,
   })
@@ -257,11 +282,11 @@ function updateMapLayers(): void {
   if (activeMode.value === 'overlay') {
     addLayer(beforeUrl.value, 0.48, 20)
     addLayer(afterUrl.value, 0.64, 21)
+    addLayer(transitionUrl.value, 0.88, 22)
   }
   const map = mapInstance.value
-  const grid = resultGrid.value
-  if (map !== null && grid !== null && !mapFitted) {
-    map.getView().fit(transformExtent(grid.bounds, grid.crs, 'EPSG:3857'), {
+  if (map !== null && mapExtent.value !== null && !mapFitted) {
+    map.getView().fit(mapExtent.value, {
       padding: [42, 42, 42, 42],
       maxZoom: 16,
       duration: 0,
@@ -335,8 +360,49 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value)
 }
 
+async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+async function downloadArtifact(name: ArtifactKey): Promise<void> {
+  const item = descriptor(name)
+  if (item === null) return
+  downloadBusy.value = name
+  downloadError.value = null
+  try {
+    const blob = props.scene === 'identificationHistory'
+      ? await getChangeHistoryArtifact(props.result.result_id, item.filename)
+      : await getChangeResultArtifact(props.result.request_id, item.filename)
+    await downloadBlob(blob, item.filename)
+  } catch (reason) {
+    downloadError.value = reason instanceof Error ? reason.message : '下载变化结果 artifact 失败'
+  } finally {
+    downloadBusy.value = null
+  }
+}
+
+async function downloadZip(): Promise<void> {
+  downloadBusy.value = 'zip'
+  downloadError.value = null
+  try {
+    const blob = props.scene === 'identificationHistory'
+      ? await getChangeHistoryDownloadZip(props.result.result_id)
+      : await getChangeResultDownloadZip(props.result.request_id)
+    await downloadBlob(blob, `变化检测结果-${props.result.result_id}.zip`)
+  } catch (reason) {
+    downloadError.value = reason instanceof Error ? reason.message : '下载变化结果压缩包失败'
+  } finally {
+    downloadBusy.value = null
+  }
+}
+
 watch(
-  () => props.result.request_id,
+  () => props.result,
   () => { void loadResources(props.result) },
   { immediate: true },
 )
@@ -400,6 +466,42 @@ onBeforeUnmount(() => {
           前后叠加
         </button>
       </div>
+      <div
+        v-if="artifacts !== null && !loading && legacyMessage === ''"
+        class="download-actions"
+      >
+        <button
+          v-if="descriptor('visualization_png') !== null"
+          type="button"
+          :disabled="downloadBusy !== null"
+          @click="downloadArtifact('visualization_png')"
+        >
+          下载 PNG
+        </button>
+        <button
+          v-if="descriptor('transition_geotiff') !== null"
+          type="button"
+          :disabled="downloadBusy !== null"
+          @click="downloadArtifact('transition_geotiff')"
+        >
+          下载 GeoTIFF
+        </button>
+        <button
+          v-if="descriptor('legend') !== null"
+          type="button"
+          :disabled="downloadBusy !== null"
+          @click="downloadArtifact('legend')"
+        >
+          下载图例
+        </button>
+        <button
+          type="button"
+          :disabled="downloadBusy !== null"
+          @click="downloadZip"
+        >
+          下载全部 ZIP
+        </button>
+      </div>
     </header>
 
     <div
@@ -421,6 +523,12 @@ onBeforeUnmount(() => {
       {{ legacyMessage }}
     </div>
     <div
+      v-else-if="legendUnavailable"
+      class="visualization-state error-state"
+    >
+      持久化转移图例不可用，无法复现该历史结果的有向转移统计
+    </div>
+    <div
       v-else
       class="visualization-body"
     >
@@ -438,6 +546,10 @@ onBeforeUnmount(() => {
           v-if="!hasClassificationImages && activeMode !== 'transition'"
           class="map-note"
         >未找到前后分类图</span>
+        <span
+          v-if="projectionUnavailable"
+          class="map-note"
+        >分析坐标系未注册，无法定位结果图层</span>
       </div>
       <aside class="transition-sidebar">
         <div class="summary-grid">
@@ -500,6 +612,12 @@ onBeforeUnmount(() => {
             </tbody>
           </table>
         </div>
+        <p
+          v-if="downloadError !== null"
+          class="download-error"
+        >
+          {{ downloadError }}
+        </p>
       </aside>
     </div>
   </section>
@@ -515,6 +633,9 @@ onBeforeUnmount(() => {
 .mode-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .mode-tabs button { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #475467; cursor: pointer; font-size: 12px; }
 .mode-tabs button.active { border-color: #2563eb; background: #eff6ff; color: #1d4ed8; font-weight: 700; }
+.download-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.download-actions button { padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #475467; cursor: pointer; font-size: 12px; }
+.download-actions button:disabled { cursor: wait; opacity: .6; }
 .visualization-state { display: grid; min-height: 250px; margin-top: 14px; place-items: center; border: 1px dashed #cbd5e1; border-radius: 9px; color: #667085; }
 .error-state { color: #b42318; }
 .legacy-state { color: #8a4b08; background: #fffaeb; }
@@ -540,6 +661,7 @@ onBeforeUnmount(() => {
 .legend-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .legend-count { color: #667085; font-size: 12px; font-variant-numeric: tabular-nums; }
 .empty-legend { margin: 8px 0; color: #667085; font-size: 12px; }
+.download-error { margin: 10px 0 0; color: #b42318; font-size: 12px; }
 .stats-scroll { max-height: 210px; margin-top: 7px; overflow: auto; }
 table { width: 100%; border-spacing: 0; border-collapse: separate; border: 1px solid #e5eaf1; border-radius: 7px; font-size: 12px; }
 th, td { padding: 7px 6px; border-right: 1px solid #e5eaf1; border-bottom: 1px solid #e5eaf1; text-align: right; }
