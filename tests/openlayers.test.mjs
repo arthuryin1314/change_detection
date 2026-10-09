@@ -3,7 +3,9 @@ import test from 'node:test'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
 
+await import('../src/components/map/projections.ts')
 const mapModule = await import('../src/components/map/openlayers.ts')
+const { get: getProjection } = await import('ol/proj.js')
 const { fitMapToBbox, parseWmsConfig } = mapModule.default ?? mapModule
 
 test('parseWmsConfig normalizes GeoServer URLs and layer names', () => {
@@ -39,4 +41,8 @@ test('fitMapToBbox fits valid extents and ignores invalid ones', () => {
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0][0].length, 4)
+})
+
+test('registers the result grid projection used by change detection', () => {
+  assert.ok(getProjection('EPSG:4528'))
 })
