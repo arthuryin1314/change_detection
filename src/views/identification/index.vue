@@ -98,12 +98,6 @@ onBeforeUnmount(() => {
       >
         识别历史
       </el-button>
-      <el-button
-        type="primary"
-        class="export-btn"
-      >
-        导出结果
-      </el-button>
     </div>
     <BaseOlMap
       class="map-container"

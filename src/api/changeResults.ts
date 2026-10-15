@@ -5,6 +5,7 @@ import type {
   ChangeResultReference,
   CreateChangeResultPayload,
   RetryChangeResultPayload,
+  ChangeResultArtifacts,
 } from '@/types/changeResult'
 
 export function listChangeHistory(
@@ -50,6 +51,70 @@ export function getChangeResult(
   requestId: string,
 ): Promise<ChangeResultDetail | ChangeResultReference> {
   return request.get<ChangeResultDetail | ChangeResultReference>(`/change-results/${requestId}`, {
+    silentError: true,
+  })
+}
+
+export type ChangeReportUnit = 'm2' | 'ha' | 'km2'
+
+export function getChangeReport(resultId: number, unit: ChangeReportUnit, signal?: AbortSignal): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
+    params: { unit },
+    responseType: 'blob',
+    timeout: 120000,
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifacts(requestId: string): Promise<ChangeResultArtifacts | null> {
+  return request.get<ChangeResultArtifacts | null>(`/change-results/${requestId}/artifacts`, {
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifact(
+  requestId: string,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultDownloadZip(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/download.zip`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryArtifact(
+  resultId: number,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryDownloadZip(
+  resultId: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/download.zip`, {
+    responseType: 'blob',
+    signal,
     silentError: true,
   })
 }

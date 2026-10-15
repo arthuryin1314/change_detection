@@ -223,3 +223,21 @@ test('分页读取变化历史并以稳定结果主键读取详情', async () =>
   assert.equal(requests[1].method, 'get')
   assert.equal(requests[1].silentError, true)
 })
+
+test('变化结果 artifact 和下载压缩包使用当前页与历史页路由', async () => {
+  requests.length = 0
+  responseData = new Blob(['artifact'], { type: 'image/png' })
+  await changeResults.getChangeResultArtifact('90f0bdba-6b7e-4a45-a078-dce12340f6d2', 'visualization.png')
+  await changeResults.getChangeHistoryArtifact(41, 'legend.json')
+  await changeResults.getChangeResultDownloadZip('90f0bdba-6b7e-4a45-a078-dce12340f6d2')
+  await changeResults.getChangeHistoryDownloadZip(41)
+
+  assert.deepEqual(requests.map(request => request.url), [
+    '/change-results/90f0bdba-6b7e-4a45-a078-dce12340f6d2/artifacts/visualization.png',
+    '/change-results/history/41/artifacts/legend.json',
+    '/change-results/90f0bdba-6b7e-4a45-a078-dce12340f6d2/download.zip',
+    '/change-results/history/41/download.zip',
+  ])
+  assert.ok(requests.every(request => request.responseType === 'blob'))
+  assert.ok(requests.every(request => request.silentError === true))
+})

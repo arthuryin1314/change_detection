@@ -138,6 +138,7 @@ function succeededChange(requestId) {
       after: 'SUCCEEDED',
     }),
     status: 'SUCCEEDED',
+    result_id: 150,
     completed_at: '2026-09-10T00:00:05Z',
     calculated_at: '2026-09-10T00:00:05Z',
     classes,
@@ -456,4 +457,18 @@ test('面积统计失败可单期重试，切换显示单位不会重新请求',
   context.session.setUnit('km2')
   assert.equal(context.session.view.value.unit, 'km2')
   assert.equal(context.calls.area.length, 3)
+})
+
+test('成功结果在切换表单选择后保留稳定报告身份', async () => {
+  const context = setup({ createImpl: async payload => succeededChange(payload.request_id) })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  const report = context.session.view.value.lastSuccessfulReport
+  assert.equal(report.changeResultId, 150)
+  assert.equal(report.beforeImageName, '变化前影像')
+  assert.equal(report.afterImageName, '变化后影像')
+
+  await context.session.selectImage('after', { ...afterImage, id: 3, image_name: '新的后期影像' })
+  assert.deepEqual(context.session.view.value.lastSuccessfulReport, report)
 })

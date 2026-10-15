@@ -38,7 +38,7 @@
   },
   "build": {
     "buildCommand": "npm run build",
-    "testCommand": null,
+    "testCommand": "grep -n \"vitest\\|test-utils\\|jsdom\\|happy-dom\\|jiti\" package.json; echo \"--- tests dir ---\"; ls tests/ && echo \"--- 历史页报告测试? ---\" && grep -rln \"Report\\|report\" tests/ | head",
     "lintCommand": "npm run lint",
     "devCommand": "npm run dev",
     "scripts": {
@@ -253,6 +253,42 @@
       "path": "plan.md",
       "accessCount": 1,
       "lastAccessed": 1780915491232,
+      "type": "file"
+    },
+    {
+      "path": "C:\\Users\\Administrator\\.claude\\skills\\archify\\schemas\\architecture.schema.json",
+      "accessCount": 1,
+      "lastAccessed": 1791548327068,
+      "type": "file"
+    },
+    {
+      "path": "C:\\Users\\Administrator\\.claude\\skills\\archify\\schemas\\common.schema.json",
+      "accessCount": 1,
+      "lastAccessed": 1791548331930,
+      "type": "file"
+    },
+    {
+      "path": "src\\utils\\request.ts",
+      "accessCount": 1,
+      "lastAccessed": 1791548333248,
+      "type": "file"
+    },
+    {
+      "path": "vite.config.ts",
+      "accessCount": 1,
+      "lastAccessed": 1791548333645,
+      "type": "file"
+    },
+    {
+      "path": "src\\main.ts",
+      "accessCount": 1,
+      "lastAccessed": 1791548334049,
+      "type": "file"
+    },
+    {
+      "path": "src\\router\\index.ts",
+      "accessCount": 1,
+      "lastAccessed": 1791548334463,
       "type": "file"
     }
   ],
