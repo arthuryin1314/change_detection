@@ -10,6 +10,7 @@
     "test:image-workflow": "node --test tests/imageWorkflow.test.mjs",
     "test:identification-results": "node --test tests/identificationResults.test.mjs",
     "test:identification-session": "node --test tests/identificationSession.test.mjs",
+    "test:vite-proxy": "node --test tests/viteProxy.test.mjs",
     "test:compare-session": "node --test tests/compareSession.test.mjs",
     "test:model-asset-editor": "node --test tests/modelAssetEditor.test.mjs",
     "test:map": "node --import jiti/register --test tests/openlayers.test.mjs",

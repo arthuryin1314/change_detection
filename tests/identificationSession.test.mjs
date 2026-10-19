@@ -104,6 +104,7 @@ function setup() {
   let statuses = ['SUCCEEDED']
   let objectUrlSequence = 0
   let pollCount = 0
+  let now = 0
   let waitImpl = async () => {}
   const session = createIdentificationSession({
     queryImages: async () => ({
@@ -163,7 +164,8 @@ function setup() {
       return new Blob(['png'], { type: 'image/png' })
     },
   }, {
-    waitForPoll: async () => { pollCount += 1; await waitImpl() },
+    waitForPoll: async () => { pollCount += 1; await waitImpl(); now += 1000 },
+    now: () => now,
     createObjectUrl: () => `blob:result-${++objectUrlSequence}`,
     revokeObjectUrl: url => revokedUrls.push(url),
   })
@@ -389,18 +391,35 @@ for (const error of [httpError(500), httpError(502), httpError(503), httpError(5
   })
 }
 
-test('查询持续断连只重试三次并准确提示后台任务可能仍在继续', async () => {
+test('查询持续断连会持续轮询到总等待超时并提示查看历史记录', async () => {
   const context = await readySession()
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
-  await assert.rejects(context.session.identify(), /查询识别进度失败，后台任务可能仍在继续/)
-  assert.equal(context.statusCalls.length, 4)
-  assert.equal(context.getPollCount(), 3)
+  await assert.rejects(
+    context.session.identify(),
+    /任务可能仍在后台执行，请前往识别历史查看/,
+  )
+  assert.ok(context.statusCalls.length > 3)
+  assert.equal(context.getPollCount(), context.statusCalls.length - 1)
   assert.equal(context.session.view.value.isIdentifying, false)
   assert.equal(context.session.view.value.hasResult, false)
   assert.equal(context.renderCalls.length, 0)
 })
 
-test('成功查询会重置连续失败次数', async () => {
+test('临时断连超过三次后仍继续轮询并最终成功', async () => {
+  const context = await readySession()
+  const temporaryErrors = Array.from(
+    { length: 4 },
+    () => new AxiosError('socket reset', 'ECONNRESET'),
+  )
+  context.setStatuses([...temporaryErrors, 'SUCCEEDED'])
+
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.statusCalls.length, 5)
+  assert.equal(context.getPollCount(), 4)
+  assert.equal(context.session.view.value.hasResult, true)
+})
+
+test('多次临时断连和处理中状态后仍可继续成功', async () => {
   const context = await readySession()
   const error = new AxiosError('Network Error', 'ERR_NETWORK')
   context.setStatuses([error, error, error, 'PROCESSING', error, error, error, 'SUCCEEDED'])
