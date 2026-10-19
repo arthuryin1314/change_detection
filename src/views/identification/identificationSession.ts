@@ -45,6 +45,7 @@ export interface IdentificationSessionApi {
 
 export interface IdentificationSessionRuntime {
   waitForPoll(): Promise<void>
+  now?: () => number
   createObjectUrl(image: Blob): string
   revokeObjectUrl(url: string): void
 }
@@ -126,12 +127,19 @@ const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
-const STATUS_QUERY_MAX_RETRIES = 3
+const RESULT_POLL_TIMEOUT = 120_000
 
 export class IdentificationSessionError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'IdentificationSessionError'
+  }
+}
+
+export class IdentificationSessionTimeoutError extends IdentificationSessionError {
+  constructor() {
+    super('识别等待超时，任务可能仍在后台执行，请前往识别历史查看')
+    this.name = 'IdentificationSessionTimeoutError'
   }
 }
 
@@ -215,6 +223,7 @@ export function createIdentificationSession(
   api: IdentificationSessionApi,
   runtime: IdentificationSessionRuntime = {
     waitForPoll: () => new Promise(resolve => setTimeout(resolve, RESULT_POLL_INTERVAL)),
+    now: () => Date.now(),
     createObjectUrl: image => URL.createObjectURL(image),
     revokeObjectUrl: url => URL.revokeObjectURL(url),
   },
@@ -230,6 +239,10 @@ export function createIdentificationSession(
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
   let currentMap: Map | null = null
   let requestSeq = 0
+
+  function currentTime(): number {
+    return runtime.now === undefined ? Date.now() : runtime.now()
+  }
 
   const selectedImageId = computed<number | null>(() => {
     const image = selectedImage()
@@ -515,32 +528,27 @@ export function createIdentificationSession(
       if (currentRequestSeq !== requestSeq) return null
 
       let result: IdentificationResultDetail
-      let consecutiveFailures = 0
+      const pollDeadline = currentTime() + RESULT_POLL_TIMEOUT
       while (true) {
         if (currentRequestSeq !== requestSeq) return null
         try {
           result = await api.getIdentificationResult(created.result_id)
-          consecutiveFailures = 0
         } catch (error) {
           if (currentRequestSeq !== requestSeq) return null
           if (!isRetryableStatusError(error)) throw error
-          consecutiveFailures += 1
-          if (consecutiveFailures > STATUS_QUERY_MAX_RETRIES) {
-            throw new IdentificationSessionError(
-              '查询识别进度失败，后台任务可能仍在继续，请稍后重试',
-            )
-          }
+          if (currentTime() >= pollDeadline) throw new IdentificationSessionTimeoutError()
           await runtime.waitForPoll()
           continue
         }
         if (currentRequestSeq !== requestSeq) return null
-        if (result.status !== 'PROCESSING') break
+        if (result.status === 'FAILED') {
+          throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
+        }
+        if (result.status === 'SUCCEEDED') break
+        if (currentTime() >= pollDeadline) throw new IdentificationSessionTimeoutError()
         await runtime.waitForPoll()
       }
       if (currentRequestSeq !== requestSeq) return null
-      if (result.status === 'FAILED') {
-        throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
-      }
 
       let imageUrl: string | null = null
       if (renderParams.classes.length > 0) {

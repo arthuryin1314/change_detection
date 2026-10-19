@@ -16,7 +16,10 @@ import { getModelList } from '@/api/model'
 import { getApiErrorMessage } from '@/utils/apiError'
 import ControlPanel from './component/controlPanel.vue'
 import LegendPanel from './component/legendPanel.vue'
-import { createIdentificationSession } from './identificationSession'
+import {
+  createIdentificationSession,
+  IdentificationSessionTimeoutError,
+} from './identificationSession'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -74,7 +77,12 @@ function identify() {
   }
 
   session.identify().catch(error => {
-    ElMessage.error(getApiErrorMessage(error, '地物识别失败'))
+    const message = getApiErrorMessage(error, '地物识别失败')
+    if (error instanceof IdentificationSessionTimeoutError) {
+      ElMessage.warning(message)
+      return
+    }
+    ElMessage.error(message)
   })
 }
 
