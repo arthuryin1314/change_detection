@@ -391,12 +391,90 @@ for (const error of [httpError(500), httpError(502), httpError(503), httpError(5
   })
 }
 
-test('查询持续断连会持续轮询到总等待超时并提示查看历史记录', async () => {
+for (const seconds of [155, 601]) {
+  test(`后台处理 ${seconds} 秒仍保持加载并一次点击自动出图`, async () => {
+    const context = await readySession()
+    context.setStatuses([...Array(seconds).fill('PROCESSING'), 'SUCCEEDED'])
+    context.setWaitImpl(async () => {
+      assert.equal(context.session.view.value.isIdentifying, true)
+      if (context.getPollCount() === seconds) {
+        assert.equal(context.session.view.value.identificationStatus, `正在识别，已等待 ${seconds - 1} 秒`)
+      }
+      await assert.rejects(context.session.identify(), /正在进行/)
+    })
+
+    assert.equal(await context.session.identify(), 'result-1')
+    assert.equal(context.createCalls.length, 1)
+    assert.equal(context.getPollCount(), seconds)
+    assert.equal(context.session.view.value.hasResult, true)
+    assert.equal(context.session.view.value.identificationStatus, '')
+    assert.equal(context.renderCalls.length, 1)
+  })
+}
+
+test('长时间处理后短暂断连仍自动恢复同一任务', async () => {
+  const context = await readySession()
+  context.setStatuses([
+    ...Array(155).fill('PROCESSING'),
+    new AxiosError('Network Error', 'ERR_NETWORK'),
+    'PROCESSING',
+    'SUCCEEDED',
+  ])
+
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.createCalls.length, 1)
+  assert.equal(new Set(context.statusCalls).size, 1)
+  assert.equal(context.renderCalls.length, 1)
+})
+
+test('成功查询后重新计算连续断连时长', async () => {
+  const context = await readySession()
+  const errors = Array.from({ length: 90 }, () => new AxiosError('Network Error', 'ERR_NETWORK'))
+  context.setStatuses([...errors, 'PROCESSING', ...errors, 'SUCCEEDED'])
+
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.createCalls.length, 1)
+  assert.equal(context.renderCalls.length, 1)
+})
+
+test('查询中断显示重连提示，恢复后重新显示处理中', async () => {
+  const context = await readySession()
+  const messages = []
+  context.setStatuses(['PROCESSING', new AxiosError('Network Error', 'ERR_NETWORK'), 'PROCESSING', 'SUCCEEDED'])
+  context.setWaitImpl(async () => {
+    messages.push(context.session.view.value.identificationStatus)
+    assert.equal(context.session.view.value.isIdentifying, true)
+  })
+
+  const run = context.session.identify()
+  assert.equal(context.session.view.value.identificationStatus, '正在提交识别，已等待 0 秒')
+  assert.equal(await run, 'result-1')
+  assert.deepEqual(messages, [
+    '正在识别，已等待 0 秒',
+    '连接暂时中断，正在重新连接，已等待 1 秒',
+    '正在识别，已等待 2 秒',
+  ])
+  assert.equal(context.session.view.value.identificationStatus, '')
+})
+
+test('长时间处理后真正失败仍显示后端原因并允许重试', async () => {
+  const context = await readySession()
+  context.setStatuses([...Array(155).fill('PROCESSING'), 'FAILED'])
+
+  await assert.rejects(context.session.identify(), /模型推理失败/)
+  assert.equal(context.session.view.value.isIdentifying, false)
+  assert.equal(context.session.view.value.identificationStatus, '')
+  assert.equal(context.renderCalls.length, 0)
+  context.setStatuses(['SUCCEEDED'])
+  assert.equal(await context.session.identify(), 'result-1')
+})
+
+test('查询持续断连达到重连上限后提示查看历史记录', async () => {
   const context = await readySession()
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
   await assert.rejects(
     context.session.identify(),
-    /任务可能仍在后台执行，请前往识别历史查看/,
+    /持续无法查询识别状态，任务可能仍在后台执行，请前往识别历史查看/,
   )
   assert.ok(context.statusCalls.length > 3)
   assert.equal(context.getPollCount(), context.statusCalls.length - 1)

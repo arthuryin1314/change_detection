@@ -23,6 +23,10 @@ export default defineConfig({
       resolvers: [ElementPlusResolver()],
     }),
   ],
+  optimizeDeps: {
+    // 自动导入的样式入口要在启动时预处理，避免首次切换页面触发整页重载。
+    include: ['element-plus/es', 'element-plus/es/components/*/style/css'],
+  },
   server: {
     proxy: {
       '/api/segment': {
@@ -39,6 +43,14 @@ export default defineConfig({
         timeout: 30000,
         proxyTimeout: 30000,
         agent: identificationAgent,
+      },
+      // PDF 同步生成可能超过 30 秒，与前端报告请求的 120 秒等待预算一致。
+      '^/api/change-results/history/\\d+/report\\.pdf(?:\\?|$)': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 120000,
+        proxyTimeout: 120000,
+        agent: backendAgent,
       },
       // 把 /api 开头的请求转发到后端
       '/api': {

@@ -50,6 +50,8 @@ export interface IdentificationSessionRuntime {
   revokeObjectUrl(url: string): void
 }
 
+type IdentificationStage = 'submitting' | 'processing' | 'reconnecting' | 'rendering'
+
 export type IdentificationSessionState =
   | { kind: 'empty' }
   | { kind: 'model-selected'; model: ModelRecord }
@@ -64,6 +66,8 @@ export type IdentificationSessionState =
     }
   | {
       kind: 'identifying'
+      stage: IdentificationStage
+      elapsedSeconds: number
       image: ImageRecord
       model: ModelRecord
       bbox: ImageBbox
@@ -93,6 +97,7 @@ export interface IdentificationSessionView {
   imageZoom: number
   hasResult: boolean
   isIdentifying: boolean
+  identificationStatus: string
 }
 
 export interface IdentificationSession {
@@ -127,7 +132,13 @@ const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
-const RESULT_POLL_TIMEOUT = 120_000
+const STATUS_RECONNECT_TIMEOUT = 120_000
+const IDENTIFICATION_STAGE_LABELS: Record<IdentificationStage, string> = {
+  submitting: '正在提交识别',
+  processing: '正在识别',
+  reconnecting: '连接暂时中断，正在重新连接',
+  rendering: '识别完成，正在加载结果',
+}
 
 export class IdentificationSessionError extends Error {
   constructor(message: string) {
@@ -136,10 +147,10 @@ export class IdentificationSessionError extends Error {
   }
 }
 
-export class IdentificationSessionTimeoutError extends IdentificationSessionError {
+export class IdentificationStatusUnavailableError extends IdentificationSessionError {
   constructor() {
-    super('识别等待超时，任务可能仍在后台执行，请前往识别历史查看')
-    this.name = 'IdentificationSessionTimeoutError'
+    super('持续无法查询识别状态，任务可能仍在后台执行，请前往识别历史查看')
+    this.name = 'IdentificationStatusUnavailableError'
   }
 }
 
@@ -254,6 +265,11 @@ export function createIdentificationSession(
   })
   const hasResult = computed(() => state.value.kind === 'result')
   const isIdentifying = computed(() => state.value.kind === 'identifying')
+  const identificationStatus = computed(() => {
+    const current = state.value
+    if (current.kind !== 'identifying') return ''
+    return `${IDENTIFICATION_STAGE_LABELS[current.stage]}，已等待 ${current.elapsedSeconds} 秒`
+  })
   const view = computed<IdentificationSessionView>(() => ({
     images: images.value,
     models: models.value,
@@ -265,6 +281,7 @@ export function createIdentificationSession(
     imageZoom: imageZoom.value,
     hasResult: hasResult.value,
     isIdentifying: isIdentifying.value,
+    identificationStatus: identificationStatus.value,
   }))
 
   function ensureActive(): void {
@@ -501,14 +518,20 @@ export function createIdentificationSession(
     invalidate()
     const currentRequestSeq = requestSeq
     releaseResultImage()
-    state.value = {
-      kind: 'identifying',
-      image,
-      model,
-      bbox: imageBbox,
-      inferenceSize: size,
-      requestSeq: currentRequestSeq,
+    const startedAt = currentTime()
+    function setWaitingStage(stage: IdentificationStage): void {
+      state.value = {
+        kind: 'identifying',
+        stage,
+        elapsedSeconds: Math.floor((currentTime() - startedAt) / 1000),
+        image,
+        model,
+        bbox: imageBbox,
+        inferenceSize: size,
+        requestSeq: currentRequestSeq,
+      }
     }
+    setWaitingStage('submitting')
 
     const renderParams: RenderIdentificationResultParams = {
       bbox: imageBbox.join(','),
@@ -528,7 +551,7 @@ export function createIdentificationSession(
       if (currentRequestSeq !== requestSeq) return null
 
       let result: IdentificationResultDetail
-      const pollDeadline = currentTime() + RESULT_POLL_TIMEOUT
+      let statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
       while (true) {
         if (currentRequestSeq !== requestSeq) return null
         try {
@@ -536,22 +559,26 @@ export function createIdentificationSession(
         } catch (error) {
           if (currentRequestSeq !== requestSeq) return null
           if (!isRetryableStatusError(error)) throw error
-          if (currentTime() >= pollDeadline) throw new IdentificationSessionTimeoutError()
+          if (currentTime() >= statusDeadline) throw new IdentificationStatusUnavailableError()
+          setWaitingStage('reconnecting')
           await runtime.waitForPoll()
           continue
         }
         if (currentRequestSeq !== requestSeq) return null
+        // Healthy processing has no time limit; only consecutive query failures time out.
+        statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
         if (result.status === 'FAILED') {
           throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
         }
         if (result.status === 'SUCCEEDED') break
-        if (currentTime() >= pollDeadline) throw new IdentificationSessionTimeoutError()
+        setWaitingStage('processing')
         await runtime.waitForPoll()
       }
       if (currentRequestSeq !== requestSeq) return null
 
       let imageUrl: string | null = null
       if (renderParams.classes.length > 0) {
+        setWaitingStage('rendering')
         const imageBlob = await api.renderIdentificationResult(created.result_id, renderParams)
         if (currentRequestSeq !== requestSeq) return null
         imageUrl = runtime.createObjectUrl(imageBlob)

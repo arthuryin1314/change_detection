@@ -41,7 +41,7 @@ const periodFailures = computed(() => {
       </div>
       <div class="matrix-actions">
         <el-button
-          v-if="state.kind === 'confirming'"
+          v-if="state.kind === 'confirming' || state.kind === 'query-paused'"
           plain
           @click="emit('refresh')"
         >
@@ -50,7 +50,7 @@ const periodFailures = computed(() => {
         <el-button
           type="primary"
           :loading="state.kind === 'calculating'"
-          :disabled="!canDetect || isBusy"
+          :disabled="!canDetect || isBusy || state.kind === 'query-paused'"
           @click="emit('detect')"
         >
           {{ state.kind === 'failed' && state.retryable ? '重试任务' : state.kind === 'ready' || state.kind === 'failed' ? '重新检测' : '开始检测' }}
@@ -86,6 +86,10 @@ const periodFailures = computed(() => {
       </template>
       <template v-else-if="state.kind === 'confirming'">
         <strong>正在确认服务端执行结果</strong>
+        <p>{{ state.reason }}</p>
+      </template>
+      <template v-else-if="state.kind === 'query-paused'">
+        <strong>暂时无法获取结果</strong>
         <p>{{ state.reason }}</p>
       </template>
       <template v-else>

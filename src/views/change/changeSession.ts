@@ -43,6 +43,7 @@ export type ChangeMatrixState =
   | { kind: 'idle' }
   | { kind: 'calculating'; requestId: string }
   | { kind: 'confirming'; requestId: string; phase: string; reason: string }
+  | { kind: 'query-paused'; requestId: string; reason: string }
   | {
     kind: 'failed'
     requestId: string
@@ -136,6 +137,8 @@ type ChangeInputs = {
 type ActiveJob = ChangeInputs & {
   requestId: string
   revision: number
+  queryFailures: number
+  polling: boolean
 }
 
 type StoredJob = {
@@ -146,6 +149,7 @@ type StoredJob = {
 }
 
 const POLL_INTERVAL_MS = 2000
+const MAX_QUERY_RETRIES = 3
 
 const defaultScheduler: ChangeSessionScheduler = {
   setTimeout(callback, delay) {
@@ -233,6 +237,7 @@ function parseFailure(error: unknown, fallback: string): {
   periods: ChangeResultErrorData['periods']
   status: number | null
   hasResponse: boolean
+  taskFailed: boolean
 } {
   if (!isAxiosError(error)) {
     return {
@@ -242,6 +247,7 @@ function parseFailure(error: unknown, fallback: string): {
       periods: undefined,
       status: null,
       hasResponse: false,
+      taskFailed: false,
     }
   }
   const envelope = error.response?.data as {
@@ -255,7 +261,19 @@ function parseFailure(error: unknown, fallback: string): {
     periods: envelope?.data?.periods,
     status: error.response?.status || null,
     hasResponse: error.response !== undefined,
+    taskFailed: envelope?.data?.status === 'FAILED',
   }
+}
+
+function isRetryableQueryError(error: unknown): boolean {
+  if (!isAxiosError(error)) return false
+  if (error.response !== undefined) {
+    return [500, 502, 503, 504].includes(error.response.status)
+  }
+  return error.code === 'ERR_NETWORK'
+    || error.code === 'ECONNABORTED'
+    || error.code === 'ETIMEDOUT'
+    || error.code === 'ECONNRESET'
 }
 
 function isStoredJob(value: unknown): value is StoredJob {
@@ -568,13 +586,20 @@ export function createChangeSession(
   }
 
   async function poll(job: ActiveJob): Promise<void> {
-    if (!current(job)) return
+    if (!current(job) || job.polling) return
+    job.polling = true
     try {
       const response = await api.getChangeResult(job.requestId)
+      if (!current(job)) return
+      job.queryFailures = 0
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
       const failure = parseFailure(error, '查询变化分析结果失败')
+      if (failure.taskFailed) {
+        failJob(job, failure)
+        return
+      }
       if (failure.status === 404) {
         change.value = {
           kind: 'confirming',
@@ -585,7 +610,26 @@ export function createChangeSession(
         schedulePoll(job)
         return
       }
-      failJob(job, failure)
+      job.queryFailures += 1
+      if (isRetryableQueryError(error) && job.queryFailures <= MAX_QUERY_RETRIES) {
+        const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
+        change.value = {
+          kind: 'confirming',
+          requestId: job.requestId,
+          phase: 'RECONNECTING',
+          reason: `暂时无法查询结果，${delay / 1000} 秒后自动重试，任务可能仍在后台执行…`,
+        }
+        schedulePoll(job, delay)
+        return
+      }
+      cancelPoll()
+      change.value = {
+        kind: 'query-paused',
+        requestId: job.requestId,
+        reason: `${failure.reason}。尚未确认任务执行结果，可点击“继续查询”。`,
+      }
+    } finally {
+      job.polling = false
     }
   }
 
@@ -670,6 +714,8 @@ export function createChangeSession(
       ...inputs,
       requestId: globalThis.crypto.randomUUID(),
       revision,
+      queryFailures: 0,
+      polling: false,
     }
     activeJob = job
     slots.before.state.value = {
@@ -688,6 +734,11 @@ export function createChangeSession(
   }
 
   async function detectChange(): Promise<void> {
+    if (
+      change.value.kind === 'calculating'
+      || change.value.kind === 'confirming'
+      || change.value.kind === 'query-paused'
+    ) return
     const inputs = currentInputs()
     if (inputs === null) return
     const failed = change.value.kind === 'failed' && change.value.retryable
@@ -727,8 +778,17 @@ export function createChangeSession(
 
   async function refreshChange(): Promise<void> {
     const job = activeJob
-    if (job === null || !current(job)) return
+    if (job === null || !current(job) || job.polling) return
     cancelPoll()
+    job.queryFailures = 0
+    if (change.value.kind === 'query-paused') {
+      change.value = {
+        kind: 'confirming',
+        requestId: job.requestId,
+        phase: 'QUERYING',
+        reason: '正在查询变化分析结果…',
+      }
+    }
     await poll(job)
   }
 
@@ -773,6 +833,8 @@ export function createChangeSession(
     const job: ActiveJob = {
       ...value,
       revision,
+      queryFailures: 0,
+      polling: false,
     }
     activeJob = job
     change.value = {
