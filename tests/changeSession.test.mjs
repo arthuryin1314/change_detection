@@ -253,6 +253,29 @@ async function selectInputs(session) {
   await session.selectImage('after', afterImage)
 }
 
+test('提交被 503 拒绝后结束两期待处理状态，清除恢复记录且不再查询不存在的任务', async () => {
+  const reason = '第一阶段暂不支持新建变化检测任务'
+  const context = setup({
+    createImpl: async () => {
+      throw {
+        isAxiosError: true,
+        response: { status: 503, data: { message: reason, data: { error_code: 'CHANGE_DETECTION_DISABLED' } } },
+      }
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  for (const period of ['before', 'after']) {
+    assert.equal(context.session.view.value[period].kind, 'failed')
+    assert.equal(context.session.view.value[period].reason, reason)
+    await context.session.refresh(period)
+  }
+  assert.equal(context.scheduler.tasks.size, 0)
+  assert.equal(context.storage.getItem('change-analysis:7'), null)
+  assert.deepEqual(context.calls.get, [])
+})
+
 test('选定共用模型和两期影像后即可一键检测，无需预先解析识别结果', async () => {
   const context = setup()
   await selectInputs(context.session)
@@ -522,6 +545,9 @@ test('切换影像后忽略旧查询的迟到错误，不启动重试也不恢�
 test('失败任务展示逐期原因，重试端点使用新 request_id 后继续自动轮询', async () => {
   let shouldFail = true
   const context = setup({
+    createImpl: async payload => processingChange(payload.request_id, {
+      before: 'SUCCEEDED', after: 'PROCESSING',
+    }),
     getImpl: async requestId => {
       if (shouldFail) throw backendFailure()
       return succeededChange(requestId)
@@ -530,17 +556,23 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
   await selectInputs(context.session)
   await context.session.detectChange()
   const originalRequestId = context.calls.create[0].request_id
+  assert.equal(context.session.view.value.before.kind, 'prepared')
+  assert.equal(context.session.view.value.after.kind, 'processing')
 
   await context.scheduler.runNext()
   assert.equal(context.session.view.value.change.kind, 'failed')
   assert.equal(context.session.view.value.change.retryable, true)
   assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
+  assert.equal(context.session.view.value.before.kind, 'failed')
+  assert.equal(context.session.view.value.after.kind, 'failed')
 
   shouldFail = false
   await context.session.detectChange()
   assert.equal(context.calls.retry.length, 1)
   assert.equal(context.calls.retry[0].requestId, originalRequestId)
   assert.notEqual(context.calls.retry[0].payload.request_id, originalRequestId)
+  assert.equal(context.session.view.value.before.kind, 'queued')
+  assert.equal(context.session.view.value.after.kind, 'queued')
 
   await context.scheduler.runNext()
   assert.equal(context.session.view.value.change.kind, 'ready')

@@ -35,6 +35,7 @@ export type ChangePeriodState =
   | ({ kind: 'queued' } & Selection)
   | ({ kind: 'processing' } & Selection)
   | ({ kind: 'prepared'; resultId: string; identitySha256: string } & Selection)
+  | ({ kind: 'failed'; reason: string } & Selection)
   | ({ kind: 'calculating' } & MatchedResult)
   | ({ kind: 'area-failed'; reason: string } & MatchedResult)
   | ({ kind: 'ready'; classAreaM2: number[] } & MatchedResult)
@@ -426,6 +427,17 @@ export function createChangeSession(
     if (!current(job)) return
     cancelPoll()
     removeStoredJob()
+    for (const period of ['before', 'after'] as const) {
+      const state = slots[period].state.value
+      if (state.kind === 'queued' || state.kind === 'processing' || state.kind === 'prepared') {
+        slots[period].state.value = {
+          kind: 'failed',
+          image: state.image,
+          modelId: state.modelId,
+          reason: failure.reason,
+        }
+      }
+    }
     change.value = {
       kind: 'failed',
       requestId: job.requestId,
@@ -777,6 +789,7 @@ export function createChangeSession(
   }
 
   async function refreshChange(): Promise<void> {
+    if (change.value.kind === 'failed') return
     const job = activeJob
     if (job === null || !current(job) || job.polling) return
     cancelPoll()

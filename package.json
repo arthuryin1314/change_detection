@@ -19,7 +19,7 @@
     "lint": "run-s lint:*",
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
-    "test:change-session": "node --test tests/changeSession.test.mjs",
+    "test:change-session": "node --test --test-concurrency=1 tests/changeSession.test.mjs tests/changePageErrors.test.mjs",
     "test:change-report": "node --test tests/changeReport.test.mjs",
     "test:area-units": "node --test tests/areaUnits.test.mjs"
   },

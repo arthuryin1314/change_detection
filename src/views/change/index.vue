@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identificationResults'
@@ -30,6 +30,12 @@ const session = createChangeSession({
 })
 const sessionView = session.view
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
+
+watch(() => sessionView.value.change, state => {
+  if (state.kind === 'failed') {
+    ElMessage.error(state.reason)
+  }
+})
 
 const selectedModelId = computed<number | null>({
   get: () => sessionView.value.selectedModelId,
