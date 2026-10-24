@@ -22,7 +22,7 @@ test.after(async () => {
 const modelA = {
   id: 10,
   model_name: '地物模型 A',
-  model_type: 'semantic_segmentation',
+  model_type: 'land-cover', business_capabilities: ['land-cover'],
   framework: 'PyTorch',
   weight: 'a.pth',
   model_file: 'a.py',

@@ -651,12 +651,11 @@ export function createChangeSession(
       const response = await api.getModelList({
         page: 1,
         pageSize: 100,
-        modelType: 'semantic_segmentation',
-        framework: 'PyTorch',
+        modelType: 'land-cover',
       })
       if (destroyed) return
       models.value = response.items.filter(model => (
-        model.model_type === 'semantic_segmentation' && model.framework === 'PyTorch'
+        model.model_type === 'land-cover' && model.business_capabilities.includes('land-cover')
       ))
       if (
         selectedModelId.value !== null

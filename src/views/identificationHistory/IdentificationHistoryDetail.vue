@@ -162,6 +162,13 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <p
+      v-if="!detail.model_available"
+      class="model-unavailable"
+      role="status"
+    >
+      原模型不可用，不能重新执行；已保存的分类图和面积仍可查看。
+    </p>
     <ResultSourceSummary
       title="计算时来源"
       :source="detail.source"

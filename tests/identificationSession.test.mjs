@@ -43,7 +43,8 @@ const models = [
   {
     id: 10,
     model_name: '地物模型 A',
-    model_type: 'semantic_segmentation',
+    model_type: 'land-cover',
+    business_capabilities: ['land-cover'],
     framework: 'PyTorch',
     weight: 'a.pth',
     model_file: 'a.py',
@@ -53,7 +54,8 @@ const models = [
   {
     id: 11,
     model_name: '地物模型 B',
-    model_type: 'semantic_segmentation',
+    model_type: 'land-cover',
+    business_capabilities: ['land-cover'],
     framework: 'PyTorch',
     weight: 'b.pth',
     model_file: 'b.py',
@@ -122,7 +124,8 @@ function setup() {
           {
             id: 12,
             model_name: '变化模型',
-            model_type: 'change_detection',
+            model_type: 'change-detection',
+            business_capabilities: [],
             framework: 'PyTorch',
             weight: 'change.pth',
             model_file: 'change.py',
@@ -131,8 +134,9 @@ function setup() {
           },
           {
             id: 13,
-            model_name: '暂不支持的 ONNX 地物模型',
-            model_type: 'semantic_segmentation',
+            model_name: '仅技术可用的地物模型',
+            model_type: 'land-cover',
+            business_capabilities: [],
             framework: 'PyTorch',
             weight: 'land.onnx',
             model_file: 'land.py',
@@ -222,8 +226,7 @@ test('识别会话要求先选择影像和模型', async () => {
   assert.deepEqual(context.getModelParams(), {
     page: 1,
     pageSize: 100,
-    modelType: 'semantic_segmentation',
-    framework: 'PyTorch',
+    modelType: 'land-cover',
   })
   await assert.rejects(session.identify(), /影像/)
   session.selectImage(1)

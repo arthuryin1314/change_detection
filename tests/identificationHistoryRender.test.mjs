@@ -57,6 +57,7 @@ const renderer = createRenderer({
   insert(node, parent) { node.parent = parent; parent.children.push(node) }, remove: () => {},
 })
 const detail = {
+  model_available: true,
   result_id: 'result-1', status: 'SUCCEEDED', source: null, classes: [{ id: 0 }, { id: 1 }],
   completed_at: null, area_completed_at: null, area_status: 'SUCCEEDED', class_area_m2: [1, 2, 0, 0, 0, 0],
   render_status: 'AVAILABLE', render_error: null, crs_label: 'EPSG:4528 · CGCS2000 / 3-degree Gauss-Kruger zone 40',
@@ -98,6 +99,15 @@ test('投影不可用时显示中文原因且不请求 PNG', async () => {
   await settle()
   assert.equal(calls.length, count)
   assert.ok(textOf(root).includes(message))
+})
+
+test('原模型清空后提示不可重新执行，但继续读取已保存分类图', async () => {
+  const previous = calls.length
+  const root = mount({ ...detail, model_available: false })
+  await settle()
+  assert.ok(textOf(root).includes('原模型不可用'))
+  assert.ok(textOf(root).includes('不能重新执行'))
+  assert.equal(calls.length, previous + 1)
 })
 
 

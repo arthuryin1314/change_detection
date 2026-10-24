@@ -128,7 +128,6 @@ const LEGEND_NAMES: readonly LegendName[] = [
   'forest',
   'road',
 ]
-const SUPPORTED_WEIGHT_SUFFIXES = ['.pth', '.pt']
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
@@ -207,11 +206,6 @@ function isLegendName(value: string): value is LegendName {
 
 function selectedClassIds(values: readonly LegendName[]): number[] {
   return values.map(name => SEGMENT_CLASS_ID_MAP[name])
-}
-
-function hasSupportedWeight(model: ModelRecord): boolean {
-  const weight = model.weight.toLowerCase()
-  return SUPPORTED_WEIGHT_SUFFIXES.some(suffix => weight.endsWith(suffix))
 }
 
 function findImage(images: readonly ImageRecord[], imageId: number): ImageRecord {
@@ -425,16 +419,13 @@ export function createIdentificationSession(
       api.getModelList({
         page: 1,
         pageSize: 100,
-        modelType: 'semantic_segmentation',
-        framework: 'PyTorch',
+        modelType: 'land-cover',
       }),
     ])
     if (catalogRequestSeq !== requestSeq || state.value.kind === 'destroyed') return
     images.value = imagePage.items
     models.value = modelPage.items.filter(item => (
-      item.model_type === 'semantic_segmentation'
-      && item.framework === 'PyTorch'
-      && hasSupportedWeight(item)
+      item.model_type === 'land-cover' && item.business_capabilities.includes('land-cover')
     ))
   }
 

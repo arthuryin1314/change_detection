@@ -37,6 +37,7 @@ export interface IdentificationResultGrid {
 }
 
 export interface IdentificationResultDetail extends IdentificationResultReference {
+  model_available: boolean
   source_image_id: number | null
   source_model_id: number | null
   source: ResultSourceSnapshot | null
@@ -69,6 +70,7 @@ export interface IdentificationHistoryDetail extends IdentificationResultDetail 
 }
 
 export interface IdentificationHistoryItem {
+  model_available: boolean
   result_id: string
   source: ResultSourceSnapshot | null
   completed_at: string

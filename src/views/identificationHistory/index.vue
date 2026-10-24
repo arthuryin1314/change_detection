@@ -41,7 +41,7 @@ function sourceName(item: IdentificationHistoryItem, field: 'image' | 'model'): 
 const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(item => ({
   id: item.result_id,
   title: sourceName(item, 'image'),
-  subtitle: `模型：${sourceName(item, 'model')}`,
+  subtitle: `模型：${sourceName(item, 'model')}${item.model_available ? '' : ' · 原模型不可用'}`,
   completedAt: item.completed_at,
   statusLabel: item.area_status === 'SUCCEEDED' ? '面积已保存' : '面积汇总未保存',
   statusType: item.area_status === 'SUCCEEDED' ? 'success' : 'info',
