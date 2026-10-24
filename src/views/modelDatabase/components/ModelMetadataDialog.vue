@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { updateModel } from '@/api/model'
 import type { ModelRecord } from '@/types/model'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { normalizeModelMetadata } from '../modelMetadata'
 
 const props = defineProps<{ model: ModelRecord }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -21,20 +22,15 @@ function close(): void {
 
 async function save(): Promise<void> {
   if (saving.value) return
-  const name = draft.name.trim()
-  const tags = [...new Set(draft.tags.split(/[,，]/).map(tag => tag.trim()).filter(tag => tag.length > 0))]
-  if (name.length < 2 || name.length > 40) {
-    error.value = '模型名称长度为 2 到 40 个字符'
-    return
-  }
-  if (draft.description.length > 200 || tags.length > 20 || tags.some(tag => tag.length > 40)) {
-    error.value = '描述不超过 200 字；最多 20 个标签，每个标签不超过 40 字'
+  const validation = normalizeModelMetadata(draft)
+  if (!validation.valid) {
+    error.value = validation.error
     return
   }
   saving.value = true
   error.value = null
   try {
-    await updateModel(props.model.id, { model_name: name, description: draft.description, tags })
+    await updateModel(props.model.id, validation.metadata)
     ElMessage.success('目录信息已更新')
     emit('saved')
   } catch (cause) {

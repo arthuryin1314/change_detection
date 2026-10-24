@@ -29,6 +29,14 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      // 大模型包上传使用十分钟预算，与上传客户端一致。
+      '/api/models/upload': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 600000,
+        proxyTimeout: 600000,
+        agent: backendAgent,
+      },
       '/api/segment': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,

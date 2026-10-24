@@ -44,3 +44,10 @@ export interface ModelListData extends PaginatedData<ModelRecord> {
   pageSize: number
   can_manage: boolean
 }
+
+export interface ModelUploadResult {
+  model_id: number
+  version_id: number
+  version: string
+  status: 'UPLOADING'
+}

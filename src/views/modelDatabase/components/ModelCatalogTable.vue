@@ -2,9 +2,9 @@
 import type { ModelRecord, ModelVersionStatus } from '@/types/model'
 
 defineProps<{ items: ModelRecord[]; canManage: boolean }>()
-const emit = defineEmits<{ edit: [model: ModelRecord] }>()
+const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord] }>()
 const statusLabels: Record<ModelVersionStatus, string> = {
-  UPLOADING: '上传中', BUILDING: '构建中', VALIDATING: '验证中', AVAILABLE: '技术可用',
+  UPLOADING: '已接收，待构建', BUILDING: '构建中', VALIDATING: '验证中', AVAILABLE: '技术可用',
   BUILD_FAILED: '构建失败', VALIDATION_FAILED: '验证失败', OFFLINE: '已下线',
 }
 </script>
@@ -99,7 +99,7 @@ const statusLabels: Record<ModelVersionStatus, string> = {
     <el-table-column
       v-if="canManage"
       label="目录管理"
-      width="100"
+      width="190"
       fixed="right"
     >
       <template #default="{ row }">
@@ -108,6 +108,12 @@ const statusLabels: Record<ModelVersionStatus, string> = {
           @click="emit('edit', row)"
         >
           编辑
+        </el-button>
+        <el-button
+          size="small"
+          @click="emit('upload', row)"
+        >
+          追加版本
         </el-button>
       </template>
     </el-table-column>

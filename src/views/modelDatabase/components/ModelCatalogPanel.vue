@@ -5,9 +5,21 @@ import { useModelCatalog } from '../useModelCatalog'
 import ModelCatalogFilters from './ModelCatalogFilters.vue'
 import ModelCatalogTable from './ModelCatalogTable.vue'
 import ModelMetadataDialog from './ModelMetadataDialog.vue'
+import ModelUploadDialog from './ModelUploadDialog.vue'
 
 const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
 const editingModel = shallowRef<ModelRecord | null>(null)
+const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
+
+function startUpload(model: ModelRecord | null): void {
+  if (canManage.value) uploadSession.value = { model }
+}
+
+async function syncPermission(): Promise<void> {
+  canManage.value = false
+  editingModel.value = null
+  await refresh()
+}
 
 function edit(model: ModelRecord): void {
   if (canManage.value) editingModel.value = model
@@ -37,7 +49,7 @@ async function saved(): Promise<void> {
         v-if="canManage"
         class="catalog-description"
       >
-        管理员可编辑目录信息。
+        管理员可上传模型包、追加版本和编辑目录信息。
       </p>
     </template>
     <ModelCatalogFilters
@@ -45,6 +57,14 @@ async function saved(): Promise<void> {
       @search="search"
       @filter="filter"
     />
+    <el-button
+      v-if="canManage"
+      type="primary"
+      class="upload-button"
+      @click="startUpload(null)"
+    >
+      上传模型
+    </el-button>
     <div
       v-if="error !== null"
       role="alert"
@@ -63,6 +83,7 @@ async function saved(): Promise<void> {
         :items="items"
         :can-manage="canManage"
         @edit="edit"
+        @upload="startUpload"
       />
     </div>
     <el-pagination
@@ -81,6 +102,14 @@ async function saved(): Promise<void> {
     @close="editingModel = null"
     @saved="saved"
   />
+  <ModelUploadDialog
+    v-if="uploadSession !== null"
+    :model="uploadSession.model"
+    :can-manage="canManage"
+    @close="uploadSession = null"
+    @uploaded="refresh"
+    @forbidden="syncPermission"
+  />
 </template>
 
 <style scoped>
@@ -91,4 +120,5 @@ async function saved(): Promise<void> {
 .catalog-list, .catalog-error { margin-top: 20px; }
 .catalog-error { color: #b42318; }
 .catalog-pagination { justify-content: flex-end; margin-top: 16px; }
+.upload-button { margin-top: 16px; }
 </style>
