@@ -128,6 +128,7 @@ export interface ChangeResultArtifacts {
 }
 
 export interface ChangeHistoryItem {
+  model_available: boolean
   result_id: number
   request_id: string
   completed_at: string
@@ -142,6 +143,10 @@ export interface ChangeHistoryPage {
   total: number
   page: number
   page_size: number
+}
+
+export interface ChangeHistoryDetail extends ChangeResultDetail {
+  model_available: boolean
 }
 
 export interface ChangeResultErrorData {
