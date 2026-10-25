@@ -6,10 +6,22 @@ import ModelCatalogFilters from './ModelCatalogFilters.vue'
 import ModelCatalogTable from './ModelCatalogTable.vue'
 import ModelMetadataDialog from './ModelMetadataDialog.vue'
 import ModelUploadDialog from './ModelUploadDialog.vue'
+import ModelVersionsDialog from './ModelVersionsDialog.vue'
+import type { ModelUploadResult } from '@/types/model'
 
 const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
 const editingModel = shallowRef<ModelRecord | null>(null)
 const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
+const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
+
+function showVersions(model: ModelRecord): void {
+  versionsSession.value = { id: model.id, name: model.model_name }
+}
+
+function showUploadStatus(result: ModelUploadResult): void {
+  uploadSession.value = null
+  versionsSession.value = { id: result.model_id, name: '已上传模型' }
+}
 
 function startUpload(model: ModelRecord | null): void {
   if (canManage.value) uploadSession.value = { model }
@@ -84,6 +96,7 @@ async function saved(): Promise<void> {
         :can-manage="canManage"
         @edit="edit"
         @upload="startUpload"
+        @versions="showVersions"
       />
     </div>
     <el-pagination
@@ -108,6 +121,15 @@ async function saved(): Promise<void> {
     :can-manage="canManage"
     @close="uploadSession = null"
     @uploaded="refresh"
+    @forbidden="syncPermission"
+    @status="showUploadStatus"
+  />
+  <ModelVersionsDialog
+    v-if="versionsSession !== null"
+    :model-id="versionsSession.id"
+    :model-name="versionsSession.name"
+    :can-manage="canManage"
+    @close="versionsSession = null; refresh()"
     @forbidden="syncPermission"
   />
 </template>

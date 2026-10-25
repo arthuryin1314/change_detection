@@ -51,3 +51,21 @@ export interface ModelUploadResult {
   version: string
   status: 'UPLOADING'
 }
+
+export interface ModelBuildDiagnostics {
+  version_id: number
+  version: string
+  status: ModelVersionStatus
+  image_digest: string | null
+  identity: Record<string, string | null>
+  attempts: Array<{
+    id: number
+    stage: string
+    image_digest: string | null
+    logs: string
+    failure: { code: string; message: string } | null
+    result: Record<string, unknown> | null
+    started_at: string
+    finished_at: string | null
+  }>
+}

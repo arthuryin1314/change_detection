@@ -7,7 +7,7 @@ import { getApiErrorMessage } from '@/utils/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
 
 const props = defineProps<{ model: ModelRecord | null; canManage: boolean }>()
-const emit = defineEmits<{ close: []; uploaded: []; forbidden: [] }>()
+const emit = defineEmits<{ close: []; uploaded: []; forbidden: []; status: [result: ModelUploadResult] }>()
 const draft = reactive({ name: '', description: '', tags: '' })
 const file = shallowRef<File | null>(null)
 const uploading = shallowRef(false)
@@ -73,7 +73,10 @@ async function upload(): Promise<void> {
       role="status"
     >
       <p>上传完成：版本 {{ result.version }} 已接收，等待后续处理。</p>
-      <p>尚未构建或验证，暂不可用于识别任务。</p>
+      <p>后台 Worker 异步执行构建与验证；技术可用和业务可调用分别判断。</p>
+      <el-button @click="emit('status', result)">
+        查看构建状态
+      </el-button>
     </div>
     <el-form
       v-else

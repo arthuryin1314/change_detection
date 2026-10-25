@@ -25,9 +25,11 @@ const server = await createServer({
       }; export const ElMessageBox = { confirm() { throw new Error('unexpected delete') } }`
       if (id.endsWith('/utils/request.ts')) return `
         export default {
-          get: (url, { params }) => globalThis.__modelCatalogTest.list(params),
+          get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
+            : globalThis.__modelCatalogTest.versions(url),
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
-          post: (url, data, config) => globalThis.__modelCatalogTest.upload(url, data, config),
+          post: (url, data, config) => url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
+            : globalThis.__modelCatalogTest.upload(url, data, config),
         }
       `
       if (id.endsWith('.vue')) {
@@ -78,6 +80,13 @@ async function mount(admin = false) {
     return { items: structuredClone(items), total: items.length, page: params.page, pageSize: params.pageSize, can_manage: runtime.admin }
   }
   runtime.save = async (id, payload) => { runtime.updates.push({ id, payload }) }
+  runtime.versions = async url => url.endsWith('/diagnostics') ? {
+    version_id: 20, version: 'v1', status: 'VALIDATION_FAILED', image_digest: null,
+    identity: { package_sha256: 'private-hash' },
+    attempts: [{ id: 1, stage: 'FAILED', image_digest: 'private-image', logs: 'private stack',
+      failure: { code: 'TIMEOUT', message: '验证超时' }, result: null, started_at: '2026-10-25', finished_at: '2026-10-25' }],
+  } : { items: [{ ...catalogRows[0].version, status: 'VALIDATION_FAILED' }] }
+  runtime.retry = async () => ({ status: 'UPLOADING' })
   runtime.upload = async (url, payload, config) => {
     runtime.uploads.push({ url, payload, config })
     return { model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
@@ -141,7 +150,7 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.equal(config.timeout, 600_000)
     assert.equal(runtime.queries.length, 2)
     assert.ok(textOf(root).includes('上传完成'))
-    assert.ok(textOf(root).includes('尚未构建或验证'))
+    assert.ok(textOf(root).includes('后台 Worker'))
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
 })
@@ -367,4 +376,59 @@ test('筛选失败不保留旧目录，重试成功后恢复展示', async () =>
     await flush()
     assert.ok(textOf(root).includes('土地 A'))
   } finally { app.unmount() }
+})
+
+test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可再次排队', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '版本状态').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('验证失败'))
+    assert.ok(textOf(root).includes('private stack'))
+    assert.ok(textOf(root).includes('TIMEOUT'))
+    runtime.retry = async () => { throw new Error('暂时无法排队') }
+    button(root, '重新验证').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('暂时无法排队'))
+    assert.equal(button(root, '重新验证').disabled, false)
+    assert.equal(button(root, '重新验证').loading, false)
+    runtime.retry = async () => {
+      runtime.versions = async url => url.endsWith('/diagnostics') ? {
+        version_id: 20, version: 'v1', status: 'BUILDING', image_digest: null, identity: {}, attempts: [],
+      } : { items: [{ ...catalogRows[0].version, status: 'BUILDING' }] }
+      return { status: 'UPLOADING' }
+    }
+    button(root, '重新验证').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('构建中'))
+    assert.equal(button(root, '重新验证'), undefined)
+    assert.equal(nodes(root).some(node => node.loading === true), false)
+  } finally { app.unmount() }
+})
+
+test('普通用户版本页仅查询公开摘要，诊断查询失败与权限撤销后仍可关闭', async () => {
+  for (const admin of [false, true]) {
+    const { app, root } = await mount(admin)
+    try {
+      const versions = runtime.versions
+      runtime.versions = async url => {
+        if (url.endsWith('/diagnostics')) {
+          runtime.admin = false
+          throw { isAxiosError: true, response: { status: 403, data: { detail: '管理员权限已撤销' } } }
+        }
+        return versions(url)
+      }
+      button(root, '版本状态').onClick()
+      await flush()
+      assert.ok(textOf(root).includes('验证失败'))
+      assert.equal(textOf(root).includes('private'), false)
+      assert.equal(button(root, '重新验证'), undefined)
+      if (admin) assert.ok(textOf(root).includes('管理员权限已撤销'))
+      assert.equal(button(root, '关闭').disabled, false)
+      assert.equal(nodes(root).some(node => node.loading === true), false)
+      button(root, '关闭').onClick()
+      await flush()
+      assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+    } finally { app.unmount() }
+  }
 })
