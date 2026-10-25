@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { ModelRecord, ModelVersionStatus } from '@/types/model'
 
-defineProps<{ items: ModelRecord[]; canManage: boolean }>()
-const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord] }>()
+defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null }>()
+const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord]; delete: [model: ModelRecord] }>()
 const statusLabels: Record<ModelVersionStatus, string> = {
   UPLOADING: '已接收，待构建', BUILDING: '构建中', VALIDATING: '验证中', AVAILABLE: '技术可用',
   BUILD_FAILED: '构建失败', VALIDATION_FAILED: '验证失败', OFFLINE: '已下线',
@@ -112,7 +112,7 @@ const statusLabels: Record<ModelVersionStatus, string> = {
     <el-table-column
       v-if="canManage"
       label="目录管理"
-      width="190"
+      width="280"
       fixed="right"
     >
       <template #default="{ row }">
@@ -127,6 +127,15 @@ const statusLabels: Record<ModelVersionStatus, string> = {
           @click="emit('upload', row)"
         >
           追加版本
+        </el-button>
+        <el-button
+          size="small"
+          type="danger"
+          :loading="deletingId === row.id"
+          :disabled="deletingId !== null"
+          @click="emit('delete', row)"
+        >
+          删除模型
         </el-button>
       </template>
     </el-table-column>

@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { isAxiosError } from 'axios'
+import { deleteModel } from '@/api/model'
+import { getApiErrorMessage } from '@/utils/apiError'
 import type { ModelRecord } from '@/types/model'
 import { useModelCatalog } from '../useModelCatalog'
 import ModelCatalogFilters from './ModelCatalogFilters.vue'
@@ -13,6 +17,41 @@ const { items, total, page, pageSize, modelType, canManage, loading, error, refr
 const editingModel = shallowRef<ModelRecord | null>(null)
 const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
 const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
+const deletingId = shallowRef<number | null>(null)
+const deleteError = shallowRef<string | null>(null)
+
+async function remove(model: ModelRecord): Promise<void> {
+  if (!canManage.value || deletingId.value !== null) return
+  deletingId.value = model.id
+  deleteError.value = null
+  try {
+    try {
+      await ElMessageBox.confirm(
+        `确定彻底删除“${model.model_name}”吗？该模型的全部版本、构建记录及上传文件将永久删除，无法恢复。正在处理或被历史结果引用时不能删除。`,
+        '删除模型',
+        { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+      )
+    } catch (action) {
+      if (action === 'cancel' || action === 'close') return
+      throw action
+    }
+    const result = await deleteModel(model.id)
+    if (result.cleanup_pending) {
+      ElMessage.warning('模型已删除，部分文件清理失败，请联系管理员查看服务端日志')
+    } else {
+      ElMessage.success('模型及全部版本已删除')
+    }
+    if (items.value.length === 1 && page.value > 1) page.value -= 1
+    await refresh()
+  } catch (cause) {
+    deleteError.value = getApiErrorMessage(cause, '删除模型失败')
+    if (isAxiosError(cause) && cause.response !== undefined && cause.response.status === 403) {
+      await syncPermission()
+    }
+  } finally {
+    deletingId.value = null
+  }
+}
 
 function showVersions(model: ModelRecord): void {
   versionsSession.value = { id: model.id, name: model.model_name }
@@ -61,7 +100,7 @@ async function saved(): Promise<void> {
         v-if="canManage"
         class="catalog-description"
       >
-        管理员可上传模型包、追加版本和编辑目录信息。
+        管理员可上传模型包、追加版本、编辑目录信息和删除模型。
       </p>
     </template>
     <ModelCatalogFilters
@@ -77,6 +116,13 @@ async function saved(): Promise<void> {
     >
       上传模型
     </el-button>
+    <p
+      v-if="deleteError !== null"
+      role="alert"
+      class="catalog-error"
+    >
+      {{ deleteError }}
+    </p>
     <div
       v-if="error !== null"
       role="alert"
@@ -94,9 +140,11 @@ async function saved(): Promise<void> {
       <ModelCatalogTable
         :items="items"
         :can-manage="canManage"
+        :deleting-id="deletingId"
         @edit="edit"
         @upload="startUpload"
         @versions="showVersions"
+        @delete="remove"
       />
     </div>
     <el-pagination

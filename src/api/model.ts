@@ -9,6 +9,10 @@ export function updateModel(id: number, metadata: ModelMetadataUpdate): Promise<
   return request.put<null>(`/models/${id}`, metadata)
 }
 
+export function deleteModel(id: number): Promise<{ cleanup_pending: boolean }> {
+  return request.delete(`/models/${id}`, { silentError: true })
+}
+
 export function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
   return request.post<ModelUploadResult>('/models/upload', data, { timeout: 600000, silentError: true })
 }

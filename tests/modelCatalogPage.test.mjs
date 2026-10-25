@@ -21,13 +21,15 @@ const server = await createServer({
     resolveId(id) { if (id === 'element-plus') return '\0catalog-ui' },
     async load(id) {
       if (id === '\0catalog-ui') return `export const ElMessage = {
-        success(message) { globalThis.__modelCatalogTest.messages.push(message) }, warning() {}
-      }; export const ElMessageBox = { confirm() { throw new Error('unexpected delete') } }`
+        success(message) { globalThis.__modelCatalogTest.messages.push(message) },
+        warning(message) { globalThis.__modelCatalogTest.messages.push(message) }
+      }; export const ElMessageBox = { confirm(...args) { return globalThis.__modelCatalogTest.confirm(...args) } }`
       if (id.endsWith('/utils/request.ts')) return `
         export default {
           get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
             : globalThis.__modelCatalogTest.versions(url),
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
+          delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
           post: (url, data, config) => url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
             : globalThis.__modelCatalogTest.upload(url, data, config),
         }
@@ -80,6 +82,9 @@ async function mount(admin = false) {
     return { items: structuredClone(items), total: items.length, page: params.page, pageSize: params.pageSize, can_manage: runtime.admin }
   }
   runtime.save = async (id, payload) => { runtime.updates.push({ id, payload }) }
+  runtime.deletes = []; runtime.confirmations = []
+  runtime.confirm = async (...args) => { runtime.confirmations.push(args) }
+  runtime.remove = async id => { runtime.deletes.push(id); return { cleanup_pending: false } }
   runtime.versions = async url => url.endsWith('/diagnostics') ? {
     version_id: 20, version: 'v1', status: 'VALIDATION_FAILED', image_digest: null,
     identity: { package_sha256: 'private-hash' },
@@ -119,6 +124,81 @@ async function mount(admin = false) {
 }
 test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
 
+test('删除需确认；取消不发请求，成功删除后刷新目录', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.confirm = async () => { throw 'cancel' }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [])
+    assert.equal(button(root, '删除模型').disabled, false)
+    runtime.confirm = async message => { runtime.confirmations.push(message) }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.match(runtime.confirmations[0], /土地 A/)
+    assert.match(runtime.confirmations[0], /全部版本.*永久删除/)
+    assert.deepEqual(runtime.deletes, [15])
+    assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重试', async () => {
+  const { app, root } = await mount(true)
+  try {
+    let rejectDelete
+    runtime.remove = id => {
+      runtime.deletes.push(id)
+      return new Promise((_, reject) => { rejectDelete = reject })
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.equal(button(root, '删除模型').disabled, true)
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [15])
+    rejectDelete({ isAxiosError: true, response: { status: 409, data: { detail: '模型仍在构建中' } } })
+    await flush()
+    assert.ok(textOf(root).includes('模型仍在构建中'))
+    assert.equal(button(root, '删除模型').loading, false)
+    assert.equal(button(root, '删除模型').disabled, false)
+    assert.equal(runtime.queries.length, 1)
+    runtime.remove = async () => ({ cleanup_pending: true })
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.match(runtime.messages[0], /部分文件清理失败/)
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('删除时管理员权限撤销会隐藏管理入口并保留错误原因', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.admin = false
+    runtime.remove = async () => { throw { isAxiosError: true, response: { status: 403, data: { detail: '管理员权限已撤销' } } } }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('管理员权限已撤销'))
+    assert.equal(button(root, '删除模型'), undefined)
+    assert.equal(button(root, '编辑'), undefined)
+  } finally { app.unmount() }
+})
+
+test('删除当前页最后一个模型后退回上一页', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.list = async params => {
+      runtime.queries.push(params)
+      return { items: [catalogRows[1]], total: 11, can_manage: true }
+    }
+    nodes(root).find(node => node.tag === 'el-pagination').onCurrentChange(2)
+    await flush()
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.equal(runtime.queries.at(-1).page, 1)
+  } finally { app.unmount() }
+})
+
 test('普通用户看到动态系统目录，不显示编辑、删除或上传入口', async () => {
   const { app, root } = await mount()
   try {
@@ -127,7 +207,7 @@ test('普通用户看到动态系统目录，不显示编辑、删除或上传�
     assert.equal(button(root, '上传模型') === undefined, true)
     assert.equal(button(root, '追加版本') === undefined, true)
     assert.equal(button(root, '编辑') === undefined, true)
-    assert.equal(button(root, '删除') === undefined, true)
+    assert.equal(button(root, '删除模型') === undefined, true)
   } finally { app.unmount() }
 })
 
