@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:password-rules": "node --test tests/passwordRules.test.mjs",
     "dev": "vite",
     "build": "vite build",
     "test:image-catalog": "node --test tests/imageCatalog.test.mjs",

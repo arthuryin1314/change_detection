@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/user'
+import { loginPasswordRules } from '@/utils/passwordRules'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -21,10 +22,7 @@ const rules: FormRules<LoginPayload> = {
     { required: true, message: '请输入手机号', trigger: 'blur' },
     { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
   ],
-  password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    {pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/, message: '密码至少6位，且包含字母和数字', trigger: 'blur' }
-  ]
+  password: loginPasswordRules,
 }
 //登录按钮功能
 function btnOk() {
