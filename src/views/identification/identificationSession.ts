@@ -50,7 +50,7 @@ export interface IdentificationSessionRuntime {
   revokeObjectUrl(url: string): void
 }
 
-type IdentificationStage = 'submitting' | 'processing' | 'reconnecting' | 'rendering'
+type IdentificationStage = 'submitting' | 'queued' | 'processing' | 'reconnecting' | 'rendering'
 
 export type IdentificationSessionState =
   | { kind: 'empty' }
@@ -134,6 +134,7 @@ const RESULT_POLL_INTERVAL = 1000
 const STATUS_RECONNECT_TIMEOUT = 120_000
 const IDENTIFICATION_STAGE_LABELS: Record<IdentificationStage, string> = {
   submitting: '正在提交识别',
+  queued: '正在排队等待 GPU',
   processing: '正在识别',
   reconnecting: '连接暂时中断，正在重新连接',
   rendering: '识别完成，正在加载结果',
@@ -347,20 +348,20 @@ export function createIdentificationSession(
   function addImagePreviewLayer(image: ImageRecord): void {
     if (currentMap === null) return
     const wmsConfig = parseWmsConfig(image)
-    if (wmsConfig === null) return
-
-    const layer = new ImageLayer<ImageWMS>({
-      source: new ImageWMS({
-        url: wmsConfig.serviceUrl,
-        params: { ...wmsConfig.params },
-        serverType: 'geoserver',
-        crossOrigin: 'anonymous',
-        ratio: 1,
-      }),
-      opacity: 0.9,
-    })
-    selectedImageLayer.value = layer
-    currentMap.addLayer(layer)
+    if (wmsConfig !== null) {
+      const layer = new ImageLayer<ImageWMS>({
+        source: new ImageWMS({
+          url: wmsConfig.serviceUrl,
+          params: { ...wmsConfig.params },
+          serverType: 'geoserver',
+          crossOrigin: 'anonymous',
+          ratio: 1,
+        }),
+        opacity: 0.9,
+      })
+      selectedImageLayer.value = layer
+      currentMap.addLayer(layer)
+    }
 
     const currentBbox = normalizeImageBbox(image)
     if (currentBbox === null) return
@@ -411,20 +412,30 @@ export function createIdentificationSession(
     }
   }
 
+  async function loadModels(): Promise<ModelRecord[]> {
+    const items: ModelRecord[] = []
+    for (let page = 1; ; page += 1) {
+      const result = await api.getModelList({
+        page,
+        pageSize: 100,
+        modelType: 'land-cover',
+        business: 'land-cover',
+      })
+      items.push(...result.items)
+      if (page * result.pageSize >= result.total) return items
+    }
+  }
+
   async function loadCatalogs(): Promise<void> {
     ensureActive()
     const catalogRequestSeq = requestSeq
-    const [imagePage, modelPage] = await Promise.all([
+    const [imagePage, modelItems] = await Promise.all([
       api.queryImages({ page: 1, pageSize: 100 }),
-      api.getModelList({
-        page: 1,
-        pageSize: 100,
-        modelType: 'land-cover',
-      }),
+      loadModels(),
     ])
     if (catalogRequestSeq !== requestSeq || state.value.kind === 'destroyed') return
     images.value = imagePage.items
-    models.value = modelPage.items.filter(item => (
+    models.value = modelItems.filter(item => (
       item.model_type === 'land-cover' && item.business_capabilities.includes('land-cover')
     ))
   }
@@ -562,7 +573,7 @@ export function createIdentificationSession(
           throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
         }
         if (result.status === 'SUCCEEDED') break
-        setWaitingStage('processing')
+        setWaitingStage(result.task_status === 'QUEUED' ? 'queued' : 'processing')
         await runtime.waitForPoll()
       }
       if (currentRequestSeq !== requestSeq) return null

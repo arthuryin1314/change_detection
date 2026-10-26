@@ -9,6 +9,8 @@ export interface CreateIdentificationResultPayload {
 export interface IdentificationResultReference {
   result_id: string
   status: IdentificationResultStatus
+  task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+  failure?: { code: string; message: string } | null
 }
 
 export interface IdentificationClassDefinition {

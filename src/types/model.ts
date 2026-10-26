@@ -38,6 +38,7 @@ export interface ModelMetadataUpdate {
 export interface ModelListParams extends PaginationParams {
   keyword?: string
   modelType?: ModelType
+  business?: 'land-cover'
 }
 
 export interface ModelListData extends PaginatedData<ModelRecord> {

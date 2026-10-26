@@ -76,8 +76,10 @@ function deferred() {
 
 function fakeMap() {
   const layers = []
+  const fits = []
   return {
     layers,
+    fits,
     addLayer(layer) {
       layers.push(layer)
     },
@@ -87,7 +89,7 @@ function fakeMap() {
     },
     getView() {
       return {
-        fit() {},
+        fit(extent) { fits.push(extent) },
         getCenter() { return [100, 30] },
         getZoom() { return 8 },
         getProjection() { return 'EPSG:3857' },
@@ -96,7 +98,7 @@ function fakeMap() {
   }
 }
 
-function setup() {
+function setup(imageRecord = image) {
   const createCalls = []
   const statusCalls = []
   const renderCalls = []
@@ -110,7 +112,7 @@ function setup() {
   let waitImpl = async () => {}
   const session = createIdentificationSession({
     queryImages: async () => ({
-      items: [image],
+      items: [imageRecord],
       total: 1,
       page: 1,
       pageSize: 100,
@@ -197,8 +199,8 @@ function setup() {
   }
 }
 
-async function readySession() {
-  const context = setup()
+async function readySession(imageRecord = image) {
+  const context = setup(imageRecord)
   await context.session.loadCatalogs()
   const map = fakeMap()
   context.session.attachMap(map)
@@ -227,6 +229,7 @@ test('识别会话要求先选择影像和模型', async () => {
     page: 1,
     pageSize: 100,
     modelType: 'land-cover',
+    business: 'land-cover',
   })
   await assert.rejects(session.identify(), /影像/)
   session.selectImage(1)
@@ -256,6 +259,43 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
   assert.equal(session.state.value.resultId, 'result-1')
   assert.equal(session.view.value.hasResult, true)
   assert.equal(context.map.layers.length, 2)
+})
+
+test('无 WMS 的影像仍按合法范围定位，且可识别并显示分类结果', async () => {
+  const context = await readySession({ ...image, wms_url: null, layer_name: null })
+  assert.equal(context.map.layers.length, 0)
+  assert.equal(context.map.fits.length, 1)
+  assert.deepEqual(context.map.fits[0].map(Math.round), [11131949, 3503550, 11354588, 3632749])
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.session.view.value.hasResult, true)
+  assert.equal(context.map.layers.length, 1)
+  assert.deepEqual(context.map.layers[0].getSource().getImageExtent(), context.map.fits[0])
+  context.session.destroy()
+})
+
+test('动态模型目录超过一页时仍可选择后续登记的生产模型', async () => {
+  const catalog = Array.from({ length: 101 }, (_, index) => ({ ...models[0], id: index + 100 }))
+  const pages = []
+  const unexpected = async () => { throw new Error('Unexpected inference request') }
+  const session = createIdentificationSession({
+    queryImages: async () => ({ items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }),
+    getModelList: async params => {
+      pages.push(params.page)
+      return {
+        items: catalog.slice((params.page - 1) * 100, params.page * 100),
+        total: 101, page: params.page, pageSize: 100, can_manage: false,
+      }
+    },
+    createIdentificationResult: unexpected,
+    getIdentificationResult: unexpected,
+    renderIdentificationResult: unexpected,
+  })
+  await session.loadCatalogs()
+  assert.equal(session.view.value.models.length, 101)
+  assert.deepEqual(pages, [1, 2])
+  session.selectModel(200)
+  assert.equal(session.view.value.selectedModelId, 200)
+  session.destroy()
 })
 
 test('识别结果生成中时持续轮询直到成功', async () => {
