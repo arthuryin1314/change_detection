@@ -1,10 +1,12 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { isAxiosError } from 'axios'
-import { getModelBuildDiagnostics, getModelVersions, retryModelValidation } from '@/api/model'
+import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, retryModelValidation, setProductionVersion } from '@/api/model'
 import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model'
 import { getApiErrorMessage } from '@/utils/apiError'
 
-export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void) {
+export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
+  const productionVersionId = shallowRef<number | null>(null)
+  const changing = shallowRef(false)
   const versions = shallowRef<ModelVersionSummary[]>([])
   const selectedId = shallowRef<number | null>(null)
   const diagnostics = shallowRef<ModelBuildDiagnostics | null>(null)
@@ -36,6 +38,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
       const result = await getModelVersions(modelId)
       if (current !== sequence || stopped) return
       versions.value = result.items
+      productionVersionId.value = result.production_version_id
       if (!result.items.some(version => version.id === selectedId.value)) {
         selectedId.value = result.items.length === 0 ? null : result.items[0]!.id
       }
@@ -74,7 +77,25 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
     }
   }
 
+  async function changeProduction(version: ModelVersionSummary, action: 'production' | 'offline'): Promise<void> {
+    if (!canManage() || loading.value || retrying.value || changing.value || version.status !== 'AVAILABLE') return
+    changing.value = true
+    error.value = null
+    try {
+      if (action === 'production') await setProductionVersion(modelId, version.id)
+      else await offlineModelVersion(modelId, version.id)
+      if (!stopped) {
+        changed()
+        await refresh()
+      }
+    } catch (cause) {
+      if (!stopped) handleError(cause)
+    } finally {
+      if (!stopped) changing.value = false
+    }
+  }
+
   onMounted(refresh)
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
-  return { versions, selectedId, diagnostics, error, loading, retrying, canRetry, refresh, retry, select }
+  return { productionVersionId, changing, changeProduction, versions, selectedId, diagnostics, error, loading, retrying, canRetry, refresh, retry, select }
 }

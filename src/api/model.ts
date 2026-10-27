@@ -17,7 +17,7 @@ export function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
   return request.post<ModelUploadResult>('/models/upload', data, { timeout: 600000, silentError: true })
 }
 
-export function getModelVersions(modelId: number): Promise<{ items: ModelVersionSummary[] }> {
+export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: ModelVersionSummary[] }> {
   return request.get(`/models/${modelId}/versions`, { silentError: true })
 }
 
@@ -27,4 +27,12 @@ export function getModelBuildDiagnostics(modelId: number, versionId: number): Pr
 
 export function retryModelValidation(modelId: number, versionId: number): Promise<{ status: 'UPLOADING' }> {
   return request.post(`/models/${modelId}/versions/${versionId}/retry`, undefined, { silentError: true })
+}
+
+export function setProductionVersion(modelId: number, versionId: number): Promise<{ production_version_id: number }> {
+  return request.post(`/models/${modelId}/versions/${versionId}/production`, undefined, { silentError: true })
+}
+
+export function offlineModelVersion(modelId: number, versionId: number): Promise<{ production_version_id: number | null }> {
+  return request.post(`/models/${modelId}/versions/${versionId}/offline`, undefined, { silentError: true })
 }

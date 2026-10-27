@@ -3,12 +3,16 @@ import type { ModelVersionStatus } from '@/types/model'
 import { useModelVersions } from '../useModelVersions'
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean }>()
-const emit = defineEmits<{ close: []; forbidden: [] }>()
-const { versions, selectedId, diagnostics, error, loading, retrying, canRetry, refresh, retry, select } =
-  useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'))
+const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
+const { productionVersionId, changing, changeProduction, versions, selectedId, diagnostics, error, loading, retrying, canRetry, refresh, retry, select } =
+  useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'))
 const labels: Record<ModelVersionStatus, string> = {
   UPLOADING: '已上传，等待构建', BUILDING: '构建中', VALIDATING: '验证中', AVAILABLE: '技术可用',
   BUILD_FAILED: '构建失败', VALIDATION_FAILED: '验证失败', OFFLINE: '已下线',
+}
+
+function beforeClose(done: () => void): void {
+  if (!changing.value) done()
 }
 </script>
 
@@ -17,9 +21,14 @@ const labels: Record<ModelVersionStatus, string> = {
     :model-value="true"
     :title="`${modelName} · 版本状态`"
     width="800px"
-    @update:model-value="emit('close')"
+    :show-close="!changing"
+    :close-on-click-modal="!changing"
+    :close-on-press-escape="!changing"
+    :before-close="beforeClose"
+    @update:model-value="!changing && emit('close')"
   >
     <p>上传 → 构建 → 验证 → 技术可用。业务页面是否可调用由该页面支持的模型能力决定。</p>
+    <p>生产版本供新任务使用；切换和下线保留已提交任务及历史结果。下线后不能再接收新任务。</p>
     <p
       v-if="error !== null"
       role="alert"
@@ -33,13 +42,43 @@ const labels: Record<ModelVersionStatus, string> = {
         description="暂无模型版本"
       />
       <el-table :data="versions">
-        <el-table-column
-          prop="version"
-          label="版本"
-        />
+        <el-table-column label="版本">
+          <template #default="{ row }">
+            {{ row.version }}
+            <el-tag
+              v-if="row.id === productionVersionId"
+              type="success"
+            >
+              生产版本
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="阶段状态">
           <template #default="{ row }">
             {{ labels[row.status as ModelVersionStatus] }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          v-if="canManage"
+          label="生产管理"
+          width="240"
+        >
+          <template #default="{ row }">
+            <template v-if="row.status === 'AVAILABLE'">
+              <el-button
+                v-if="row.id !== productionVersionId"
+                :disabled="loading || retrying || changing"
+                @click="changeProduction(row, 'production')"
+              >
+                设为生产版本
+              </el-button>
+              <el-button
+                :disabled="loading || retrying || changing"
+                @click="changeProduction(row, 'offline')"
+              >
+                下线版本
+              </el-button>
+            </template>
           </template>
         </el-table-column>
         <el-table-column
@@ -48,7 +87,7 @@ const labels: Record<ModelVersionStatus, string> = {
         >
           <template #default="{ row }">
             <el-button
-              :disabled="loading || retrying"
+              :disabled="loading || retrying || changing"
               @click="select(row.id)"
             >
               {{ selectedId === row.id ? '当前版本' : '查看诊断' }}
@@ -94,7 +133,7 @@ const labels: Record<ModelVersionStatus, string> = {
     </div>
     <template #footer>
       <el-button
-        :disabled="loading || retrying"
+        :disabled="loading || retrying || changing"
         @click="refresh"
       >
         刷新状态
@@ -102,15 +141,15 @@ const labels: Record<ModelVersionStatus, string> = {
       <el-button
         v-if="canRetry"
         type="primary"
-        :disabled="loading || retrying"
+        :disabled="loading || retrying || changing"
         :loading="retrying"
         @click="retry"
       >
         重新验证
       </el-button>
       <el-button
-        :disabled="false"
-        @click="emit('close')"
+        :disabled="changing"
+        @click="!changing && emit('close')"
       >
         关闭
       </el-button>

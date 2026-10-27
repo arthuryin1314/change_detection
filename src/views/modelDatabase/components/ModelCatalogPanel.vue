@@ -100,7 +100,7 @@ async function saved(): Promise<void> {
         v-if="canManage"
         class="catalog-description"
       >
-        管理员可上传模型包、追加版本、编辑目录信息和删除模型。
+        管理员可上传模型包、追加版本、编辑目录信息、切换生产版本、下线版本和删除模型。
       </p>
     </template>
     <ModelCatalogFilters
@@ -179,6 +179,7 @@ async function saved(): Promise<void> {
     :can-manage="canManage"
     @close="versionsSession = null; refresh()"
     @forbidden="syncPermission"
+    @changed="refresh"
   />
 </template>
 
