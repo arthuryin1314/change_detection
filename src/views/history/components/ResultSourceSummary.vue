@@ -41,6 +41,19 @@ const resolvedImageId = computed(() => (
         <dd>{{ sourceName(source.model.name) }}</dd>
         <small>ID {{ source.model.id }}</small>
       </div>
+      <div v-if="source.model.version !== undefined">
+        <dt>生产版本</dt>
+        <dd>{{ source.model.version }}</dd>
+        <small>版本 ID {{ source.model.version_id }}</small>
+      </div>
+      <div v-if="source.model.image_digest !== undefined">
+        <dt>镜像摘要</dt>
+        <dd>{{ source.model.image_digest }}</dd>
+      </div>
+      <div v-if="source.model.code_config_sha256 !== undefined">
+        <dt>代码／配置哈希</dt>
+        <dd>{{ source.model.code_config_sha256 }}</dd>
+      </div>
     </dl>
     <p v-else>
       历史名称未记录

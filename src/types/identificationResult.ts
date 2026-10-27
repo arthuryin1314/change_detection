@@ -26,6 +26,12 @@ export interface ResultSourceSnapshot {
   model: {
     id: number
     name: string | null
+    version_id?: number
+    version?: string
+    image_digest?: string
+    code_config_sha256?: string
+    weight_sha256?: string
+    package_sha256?: string
   }
 }
 
@@ -45,7 +51,7 @@ export interface IdentificationResultDetail extends IdentificationResultReferenc
   source: ResultSourceSnapshot | null
   identity_sha256: string
   image_content_sha256: string
-  weight_content_sha256: string
+  weight_content_sha256?: string
   inference_parameters: Record<string, unknown>
   classification_scheme_version: string
   pipeline_version: string
