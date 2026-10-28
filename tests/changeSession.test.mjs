@@ -287,6 +287,28 @@ test('选定共用模型和两期影像后即可一键检测，无需预先解�
   assert.equal(context.session.view.value.canDetectChange, true)
 })
 
+test('两期分别识别的变化入口排除技术可用的 LCD-Net，并保留可调用地物模型', async () => {
+  const context = setup()
+  const queries = []
+  context.api.getModelList = async query => {
+    queries.push(query)
+    return {
+      items: [
+        modelA,
+        { ...modelB, id: 63, model_name: 'LCD-Net', model_type: 'change-detection',
+          business_capabilities: [], version: { status: 'AVAILABLE' } },
+        { ...modelB, id: 64, model_type: 'change-detection', business_capabilities: ['land-cover'] },
+        { ...modelB, id: 65, business_capabilities: [] },
+      ],
+      total: 4,
+    }
+  }
+  await context.session.loadModels()
+  assert.deepEqual(queries, [{ page: 1, pageSize: 100, modelType: 'land-cover' }])
+  assert.deepEqual(context.session.view.value.models.map(model => model.id), [10])
+  context.session.destroy()
+})
+
 test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵和面积就绪', async () => {
   const responses = []
   const context = setup({
