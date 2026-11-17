@@ -129,6 +129,18 @@ test('地物识别页请求可调用生产模型目录，隐藏变化检测和�
   } finally { context.app.unmount() }
 })
 
+test('四个 land-cover 模型通过 Worker 后可同时出现在模型选择器', async () => {
+  const names = ['DA-DLV3+', 'U-Net', 'UNetFormer', 'TransUNet']
+  const models = names.map((model_name, index) => ({
+    ...availableModel, id: 20 + index, model_name,
+  }))
+  const context = await mount(models)
+  try {
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), names)
+  } finally { context.app.unmount() }
+})
+
 test('GPU 队列等待在真实操作面板可见，期间禁止重复提交', async () => {
   const context = await mount()
   runtime.result = async () => ({ result_id: 'queued-result', status: 'PROCESSING', task_status: 'QUEUED' })
