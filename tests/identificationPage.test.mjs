@@ -129,8 +129,8 @@ test('地物识别页请求可调用生产模型目录，隐藏变化检测和�
   } finally { context.app.unmount() }
 })
 
-test('四个 land-cover 模型通过 Worker 后可同时出现在模型选择器', async () => {
-  const names = ['DA-DLV3+', 'U-Net', 'UNetFormer', 'TransUNet']
+test('六个 land-cover 模型通过 Worker 后可同时出现在模型选择器', async () => {
+  const names = ['DA-DLV3+', 'U-Net', 'UNetFormer', 'TransUNet', 'AFENet', 'DeepKANSeg']
   const models = names.map((model_name, index) => ({
     ...availableModel, id: 20 + index, model_name,
   }))
