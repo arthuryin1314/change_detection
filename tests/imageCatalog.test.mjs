@@ -116,7 +116,7 @@ test('getImageDetails can require the historical content version', async () => {
   assert.deepEqual(requests[0].params, { expected_sha256: 'f'.repeat(64) })
 })
 
-test('getModelList delegates semantic segmentation filters', async () => {
+test('getModelList delegates callable land-cover catalog filters', async () => {
   requests.length = 0
   responseData = {
     items: [{ id: 10, model_name: '地物模型' }],
@@ -128,8 +128,8 @@ test('getModelList delegates semantic segmentation filters', async () => {
   const params = {
     page: 1,
     pageSize: 100,
-    modelType: 'semantic_segmentation',
-    framework: 'PyTorch',
+    modelType: 'land-cover',
+    business: 'land-cover',
   }
   assert.deepEqual(await models.getModelList(params), responseData)
   assert.equal(requests[0].url, '/models/list')

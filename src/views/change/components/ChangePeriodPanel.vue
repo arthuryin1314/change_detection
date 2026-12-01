@@ -26,7 +26,7 @@ const isBusy = computed(() => (
   || props.state.kind === 'calculating'
 ))
 const canRefresh = computed(() => (
-  props.selectedImage !== null && props.modelSelected && !isBusy.value
+  props.selectedImage !== null && props.modelSelected && !isBusy.value && props.state.kind !== 'failed'
 ))
 const selectedImageId = computed(() => (
   props.selectedImage === null ? null : props.selectedImage.id
@@ -49,6 +49,7 @@ const statusMessage = computed(() => {
     return '本期分类结果已就绪，正在等待变化矩阵。'
   case 'calculating':
     return '正在从已保存的分类栅格统计面积…'
+  case 'failed':
   case 'area-failed':
     return props.state.reason
   case 'ready':

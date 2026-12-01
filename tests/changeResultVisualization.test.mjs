@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { setImmediate } from 'node:timers'
 import { createServer } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { createRenderer, nextTick } from 'vue'
+import { createRenderer, h, nextTick, shallowRef } from 'vue'
 
 const componentPath = fileURLToPath(new URL('../src/views/change/components/ChangeResultVisualization.vue', import.meta.url))
 const calls = { metadata: [], artifact: [], render: [] }
@@ -21,10 +21,11 @@ const map = {
 }
 let artifactMetadata = null
 
-globalThis.__changeVisualizationTest = { calls, map, get artifactMetadata() { return artifactMetadata }, failRender: null }
+globalThis.__changeVisualizationTest = { calls, map, get artifactMetadata() { return artifactMetadata }, failRender: null, render: null }
 const originalCreateObjectURL = URL.createObjectURL
 const originalRevokeObjectURL = URL.revokeObjectURL
-URL.createObjectURL = () => 'blob:change-visualization'
+let urlSequence = 0
+URL.createObjectURL = () => `blob:change-visualization-${++urlSequence}`
 URL.revokeObjectURL = () => {}
 
 const server = await createServer({
@@ -58,7 +59,7 @@ export async function getChangeResultDownloadZip() { return new Blob(['zip']) }
 export async function getChangeHistoryDownloadZip() { return new Blob(['zip']) }`
       }
       if (id === '\0change-test:identification-results') {
-        return `export async function renderIdentificationResult(resultId, params) { globalThis.__changeVisualizationTest.calls.render.push({ resultId, params }); if (globalThis.__changeVisualizationTest.failRender === resultId) throw new Error('分类图不可用'); return new Blob(['class'], { type: 'image/png' }) }`
+        return `export async function renderIdentificationResult(resultId, params) { const state = globalThis.__changeVisualizationTest; state.calls.render.push({ resultId, params }); if (state.render !== null) return state.render(resultId); if (state.failRender === resultId) throw new Error('分类图不可用'); return new Blob(['class'], { type: 'image/png' }) }`
       }
       if (id === '\0change-test:base-map') {
         return `import { defineComponent, h, onMounted } from 'vue'; export default defineComponent({ emits: ['ready'], setup(_, { emit }) { onMounted(() => emit('ready', globalThis.__changeVisualizationTest.map)); return () => h('div') } })`
@@ -92,8 +93,16 @@ const renderer = createRenderer({
   parentNode: node => node.parent,
   nextSibling: () => null,
   patchProp: (node, key, previous, value) => { node[key] = value },
-  insert(node, parent) { node.parent = parent; parent.children.push(node) },
-  remove: () => {},
+  insert(node, parent, anchor = null) {
+    node.parent = parent
+    const index = parent.children.indexOf(anchor)
+    if (index < 0) parent.children.push(node)
+    else parent.children.splice(index, 0, node)
+  },
+  remove(node) {
+    const index = node.parent.children.indexOf(node)
+    if (index >= 0) node.parent.children.splice(index, 1)
+  },
 })
 
 function baseResult(overrides = {}) {
@@ -117,9 +126,10 @@ function baseResult(overrides = {}) {
 
 function mount(result) {
   const root = { children: [] }
-  const app = renderer.createApp(Visualization, { result, unit: 'ha', scene: 'identificationHistory' })
+  const currentResult = shallowRef(result)
+  const app = renderer.createApp({ render: () => h(Visualization, { result: currentResult.value, unit: 'ha', scene: 'identificationHistory' }) })
   app.mount(root)
-  return { app, root }
+  return { app, root, currentResult }
 }
 
 async function settle() {
@@ -214,4 +224,112 @@ test('单期分类图失败时保留另一张图和转移结果', async () => {
   assert.equal(layers.length, 1)
   app.unmount()
   globalThis.__changeVisualizationTest.failRender = null
+})
+
+for (const [period, label] of [['before', '变化前分类'], ['after', '变化后分类']]) {
+  test(`${label}失败有独立提示，重试仅加载该期且恢复图层`, async () => {
+    calls.render.length = 0
+    calls.artifact.length = 0
+    layers.length = 0
+    globalThis.__changeVisualizationTest.failRender = `${period}-1`
+    artifactMetadata = {
+      visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
+      legend: { filename: 'legend.json', media_type: 'application/json' },
+    }
+    const { app, root } = mount(baseResult())
+    try {
+      await settle()
+      assert.ok(textOf(root).includes(`${label}加载失败`))
+      findButton(root, label).onClick()
+      await nextTick()
+      assert.equal(layers.length, 0)
+      const retry = findButton(root, `重试${label}`)
+      assert.ok(retry)
+      retry.onClick()
+      await settle()
+      assert.ok(textOf(root).includes(`${label}加载失败`), '重试仍失败时保留恢复入口')
+
+      let resolveRender
+      globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { resolveRender = resolve })
+      const retryAgain = findButton(root, `重试${label}`)
+      retryAgain.onClick()
+      retryAgain.onClick()
+      await nextTick()
+      assert.equal(retryAgain.disabled, true)
+      assert.deepEqual(calls.render.map(call => call.resultId), ['before-1', 'after-1', `${period}-1`, `${period}-1`])
+      resolveRender(new Blob(['recovered'], { type: 'image/png' }))
+      await settle()
+      assert.equal(layers.length, 1)
+      assert.ok(!textOf(root).includes(`${label}加载失败`))
+      assert.equal(findButton(root, `重试${label}`), null)
+      assert.equal(calls.artifact.length, 2, '重试不重复加载转移图和图例')
+      findButton(root, '前后叠加').onClick()
+      await nextTick()
+      assert.equal(layers.length, 3)
+    } finally {
+      app.unmount()
+      globalThis.__changeVisualizationTest.failRender = null
+      globalThis.__changeVisualizationTest.render = null
+    }
+  })
+}
+
+test('切换结果后丢弃旧分类图重试响应，卸载后不创建图片 URL', async () => {
+  globalThis.__changeVisualizationTest.failRender = 'before-1'
+  const { app, root, currentResult } = mount(baseResult())
+  let unmounted = false
+  try {
+    await settle()
+    let resolveOld
+    globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { resolveOld = resolve })
+    const retry = findButton(root, '重试变化前分类')
+    assert.ok(retry)
+    retry.onClick()
+    globalThis.__changeVisualizationTest.render = null
+    globalThis.__changeVisualizationTest.failRender = null
+    currentResult.value = baseResult({ before: { result_id: 'before-2' }, after: { result_id: 'after-2' } })
+    await settle()
+    const sequence = urlSequence
+    resolveOld(new Blob(['old']))
+    await settle()
+    assert.equal(urlSequence, sequence)
+    assert.ok(!textOf(root).includes('加载失败'))
+
+    const pending = []
+    globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { pending.push(resolve) })
+    currentResult.value = baseResult()
+    await nextTick()
+    app.unmount()
+    unmounted = true
+    const unmountedSequence = urlSequence
+    for (const resolve of pending) resolve(new Blob(['late']))
+    await settle()
+    assert.equal(urlSequence, unmountedSequence)
+  } finally {
+    if (!unmounted) app.unmount()
+    globalThis.__changeVisualizationTest.failRender = null
+    globalThis.__changeVisualizationTest.render = null
+  }
+})
+
+test('两期分类图均失败时分别重试，保留转移图和另一项失败提示', async () => {
+  globalThis.__changeVisualizationTest.render = async () => { throw new Error('分类图不可用') }
+  const { app, root } = mount(baseResult())
+  try {
+    await settle()
+    assert.ok(findButton(root, '重试变化前分类'))
+    assert.ok(findButton(root, '重试变化后分类'))
+    assert.equal(layers.length, 1)
+    globalThis.__changeVisualizationTest.render = null
+    findButton(root, '重试变化前分类').onClick()
+    await settle()
+    assert.equal(findButton(root, '重试变化前分类'), null)
+    assert.ok(findButton(root, '重试变化后分类'))
+    findButton(root, '变化前分类').onClick()
+    await nextTick()
+    assert.equal(layers.length, 1)
+  } finally {
+    app.unmount()
+    globalThis.__changeVisualizationTest.render = null
+  }
 })

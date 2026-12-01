@@ -10,6 +10,7 @@ const props = defineProps<{
   selectedImageId: number | null
   selectedModelId: number | null
   isIdentifying: boolean
+  identificationStatus: string
   hasResult: boolean
 }>()
 
@@ -86,6 +87,13 @@ function identify() {
           />
         </el-select>
       </div>
+      <p
+        v-if="props.isIdentifying"
+        class="identification-status"
+        role="status"
+      >
+        {{ props.identificationStatus }}
+      </p>
       <template #footer>
         <el-button
           type="primary"
@@ -122,5 +130,12 @@ function identify() {
     display: flex;
     flex-direction: column;
     gap: 12px;
+}
+
+.identification-status {
+    margin: 12px 0 0;
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+    line-height: 1.5;
 }
 </style>

@@ -55,7 +55,7 @@ function sourceName(snapshot: ChangeResultSnapshot, field: 'image' | 'model'): s
 const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(item => ({
   id: item.result_id,
   title: `${sourceName(item.before, 'image')} → ${sourceName(item.after, 'image')}`,
-  subtitle: `模型：${sourceName(item.before, 'model')} · 结果 #${item.result_id}`,
+  subtitle: `模型：${sourceName(item.before, 'model')} · 结果 #${item.result_id}${item.model_available ? '' : ' · 原模型不可用'}`,
   completedAt: item.completed_at,
   statusLabel: item.result_status === 'AVAILABLE' ? '可查看' : '结果数据不完整',
   statusType: item.result_status === 'AVAILABLE' ? 'success' : 'warning',
@@ -139,6 +139,10 @@ function setImagePreviewVisible(value: boolean): void {
           </el-button>
         </div>
       </header>
+
+      <p v-if="!sessionView.detail.model_available">
+        原模型不可用，不能重新执行；已保存的变化矩阵和报告仍可查看。
+      </p>
 
       <div class="period-sources">
         <ResultSourceSummary

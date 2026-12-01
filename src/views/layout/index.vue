@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newPasswordRules, oldPasswordRules } from '@/utils/passwordRules'
 import { computed, onMounted, ref } from 'vue'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
 import { useRoute, useRouter } from 'vue-router'
@@ -83,24 +84,8 @@ const userInfoRules: FormRules<UpdateUserInfoPayload> = {
   telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
 }
 const passWordRules: FormRules<PasswordForm> = {
-  oldPassword: [
-    { required: true, message: '请输入原密码', trigger: 'blur' },
-    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-    {
-      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-      message: '密码必须包含字母和数字',
-      trigger: 'blur'
-    }
-  ],
-  password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码长度不能小于6位', trigger: 'blur' },
-    {
-      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/,
-      message: '密码必须包含字母和数字',
-      trigger: 'blur'
-    }
-  ],
+  oldPassword: oldPasswordRules,
+  password: newPasswordRules,
   confirmPassword: [
     { required: true, message: '请确认密码', trigger: 'blur' },
     {

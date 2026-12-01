@@ -9,6 +9,7 @@ import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { get as getProjection } from 'ol/proj.js'
 
 const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
+const summaryPath = fileURLToPath(new URL('../src/views/history/components/ResultSourceSummary.vue', import.meta.url))
 const calls = []
 const layers = []
 const fits = []
@@ -26,11 +27,12 @@ const server = await createServer({
     name: 'history-render-component-test',
     enforce: 'pre',
     resolveId(id) {
+      if (id === '@/views/history/components/ResultSourceSummary.vue') return summaryPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {
-      if (id === componentPath || id.replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {
-        const { descriptor } = parse(await readFile(componentPath, 'utf8'))
+      if ([componentPath, summaryPath].some(path => id.replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
+        const { descriptor } = parse(await readFile(id, 'utf8'))
         return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
       }
       if (!id.startsWith('\0history-test:')) return
@@ -42,7 +44,7 @@ const server = await createServer({
       if (id.endsWith('historyImagePreview')) return 'export const createHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {
-      if (id.split('?')[0].replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {
+      if ([componentPath, summaryPath].some(path => id.split('?')[0].replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
         const { transformWithEsbuild } = await import('vite')
         return transformWithEsbuild(code, componentPath + '.ts', { loader: 'ts' })
       }
@@ -57,6 +59,8 @@ const renderer = createRenderer({
   insert(node, parent) { node.parent = parent; parent.children.push(node) }, remove: () => {},
 })
 const detail = {
+  model_available: true,
+  source_image_id: 1, image_content_sha256: 'image-sha256',
   result_id: 'result-1', status: 'SUCCEEDED', source: null, classes: [{ id: 0 }, { id: 1 }],
   completed_at: null, area_completed_at: null, area_status: 'SUCCEEDED', class_area_m2: [1, 2, 0, 0, 0, 0],
   render_status: 'AVAILABLE', render_error: null, crs_label: 'EPSG:4528 · CGCS2000 / 3-degree Gauss-Kruger zone 40',
@@ -98,6 +102,37 @@ test('投影不可用时显示中文原因且不请求 PNG', async () => {
   await settle()
   assert.equal(calls.length, count)
   assert.ok(textOf(root).includes(message))
+})
+
+test('原模型清空后提示不可重新执行，但继续读取已保存分类图', async () => {
+  const previous = calls.length
+  const root = mount({ ...detail, model_available: false })
+  await settle()
+  assert.ok(textOf(root).includes('原模型不可用'))
+  assert.ok(textOf(root).includes('不能重新执行'))
+  assert.equal(calls.length, previous + 1)
+})
+
+test('普通用户历史展示计算时生产版本，无内部哈希也可读取分类图', async () => {
+  const previous = calls.length
+  const root = mount({ ...detail, source: { image: { id: 1, name: '原影像' },
+    model: { id: 11, name: '历史模型', version_id: 12, version: '1.2.3' } } })
+  await settle()
+  assert.ok(textOf(root).includes('生产版本'))
+  assert.ok(textOf(root).includes('1.2.3'))
+  assert.ok(!textOf(root).includes('模型权重版本'))
+  assert.equal(calls.length, previous + 1)
+})
+
+test('管理员历史展示原生产版本镜像、代码配置和权重身份', async () => {
+  const root = mount({ ...detail, weight_content_sha256: 'weight-sha256', source: {
+    image: { id: 1, name: '原影像' }, model: { id: 11, name: '历史模型', version_id: 12, version: '1.2.3',
+      image_digest: 'sha256:original-image', code_config_sha256: 'original-code-config' },
+  } })
+  await settle()
+  for (const text of ['生产版本', '1.2.3', '镜像摘要', 'sha256:original-image', '代码／配置哈希', 'original-code-config', '模型权重版本', 'weight-sha256']) {
+    assert.ok(textOf(root).includes(text), text)
+  }
 })
 
 

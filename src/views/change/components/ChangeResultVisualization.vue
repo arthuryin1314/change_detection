@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
@@ -30,6 +30,14 @@ import {
 } from './changeResultVisualization'
 
 type VisualizationMode = 'transition' | 'before' | 'after' | 'overlay'
+type ClassificationPeriod = 'before' | 'after'
+
+const classificationPeriods = ['before', 'after'] as const
+const classificationLabels = { before: '变化前分类', after: '变化后分类' }
+const classificationState = reactive<Record<ClassificationPeriod, { loading: boolean; error: string | null }>>({
+  before: { loading: false, error: null },
+  after: { loading: false, error: null },
+})
 
 const props = defineProps<{
   result: ChangeResultDetail
@@ -77,7 +85,6 @@ const legacyMessage = computed(() => legacyTransitionMessage(props.result))
 const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.result, legend.value))
 const totals = computed(() => transitionTotals(props.result))
 const hasVisualArtifact = computed(() => transitionUrl.value !== null)
-const hasClassificationImages = computed(() => beforeUrl.value !== null || afterUrl.value !== null)
 const mapExtent = computed(() => {
   const grid = resultGrid.value
   if (grid === null) return null
@@ -187,9 +194,11 @@ async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal
   }
 }
 
-async function loadClassificationImages(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
+async function loadClassificationImage(period: ClassificationPeriod, result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
   const grid = resultGrid.value
-  if (grid === null) return
+  const state = classificationState[period]
+  if (grid === null || state.loading) return
+  state.loading = true
   const size = renderSize()
   const classes = result.classes.map(item => item.id)
   const params = {
@@ -199,17 +208,25 @@ async function loadClassificationImages(result: ChangeResultDetail, signal: Abor
     srs: grid.crs,
     classes,
   }
-  const outcomes = await Promise.allSettled([
-    renderIdentificationResult(result.before.result_id, params),
-    renderIdentificationResult(result.after.result_id, params),
-  ])
-  if (revision !== requestRevision || signal.aborted) return
-  const rejected = outcomes.find(outcome => outcome.status === 'rejected')
-  if (outcomes[0].status === 'fulfilled') beforeUrl.value = createUrl(outcomes[0].value)
-  if (outcomes[1].status === 'fulfilled') afterUrl.value = createUrl(outcomes[1].value)
-  if (outcomes.every(outcome => outcome.status === 'rejected') && rejected !== undefined && rejected.status === 'rejected') {
-    throw rejected.reason
+  try {
+    const blob = await renderIdentificationResult(result[period].result_id, params)
+    if (revision !== requestRevision || signal.aborted) return
+    const target = period === 'before' ? beforeUrl : afterUrl
+    releaseUrl(target)
+    target.value = createUrl(blob)
+    state.error = null
+  } catch (reason) {
+    if (revision === requestRevision && !signal.aborted) {
+      state.error = reason instanceof Error ? reason.message : '请稍后重试'
+    }
+  } finally {
+    if (revision === requestRevision) state.loading = false
   }
+}
+
+function retryClassificationImage(period: ClassificationPeriod): void {
+  if (abortController === null) return
+  void loadClassificationImage(period, props.result, abortController.signal, requestRevision)
 }
 
 async function loadResources(result: ChangeResultDetail): Promise<void> {
@@ -218,6 +235,10 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
+  for (const period of classificationPeriods) {
+    classificationState[period].loading = false
+    classificationState[period].error = null
+  }
   releaseImages()
   artifacts.value = null
   legend.value = null
@@ -233,11 +254,11 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   try {
     const outcomes = await Promise.allSettled([
       loadVisualization(result, controller.signal, revision),
-      loadClassificationImages(result, controller.signal, revision),
+      ...classificationPeriods.map(period => loadClassificationImage(period, result, controller.signal, revision)),
     ])
-    if (outcomes.every(outcome => outcome.status === 'rejected') && revision === requestRevision) {
-      const rejected = outcomes.find(outcome => outcome.status === 'rejected')
-      if (rejected !== undefined && rejected.status === 'rejected') throw rejected.reason
+    const visualization = outcomes[0]
+    if (visualization.status === 'rejected' && beforeUrl.value === null && afterUrl.value === null && revision === requestRevision) {
+      throw visualization.reason
     }
   } catch (reason) {
     if (revision === requestRevision && !controller.signal.aborted) {
@@ -504,6 +525,26 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <template
+      v-for="period in classificationPeriods"
+      :key="period"
+    >
+      <div
+        v-if="classificationState[period].error !== null"
+        class="classification-error"
+        role="alert"
+      >
+        <span>{{ classificationLabels[period] }}加载失败：{{ classificationState[period].error }}</span>
+        <button
+          type="button"
+          :disabled="classificationState[period].loading"
+          @click="retryClassificationImage(period)"
+        >
+          {{ classificationState[period].loading ? '正在重试…' : `重试${classificationLabels[period]}` }}
+        </button>
+      </div>
+    </template>
+
     <div
       v-if="loading"
       class="visualization-state"
@@ -543,9 +584,9 @@ onBeforeUnmount(() => {
           class="map-note"
         >未找到转移可视化 artifact</span>
         <span
-          v-if="!hasClassificationImages && activeMode !== 'transition'"
+          v-if="resultGrid === null && activeMode !== 'transition'"
           class="map-note"
-        >未找到前后分类图</span>
+        >缺少分析空间网格，无法加载分类图</span>
         <span
           v-if="projectionUnavailable"
           class="map-note"
@@ -638,6 +679,9 @@ onBeforeUnmount(() => {
 .download-actions button:disabled { cursor: wait; opacity: .6; }
 .visualization-state { display: grid; min-height: 250px; margin-top: 14px; place-items: center; border: 1px dashed #cbd5e1; border-radius: 9px; color: #667085; }
 .error-state { color: #b42318; }
+.classification-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 9px 12px; border: 1px solid #fecdca; border-radius: 7px; background: #fff4f2; color: #b42318; font-size: 13px; }
+.classification-error button { flex-shrink: 0; padding: 5px 9px; border: 1px solid #fda29b; border-radius: 5px; background: #fff; color: #b42318; cursor: pointer; }
+.classification-error button:disabled { opacity: .6; cursor: wait; }
 .legacy-state { color: #8a4b08; background: #fffaeb; }
 .visualization-body { display: grid; margin-top: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(360px, .75fr); gap: 14px; }
 .map-frame { position: relative; min-height: 450px; overflow: hidden; border: 1px solid #dbe3ee; border-radius: 9px; background: #eef3f8; }

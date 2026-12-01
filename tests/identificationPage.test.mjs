@@ -1,0 +1,176 @@
+/* eslint vue/one-component-per-file: "off" -- Only network, map and UI adapters are replaced. */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { setImmediate } from 'node:timers/promises'
+import { createServer, transformWithEsbuild } from 'vite'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import { createRenderer, defineComponent, h, nextTick } from 'vue'
+
+const runtime = { queries: [], submissions: [], messages: [], result: null }
+globalThis.__identificationPage = runtime
+const server = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  ssr: { noExternal: ['element-plus', 'vue-router'] },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+  server: { middlewareMode: true, hmr: false },
+  plugins: [{
+    name: 'identification-page-test', enforce: 'pre',
+    resolveId(id) {
+      if (id === 'element-plus' || id === 'vue-router') return `\0identification-test:${id}`
+    },
+    async load(id) {
+      if (id === '\0identification-test:element-plus') return `export const ElMessage = {
+        error(message) { globalThis.__identificationPage.messages.push(message) },
+        warning(message) { globalThis.__identificationPage.messages.push(message) }
+      }`
+      if (id === '\0identification-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
+      if (id.endsWith('/utils/request.ts')) return `export default {
+        get: (url, config) => globalThis.__identificationPage.get(url, config),
+        post: (url, data) => globalThis.__identificationPage.post(url, data),
+      }`
+      if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
+        export default defineComponent({ emits: ['ready'], setup(_, { emit }) {
+          onMounted(() => emit('ready', { addLayer() {}, removeLayer() {},
+            getView: () => ({ fit() {}, getProjection: () => 'EPSG:3857' }),
+          }));
+          return () => h('map-adapter')
+        } })`
+      if (id.endsWith('.vue')) {
+        const { descriptor } = parse(await readFile(id, 'utf8'))
+        return (await transformWithEsbuild(
+          compileScript(descriptor, { id: 'identification-page-test', inlineTemplate: true }).content,
+          id + '.ts', { loader: 'ts' },
+        )).code
+      }
+    },
+  }],
+})
+const { default: Page } = await server.ssrLoadModule('/src/views/identification/index.vue')
+const renderer = createRenderer({
+  createElement: tag => ({ tag, children: [] }),
+  createText: text => ({ text }), createComment: text => ({ text }),
+  setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
+  parentNode: node => node.parent,
+  nextSibling: node => node.parent.children[node.parent.children.indexOf(node) + 1] || null,
+  patchProp: (node, key, previous, value) => { node[key] = value },
+  insert(node, parent, anchor = null) {
+    if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+    node.parent = parent
+    const index = anchor === null ? parent.children.length : parent.children.indexOf(anchor)
+    parent.children.splice(index, 0, node)
+  },
+  remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1) },
+})
+const availableModel = {
+  id: 10, model_name: '新登记的地物模型', model_type: 'land-cover', description: null,
+  tags: [], production_version_id: 20, business_capabilities: ['land-cover'], updated_at: '2026-10-26',
+  version: { id: 20, version: '1.0', status: 'AVAILABLE', framework: 'Any framework', input_description: 'RGB',
+    input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } },
+}
+function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
+function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
+async function flush() { await setImmediate(); await nextTick() }
+function identifyButton(root) { return nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '地物识别') }
+
+async function mount(models = [availableModel]) {
+  runtime.queries = []; runtime.submissions = []; runtime.messages = []
+  runtime.get = async (url, config) => {
+    if (url === '/models/list') {
+      runtime.queries.push(config.params)
+      return { items: models, total: models.length, page: 1, pageSize: 100, can_manage: false }
+    }
+    if (url === '/images') return { items: [{
+      id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
+    }], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    if (url.startsWith('/identification-results/')) return runtime.result()
+    throw new Error(`Unexpected GET ${url}`)
+  }
+  runtime.post = async (url, data) => {
+    assert.equal(url, '/identification-results')
+    runtime.submissions.push(data)
+    return { result_id: 'queued-result', status: 'PROCESSING' }
+  }
+  const root = { children: [] }
+  const app = renderer.createApp(Page)
+  for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
+    app.component(name, defineComponent({ setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
+    } }))
+  }
+  app.mount(root)
+  await flush()
+  return {
+    app, root,
+    async select() {
+      const selects = nodes(root).filter(node => node.tag === 'el-select')
+      selects[0].onChange(1); selects[1].onChange(10)
+      await flush()
+    },
+  }
+}
+test.after(async () => { await server.close(); delete globalThis.__identificationPage })
+
+test('地物识别页请求可调用生产模型目录，隐藏变化检测和不可调用模型', async () => {
+  const context = await mount([
+    availableModel,
+    { ...availableModel, id: 11, model_name: '变化模型', model_type: 'change-detection', business_capabilities: ['land-cover'] },
+    { ...availableModel, id: 12, model_name: '尚无生产版本的模型', production_version_id: null, version: null, business_capabilities: [] },
+  ])
+  try {
+    assert.deepEqual(runtime.queries, [{ page: 1, pageSize: 100, modelType: 'land-cover', business: 'land-cover' }])
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), ['新登记的地物模型'])
+    assert.equal(identifyButton(context.root).disabled, true)
+    await context.select()
+    assert.equal(identifyButton(context.root).disabled, false)
+  } finally { context.app.unmount() }
+})
+
+test('十个 land-cover 模型通过 Worker 后可同时出现在模型选择器', async () => {
+  const names = [
+    'DA-DLV3+', 'U-Net', 'UNetFormer', 'TransUNet', 'AFENet', 'DeepKANSeg',
+    'WSSNet_Tiny', 'EMCAD', 'SelfReg-UNet', 'EfficientViM',
+  ]
+  const models = names.map((model_name, index) => ({
+    ...availableModel, id: 20 + index, model_name,
+  }))
+  const context = await mount(models)
+  try {
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), names)
+  } finally { context.app.unmount() }
+})
+
+test('GPU 队列等待在真实操作面板可见，期间禁止重复提交', async () => {
+  const context = await mount()
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'PROCESSING', task_status: 'QUEUED' })
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.ok(textOf(context.root).includes('正在排队等待 GPU'))
+    assert.equal(identifyButton(context.root).loading, true)
+    assert.equal(identifyButton(context.root).disabled, true)
+    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }])
+  } finally { context.app.unmount() }
+})
+
+test('推理失败后显示后端原因、停止加载，并可使用同一逻辑模型重新提交', async () => {
+  const context = await mount()
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'FAILED', task_status: 'TIMEOUT', failure_detail: '推理任务超过时间限制' })
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.deepEqual(runtime.messages, ['推理任务超过时间限制'])
+    assert.equal(identifyButton(context.root).loading, false)
+    assert.equal(identifyButton(context.root).disabled, false)
+    assert.equal(nodes(context.root).some(node => node.role === 'status'), false)
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.equal(runtime.submissions.length, 2)
+  } finally { context.app.unmount() }
+})

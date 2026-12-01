@@ -9,6 +9,8 @@ export interface CreateIdentificationResultPayload {
 export interface IdentificationResultReference {
   result_id: string
   status: IdentificationResultStatus
+  task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+  failure?: { code: string; message: string } | null
 }
 
 export interface IdentificationClassDefinition {
@@ -24,6 +26,12 @@ export interface ResultSourceSnapshot {
   model: {
     id: number
     name: string | null
+    version_id?: number
+    version?: string
+    image_digest?: string
+    code_config_sha256?: string
+    weight_sha256?: string
+    package_sha256?: string
   }
 }
 
@@ -37,12 +45,13 @@ export interface IdentificationResultGrid {
 }
 
 export interface IdentificationResultDetail extends IdentificationResultReference {
+  model_available: boolean
   source_image_id: number | null
   source_model_id: number | null
   source: ResultSourceSnapshot | null
   identity_sha256: string
   image_content_sha256: string
-  weight_content_sha256: string
+  weight_content_sha256?: string
   inference_parameters: Record<string, unknown>
   classification_scheme_version: string
   pipeline_version: string
@@ -69,6 +78,7 @@ export interface IdentificationHistoryDetail extends IdentificationResultDetail 
 }
 
 export interface IdentificationHistoryItem {
+  model_available: boolean
   result_id: string
   source: ResultSourceSnapshot | null
   completed_at: string

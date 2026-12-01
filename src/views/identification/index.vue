@@ -18,7 +18,7 @@ import ControlPanel from './component/controlPanel.vue'
 import LegendPanel from './component/legendPanel.vue'
 import {
   createIdentificationSession,
-  IdentificationSessionTimeoutError,
+  IdentificationStatusUnavailableError,
 } from './identificationSession'
 
 defineOptions({
@@ -78,7 +78,7 @@ function identify() {
 
   session.identify().catch(error => {
     const message = getApiErrorMessage(error, '地物识别失败')
-    if (error instanceof IdentificationSessionTimeoutError) {
+    if (error instanceof IdentificationStatusUnavailableError) {
       ElMessage.warning(message)
       return
     }
@@ -121,6 +121,7 @@ onBeforeUnmount(() => {
       :selected-image-id="sessionView.selectedImageId"
       :selected-model-id="sessionView.selectedModelId"
       :is-identifying="sessionView.isIdentifying"
+      :identification-status="sessionView.identificationStatus"
       :has-result="sessionView.hasResult"
       @select-image="handleImageSelected"
       @select-model="handleModelSelected"

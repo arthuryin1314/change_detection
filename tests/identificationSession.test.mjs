@@ -43,7 +43,8 @@ const models = [
   {
     id: 10,
     model_name: '地物模型 A',
-    model_type: 'semantic_segmentation',
+    model_type: 'land-cover',
+    business_capabilities: ['land-cover'],
     framework: 'PyTorch',
     weight: 'a.pth',
     model_file: 'a.py',
@@ -53,7 +54,8 @@ const models = [
   {
     id: 11,
     model_name: '地物模型 B',
-    model_type: 'semantic_segmentation',
+    model_type: 'land-cover',
+    business_capabilities: ['land-cover'],
     framework: 'PyTorch',
     weight: 'b.pth',
     model_file: 'b.py',
@@ -74,8 +76,10 @@ function deferred() {
 
 function fakeMap() {
   const layers = []
+  const fits = []
   return {
     layers,
+    fits,
     addLayer(layer) {
       layers.push(layer)
     },
@@ -85,7 +89,7 @@ function fakeMap() {
     },
     getView() {
       return {
-        fit() {},
+        fit(extent) { fits.push(extent) },
         getCenter() { return [100, 30] },
         getZoom() { return 8 },
         getProjection() { return 'EPSG:3857' },
@@ -94,7 +98,7 @@ function fakeMap() {
   }
 }
 
-function setup() {
+function setup(imageRecord = image) {
   const createCalls = []
   const statusCalls = []
   const renderCalls = []
@@ -108,7 +112,7 @@ function setup() {
   let waitImpl = async () => {}
   const session = createIdentificationSession({
     queryImages: async () => ({
-      items: [image],
+      items: [imageRecord],
       total: 1,
       page: 1,
       pageSize: 100,
@@ -122,7 +126,8 @@ function setup() {
           {
             id: 12,
             model_name: '变化模型',
-            model_type: 'change_detection',
+            model_type: 'change-detection',
+            business_capabilities: [],
             framework: 'PyTorch',
             weight: 'change.pth',
             model_file: 'change.py',
@@ -131,8 +136,9 @@ function setup() {
           },
           {
             id: 13,
-            model_name: '暂不支持的 ONNX 地物模型',
-            model_type: 'semantic_segmentation',
+            model_name: '仅技术可用的地物模型',
+            model_type: 'land-cover',
+            business_capabilities: [],
             framework: 'PyTorch',
             weight: 'land.onnx',
             model_file: 'land.py',
@@ -193,8 +199,8 @@ function setup() {
   }
 }
 
-async function readySession() {
-  const context = setup()
+async function readySession(imageRecord = image) {
+  const context = setup(imageRecord)
   await context.session.loadCatalogs()
   const map = fakeMap()
   context.session.attachMap(map)
@@ -222,8 +228,8 @@ test('识别会话要求先选择影像和模型', async () => {
   assert.deepEqual(context.getModelParams(), {
     page: 1,
     pageSize: 100,
-    modelType: 'semantic_segmentation',
-    framework: 'PyTorch',
+    modelType: 'land-cover',
+    business: 'land-cover',
   })
   await assert.rejects(session.identify(), /影像/)
   session.selectImage(1)
@@ -253,6 +259,43 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
   assert.equal(session.state.value.resultId, 'result-1')
   assert.equal(session.view.value.hasResult, true)
   assert.equal(context.map.layers.length, 2)
+})
+
+test('无 WMS 的影像仍按合法范围定位，且可识别并显示分类结果', async () => {
+  const context = await readySession({ ...image, wms_url: null, layer_name: null })
+  assert.equal(context.map.layers.length, 0)
+  assert.equal(context.map.fits.length, 1)
+  assert.deepEqual(context.map.fits[0].map(Math.round), [11131949, 3503550, 11354588, 3632749])
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.session.view.value.hasResult, true)
+  assert.equal(context.map.layers.length, 1)
+  assert.deepEqual(context.map.layers[0].getSource().getImageExtent(), context.map.fits[0])
+  context.session.destroy()
+})
+
+test('动态模型目录超过一页时仍可选择后续登记的生产模型', async () => {
+  const catalog = Array.from({ length: 101 }, (_, index) => ({ ...models[0], id: index + 100 }))
+  const pages = []
+  const unexpected = async () => { throw new Error('Unexpected inference request') }
+  const session = createIdentificationSession({
+    queryImages: async () => ({ items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }),
+    getModelList: async params => {
+      pages.push(params.page)
+      return {
+        items: catalog.slice((params.page - 1) * 100, params.page * 100),
+        total: 101, page: params.page, pageSize: 100, can_manage: false,
+      }
+    },
+    createIdentificationResult: unexpected,
+    getIdentificationResult: unexpected,
+    renderIdentificationResult: unexpected,
+  })
+  await session.loadCatalogs()
+  assert.equal(session.view.value.models.length, 101)
+  assert.deepEqual(pages, [1, 2])
+  session.selectModel(200)
+  assert.equal(session.view.value.selectedModelId, 200)
+  session.destroy()
 })
 
 test('识别结果生成中时持续轮询直到成功', async () => {
@@ -391,12 +434,90 @@ for (const error of [httpError(500), httpError(502), httpError(503), httpError(5
   })
 }
 
-test('查询持续断连会持续轮询到总等待超时并提示查看历史记录', async () => {
+for (const seconds of [155, 601]) {
+  test(`后台处理 ${seconds} 秒仍保持加载并一次点击自动出图`, async () => {
+    const context = await readySession()
+    context.setStatuses([...Array(seconds).fill('PROCESSING'), 'SUCCEEDED'])
+    context.setWaitImpl(async () => {
+      assert.equal(context.session.view.value.isIdentifying, true)
+      if (context.getPollCount() === seconds) {
+        assert.equal(context.session.view.value.identificationStatus, `正在识别，已等待 ${seconds - 1} 秒`)
+      }
+      await assert.rejects(context.session.identify(), /正在进行/)
+    })
+
+    assert.equal(await context.session.identify(), 'result-1')
+    assert.equal(context.createCalls.length, 1)
+    assert.equal(context.getPollCount(), seconds)
+    assert.equal(context.session.view.value.hasResult, true)
+    assert.equal(context.session.view.value.identificationStatus, '')
+    assert.equal(context.renderCalls.length, 1)
+  })
+}
+
+test('长时间处理后短暂断连仍自动恢复同一任务', async () => {
+  const context = await readySession()
+  context.setStatuses([
+    ...Array(155).fill('PROCESSING'),
+    new AxiosError('Network Error', 'ERR_NETWORK'),
+    'PROCESSING',
+    'SUCCEEDED',
+  ])
+
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.createCalls.length, 1)
+  assert.equal(new Set(context.statusCalls).size, 1)
+  assert.equal(context.renderCalls.length, 1)
+})
+
+test('成功查询后重新计算连续断连时长', async () => {
+  const context = await readySession()
+  const errors = Array.from({ length: 90 }, () => new AxiosError('Network Error', 'ERR_NETWORK'))
+  context.setStatuses([...errors, 'PROCESSING', ...errors, 'SUCCEEDED'])
+
+  assert.equal(await context.session.identify(), 'result-1')
+  assert.equal(context.createCalls.length, 1)
+  assert.equal(context.renderCalls.length, 1)
+})
+
+test('查询中断显示重连提示，恢复后重新显示处理中', async () => {
+  const context = await readySession()
+  const messages = []
+  context.setStatuses(['PROCESSING', new AxiosError('Network Error', 'ERR_NETWORK'), 'PROCESSING', 'SUCCEEDED'])
+  context.setWaitImpl(async () => {
+    messages.push(context.session.view.value.identificationStatus)
+    assert.equal(context.session.view.value.isIdentifying, true)
+  })
+
+  const run = context.session.identify()
+  assert.equal(context.session.view.value.identificationStatus, '正在提交识别，已等待 0 秒')
+  assert.equal(await run, 'result-1')
+  assert.deepEqual(messages, [
+    '正在识别，已等待 0 秒',
+    '连接暂时中断，正在重新连接，已等待 1 秒',
+    '正在识别，已等待 2 秒',
+  ])
+  assert.equal(context.session.view.value.identificationStatus, '')
+})
+
+test('长时间处理后真正失败仍显示后端原因并允许重试', async () => {
+  const context = await readySession()
+  context.setStatuses([...Array(155).fill('PROCESSING'), 'FAILED'])
+
+  await assert.rejects(context.session.identify(), /模型推理失败/)
+  assert.equal(context.session.view.value.isIdentifying, false)
+  assert.equal(context.session.view.value.identificationStatus, '')
+  assert.equal(context.renderCalls.length, 0)
+  context.setStatuses(['SUCCEEDED'])
+  assert.equal(await context.session.identify(), 'result-1')
+})
+
+test('查询持续断连达到重连上限后提示查看历史记录', async () => {
   const context = await readySession()
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
   await assert.rejects(
     context.session.identify(),
-    /任务可能仍在后台执行，请前往识别历史查看/,
+    /持续无法查询识别状态，任务可能仍在后台执行，请前往识别历史查看/,
   )
   assert.ok(context.statusCalls.length > 3)
   assert.equal(context.getPollCount(), context.statusCalls.length - 1)

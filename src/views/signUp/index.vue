@@ -7,6 +7,7 @@ import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/user'
+import { newPasswordRules } from '@/utils/passwordRules'
 
 interface SignUpForm extends RegisterPayload {
   confirmPassword: string
@@ -30,10 +31,7 @@ const rules: FormRules<SignUpForm> = {
     { required: true, message: '请输入手机号', trigger: 'blur' },
     { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
   ],
-  password: [
-    { required: true, message: '请输入密码', trigger: 'blur' },
-    { pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,}$/, message: '密码至少6位，且包含字母和数字', trigger: 'blur' }
-  ],
+  password: newPasswordRules,
   confirmPassword: [
     { required: true, message: '请再次输入密码', trigger: 'blur' },
     { validator: (rule, value, callback) => {
