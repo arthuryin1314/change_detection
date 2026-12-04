@@ -153,7 +153,7 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
   try {
     await flush()
     const visible = textOf(root)
-    for (const text of ['v1.3.2', '0.67', 'EPSG:4528', '31', '黑色', '白色', '透明', '检测完成，未发现变化（0 个图斑）']) {
+    for (const text of ['v1.3.2', '0.67', 'EPSG:4528', '31', '黑色', '白色', '蓝色棋盘格：无有效数据', '检测完成，未发现变化（0 个图斑）']) {
       assert.ok(visible.includes(text), text)
     }
     assert.equal(nodes(root).find(node => node.tag === 'img').src.startsWith('blob:'), true)

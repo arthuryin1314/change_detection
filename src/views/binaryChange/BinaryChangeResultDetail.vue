@@ -156,7 +156,7 @@ async function download(): Promise<void> {
       >
         <li><span class="swatch unchanged" />黑色：未变化</li>
         <li><span class="swatch changed" />白色：发生变化</li>
-        <li><span class="swatch nodata" />透明：无有效数据</li>
+        <li><span class="swatch nodata" />蓝色棋盘格：无有效数据</li>
       </ul>
       <p
         v-if="previewError !== null"
@@ -177,7 +177,7 @@ async function download(): Promise<void> {
         <img
           class="result-image"
           :src="preview"
-          alt="二值变化图，黑色未变化，白色发生变化，透明表示无有效数据"
+          alt="二值变化图，黑色表示未变化，白色表示发生变化，蓝色棋盘格表示无有效数据"
         >
       </div>
     </template>
@@ -239,20 +239,24 @@ async function download(): Promise<void> {
 
 .swatch {
   display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin-right: 6px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
   border: 1px solid #94a3b8;
   border-radius: 3px;
   vertical-align: middle;
 }
 
 .unchanged { background: #000; }
-.changed { background: #fff; }
+.changed {
+  border: 2px solid #475569;
+  background: #fff;
+}
 
 .nodata,
 .result-image {
-  background: conic-gradient(#e2e8f0 25%, #f8fafc 0 50%, #e2e8f0 0 75%, #f8fafc 0) 0 0 / 16px 16px;
+  background: conic-gradient(#557da6 25%, #cfe5fa 0 50%, #557da6 0 75%, #cfe5fa 0) 0 0 / 16px 16px;
 }
 
 .result-image-wrap {
