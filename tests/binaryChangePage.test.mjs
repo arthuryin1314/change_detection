@@ -68,13 +68,19 @@ const renderer = createRenderer({
 function mount(Component, props) {
   const root = { children: [] }
   const app = renderer.createApp(Component, props)
-  for (const name of ['el-button', 'el-select', 'el-option']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-alert']) {
     app.component(name, defineComponent({
       setup(_, { attrs, slots }) {
         return () => h(name, attrs, slots.default ? slots.default() : [])
       },
     }))
   }
+  app.component('ElDialog', defineComponent({
+    props: { modelValue: Boolean },
+    setup(props, { slots }) {
+      return () => props.modelValue ? h('el-dialog', {}, [...slots.default(), ...slots.footer()]) : null
+    },
+  }))
   app.mount(root)
   return { root, app }
 }
@@ -115,6 +121,9 @@ const resultPath = taskPath + '/result'
 const detail = {
   ...task,
   changed_pixels: 0,
+  changed_area_m2: 0,
+  valid_area_m2: 1_000_000,
+  change_ratio: 0,
   artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
   raster_url: '/api' + resultPath + '/raster',
   preview_url: '/api' + resultPath + '/preview',
@@ -138,7 +147,9 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
   const calls = []
   runtime.get = async (path, options) => {
     calls.push(path)
-    if (path === resultPath) return detail
+    if (path === resultPath) return {
+      ...detail, changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08,
+    }
     assert.equal(options.responseType, 'blob')
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
     if (path === resultPath + '/raster') return new Blob(['original-raster'], { type: 'image/tiff' })
@@ -153,9 +164,12 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
   try {
     await flush()
     const visible = textOf(root)
-    for (const text of ['v1.3.2', '0.67', 'EPSG:4528', '31', '黑色', '白色', '蓝色棋盘格：无有效数据', '检测完成，未发现变化（0 个图斑）']) {
+    for (const text of ['v1.3.2', '0.67', 'EPSG:4528', '31', '黑色', '白色', '蓝色棋盘格：无有效数据']) {
       assert.ok(visible.includes(text), text)
     }
+    assert.match(visible, /变化面积\s+8 公顷/)
+    assert.match(visible, /两期共同有效面积\s+100 公顷/)
+    assert.match(visible, /变化占比\s+8%/)
     assert.equal(nodes(root).find(node => node.tag === 'img').src.startsWith('blob:'), true)
     const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('下载 GeoTIFF'))
     await button.onClick()
@@ -170,10 +184,18 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
 })
 
 test('二值提交使用业务目录，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
+  const reports = []
+  const pdf = new Blob(['binary-report'], { type: 'application/pdf' })
   runtime.get = async (path, options) => {
     if (path === taskPath) return task
     if (path === resultPath) return detail
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    if (path === resultPath + '/report.pdf') {
+      assert.equal(options.responseType, 'blob')
+      assert.equal(options.timeout, 120000)
+      reports.push(path)
+      return pdf
+    }
     assert.equal(path, '/models/list')
     assert.deepEqual(options.params, { page: 1, pageSize: 100, business: 'binary-change' })
     return modelPage
@@ -212,6 +234,30 @@ test('二值提交使用业务目录，拒绝相同记录并在同日两条记�
     await flush()
     assert.doesNotMatch(textOf(root), /正在检测/)
     assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
+    assert.match(textOf(root), /变化面积\s+0 公顷/)
+    assert.match(textOf(root), /变化占比\s+0%/)
+    const previewButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('预览 PDF 报告'))
+    assert.ok(previewButton, '完成后应提供 PDF 预览入口')
+    previewButton.onClick()
+    await flush()
+    const frame = nodes(root).find(node => node.tag === 'iframe')
+    assert.ok(frame, '报告应在弹窗中预览')
+    assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report')
+    const downloads = []
+    const oldDocument = globalThis.document
+    globalThis.document = { createElement: () => ({
+      click() { downloads.push({ url: this.href, filename: this.download }) },
+    }) }
+    try {
+      const downloadButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF'))
+      assert.ok(downloadButton, '预览弹窗应提供 PDF 下载入口')
+      downloadButton.onClick()
+      assert.deepEqual(downloads, [{ url: frame.src, filename: `二值变化检测报告-${task.task_id}.pdf` }])
+      assert.deepEqual(reports, [resultPath + '/report.pdf'])
+    } finally {
+      if (oldDocument === undefined) delete globalThis.document
+      else globalThis.document = oldDocument
+    }
     const historyButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('变化历史'))
     historyButton.onClick()
     assert.deepEqual(destinations, [{ name: 'ChangeHistory', query: { mode: 'binary' } }])
@@ -291,7 +337,7 @@ test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任
   const requests = []
   runtime.get = async path => { requests.push(path) }
   const { signal } = new AbortController()
-  for (const get of [api.getBinaryChangeTask, api.getBinaryChangeResult, api.getBinaryChangePreview, api.getBinaryChangeRaster]) {
+  for (const get of [api.getBinaryChangeTask, api.getBinaryChangeResult, api.getBinaryChangePreview, api.getBinaryChangeRaster, api.getBinaryChangeReport]) {
     for (const invalidId of ['..', '123/456', '123\\456', '%2e%2e', task.task_id + '\n']) {
       await assert.rejects(() => get(invalidId, signal), /任务 ID 无效/)
     }

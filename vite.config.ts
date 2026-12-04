@@ -53,7 +53,7 @@ export default defineConfig({
         agent: identificationAgent,
       },
       // PDF 同步生成可能超过 30 秒，与前端报告请求的 120 秒等待预算一致。
-      '^/api/change-results/history/\\d+/report\\.pdf(?:\\?|$)': {
+      '^/api/(?:change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/report\\.pdf(?:\\?|$)': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         timeout: 120000,

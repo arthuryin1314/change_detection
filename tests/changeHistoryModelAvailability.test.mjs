@@ -1,5 +1,6 @@
 /* eslint vue/one-component-per-file: "off" -- Component integration test with local UI stubs. */
 import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -18,24 +19,20 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false },
   plugins: [{
     name: 'change-history-test', enforce: 'pre',
-    resolveId(id) {
-      if (id.endsWith('BinaryChangeResultDetail.vue')) return '\0binary-change-result'
-    },
     async load(id) {
       if (id.endsWith('/utils/request.ts')) return `
-        export default { get(url, { params } = {}) {
+        export default { get(url, options = {}) {
           const api = globalThis.__changeHistoryTest
+          const { params } = options
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178') return api.detail(178)
+          if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
+          if (url.startsWith('/binary-change-tasks/')) return api.binary(url, options)
           throw new Error('Unexpected history request: ' + url)
         } }
       `
       if (id.endsWith('/api/images.ts')) return 'export const getImageDetails = () => { throw new Error("unexpected image request") }'
-      if (id === '\0binary-change-result') return `
-        import { h } from 'vue'
-        export default { props: ['taskId'], render() { return h('div', '二值详情 ' + this.taskId) } }
-      `
-      if (['ChangeReportPreview.vue', 'ChangeResultVisualization.vue', 'ImagePreviewDialog.vue'].some(name => id.endsWith(name))) {
+      if (['ChangeResultVisualization.vue', 'ImagePreviewDialog.vue'].some(name => id.endsWith(name))) {
         return 'export default { render() { return null } }'
       }
       if (id.endsWith('.vue')) {
@@ -52,6 +49,7 @@ const { default: Page } = await server.ssrLoadModule('/src/views/changeHistory/i
 test.after(async () => { await server.close(); delete globalThis.__changeHistoryTest })
 
 const binaryTaskId = '00000000000000000000000000000178'
+const binaryResultPath = `/binary-change-tasks/${binaryTaskId}/result`
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [] }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -82,7 +80,11 @@ async function flush() {
   await nextTick()
 }
 
-async function mount({ url = '/change-history', modelAvailable = true } = {}) {
+async function mount({
+  url = '/change-history',
+  modelAvailable = true,
+  binaryStatistics = { changed_area_m2: 80_000, valid_area_m2: 1_000_000, change_ratio: 0.08 },
+} = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
     source_image_id: 1, source_model_id: 145, source,
@@ -113,6 +115,8 @@ async function mount({ url = '/change-history', modelAvailable = true } = {}) {
   }
   const listRequests = []
   const detailRequests = []
+  const binaryRequests = []
+  const classificationReportRequests = []
   api.list = async (page, pageSize, mode) => {
     listRequests.push({ page, mode })
     const items = mode === 'classification'
@@ -124,6 +128,25 @@ async function mount({ url = '/change-history', modelAvailable = true } = {}) {
     detailRequests.push(id)
     assert.equal(id, 178)
     return detail
+  }
+  api.binary = async (url, options) => {
+    binaryRequests.push(url)
+    if (url === binaryResultPath) return {
+      task_id: binaryTaskId, status: 'SUCCEEDED',
+      source: { ...binary.source, model: { ...binary.source.model, version: '旧版本 v1.0', threshold: 0.5 } },
+      changed_pixels: 2, ...binaryStatistics,
+      artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
+    }
+    assert.equal(options.responseType, 'blob')
+    if (url === binaryResultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    if (url === binaryResultPath + '/raster') return new Blob(['raster'], { type: 'image/tiff' })
+    assert.equal(url, binaryResultPath + '/report.pdf')
+    return new Blob(['saved-binary-report'], { type: 'application/pdf' })
+  }
+  api.classificationReport = async (options) => {
+    classificationReportRequests.push(options.params)
+    assert.equal(options.responseType, 'blob')
+    return new Blob(['original-classification-report'], { type: 'application/pdf' })
   }
   const router = createRouter({
     history: createMemoryHistory(),
@@ -138,11 +161,17 @@ async function mount({ url = '/change-history', modelAvailable = true } = {}) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
     } }))
   }
+  app.component('ElDialog', defineComponent({
+    props: { modelValue: Boolean },
+    setup(props, { slots }) {
+      return () => props.modelValue ? h('dialog', {}, [...slots.default(), ...slots.footer()]) : null
+    },
+  }))
   app.directive('loading', {})
   app.mount(root)
   await flush()
   return {
-    root, router, listRequests, detailRequests,
+    root, router, listRequests, detailRequests, binaryRequests, classificationReportRequests,
     close: () => app.unmount(),
     async selectMode(mode) {
       const filter = nodes(root).find(node => node['aria-label'] === '检测模式')
@@ -156,10 +185,19 @@ async function mount({ url = '/change-history', modelAvailable = true } = {}) {
       button.onClick()
       await flush()
     },
+    async openReport() {
+      const button = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('预览 PDF 报告'))
+      assert.ok(button, '历史详情应有 PDF 报告入口')
+      button.onClick()
+      await flush()
+      const frame = nodes(root).find(node => node.tag === 'iframe')
+      assert.ok(frame, '历史报告应在弹窗中预览')
+      return frame
+    },
   }
 }
 
-test('统一历史筛选重置页码，并在详情导航和浏览器返回中保留筛选模式', async () => {
+test('统一历史保留筛选模式，二值详情使用已保存结果预览和下载 PDF', async () => {
   const context = await mount({ url: '/change-history?page=2' })
   try {
     assert.match(textOf(context.root), /历史影像/)
@@ -168,19 +206,41 @@ test('统一历史筛选重置页码，并在详情导航和浏览器返回中�
     assert.match(textOf(context.root), /LCD-Net/)
     assert.doesNotMatch(textOf(context.root), /历史影像/)
     await context.openRow('前期影像')
-    assert.ok(textOf(context.root).includes(`二值详情 ${binaryTaskId}`))
+    assert.match(textOf(context.root), /旧版本 v1.0/)
+    assert.match(textOf(context.root), /变化面积\s+8 公顷/)
+    assert.match(textOf(context.root), /两期共同有效面积\s+100 公顷/)
+    assert.match(textOf(context.root), /变化占比\s+8%/)
     assert.equal(context.router.currentRoute.value.query.mode, 'binary')
     assert.deepEqual(context.detailRequests, [])
+
+    const frame = await context.openReport()
+    assert.equal(await resolveObjectURL(frame.src).text(), 'saved-binary-report')
+    const oldDocument = globalThis.document
+    const downloads = []
+    globalThis.document = { createElement: () => ({
+      click() { downloads.push({ url: this.href, filename: this.download }) },
+    }) }
+    try {
+      const downloadButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).includes('导出 PDF'))
+      assert.ok(downloadButton, '历史报告弹窗应提供 PDF 下载入口')
+      downloadButton.onClick()
+      assert.deepEqual(downloads, [{ url: frame.src, filename: `二值变化检测报告-${binaryTaskId}.pdf` }])
+    } finally {
+      if (oldDocument === undefined) delete globalThis.document
+      else globalThis.document = oldDocument
+    }
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview', binaryResultPath + '/report.pdf'])
 
     context.router.back()
     await flush()
     assert.equal(context.router.currentRoute.value.query.mode, 'binary')
-    assert.doesNotMatch(textOf(context.root), /二值详情/)
+    assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
+    assert.equal(resolveObjectURL(frame.src), undefined)
     await context.selectMode('all')
     await context.openRow('历史影像')
     assert.deepEqual(context.detailRequests, [178])
     assert.match(textOf(context.root), /地物变化转移矩阵/)
-    assert.doesNotMatch(textOf(context.root), /二值详情/)
+    assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
   } finally { context.close() }
 })
 
@@ -189,9 +249,38 @@ test('手写的无效二值直达标识不打开详情，历史列表仍可用',
     const context = await mount({ url: `/change-history?resultId=binary:${id}` })
     try {
       assert.match(textOf(context.root), /前期影像/)
-      assert.doesNotMatch(textOf(context.root), /二值详情/)
+      assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
       assert.deepEqual(context.detailRequests, [])
+      assert.deepEqual(context.binaryRequests, [])
     } finally { context.close() }
+  }
+})
+
+test('历史结果的坐标无法用于面积计算时仍可查看黑白图和报告并下载原栅格', async () => {
+  const context = await mount({
+    url: `/change-history?resultId=binary:${binaryTaskId}`,
+    binaryStatistics: { changed_area_m2: null, valid_area_m2: null, change_ratio: null },
+  })
+  const oldDocument = globalThis.document
+  const downloads = []
+  globalThis.document = { createElement: () => ({
+    click() { downloads.push(resolveObjectURL(this.href)) },
+  }) }
+  try {
+    assert.match(textOf(context.root), /坐标信息无法用于面积计算/)
+    assert.doesNotMatch(textOf(context.root), /变化占比\s+0%/)
+    const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
+    assert.ok(image, '面积不可用时应保留黑白图')
+    assert.equal(await resolveObjectURL(image.src).text(), 'preview')
+    const tifButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).includes('下载 GeoTIFF'))
+    await tifButton.onClick()
+    assert.equal(await downloads[0].text(), 'raster')
+    const frame = await context.openReport()
+    assert.equal(await resolveObjectURL(frame.src).text(), 'saved-binary-report')
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document
+    else globalThis.document = oldDocument
+    context.close()
   }
 })
 
@@ -209,6 +298,10 @@ test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，�
     assert.match(text, /预览 PDF 报告/)
     assert.match(text, /可查看/)
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+    const frame = await context.openReport()
+    assert.equal(await resolveObjectURL(frame.src).text(), 'original-classification-report')
+    assert.deepEqual(context.classificationReportRequests, [{ unit: 'ha' }])
+    assert.deepEqual(context.binaryRequests, [])
   } finally { context.close() }
 })
 

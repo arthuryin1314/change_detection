@@ -38,7 +38,17 @@ export interface BinaryChangeTask {
   finished_at: string | null
 }
 
-export interface BinaryChangeResult extends BinaryChangeTask {
+type BinaryChangeAreaStatistics = {
+  changed_area_m2: number
+  valid_area_m2: number
+  change_ratio: number
+} | {
+  changed_area_m2: null
+  valid_area_m2: null
+  change_ratio: null
+}
+
+export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics & {
   status: 'SUCCEEDED'
   changed_pixels: number
   artifact: {

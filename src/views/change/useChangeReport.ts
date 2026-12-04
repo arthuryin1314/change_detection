@@ -5,12 +5,12 @@ import type { ChangeReportUnit } from '@/api/changeResults'
 
 export type ChangeReportStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-export interface ChangeReportApi {
-  getReport(resultId: number, unit: ChangeReportUnit, signal: AbortSignal): Promise<Blob>
+export interface ChangeReportApi<Id extends number | string = number> {
+  getReport(resultId: Id, unit: ChangeReportUnit, signal: AbortSignal): Promise<Blob>
 }
 
-export interface ChangeReportOptions {
-  api: ChangeReportApi
+export interface ChangeReportOptions<Id extends number | string = number> {
+  api: ChangeReportApi<Id>
 }
 
 async function parseBlobError(error: unknown): Promise<string | null> {
@@ -34,13 +34,13 @@ async function parseBlobError(error: unknown): Promise<string | null> {
   }
 }
 
-export function useChangeReport(options: ChangeReportOptions) {
+export function useChangeReport<Id extends number | string>(options: ChangeReportOptions<Id>) {
   const api = options.api
   const status = shallowRef<ChangeReportStatus>('idle')
   const error = shallowRef<string | null>(null)
   const blob = shallowRef<Blob | null>(null)
   const blobUrl = shallowRef<string | null>(null)
-  const resultId = shallowRef<number | null>(null)
+  const resultId = shallowRef<Id | null>(null)
   const unit = shallowRef<ChangeReportUnit | null>(null)
   let sequence = 0
   let controller: AbortController | null = null
@@ -61,7 +61,7 @@ export function useChangeReport(options: ChangeReportOptions) {
     pending = null
   }
 
-  async function open(nextResultId: number, nextUnit: ChangeReportUnit): Promise<void> {
+  async function open(nextResultId: Id, nextUnit: ChangeReportUnit): Promise<void> {
     const sameRequest = resultId.value === nextResultId && unit.value === nextUnit
     if (status.value === 'loading' && sameRequest && pending !== null) return pending
     if (status.value === 'ready' && sameRequest) return
@@ -85,7 +85,9 @@ export function useChangeReport(options: ChangeReportOptions) {
       .catch(async cause => {
         if (currentSequence !== sequence) return
         if (isAxiosError(cause) && cause.code === 'ERR_CANCELED') return
-        error.value = await parseBlobError(cause) || getApiErrorMessage(cause, '生成 PDF 报告失败')
+        const message = await parseBlobError(cause)
+        if (currentSequence !== sequence) return
+        error.value = message || getApiErrorMessage(cause, '生成 PDF 报告失败')
         status.value = 'error'
       })
       .finally(() => {

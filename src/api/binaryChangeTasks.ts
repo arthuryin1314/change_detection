@@ -34,3 +34,12 @@ export async function getBinaryChangeRaster(taskId: string, signal: AbortSignal)
     silentError: true,
   })
 }
+
+export async function getBinaryChangeReport(taskId: string, signal: AbortSignal): Promise<Blob> {
+  return request.get(`${binaryTaskPath(taskId)}/result/report.pdf`, {
+    signal,
+    responseType: 'blob',
+    timeout: 120000,
+    silentError: true,
+  })
+}

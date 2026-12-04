@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
+import { getBinaryChangeReport } from '@/api/binaryChangeTasks'
 import { getChangeReport, type ChangeReportUnit } from '@/api/changeResults'
 import { useChangeReport } from '@/views/change/useChangeReport'
 
-const props = defineProps<{ resultId: number; unit: ChangeReportUnit }>()
+const props = defineProps<{ resultId: number | string; unit: ChangeReportUnit }>()
 const visible = shallowRef(false)
-const report = useChangeReport({
-  api: { getReport: getChangeReport },
+const report = useChangeReport<number | string>({
+  api: {
+    getReport(resultId, unit, signal) {
+      return typeof resultId === 'string'
+        ? getBinaryChangeReport(resultId, signal)
+        : getChangeReport(resultId, unit, signal)
+    },
+  },
 })
 const reportError = computed(() => report.error.value)
 const reportLoading = computed(() => report.isLoading.value)
 const reportUrl = computed(() => report.blobUrl.value)
-const filename = computed(() => `变化检测报告-${report.resultId.value || props.resultId}-${report.unit.value || props.unit}.pdf`)
+const filename = computed(() => {
+  const resultId = report.resultId.value ?? props.resultId
+  if (typeof resultId === 'string') return `二值变化检测报告-${resultId}.pdf`
+  const unit = report.unit.value ?? props.unit
+  return `变化检测报告-${resultId}-${unit}.pdf`
+})
 
 async function open(): Promise<void> {
   visible.value = true

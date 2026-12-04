@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
+import { shallowRef, useTemplateRef, watch } from 'vue'
 import {
   getBinaryChangePreview,
   getBinaryChangeRaster,
@@ -7,6 +7,8 @@ import {
 } from '@/api/binaryChangeTasks'
 import type { BinaryChangeResult } from '@/types/binaryChange'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/areaUnits'
+import ChangeReportPreview from '@/views/changeHistory/ChangeReportPreview.vue'
 
 const { taskId } = defineProps<{ taskId: string }>()
 
@@ -16,8 +18,31 @@ const resultError = shallowRef<string | null>(null)
 const previewError = shallowRef<string | null>(null)
 const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
+const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
 const formatter = new Intl.NumberFormat('zh-CN')
+const areaUnit = 'ha'
+const percentFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
 let controller: AbortController
+
+function formatArea(areaM2: number): string {
+  const hectares = convertAreaFromM2(areaM2, areaUnit)
+  const value = hectares > 0 && hectares < 0.0001 ? '<0.0001' : formatAreaFromM2(areaM2, areaUnit)
+  return `${value} ${AREA_UNIT_LABELS[areaUnit]}`
+}
+
+function formatChangeRatio(ratio: number): string {
+  return ratio > 0 && ratio < 0.0001 ? '<0.01%' : percentFormatter.format(ratio)
+}
+
+function getPreviewWidth({ width, height }: BinaryChangeResult['artifact']): string {
+  const longestSide = Math.max(width, height)
+  const minPreviewSize = 420
+  return longestSide < minPreviewSize ? `${minPreviewSize * width / longestSide}px` : 'auto'
+}
+
+function openReport(): void {
+  if (reportPreview.value !== null) void reportPreview.value.open()
+}
 
 watch(() => taskId, async (id, _previous, onCleanup) => {
   const taskController = new AbortController()
@@ -94,14 +119,23 @@ async function download(): Promise<void> {
     <template v-else>
       <header class="result-header">
         <h2>二值变化检测结果</h2>
-        <el-button
-          type="primary"
-          plain
-          :loading="downloading"
-          @click="download"
-        >
-          下载 GeoTIFF
-        </el-button>
+        <div class="result-actions">
+          <el-button
+            type="primary"
+            plain
+            @click="openReport"
+          >
+            预览 PDF 报告
+          </el-button>
+          <el-button
+            type="primary"
+            plain
+            :loading="downloading"
+            @click="download"
+          >
+            下载 GeoTIFF
+          </el-button>
+        </div>
       </header>
       <p
         v-if="downloadError !== null"
@@ -150,6 +184,30 @@ async function download(): Promise<void> {
           <dd>{{ result.artifact.crs }} · {{ result.artifact.nodata }}</dd>
         </div>
       </dl>
+      <p
+        v-if="result.changed_area_m2 === null"
+        role="status"
+      >
+        坐标信息无法用于面积计算
+      </p>
+      <dl
+        v-else
+        class="result-metadata"
+        aria-label="变化统计"
+      >
+        <div>
+          <dt>变化面积</dt>
+          <dd>{{ formatArea(result.changed_area_m2) }}</dd>
+        </div>
+        <div>
+          <dt>两期共同有效面积</dt>
+          <dd>{{ formatArea(result.valid_area_m2) }}</dd>
+        </div>
+        <div>
+          <dt>变化占比</dt>
+          <dd>{{ formatChangeRatio(result.change_ratio) }}</dd>
+        </div>
+      </dl>
       <ul
         class="result-legend"
         aria-label="二值变化图图例"
@@ -177,9 +235,16 @@ async function download(): Promise<void> {
         <img
           class="result-image"
           :src="preview"
+          :style="{ width: getPreviewWidth(result.artifact) }"
           alt="二值变化图，黑色表示未变化，白色表示发生变化，蓝色棋盘格表示无有效数据"
         >
       </div>
+      <ChangeReportPreview
+        :key="result.task_id"
+        ref="reportPreview"
+        :result-id="result.task_id"
+        :unit="areaUnit"
+      />
     </template>
   </section>
 </template>
@@ -204,6 +269,16 @@ async function download(): Promise<void> {
 .result-header h2 {
   margin: 0;
   font-size: 20px;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.result-actions :deep(.el-button) {
+  margin-left: 0;
 }
 
 .result-status {
@@ -271,9 +346,20 @@ async function download(): Promise<void> {
 
 .result-image {
   display: block;
+  height: auto;
   max-width: 100%;
   max-height: 520px;
   object-fit: contain;
   image-rendering: pixelated;
+}
+
+@media (max-width: 520px) {
+  .binary-result {
+    padding: 8px;
+  }
+
+  .result-image-wrap {
+    padding: 2px;
+  }
 }
 </style>
