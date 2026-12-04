@@ -167,6 +167,7 @@ onBeforeUnmount(() => {
 .header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
     padding: 0 16px;
     height: 50px;
