@@ -8,7 +8,7 @@ import { createServer, transformWithEsbuild } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 
-const runtime = { queries: [], submissions: [], messages: [], result: null }
+const runtime = { queries: [], submissions: [], messages: [], result: null, vector: null }
 globalThis.__identificationPage = runtime
 const server = await createServer({
   configFile: false,
@@ -85,6 +85,8 @@ async function mount(models = [availableModel]) {
     if (url === '/images') return { items: [{
       id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
     }], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
+    if (url.endsWith('/render')) return new Blob(['png'])
     if (url.startsWith('/identification-results/')) return runtime.result()
     throw new Error(`Unexpected GET ${url}`)
   }
@@ -173,4 +175,76 @@ test('推理失败后显示后端原因、停止加载，并可使用同一逻�
     await flush()
     assert.equal(runtime.submissions.length, 2)
   } finally { context.app.unmount() }
+})
+
+test('识别成功后可选两种矢量格式，下载失败后提示原文并可重新导出', async () => {
+  const context = await mount()
+  const exportButton = () => nodes(context.root).find(node => node.tag === 'button' && /导出矢量|正在导出/.test(textOf(node)))
+  const downloaded = []
+  globalThis.document = { createElement: () => ({ click() { downloaded.push(this.download) } }) }
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  try {
+    assert.equal(exportButton(), undefined)
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+
+    const formatSelect = nodes(context.root).find(node => node.tag === 'select' && node['aria-label'] === '矢量格式')
+    assert.ok(formatSelect)
+    assert.deepEqual(nodes(formatSelect).filter(node => node.tag === 'option').map(node => textOf(node).trim()), ['GeoPackage', 'Shapefile ZIP'])
+    let rejectDownload
+    runtime.vector = config => {
+      assert.equal(config.params.format, 'gpkg')
+      assert.equal(config.responseType, 'blob')
+      return new Promise((_, reject) => { rejectDownload = reject })
+    }
+    exportButton().onClick()
+    await flush()
+    assert.equal(exportButton().disabled, true)
+    rejectDownload({
+      isAxiosError: true,
+      response: { data: new Blob([JSON.stringify({ message: '缺少原始结果栅格，无法导出矢量' })], { type: 'application/json' }) },
+    })
+    await flush()
+    assert.match(textOf(context.root), /缺少原始结果栅格，无法导出矢量/)
+    assert.equal(exportButton().disabled, false)
+
+    formatSelect.onChange({ target: { value: 'shp' } })
+    runtime.vector = async config => {
+      assert.equal(config.params.format, 'shp')
+      return new Blob(['zip'])
+    }
+    exportButton().onClick()
+    await flush()
+    assert.deepEqual(downloaded, ['identification-queued-result.zip'])
+    assert.doesNotMatch(textOf(context.root), /缺少原始结果栅格/)
+
+    formatSelect.onChange({ target: { value: 'gpkg' } })
+    runtime.vector = async config => {
+      assert.equal(config.params.format, 'gpkg')
+      return new Blob(['gpkg'])
+    }
+    exportButton().onClick()
+    await flush()
+    assert.deepEqual(downloaded, ['identification-queued-result.zip', 'identification-queued-result.gpkg'])
+
+    let finishStaleDownload
+    let staleSignal
+    runtime.vector = config => {
+      staleSignal = config.signal
+      return new Promise(resolve => { finishStaleDownload = resolve })
+    }
+    exportButton().onClick()
+    await flush()
+    nodes(context.root).find(node => node.tag === 'el-button' && textOf(node).trim() === '清除结果').onClick()
+    await flush()
+    assert.equal(exportButton(), undefined)
+    assert.equal(staleSignal.aborted, true)
+    finishStaleDownload(new Blob(['stale']))
+    await flush()
+    assert.equal(downloaded.length, 2)
+  } finally {
+    context.app.unmount()
+    delete globalThis.document
+  }
 })

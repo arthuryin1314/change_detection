@@ -13,6 +13,7 @@ import type { AreaUnit } from '@/utils/areaUnits'
 import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
 import ResultSourceSummary from '@/views/history/components/ResultSourceSummary.vue'
 import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
+import IdentificationVectorExport from '@/views/identification/component/IdentificationVectorExport.vue'
 
 const props = defineProps<{
   detail: IdentificationHistoryDetail
@@ -149,6 +150,10 @@ onBeforeUnmount(() => {
         <p>完成于 {{ formatDate(detail.completed_at) }}</p>
       </div>
       <div class="actions">
+        <IdentificationVectorExport
+          :key="detail.result_id"
+          :result-id="detail.result_id"
+        />
         <el-button @click="emit('back')">
           返回列表
         </el-button>
@@ -311,6 +316,8 @@ onBeforeUnmount(() => {
 
 .actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

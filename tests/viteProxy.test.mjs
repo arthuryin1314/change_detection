@@ -16,6 +16,7 @@ const proxy = loaded.config.server.proxy
 for (const scenario of [
   { name: 'PDF 报告生成超过普通 API 的 30 秒超时后仍可下载', path: '/api/change-results/history/180/report.pdf?unit=ha', contentType: 'application/pdf', response: '%PDF-1.4\n%%EOF', upload: false },
   { name: '二值 PDF 报告生成超过 30 秒后仍可下载', path: '/api/binary-change-tasks/0123456789abcdef0123456789abcdef/result/report.pdf', contentType: 'application/pdf', response: '%PDF-1.4\n%%EOF', upload: false },
+  { name: '识别矢量生成超过 30 秒后仍可下载', path: '/api/identification-results/0123456789abcdef0123456789abcdef/vector?format=gpkg', contentType: 'application/geopackage+sqlite3', response: 'vector', upload: false },
   { name: '模型包上传超过普通 API 的 30 秒超时后仍收到成功结果', path: '/api/models/upload', contentType: 'application/json', response: '{"data":{"version_id":21}}', upload: true },
 ]) {
   test(scenario.name, { timeout: 45_000 }, async (t) => {

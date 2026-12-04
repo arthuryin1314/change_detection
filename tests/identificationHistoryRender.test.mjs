@@ -10,14 +10,16 @@ import { get as getProjection } from 'ol/proj.js'
 
 const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../src/views/history/components/ResultSourceSummary.vue', import.meta.url))
+const exportPath = fileURLToPath(new URL('../src/views/identification/component/IdentificationVectorExport.vue', import.meta.url))
 const calls = []
+const vectorCalls = []
 const layers = []
 const fits = []
 const map = {
   getView: () => ({ getProjection: () => getProjection('EPSG:3857'), fit: extent => fits.push(extent) }),
   addLayer: layer => layers.push(layer), removeLayer: () => {},
 }
-globalThis.__historyRenderTest = { calls, map }
+globalThis.__historyRenderTest = { calls, map, vectorCalls }
 const stub = 'import { defineComponent, h } from "vue"; export default defineComponent({ setup(_, { slots }) { return () => h("div", slots.default ? slots.default() : []) } })'
 const server = await createServer({
   configFile: false,
@@ -28,23 +30,25 @@ const server = await createServer({
     enforce: 'pre',
     resolveId(id) {
       if (id === '@/views/history/components/ResultSourceSummary.vue') return summaryPath
+      if (id === '@/views/identification/component/IdentificationVectorExport.vue') return exportPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {
-      if ([componentPath, summaryPath].some(path => id.replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
+      if ([componentPath, summaryPath, exportPath].some(path => id.replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
         const { descriptor } = parse(await readFile(id, 'utf8'))
         return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
       }
       if (!id.startsWith('\0history-test:')) return
       if (id.endsWith('BaseOlMap.vue')) return 'import { defineComponent, onMounted, h } from "vue"; export default defineComponent({ emits: ["ready", "destroyed"], setup(_, { emit }) { onMounted(() => emit("ready", globalThis.__historyRenderTest.map)); return () => h("div") } })'
       if (id.endsWith('.vue')) return stub
-      if (id.endsWith('api/identificationResults')) return 'export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }'
+      if (id.endsWith('api/identificationResults')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
+        export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
       if (id.endsWith('api/images')) return 'export const getImageDetails = () => {}'
       if (id.endsWith('utils/apiError')) return 'export const getApiErrorMessage = e => e.message'
       if (id.endsWith('historyImagePreview')) return 'export const createHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {
-      if ([componentPath, summaryPath].some(path => id.split('?')[0].replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
+      if ([componentPath, summaryPath, exportPath].some(path => id.split('?')[0].replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
         const { transformWithEsbuild } = await import('vite')
         return transformWithEsbuild(code, componentPath + '.ts', { loader: 'ts' })
       }
@@ -81,6 +85,7 @@ function mount(data) {
 }
 async function settle() { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
+function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 test.after(async () => { mounted.forEach(app => app.unmount()); await server.close(); delete globalThis.__historyRenderTest })
 
 test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和定位', async () => {
@@ -93,6 +98,27 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
   assert.equal(layers[0].getSource().getProjection().getCode(), 'EPSG:3857')
   assert.deepEqual(fits[0], detail.render_grid.bounds)
   assert.ok(!textOf(root).includes('getCode'))
+})
+
+test('原模型不可用时本人历史详情仍能导出当前记录的两种格式', async () => {
+  const root = mount({ ...detail, result_id: 'history-vector', model_available: false })
+  const downloaded = []
+  globalThis.document = { createElement: () => ({ click() { downloaded.push(this.download) } }) }
+  try {
+    const formatSelect = nodes(root).find(node => node.tag === 'select' && node['aria-label'] === '矢量格式')
+    assert.ok(formatSelect)
+    assert.deepEqual(nodes(formatSelect).filter(node => node.tag === 'option').map(node => textOf(node).trim()), ['GeoPackage', 'Shapefile ZIP'])
+    const exportButton = () => nodes(root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
+    exportButton().onClick()
+    await settle()
+    formatSelect.onChange({ target: { value: 'shp' } })
+    exportButton().onClick()
+    await settle()
+    assert.deepEqual(vectorCalls, [{ id: 'history-vector', format: 'gpkg' }, { id: 'history-vector', format: 'shp' }])
+    assert.deepEqual(downloaded, ['identification-history-vector.gpkg', 'identification-history-vector.zip'])
+  } finally {
+    delete globalThis.document
+  }
 })
 
 test('投影不可用时显示中文原因且不请求 PNG', async () => {

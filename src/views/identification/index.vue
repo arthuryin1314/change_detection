@@ -15,6 +15,7 @@ import {
 import { getModelList } from '@/api/model'
 import { getApiErrorMessage } from '@/utils/apiError'
 import ControlPanel from './component/controlPanel.vue'
+import IdentificationVectorExport from './component/IdentificationVectorExport.vue'
 import LegendPanel from './component/legendPanel.vue'
 import {
   createIdentificationSession,
@@ -35,6 +36,10 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 })
 const sessionView = session.view
+const resultId = computed(() => {
+  const state = session.state.value
+  return state.kind === 'result' ? state.resultId : null
+})
 const resultOpacity = computed({
   get: () => sessionView.value.resultOpacity,
   set: session.setResultOpacity,
@@ -106,6 +111,11 @@ onBeforeUnmount(() => {
       >
         识别历史
       </el-button>
+      <IdentificationVectorExport
+        v-if="resultId !== null"
+        :key="resultId"
+        :result-id="resultId"
+      />
     </div>
     <BaseOlMap
       class="map-container"
@@ -157,6 +167,7 @@ onBeforeUnmount(() => {
 .header {
     display: flex;
     align-items: center;
+    gap: 12px;
     padding: 0 16px;
     height: 50px;
     background-color: #1d283a;
@@ -177,9 +188,5 @@ onBeforeUnmount(() => {
     position: static;
     top: auto;
     right: auto;
-}
-
-.export-btn {
-    margin-left: auto;
 }
 </style>

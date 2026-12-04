@@ -44,6 +44,14 @@ export default defineConfig({
         proxyTimeout: 600000,
         agent: backendAgent,
       },
+      // 矢量成面与文件写出使用独立的五分钟预算。
+      '^/api/identification-results/[0-9a-f]{32}/vector(?:\\?|$)': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 300000,
+        proxyTimeout: 300000,
+        agent: backendAgent,
+      },
       // 识别状态请求短且频繁，关闭连接复用以避免复用已被后端关闭的套接字。
       '/api/identification-results': {
         target: 'http://127.0.0.1:8000',

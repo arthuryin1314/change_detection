@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import request from '@/utils/request'
 import type {
   CreateIdentificationResultPayload,
@@ -9,6 +10,8 @@ import type {
   IdentificationResultResolution,
   RenderIdentificationResultParams,
 } from '@/types/identificationResult'
+
+export type IdentificationVectorFormat = 'gpkg' | 'shp'
 
 export function listIdentificationHistory(
   page: number,
@@ -82,4 +85,29 @@ export function renderIdentificationResult(
     responseType: 'blob',
     silentError: true,
   })
+}
+
+export async function exportIdentificationVector(
+  resultId: string,
+  format: IdentificationVectorFormat,
+  signal: AbortSignal,
+): Promise<Blob> {
+  try {
+    return await request.get<Blob>(`/identification-results/${resultId}/vector`, {
+      params: { format },
+      responseType: 'blob',
+      timeout: 300000,
+      silentError: true,
+      signal,
+    })
+  } catch (error) {
+    if (isAxiosError(error) && error.response !== undefined && error.response.data instanceof Blob) {
+      try {
+        error.response.data = JSON.parse(await error.response.data.text())
+      } catch {
+        // A proxy error may carry HTML instead of the API's JSON error body.
+      }
+    }
+    throw error
+  }
 }
