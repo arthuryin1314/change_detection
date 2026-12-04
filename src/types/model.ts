@@ -1,6 +1,7 @@
 import type { PaginatedData, PaginationParams } from './common'
 
 export type ModelType = 'land-cover' | 'change-detection'
+export type ModelBusiness = 'land-cover' | 'binary-change'
 export type ModelVersionStatus = 'UPLOADING' | 'BUILDING' | 'VALIDATING' | 'AVAILABLE' | 'BUILD_FAILED' | 'VALIDATION_FAILED' | 'OFFLINE'
 
 export interface ModelVersionSummary {
@@ -25,7 +26,7 @@ export interface ModelRecord {
   tags: string[]
   production_version_id: number | null
   version: ModelVersionSummary | null
-  business_capabilities: Array<'land-cover'>
+  business_capabilities: ModelBusiness[]
   updated_at: string
 }
 
@@ -38,7 +39,7 @@ export interface ModelMetadataUpdate {
 export interface ModelListParams extends PaginationParams {
   keyword?: string
   modelType?: ModelType
-  business?: 'land-cover'
+  business?: ModelBusiness
 }
 
 export interface ModelListData extends PaginatedData<ModelRecord> {

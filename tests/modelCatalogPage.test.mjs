@@ -67,7 +67,9 @@ const catalogRows = [
     version: { id: 20, version: 'v1', status: 'AVAILABLE', framework: 'PyTorch', input_description: '单幅 RGB GeoTIFF',
       input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
   { id: 16, model_name: '变化 B', model_type: 'change-detection', description: null, tags: [],
-    production_version_id: null, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [], version: null },
+    production_version_id: 22, updated_at: '2026-10-24T10:00:00Z', business_capabilities: ['binary-change'],
+    version: { id: 22, version: 'v2', status: 'AVAILABLE', framework: 'PyTorch', input_description: '双时相 RGB GeoTIFF',
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
 ]
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
@@ -211,6 +213,15 @@ test('普通用户看到动态系统目录，不显示编辑、删除或上传�
     assert.equal(button(root, '追加版本') === undefined, true)
     assert.equal(button(root, '编辑') === undefined, true)
     assert.equal(button(root, '删除模型') === undefined, true)
+  } finally { app.unmount() }
+})
+
+test('可用的二值模型在模型目录显示可用于二值变化检测', async () => {
+  const { app, root } = await mount()
+  try {
+    const capabilities = nodes(root).filter(node => node.tag === 'cell').map(node => textOf(node).trim())
+    assert.ok(capabilities.includes('可用于二值变化检测'))
+    assert.equal(capabilities.filter(value => value === '暂不可调用').length, 1)
   } finally { app.unmount() }
 })
 

@@ -93,7 +93,7 @@ onBeforeUnmount(session.destroy)
         <p class="eyebrow">
           CHANGE ANALYSIS
         </p>
-        <h1>地物分类变化分析</h1>
+        <h1>地物分类对比</h1>
         <p class="subtitle">
           选择两期影像和一个模型，系统会自动复用或生成分类结果并计算类别转移。
         </p>
@@ -102,7 +102,7 @@ onBeforeUnmount(session.destroy)
         <el-button
           class="history-button"
           plain
-          @click="router.push({ name: 'ChangeHistory' })"
+          @click="router.push({ name: 'ChangeHistory', query: { mode: 'classification' } })"
         >
           变化历史
         </el-button>
@@ -159,6 +159,14 @@ onBeforeUnmount(session.destroy)
         @retry-areas="retryAreas('after')"
       />
     </div>
+
+    <p
+      v-if="sessionView.sameImageSelected"
+      class="image-selection-error"
+      role="alert"
+    >
+      两期影像不能选择同一条记录，请重新选择。
+    </p>
 
     <ChangeMatrixPanel
       :state="sessionView.change"
@@ -271,6 +279,12 @@ h1 {
   margin: 0 auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+}
+
+.image-selection-error {
+  max-width: 1500px;
+  margin: 16px auto 0;
+  color: #b42318;
 }
 
 @media (max-width: 1050px) {

@@ -23,6 +23,7 @@ defineProps<{
   detailError: string | null
   detailErrorFallback: string
   emptyDescription: string
+  hideUnit?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -50,7 +51,8 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
         </p>
       </div>
       <div class="header-actions">
-        <label>
+        <slot name="header-actions" />
+        <label v-if="!hideUnit">
           <span>显示单位</span>
           <el-select v-model="selectedUnit">
             <el-option
@@ -161,6 +163,7 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
   display: flex;
   align-items: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .header-actions label {

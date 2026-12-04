@@ -304,7 +304,7 @@ test('两期分别识别的变化入口排除技术可用的 LCD-Net，并保留
     }
   }
   await context.session.loadModels()
-  assert.deepEqual(queries, [{ page: 1, pageSize: 100, modelType: 'land-cover' }])
+  assert.deepEqual(queries, [{ page: 1, pageSize: 100, modelType: 'land-cover', business: 'land-cover' }])
   assert.deepEqual(context.session.view.value.models.map(model => model.id), [10])
   context.session.destroy()
 })

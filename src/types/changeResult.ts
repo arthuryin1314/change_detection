@@ -53,7 +53,7 @@ export interface ChangeResultSnapshot {
   source_model_id: number
   source?: ResultSourceSnapshot | null
   image_content_sha256: string
-  weight_content_sha256: string
+  weight_content_sha256?: string
   inference_parameters: Record<string, unknown>
   classification_scheme_version: string
   pipeline_version: string
@@ -127,16 +127,27 @@ export interface ChangeResultArtifacts {
   legend?: ChangeArtifactDescriptor
 }
 
-export interface ChangeHistoryItem {
-  model_available: boolean
-  result_id: number
-  request_id: string
-  completed_at: string
-  calculated_at: string | null
-  result_status: 'AVAILABLE' | 'INCOMPLETE'
-  before: ChangeResultSnapshot
-  after: ChangeResultSnapshot
+export type ChangeHistoryMode = 'classification' | 'binary'
+
+interface HistoryImageSource {
+  name: string | null
+  capture_date: string | null
 }
+
+interface ChangeHistoryItemBase {
+  completed_at: string | null
+  result_status: 'AVAILABLE' | 'INCOMPLETE'
+  source: {
+    before: HistoryImageSource
+    after: HistoryImageSource
+    model: { name: string | null }
+  }
+}
+
+export type ChangeHistoryItem = ChangeHistoryItemBase & (
+  | { mode: 'classification'; result_id: number; model_available: boolean }
+  | { mode: 'binary'; result_id: string }
+)
 
 export interface ChangeHistoryPage {
   items: ChangeHistoryItem[]

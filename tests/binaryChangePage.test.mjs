@@ -1,0 +1,300 @@
+/* eslint vue/one-component-per-file: "off" -- Component integration test with local UI stubs. */
+import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { setImmediate } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import { createServer, transformWithEsbuild } from 'vite'
+import { createRenderer, defineComponent, h, nextTick } from 'vue'
+
+const runtime = {}
+globalThis.__binaryChangePageTest = runtime
+const server = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  ssr: { noExternal: ['vue-router'] },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+  server: { middlewareMode: true, hmr: false },
+  plugins: [{
+    name: 'binary-change-page-test',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === 'vue-router') return '\0binary-change:router'
+    },
+    async load(id) {
+      if (id === '\0binary-change:router') return 'export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })'
+      if (id.endsWith('/utils/request.ts')) {
+        return `export default {
+          get: (...args) => globalThis.__binaryChangePageTest.get(...args),
+          post: (...args) => globalThis.__binaryChangePageTest.post(...args)
+        }`
+      }
+      if (id.endsWith('/ImageSelectionTable.vue')) {
+        return `import { defineComponent, h } from 'vue'
+          export default defineComponent({ setup(_, { attrs }) {
+            return () => h('image-selection-table', attrs)
+          } })`
+      }
+      if (id.endsWith('.vue')) {
+        const { descriptor } = parse(await readFile(id, 'utf8'))
+        return (await transformWithEsbuild(
+          compileScript(descriptor, { id: 'binary-change-page-test', inlineTemplate: true }).content,
+          id + '.ts', { loader: 'ts' },
+        )).code
+      }
+    },
+  }],
+})
+
+const renderer = createRenderer({
+  createElement: tag => ({ tag, children: [] }),
+  createText: text => ({ text }), createComment: text => ({ text }),
+  setText: (node, text) => { node.text = text },
+  setElementText: (node, text) => { node.text = text },
+  parentNode: node => node.parent,
+  nextSibling: node => node.parent.children[node.parent.children.indexOf(node) + 1] || null,
+  patchProp: (node, key, previous, value) => { node[key] = value },
+  insert(node, parent, anchor = null) {
+    if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
+    node.parent = parent
+    const index = anchor === null ? parent.children.length : parent.children.indexOf(anchor)
+    parent.children.splice(index, 0, node)
+  },
+  remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1) },
+})
+
+function mount(Component, props) {
+  const root = { children: [] }
+  const app = renderer.createApp(Component, props)
+  for (const name of ['el-button', 'el-select', 'el-option']) {
+    app.component(name, defineComponent({
+      setup(_, { attrs, slots }) {
+        return () => h(name, attrs, slots.default ? slots.default() : [])
+      },
+    }))
+  }
+  app.mount(root)
+  return { root, app }
+}
+
+function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
+function textOf(node) { return nodes(node).map(child => child.text || '').join(' ') }
+async function flush() { await setImmediate(); await nextTick() }
+async function mountPage() {
+  const { default: Page } = await server.ssrLoadModule(fileURLToPath(
+    new URL('../src/views/binaryChange/index.vue', import.meta.url),
+  ))
+  const instance = mount(Page)
+  await flush()
+  return instance
+}
+
+test.after(async () => {
+  delete globalThis.__binaryChangePageTest
+  await server.close()
+})
+
+const task = {
+  task_id: '0123456789abcdef0123456789abcdef',
+  status: 'SUCCEEDED',
+  source: {
+    before: { id: 10, name: '前期样例', capture_date: '2024-01-01' },
+    after: { id: 11, name: '后期样例', capture_date: '2025-01-01' },
+    model: { id: 12, name: '原模型', version_id: 13, version: 'v1.3.2', threshold: 0.67 },
+  },
+  failure: null,
+  cleanup_pending: false,
+  started_at: '2026-12-02T11:00:00Z',
+  finished_at: '2026-12-02T11:00:01Z',
+}
+
+const taskPath = `/binary-change-tasks/${task.task_id}`
+const resultPath = taskPath + '/result'
+const detail = {
+  ...task,
+  changed_pixels: 0,
+  artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
+  raster_url: '/api' + resultPath + '/raster',
+  preview_url: '/api' + resultPath + '/preview',
+}
+
+const modelPage = {
+  items: [{
+    id: 12, model_name: '外部二值模型', model_type: 'change-detection',
+    production_version_id: 13, version: { id: 13, status: 'AVAILABLE', version: 'v1.3.2' },
+    business_capabilities: ['binary-change'],
+  }],
+  total: 1,
+  page: 1,
+  pageSize: 100,
+}
+
+test('二值历史详情按任务读取原版本、阈值、有效范围和预览，并下载原 GeoTIFF', async () => {
+  const { default: Detail } = await server.ssrLoadModule(fileURLToPath(
+    new URL('../src/views/binaryChange/BinaryChangeResultDetail.vue', import.meta.url),
+  ))
+  const calls = []
+  runtime.get = async (path, options) => {
+    calls.push(path)
+    if (path === resultPath) return detail
+    assert.equal(options.responseType, 'blob')
+    if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    if (path === resultPath + '/raster') return new Blob(['original-raster'], { type: 'image/tiff' })
+    throw new Error('未知接口 ' + path)
+  }
+  const downloads = []
+  const oldDocument = globalThis.document
+  globalThis.document = { createElement: () => ({
+    click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
+  }) }
+  const { root, app } = mount(Detail, { taskId: task.task_id })
+  try {
+    await flush()
+    const visible = textOf(root)
+    for (const text of ['v1.3.2', '0.67', 'EPSG:4528', '31', '黑色', '白色', '透明', '检测完成，未发现变化（0 个图斑）']) {
+      assert.ok(visible.includes(text), text)
+    }
+    assert.equal(nodes(root).find(node => node.tag === 'img').src.startsWith('blob:'), true)
+    const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('下载 GeoTIFF'))
+    await button.onClick()
+    assert.deepEqual(calls, [resultPath, resultPath + '/preview', resultPath + '/raster'])
+    assert.equal(downloads[0].filename, `binary-change-${task.task_id}.tif`)
+    assert.equal(await downloads[0].blob.text(), 'original-raster')
+  } finally {
+    app.unmount()
+    if (oldDocument === undefined) delete globalThis.document
+    else globalThis.document = oldDocument
+  }
+})
+
+test('二值提交使用业务目录，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
+  runtime.get = async (path, options) => {
+    if (path === taskPath) return task
+    if (path === resultPath) return detail
+    if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    assert.equal(path, '/models/list')
+    assert.deepEqual(options.params, { page: 1, pageSize: 100, business: 'binary-change' })
+    return modelPage
+  }
+  const submissions = []
+  runtime.post = async (path, payload) => {
+    assert.equal(path, '/binary-change-tasks')
+    submissions.push(payload)
+    return { ...task, status: 'RUNNING', finished_at: null }
+  }
+  const destinations = []
+  runtime.push = destination => { destinations.push(destination) }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const modelOption = nodes(root).find(node => node.tag === 'el-option')
+    assert.equal(modelOption.label, '外部二值模型 · v1.3.2')
+    nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+    const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+    const firstImage = { id: 10, image_name: '甲', capture_date: '2025-01-01' }
+    before.onSelect(firstImage)
+    after.onSelect(firstImage)
+    await flush()
+    const button = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+    assert.equal(button().disabled, true)
+    assert.match(textOf(root), /请选择两条不同的影像记录/)
+    assert.deepEqual(submissions, [])
+    after.onSelect({ ...firstImage, id: 11, image_name: '乙' })
+    await flush()
+    assert.equal(button().disabled, false)
+    await button().onClick()
+    await flush()
+    assert.deepEqual(submissions, [{ before_image_id: 10, after_image_id: 11, model_id: 12 }])
+    assert.match(textOf(root), /正在检测/)
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.doesNotMatch(textOf(root), /正在检测/)
+    assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
+    const historyButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('变化历史'))
+    historyButton.onClick()
+    assert.deepEqual(destinations, [{ name: 'ChangeHistory', query: { mode: 'binary' } }])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('轮询发现影像无共同有效区域时提示重选，用户可更换影像后再提交', async (t) => {
+  runtime.get = async (path) => {
+    if (path === '/models/list') return modelPage
+    assert.equal(path, taskPath)
+    return {
+      ...task, status: 'FAILED',
+      failure: { code: 'NO_COMMON_VALID_PIXELS', message: '没有共同有效像素' },
+    }
+  }
+  const submissions = []
+  runtime.post = async (_path, payload) => {
+    submissions.push(payload)
+    return { ...task, status: 'QUEUED', finished_at: null }
+  }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+    const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+    before.onSelect({ id: 10, image_name: '甲' })
+    after.onSelect({ id: 11, image_name: '乙' })
+    const button = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+    await nextTick()
+    await button().onClick()
+    await nextTick()
+    assert.match(textOf(root), /等待检测/)
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.match(textOf(root), /没有共同有效区域，请重新选择影像/)
+    assert.equal(button().disabled, false)
+    after.onSelect({ id: 21, image_name: '丙' })
+    await nextTick()
+    await button().onClick()
+    assert.deepEqual(submissions.map(input => input.after_image_id), [11, 21])
+    assert.doesNotMatch(textOf(root), /请重新选择影像/)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('离开二值页面后停止浏览器查询，已提交的后台任务无需取消', async (t) => {
+  const requests = []
+  runtime.get = async (path, options) => {
+    if (path === '/models/list') return modelPage
+    requests.push({ path, signal: options.signal })
+    return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(task)))
+  }
+  runtime.post = async () => ({ ...task, status: 'RUNNING', finished_at: null })
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+  const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  before.onSelect({ id: 10, image_name: '甲' })
+  after.onSelect({ id: 11, image_name: '乙' })
+  await nextTick()
+  const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+  await button.onClick()
+  t.mock.timers.tick(2000)
+  await flush()
+  app.unmount()
+  t.mock.timers.tick(6000)
+  await flush()
+  assert.deepEqual(requests.map(request => request.path), [taskPath])
+  assert.equal(requests[0].signal.aborted, true)
+})
+
+test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任务 ID', async () => {
+  const api = await server.ssrLoadModule('/src/api/binaryChangeTasks.ts')
+  const requests = []
+  runtime.get = async path => { requests.push(path) }
+  const { signal } = new AbortController()
+  for (const get of [api.getBinaryChangeTask, api.getBinaryChangeResult, api.getBinaryChangePreview, api.getBinaryChangeRaster]) {
+    for (const invalidId of ['..', '123/456', '123\\456', '%2e%2e', task.task_id + '\n']) {
+      await assert.rejects(() => get(invalidId, signal), /任务 ID 无效/)
+    }
+  }
+  assert.deepEqual(requests, [])
+})

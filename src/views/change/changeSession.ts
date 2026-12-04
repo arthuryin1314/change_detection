@@ -108,6 +108,7 @@ export interface ChangeSessionView {
   after: ChangePeriodState
   change: ChangeMatrixState
   canDetectChange: boolean
+  sameImageSelected: boolean
   lastSuccessfulReport: ChangeReportReference | null
 }
 
@@ -314,6 +315,12 @@ export function createChangeSession(
   let activeJob: ActiveJob | null = null
   let pollHandle: unknown
 
+  const sameImageSelected = computed(() => {
+    const before = slots.before.image.value
+    const after = slots.after.image.value
+    return before !== null && after !== null && before.id === after.id
+  })
+
   const view = computed<ChangeSessionView>(() => ({
     models: models.value,
     selectedModelId: selectedModelId.value,
@@ -324,7 +331,8 @@ export function createChangeSession(
     before: slots.before.state.value,
     after: slots.after.state.value,
     change: change.value,
-    canDetectChange: currentInputs() !== null,
+    canDetectChange: currentInputs() !== null && !sameImageSelected.value,
+    sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
   }))
 
@@ -652,6 +660,7 @@ export function createChangeSession(
         page: 1,
         pageSize: 100,
         modelType: 'land-cover',
+        business: 'land-cover',
       })
       if (destroyed) return
       models.value = response.items.filter(model => (
@@ -746,7 +755,8 @@ export function createChangeSession(
 
   async function detectChange(): Promise<void> {
     if (
-      change.value.kind === 'calculating'
+      sameImageSelected.value
+      || change.value.kind === 'calculating'
       || change.value.kind === 'confirming'
       || change.value.kind === 'query-paused'
     ) return

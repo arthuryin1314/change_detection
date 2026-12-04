@@ -9,11 +9,8 @@ const server = await createServer({
   server: { hmr: false, middlewareMode: true },
 })
 
-const identificationHistory = (
-  await server.ssrLoadModule('/src/router/modules/identificationHistory.ts')
-).default
-const changeHistory = (
-  await server.ssrLoadModule('/src/router/modules/changeHistory.ts')
+const changeDetectionRoutes = (
+  await server.ssrLoadModule('/src/router/modules/changeDetection.ts')
 ).default
 
 test.after(async () => {
@@ -22,11 +19,17 @@ test.after(async () => {
 
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{
-    path: '/changeDetection',
-    component: { template: '<router-view />' },
-    children: [identificationHistory, changeHistory],
-  }],
+  routes: [changeDetectionRoutes],
+})
+
+test('地物分类对比和二值变化检测各有一个独立入口，且沿用旧分类地址', () => {
+  const classification = router.resolve('/changeDetection/change')
+  assert.equal(classification.name, 'Change')
+  assert.equal(classification.meta.title, '地物分类对比')
+
+  const binary = router.resolve('/changeDetection/binary-change')
+  assert.equal(binary.name, 'BinaryChange')
+  assert.equal(binary.meta.title, '二值变化检测')
 })
 
 test('识别历史直达 URL 保留分页与稳定结果标识', () => {

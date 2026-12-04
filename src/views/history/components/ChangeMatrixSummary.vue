@@ -20,6 +20,13 @@ const commonArea = computed(() => (
   formatAreaFromM2(props.result.common_valid_area_m2, props.unit)
 ))
 
+const hasNoChanges = computed(() => {
+  const matrix = props.result.matrix_m2
+  return props.result.common_valid_area_m2 > 0
+    && matrix.some((row, index) => row[index] > 0)
+    && matrix.every((row, index) => row.every((area, column) => index === column || area === 0))
+})
+
 const gridDetails = computed(() => {
   const grid = props.result.grid
   const analysis = props.result.analysis
@@ -46,6 +53,13 @@ const gridDetails = computed(() => {
 
 <template>
   <div class="matrix-content">
+    <p
+      v-if="hasNoChanges"
+      class="no-changes"
+      role="status"
+    >
+      检测完成，未发现变化（0 个图斑）
+    </p>
     <div class="summary-card">
       <span>共同有效面积</span>
       <strong>{{ commonArea }}</strong>
@@ -136,6 +150,12 @@ const gridDetails = computed(() => {
 <style scoped>
 .matrix-content {
   min-width: 0;
+}
+
+.no-changes {
+  margin: 0 0 12px;
+  color: #166534;
+  font-weight: 700;
 }
 
 .summary-card {

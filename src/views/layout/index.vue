@@ -238,9 +238,17 @@ function passBtnOk() {
           <el-menu-item index="/changeDetection/identification">
             地物识别
           </el-menu-item>
-          <el-menu-item index="/changeDetection/change">
-            变化检测
-          </el-menu-item>
+          <el-sub-menu index="/changeDetection/change-modes">
+            <template #title>
+              变化检测
+            </template>
+            <el-menu-item index="/changeDetection/change">
+              地物分类对比
+            </el-menu-item>
+            <el-menu-item index="/changeDetection/binary-change">
+              二值变化检测
+            </el-menu-item>
+          </el-sub-menu>
         </el-sub-menu>
         <el-menu-item index="/statistic">
           <el-icon>

@@ -2,6 +2,7 @@ import request from '@/utils/request'
 import type {
   ChangeHistoryPage,
   ChangeHistoryDetail,
+  ChangeHistoryMode,
   ChangeResultDetail,
   ChangeResultReference,
   CreateChangeResultPayload,
@@ -12,9 +13,10 @@ import type {
 export function listChangeHistory(
   page: number,
   pageSize: number,
+  mode: ChangeHistoryMode | null,
 ): Promise<ChangeHistoryPage> {
-  return request.get<ChangeHistoryPage>('/change-results/history', {
-    params: { page, page_size: pageSize },
+  return request.get<ChangeHistoryPage>('/change-results/history/unified', {
+    params: { page, page_size: pageSize, mode },
     silentError: true,
   })
 }

@@ -1,0 +1,36 @@
+import { isBinaryChangeTaskId, type BinaryChangeInput, type BinaryChangeResult, type BinaryChangeTask } from '@/types/binaryChange'
+import request from '@/utils/request'
+
+function binaryTaskPath(taskId: string): string {
+  if (!isBinaryChangeTaskId(taskId)) throw new Error('二值变化检测任务 ID 无效')
+  return `/binary-change-tasks/${taskId}`
+}
+
+export function createBinaryChangeTask(input: BinaryChangeInput): Promise<BinaryChangeTask> {
+  return request.post('/binary-change-tasks', input, { silentError: true })
+}
+
+export async function getBinaryChangeTask(taskId: string, signal: AbortSignal): Promise<BinaryChangeTask> {
+  return request.get(binaryTaskPath(taskId), { signal, silentError: true })
+}
+
+export async function getBinaryChangeResult(taskId: string, signal: AbortSignal): Promise<BinaryChangeResult> {
+  return request.get(`${binaryTaskPath(taskId)}/result`, { signal, silentError: true })
+}
+
+export async function getBinaryChangePreview(taskId: string, signal: AbortSignal): Promise<Blob> {
+  return request.get(`${binaryTaskPath(taskId)}/result/preview`, {
+    signal,
+    responseType: 'blob',
+    silentError: true,
+  })
+}
+
+export async function getBinaryChangeRaster(taskId: string, signal: AbortSignal): Promise<Blob> {
+  return request.get(`${binaryTaskPath(taskId)}/result/raster`, {
+    signal,
+    responseType: 'blob',
+    timeout: 120000,
+    silentError: true,
+  })
+}

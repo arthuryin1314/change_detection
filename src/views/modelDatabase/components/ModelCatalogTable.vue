@@ -1,11 +1,20 @@
 <script setup lang="ts">
-import type { ModelRecord, ModelVersionStatus } from '@/types/model'
+import type { ModelBusiness, ModelRecord, ModelVersionStatus } from '@/types/model'
 
 defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null }>()
 const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord]; delete: [model: ModelRecord] }>()
 const statusLabels: Record<ModelVersionStatus, string> = {
   UPLOADING: '已接收，待构建', BUILDING: '构建中', VALIDATING: '验证中', AVAILABLE: '技术可用',
   BUILD_FAILED: '构建失败', VALIDATION_FAILED: '验证失败', OFFLINE: '已下线',
+}
+
+const businessLabels: Record<ModelBusiness, string> = {
+  'land-cover': '可用于地物识别',
+  'binary-change': '可用于二值变化检测',
+}
+
+function businessCapabilitiesLabel(capabilities: ModelBusiness[]): string {
+  return capabilities.length === 0 ? '暂不可调用' : capabilities.map(item => businessLabels[item]).join('、')
 }
 </script>
 
@@ -87,7 +96,7 @@ const statusLabels: Record<ModelVersionStatus, string> = {
       min-width="130"
     >
       <template #default="{ row }">
-        {{ row.business_capabilities.includes('land-cover') ? '可用于地物识别' : '暂不可调用' }}
+        {{ businessCapabilitiesLabel(row.business_capabilities) }}
       </template>
     </el-table-column>
     <el-table-column

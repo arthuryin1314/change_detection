@@ -10,6 +10,7 @@ import {
 
 export interface ResultHistoryPageOptions<Id extends string | number, Item, Detail> {
   routeName: string
+  filterQueryKey?: string
   api: ResultHistoryApi<Id, Item, Detail>
   parseResultId(value: string | null): Id | null
   formatError(error: unknown): string
@@ -40,6 +41,9 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
   const route = useRoute()
   const router = useRouter()
   const readResultId = () => options.parseResultId(queryValue(route.query.resultId))
+  const readFilter = () => options.filterQueryKey === undefined
+    ? null
+    : queryValue(route.query[options.filterQueryKey])
   const session = createResultHistorySession(options.api, {
     initialPage: positivePage(route.query.page),
     initialResultId: readResultId(),
@@ -53,6 +57,8 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
 
   function navigate(page: number, resultId: Id | null): void {
     const query: Record<string, string> = { page: String(page) }
+    const filter = readFilter()
+    if (options.filterQueryKey !== undefined && filter !== null) query[options.filterQueryKey] = filter
     if (resultId !== null) query.resultId = String(resultId)
     void router.push({ name: options.routeName, query })
   }
@@ -71,11 +77,11 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
   }
 
   watch(
-    () => [route.query.page, route.query.resultId],
-    () => {
+    [() => route.query.page, () => route.query.resultId, readFilter],
+    ([, , filter], [, , previousFilter]) => {
       const page = positivePage(route.query.page)
       const resultId = readResultId()
-      if (page !== view.value.page) void session.loadList(page)
+      if (page !== view.value.page || filter !== previousFilter) void session.loadList(page)
       if (resultId === null) {
         if (view.value.selectedId !== null) session.closeDetail()
       } else if (resultId !== view.value.selectedId) {
