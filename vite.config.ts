@@ -45,7 +45,7 @@ export default defineConfig({
         agent: backendAgent,
       },
       // 矢量成面与文件写出使用独立的五分钟预算。
-      '^/api/(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+)/vector(?:\\?|$)': {
+      '^/api/(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector(?:\\?|$)': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         timeout: 300000,

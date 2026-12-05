@@ -85,6 +85,8 @@ async function mount({
   url = '/change-history',
   modelAvailable = true,
   binaryStatistics = { changed_area_m2: 80_000, valid_area_m2: 1_000_000, change_ratio: 0.08 },
+  binaryChangedPixels = 2,
+  binaryResultError = null,
 } = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
@@ -132,13 +134,17 @@ async function mount({
   }
   api.binary = async (url, options) => {
     binaryRequests.push(url)
-    if (url === binaryResultPath) return {
-      task_id: binaryTaskId, status: 'SUCCEEDED',
-      source: { ...binary.source, model: { ...binary.source.model, version: '旧版本 v1.0', threshold: 0.5 } },
-      changed_pixels: 2, ...binaryStatistics,
-      artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
+    if (url === binaryResultPath) {
+      if (binaryResultError !== null) throw binaryResultError
+      return {
+        task_id: binaryTaskId, status: 'SUCCEEDED',
+        source: { ...binary.source, model: { ...binary.source.model, version: '旧版本 v1.0', threshold: 0.5 } },
+        changed_pixels: binaryChangedPixels, ...binaryStatistics,
+        artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
+      }
     }
     assert.equal(options.responseType, 'blob')
+    if (url === binaryResultPath + '/vector') return api.binaryVector(options)
     if (url === binaryResultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
     if (url === binaryResultPath + '/raster') return new Blob(['raster'], { type: 'image/tiff' })
     assert.equal(url, binaryResultPath + '/report.pdf')
@@ -255,6 +261,65 @@ test('手写的无效二值直达标识不打开详情，历史列表仍可用',
       assert.deepEqual(context.binaryRequests, [])
     } finally { context.close() }
   }
+})
+
+test('本人零变化历史仍可下载两种矢量格式，导出失败会显示接口原因并恢复操作', async () => {
+  const context = await mount({
+    url: '/change-history?mode=binary',
+    binaryStatistics: { changed_area_m2: 0, valid_area_m2: 1_000_000, change_ratio: 0 },
+    binaryChangedPixels: 0,
+  })
+  const requests = []
+  const message = '缺少原始结果栅格，无法导出矢量'
+  api.binaryVector = async options => {
+    requests.push(options.params.format)
+    if (requests.length === 1) throw {
+      isAxiosError: true, response: { data: new Blob([JSON.stringify({ detail: message })]) },
+    }
+    return new Blob([options.params.format])
+  }
+  const downloads = []
+  const oldDocument = globalThis.document
+  globalThis.document = { createElement: () => ({
+    click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
+  }) }
+  try {
+    await context.openRow('前期影像')
+    assert.match(textOf(context.root), /检测完成，未发现变化（0 个图斑）/)
+    const format = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
+    const button = nodes(context.root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
+    assert.ok(format && button, '零变化历史应提供矢量导出')
+    await button.onClick()
+    await flush()
+    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
+    assert.equal(button.disabled, false)
+    await button.onClick()
+    format.onChange({ target: { value: 'shp' } })
+    await button.onClick()
+    await flush()
+    assert.ok(!textOf(context.root).includes(message))
+    assert.deepEqual(requests, ['gpkg', 'gpkg', 'shp'])
+    assert.deepEqual(downloads.map(record => record.filename), [
+      `binary-change-${binaryTaskId}.gpkg`, `binary-change-${binaryTaskId}.zip`,
+    ])
+    assert.deepEqual(await Promise.all(downloads.map(record => record.blob.text())), ['gpkg', 'shp'])
+  } finally {
+    if (oldDocument === undefined) delete globalThis.document
+    else globalThis.document = oldDocument
+    context.close()
+  }
+})
+
+test('打开原始栅格已缺失的历史时，详情直接说明无法导出矢量的原因', async () => {
+  const message = '缺少原始结果栅格，无法导出矢量'
+  const context = await mount({
+    url: `/change-history?mode=binary&resultId=binary:${binaryTaskId}`,
+    binaryResultError: { isAxiosError: true, response: { data: { message } } },
+  })
+  try {
+    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
+    assert.deepEqual(context.binaryRequests, [binaryResultPath])
+  } finally { context.close() }
 })
 
 test('历史结果的坐标无法用于面积计算时仍可查看黑白图和报告并下载原栅格', async () => {

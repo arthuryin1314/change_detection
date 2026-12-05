@@ -185,11 +185,17 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
 
 test('二值提交使用业务目录，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
   const reports = []
+  const exports = []
   const pdf = new Blob(['binary-report'], { type: 'application/pdf' })
   runtime.get = async (path, options) => {
     if (path === taskPath) return task
     if (path === resultPath) return detail
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    if (path === resultPath + '/vector') {
+      assert.equal(options.responseType, 'blob')
+      exports.push(options.params.format)
+      return new Blob(['binary-vector'])
+    }
     if (path === resultPath + '/report.pdf') {
       assert.equal(options.responseType, 'blob')
       assert.equal(options.timeout, 120000)
@@ -246,14 +252,29 @@ test('二值提交使用业务目录，拒绝相同记录并在同日两条记�
     const downloads = []
     const oldDocument = globalThis.document
     globalThis.document = { createElement: () => ({
-      click() { downloads.push({ url: this.href, filename: this.download }) },
+      click() { downloads.push({ url: this.href, blob: resolveObjectURL(this.href), filename: this.download }) },
     }) }
     try {
       const downloadButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF'))
       assert.ok(downloadButton, '预览弹窗应提供 PDF 下载入口')
       downloadButton.onClick()
-      assert.deepEqual(downloads, [{ url: frame.src, filename: `二值变化检测报告-${task.task_id}.pdf` }])
+      assert.equal(downloads[0].url, frame.src)
+      assert.equal(downloads[0].filename, `二值变化检测报告-${task.task_id}.pdf`)
       assert.deepEqual(reports, [resultPath + '/report.pdf'])
+
+      const format = nodes(root).find(node => node['aria-label'] === '矢量格式')
+      const vectorButton = nodes(root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
+      assert.ok(format && vectorButton, '成功结果页应提供矢量导出')
+      for (const value of ['gpkg', 'shp']) {
+        format.onChange({ target: { value } })
+        await vectorButton.onClick()
+      }
+      assert.deepEqual(exports, ['gpkg', 'shp'])
+      assert.deepEqual(downloads.slice(1).map(record => record.filename), [
+        `binary-change-${task.task_id}.gpkg`, `binary-change-${task.task_id}.zip`,
+      ])
+      assert.equal(await downloads[1].blob.text(), 'binary-vector')
+      assert.equal(await downloads[2].blob.text(), 'binary-vector')
     } finally {
       if (oldDocument === undefined) delete globalThis.document
       else globalThis.document = oldDocument

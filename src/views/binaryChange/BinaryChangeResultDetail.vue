@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { shallowRef, useTemplateRef, watch } from 'vue'
 import {
+  exportBinaryChangeVector,
   getBinaryChangePreview,
   getBinaryChangeRaster,
   getBinaryChangeResult,
 } from '@/api/binaryChangeTasks'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/binaryChange'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/areaUnits'
@@ -135,6 +137,12 @@ async function download(): Promise<void> {
           >
             下载 GeoTIFF
           </el-button>
+          <ResultVectorExport
+            :key="result.task_id"
+            :result-id="result.task_id"
+            filename-prefix="binary-change"
+            :download-file="exportBinaryChangeVector"
+          />
         </div>
       </header>
       <p
@@ -273,8 +281,11 @@ async function download(): Promise<void> {
 
 .result-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  margin-inline-start: auto;
 }
 
 .result-actions :deep(.el-button) {

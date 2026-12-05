@@ -1,3 +1,4 @@
+import { exportResultVector, type VectorExportFormat } from '@/api/vectorExport'
 import { isBinaryChangeTaskId, type BinaryChangeInput, type BinaryChangeResult, type BinaryChangeTask } from '@/types/binaryChange'
 import request from '@/utils/request'
 
@@ -33,6 +34,14 @@ export async function getBinaryChangeRaster(taskId: string, signal: AbortSignal)
     timeout: 120000,
     silentError: true,
   })
+}
+
+export function exportBinaryChangeVector(
+  taskId: string,
+  format: VectorExportFormat,
+  signal: AbortSignal,
+): Promise<Blob> {
+  return exportResultVector(`${binaryTaskPath(taskId)}/result/vector`, format, signal)
 }
 
 export async function getBinaryChangeReport(taskId: string, signal: AbortSignal): Promise<Blob> {
