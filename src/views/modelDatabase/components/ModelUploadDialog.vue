@@ -5,6 +5,7 @@ import { uploadModelPackage } from '@/api/model'
 import type { ModelRecord, ModelUploadResult } from '@/types/model'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
+import ModelPackagingGuide from './ModelPackagingGuide.vue'
 
 const props = defineProps<{ model: ModelRecord | null; canManage: boolean }>()
 const emit = defineEmits<{ close: []; uploaded: []; forbidden: []; status: [result: ModelUploadResult] }>()
@@ -13,6 +14,7 @@ const file = shallowRef<File | null>(null)
 const uploading = shallowRef(false)
 const error = shallowRef<string | null>(null)
 const result = shallowRef<ModelUploadResult | null>(null)
+const showPackagingGuide = shallowRef(false)
 
 function selectFile(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -121,13 +123,23 @@ async function upload(): Promise<void> {
         required
       >
         <input
+          class="package-file"
           type="file"
           accept=".zip,application/zip"
           aria-label="模型 ZIP 文件"
           :disabled="uploading || !canManage"
           @change="selectFile"
         >
+        <el-button
+          link
+          type="primary"
+          :aria-expanded="showPackagingGuide"
+          @click="showPackagingGuide = !showPackagingGuide"
+        >
+          打包说明
+        </el-button>
       </el-form-item>
+      <ModelPackagingGuide v-if="showPackagingGuide" />
       <p class="upload-hint">
         请选择包含 manifest.yml 和 environment.yml 的 ZIP 文件，模型类型和版本号以包内声明为准。
       </p>
@@ -166,6 +178,7 @@ async function upload(): Promise<void> {
 </template>
 
 <style scoped>
+.package-file { width: 260px; max-width: 100%; }
 .upload-hint { color: #667085; }
 .upload-error { color: #b42318; }
 </style>
