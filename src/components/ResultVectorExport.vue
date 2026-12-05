@@ -1,10 +1,14 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="ResultId extends string | number">
 import { onBeforeUnmount, shallowRef } from 'vue'
-import { exportIdentificationVector, type IdentificationVectorFormat } from '@/api/identificationResults'
+import type { VectorExportFormat } from '@/api/vectorExport'
 import { getApiErrorMessage } from '@/utils/apiError'
 
-const props = defineProps<{ resultId: string }>()
-const format = shallowRef<IdentificationVectorFormat>('gpkg')
+const props = defineProps<{
+  resultId: ResultId
+  filenamePrefix: string
+  downloadFile: (resultId: ResultId, format: VectorExportFormat, signal: AbortSignal) => Promise<Blob>
+}>()
+const format = shallowRef<VectorExportFormat>('gpkg')
 const downloading = shallowRef(false)
 const downloadError = shallowRef<string | null>(null)
 const controller = new AbortController()
@@ -22,12 +26,12 @@ async function download(): Promise<void> {
   downloading.value = true
   downloadError.value = null
   try {
-    const file = await exportIdentificationVector(resultId, selected, signal)
+    const file = await props.downloadFile(resultId, selected, signal)
     if (signal.aborted) return
     const url = URL.createObjectURL(file)
     const link = document.createElement('a')
     link.href = url
-    link.download = `identification-${resultId}.${selected === 'gpkg' ? 'gpkg' : 'zip'}`
+    link.download = `${props.filenamePrefix}-${resultId}.${selected === 'gpkg' ? 'gpkg' : 'zip'}`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 0)
   } catch (error) {

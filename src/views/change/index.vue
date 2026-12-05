@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identificationResults'
 import {
   createChangeResult,
+  exportClassificationChangeVector,
   getChangeResult,
   retryChangeResult,
 } from '@/api/changeResults'
@@ -12,6 +13,7 @@ import { getModelList } from '@/api/model'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image'
 import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import ChangeReportPreview from '@/views/changeHistory/ChangeReportPreview.vue'
@@ -186,13 +188,21 @@ onBeforeUnmount(session.destroy)
         <h2>{{ sessionView.lastSuccessfulReport.beforeImageName }} → {{ sessionView.lastSuccessfulReport.afterImageName }}</h2>
         <p>结果 #{{ sessionView.lastSuccessfulReport.changeResultId }} · 检测时间 {{ sessionView.lastSuccessfulReport.detectedAt }}</p>
       </div>
-      <el-button
-        type="primary"
-        plain
-        @click="openReport"
-      >
-        预览 PDF 报告
-      </el-button>
+      <div class="report-actions">
+        <ResultVectorExport
+          :key="sessionView.lastSuccessfulReport.changeResultId"
+          :result-id="sessionView.lastSuccessfulReport.changeResultId"
+          filename-prefix="classification-change"
+          :download-file="exportClassificationChangeVector"
+        />
+        <el-button
+          type="primary"
+          plain
+          @click="openReport"
+        >
+          预览 PDF 报告
+        </el-button>
+      </div>
     </section>
 
     <ChangeReportPreview
@@ -315,6 +325,7 @@ h1 {
 
 .report-card {
   display: flex;
+  flex-wrap: wrap;
   max-width: 1500px;
   margin: 20px auto 0;
   align-items: center;
@@ -324,6 +335,14 @@ h1 {
   border: 1px solid #dbe5f0;
   border-radius: 12px;
   background: #fff;
+}
+
+.report-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
 }
 
 .report-card h2,

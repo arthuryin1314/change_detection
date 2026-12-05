@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { getImageDetails } from '@/api/images'
+import { exportClassificationChangeVector } from '@/api/changeResults'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/changeResult'
 import { getApiErrorMessage } from '@/utils/apiError'
 import type { AreaUnit } from '@/utils/areaUnits'
@@ -61,6 +63,12 @@ function setImagePreviewVisible(value: boolean): void {
         </p>
       </div>
       <div class="detail-actions">
+        <ResultVectorExport
+          :key="result.result_id"
+          :result-id="result.result_id"
+          filename-prefix="classification-change"
+          :download-file="exportClassificationChangeVector"
+        />
         <el-button @click="emit('close')">
           返回列表
         </el-button>
@@ -186,6 +194,11 @@ function setImagePreviewVisible(value: boolean): void {
 .period-sources {
   display: flex;
   gap: 10px;
+}
+
+.detail-actions {
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .period-sources > * {

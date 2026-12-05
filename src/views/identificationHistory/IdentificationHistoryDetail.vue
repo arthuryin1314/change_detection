@@ -4,7 +4,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
-import { renderIdentificationResult } from '@/api/identificationResults'
+import { exportIdentificationVector, renderIdentificationResult } from '@/api/identificationResults'
 import { getImageDetails } from '@/api/images'
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
 import type { IdentificationHistoryDetail } from '@/types/identificationResult'
@@ -13,7 +13,7 @@ import type { AreaUnit } from '@/utils/areaUnits'
 import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
 import ResultSourceSummary from '@/views/history/components/ResultSourceSummary.vue'
 import { createHistoryImagePreview } from '@/views/history/historyImagePreview'
-import IdentificationVectorExport from '@/views/identification/component/IdentificationVectorExport.vue'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 
 const props = defineProps<{
   detail: IdentificationHistoryDetail
@@ -150,9 +150,11 @@ onBeforeUnmount(() => {
         <p>完成于 {{ formatDate(detail.completed_at) }}</p>
       </div>
       <div class="actions">
-        <IdentificationVectorExport
+        <ResultVectorExport
           :key="detail.result_id"
           :result-id="detail.result_id"
+          filename-prefix="identification"
+          :download-file="exportIdentificationVector"
         />
         <el-button @click="emit('back')">
           返回列表

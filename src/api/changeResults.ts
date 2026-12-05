@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { exportResultVector, type VectorExportFormat } from '@/api/vectorExport'
 import type {
   ChangeHistoryPage,
   ChangeHistoryDetail,
@@ -25,6 +26,14 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
   return request.get<ChangeHistoryDetail>(`/change-results/history/${resultId}`, {
     silentError: true,
   })
+}
+
+export function exportClassificationChangeVector(
+  resultId: number,
+  format: VectorExportFormat,
+  signal: AbortSignal,
+): Promise<Blob> {
+  return exportResultVector(`/change-results/history/${resultId}/vector`, format, signal)
 }
 
 export function createChangeResult(

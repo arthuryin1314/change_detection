@@ -27,6 +27,7 @@ const server = await createServer({
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178') return api.detail(178)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
+          if (url === '/change-results/history/178/vector') return api.classificationVector(options)
           if (url.startsWith('/binary-change-tasks/')) return api.binary(url, options)
           throw new Error('Unexpected history request: ' + url)
         } }
@@ -310,4 +311,45 @@ test('模型仍有关联时不误报不可用', async () => {
   try {
     assert.doesNotMatch(textOf(context.root), /原模型不可用/)
   } finally { context.close() }
+})
+
+test('分类对比历史两种格式可下载，旧栅格错误以服务端原因提示且可以重试', async () => {
+  const context = await mount({ url: '/change-history?resultId=178', modelAvailable: false })
+  const message = '缺少原始结果栅格，无法导出矢量'
+  const requests = []
+  const pending = Promise.withResolvers()
+  api.classificationVector = options => {
+    assert.equal(options.responseType, 'blob')
+    requests.push(options.params.format)
+    return requests.length === 1 ? pending.promise : Promise.resolve(new Blob(['vector']))
+  }
+  const downloads = []
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  try {
+    const select = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
+    const button = nodes(context.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
+    assert.ok(select && button, '分类历史应提供矢量导出控件')
+    button.onClick()
+    await flush()
+    assert.equal(button.disabled, true)
+    assert.equal(select.disabled, true)
+    pending.reject({ isAxiosError: true, response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) } })
+    await flush()
+    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
+    assert.equal(button.disabled, false)
+    assert.equal(select.disabled, false)
+    assert.deepEqual(downloads, [])
+
+    button.onClick()
+    await flush()
+    assert.doesNotMatch(textOf(context.root), new RegExp(message))
+    select.onChange({ target: { value: 'shp' } })
+    button.onClick()
+    await flush()
+    assert.deepEqual(requests, ['gpkg', 'gpkg', 'shp'])
+    assert.deepEqual(downloads, ['classification-change-178.gpkg', 'classification-change-178.zip'])
+  } finally {
+    delete globalThis.document
+    context.close()
+  }
 })

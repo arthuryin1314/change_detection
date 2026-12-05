@@ -10,7 +10,7 @@ import { get as getProjection } from 'ol/proj.js'
 
 const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../src/views/history/components/ResultSourceSummary.vue', import.meta.url))
-const exportPath = fileURLToPath(new URL('../src/views/identification/component/IdentificationVectorExport.vue', import.meta.url))
+const exportPath = fileURLToPath(new URL('../src/components/ResultVectorExport.vue', import.meta.url))
 const calls = []
 const vectorCalls = []
 const layers = []
@@ -30,7 +30,7 @@ const server = await createServer({
     enforce: 'pre',
     resolveId(id) {
       if (id === '@/views/history/components/ResultSourceSummary.vue') return summaryPath
-      if (id === '@/views/identification/component/IdentificationVectorExport.vue') return exportPath
+      if (id === '@/components/ResultVectorExport.vue') return exportPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {

@@ -4,18 +4,19 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
 import { queryImages } from '@/api/images'
 import {
   createIdentificationResult,
+  exportIdentificationVector,
   getIdentificationResult,
   renderIdentificationResult,
 } from '@/api/identificationResults'
 import { getModelList } from '@/api/model'
 import { getApiErrorMessage } from '@/utils/apiError'
 import ControlPanel from './component/controlPanel.vue'
-import IdentificationVectorExport from './component/IdentificationVectorExport.vue'
 import LegendPanel from './component/legendPanel.vue'
 import {
   createIdentificationSession,
@@ -111,10 +112,12 @@ onBeforeUnmount(() => {
       >
         识别历史
       </el-button>
-      <IdentificationVectorExport
+      <ResultVectorExport
         v-if="resultId !== null"
         :key="resultId"
         :result-id="resultId"
+        filename-prefix="identification"
+        :download-file="exportIdentificationVector"
       />
     </div>
     <BaseOlMap

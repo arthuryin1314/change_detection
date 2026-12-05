@@ -31,10 +31,17 @@ const server = await createServer({
         items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'], framework: 'PyTorch' }], total: 1
       })`
       if (id.endsWith('/api/identificationResults.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'
-      if (id.endsWith('/api/changeResults.ts')) return `
-        export const createChangeResult = payload => globalThis.__changePageErrors.create(payload)
-        export const retryChangeResult = () => { throw new Error('unexpected retry') }
-        export const getChangeResult = () => { throw new Error('unexpected poll') }
+      if (id.endsWith('/utils/request.ts')) return `
+        export default {
+          post(url, payload) {
+            if (url === '/change-results') return globalThis.__changePageErrors.create(payload)
+            throw new Error('Unexpected POST: ' + url)
+          },
+          get(url, config) {
+            if (url === '/change-results/history/181/vector') return globalThis.__changePageErrors.vector(config)
+            throw new Error('Unexpected GET: ' + url)
+          },
+        }
       `
       if (id.endsWith('/ImageSelectionTable.vue')) return `import { defineComponent, h } from 'vue';
         export default defineComponent({ emits: ['select'], setup(_, { emit }) {
@@ -188,6 +195,39 @@ test('分类矩阵全为对角项时提示零变化并展示成功结果，等�
       assert.ok(rendered.some(node => node.class === 'report-card'))
       assert.deepEqual(runtime.messages, [])
     } finally { context.app.unmount() }
+  }
+})
+
+test('分类对比完成后可从结果页选择和下载两种矢量格式', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  const formats = []
+  runtime.vector = async config => {
+    assert.equal(config.responseType, 'blob')
+    assert.equal(config.timeout, 300_000)
+    formats.push(config.params.format)
+    return new Blob(['saved vector'])
+  }
+  const downloads = []
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  try {
+    assert.ok(!nodes(context.root).some(node => node['aria-label'] === '矢量格式'))
+    await context.detect()
+    const select = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
+    assert.ok(select, '成功结果应提供矢量格式选择')
+    assert.deepEqual(nodes(select).filter(node => node.tag === 'option').map(node => node.text.trim()),
+      ['GeoPackage', 'Shapefile ZIP'])
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    assert.ok(button)
+    button.onClick()
+    await flush()
+    select.onChange({ target: { value: 'shp' } })
+    button.onClick()
+    await flush()
+    assert.deepEqual(formats, ['gpkg', 'shp'])
+    assert.deepEqual(downloads, ['classification-change-181.gpkg', 'classification-change-181.zip'])
+  } finally {
+    delete globalThis.document
+    context.app.unmount()
   }
 })
 
