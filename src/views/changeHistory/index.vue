@@ -8,7 +8,7 @@ import {
   previewChangeHistoryDeletion,
 } from '@/api/changeResults'
 import { isBinaryChangeTaskId } from '@/types/binaryChange'
-import type { ChangeHistoryDetail, ChangeHistoryMode } from '@/types/changeResult'
+import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/changeResult'
 import { getApiErrorMessage } from '@/utils/apiError'
 import type { HistoryListRow } from '@/views/history/components/HistoryListPanel.vue'
 import ResultHistoryPage from '@/views/history/components/ResultHistoryPage.vue'
@@ -80,12 +80,13 @@ const isBinaryView = computed(() => {
   return detail === null ? mode.value === 'binary' : detail.mode === 'binary'
 })
 
-const listRows = computed<HistoryListRow<number>[]>(() => sessionView.value.items.map(item => {
+const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
   const modelUnavailable = item.mode === 'classification' && !item.model_available
+  const deleteId: ChangeHistoryDeletionId = item.mode === 'binary' ? `${binaryIdPrefix}${item.result_id}` : item.result_id
   return {
-    id: item.mode === 'binary' ? `${binaryIdPrefix}${item.result_id}` : String(item.result_id),
-    deleteId: item.mode === 'classification' ? item.result_id : null,
+    id: String(deleteId),
+    deleteId,
     title: `${before.name ?? '历史名称未记录'} → ${after.name ?? '历史名称未记录'}`,
     subtitle: `${modeLabels[item.mode]} · ${model.name ?? '历史模型未记录'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
     completedAt: item.completed_at,

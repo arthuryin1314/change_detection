@@ -128,6 +128,7 @@ export interface ChangeResultArtifacts {
 }
 
 export type ChangeHistoryMode = 'classification' | 'binary'
+export type ChangeHistoryDeletionId = number | `binary:${string}`
 
 interface HistoryImageSource {
   name: string | null

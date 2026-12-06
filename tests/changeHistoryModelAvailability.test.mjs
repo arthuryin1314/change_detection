@@ -317,17 +317,53 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
   } finally { context.close() }
 })
 
-test('混合变化历史的全选本页只删除分类对比，二值结果仍可查看', async () => {
+test('混合变化历史全选本页时，预览并删除两种结果后关闭已删二值详情', async () => {
   const context = await mount()
+  const selectedIds = [178, `binary:${binaryTaskId}`]
   const requests = []
   const confirmRequests = []
+  api.deletePreview = async body => {
+    requests.push(body)
+    return { deletable_ids: selectedIds, excluded: [], confirmation_token: 'preview-mixed' }
+  }
+  api.deleteConfirm = async body => {
+    confirmRequests.push(body)
+    api.list = async (page, pageSize) => ({ items: [], total: 0, page, page_size: pageSize })
+    return { deleted_ids: selectedIds, skipped: [] }
+  }
+  try {
+    await context.openRow('前期影像')
+    assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
+    await check(context.root, '全选本页')
+    await clickButton(context.root, '预览删除')
+    assert.deepEqual(requests, [{ result_ids: selectedIds }])
+    const dialog = nodes(context.root).find(node => node.tag === 'dialog')
+    assert.match(textOf(dialog), /可删除 2 条/)
+    assert.match(textOf(dialog), /历史影像/)
+    assert.match(textOf(dialog), /前期影像/)
+    await clickButton(context.root, '确认删除 2 条')
+    assert.deepEqual(confirmRequests, [{ confirmation_token: 'preview-mixed' }])
+    assert.equal(context.router.currentRoute.value.query.resultId, undefined)
+    assert.doesNotMatch(textOf(context.root), /历史影像|前期影像/)
+    assert.equal(api.messages.length, 1)
+    assert.equal(api.messages[0].type, 'success')
+    assert.match(messageText(api.messages[0]), /已删除 2 条，跳过 0 条/)
+    assert.doesNotMatch(textOf(context.root), /已删除|跳过/)
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    assert.deepEqual(context.detailRequests, [])
+  } finally { context.close() }
+})
+
+test('混合变化历史只勾选分类对比时，二值结果仍可查看', async () => {
+  const context = await mount()
+  const requests = []
   const list = api.list
   api.deletePreview = async body => {
     requests.push(body)
     return { deletable_ids: [178], excluded: [], confirmation_token: 'preview-classification' }
   }
   api.deleteConfirm = async body => {
-    confirmRequests.push(body)
+    assert.deepEqual(body, { confirmation_token: 'preview-classification' })
     api.list = async (...args) => {
       const page = await list(...args)
       const items = page.items.filter(row => row.mode === 'binary')
@@ -336,29 +372,16 @@ test('混合变化历史的全选本页只删除分类对比，二值结果仍�
     return { deleted_ids: [178], skipped: [] }
   }
   try {
-    const checkboxes = nodes(context.root).filter(node => node.tag === 'input' && node.type === 'checkbox')
-    assert.deepEqual(checkboxes.map(node => node['aria-label']), ['全选本页', '选择 历史影像 → 历史影像'])
-    checkboxes[0].onChange({ target: { checked: true } })
-    await flush()
-    const preview = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
-    assert.ok(preview && !preview.disabled)
-    preview.onClick()
-    await flush()
+    await check(context.root, '选择 历史影像 → 历史影像')
+    await clickButton(context.root, '预览删除')
     assert.deepEqual(requests, [{ result_ids: [178] }])
     const dialog = nodes(context.root).find(node => node.tag === 'dialog')
-    assert.match(textOf(dialog), /可删除 1 条/)
     assert.match(textOf(dialog), /历史影像/)
-    assert.doesNotMatch(textOf(dialog), /LCD-Net/)
+    assert.doesNotMatch(textOf(dialog), /前期影像/)
     await clickButton(context.root, '确认删除 1 条')
-    assert.deepEqual(confirmRequests, [{ confirmation_token: 'preview-classification' }])
     assert.doesNotMatch(textOf(context.root), /历史影像/)
-    assert.equal(api.messages.length, 1)
-    assert.equal(api.messages[0].type, 'success')
-    assert.match(messageText(api.messages[0]), /已删除 1 条，跳过 0 条/)
-    assert.doesNotMatch(textOf(context.root), /已删除|跳过/)
     await context.openRow('前期影像')
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
-    assert.deepEqual(context.detailRequests, [])
   } finally { context.close() }
 })
 
@@ -517,7 +540,7 @@ test('取消和切页使已发出的预览失效，加载下一页时不能全�
 })
 
 test('切换同页的变化模式后，迟到的分类对比预览不会在二值历史中打开', async () => {
-  const context = await mount()
+  const context = await mount({ url: '/change-history?mode=classification' })
   const pending = Promise.withResolvers()
   api.deletePreview = () => pending.promise
   try {
@@ -527,10 +550,44 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
     pending.resolve({ confirmation_token: 'old-mode', deletable_ids: [178], excluded: [] })
     await flush()
     assert.match(textOf(context.root), /LCD-Net/)
-    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog' || node.type === 'checkbox'))
+    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog'))
+    const binaryCheckbox = nodes(context.root).find(node => node['aria-label'] === '选择 前期影像 → 后期影像')
+    assert.equal(binaryCheckbox.checked, false)
     await context.selectMode('classification')
     const previewButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
     assert.equal(previewButton.disabled, true)
+  } finally { context.close() }
+})
+
+test('按二值模式筛选后单独删除二值结果，分类对比仍可查看', async () => {
+  const context = await mount({ url: '/change-history?mode=binary' })
+  const binaryHistoryId = `binary:${binaryTaskId}`
+  const requests = []
+  const list = api.list
+  api.deletePreview = async body => {
+    requests.push(body)
+    return { deletable_ids: [binaryHistoryId], excluded: [], confirmation_token: 'preview-binary' }
+  }
+  api.deleteConfirm = async body => {
+    assert.deepEqual(body, { confirmation_token: 'preview-binary' })
+    api.list = async (...args) => {
+      const page = await list(...args)
+      const items = page.items.filter(row => row.mode === 'classification')
+      return { ...page, items, total: items.length }
+    }
+    return { deleted_ids: [binaryHistoryId], skipped: [] }
+  }
+  try {
+    await check(context.root, '选择 前期影像 → 后期影像')
+    await clickButton(context.root, '预览删除')
+    assert.deepEqual(requests, [{ result_ids: [binaryHistoryId] }])
+    await clickButton(context.root, '确认删除 1 条')
+    assert.equal(context.router.currentRoute.value.query.mode, 'binary')
+    assert.ok(nodes(context.root).some(node => node.tag === 'ElEmpty' && node.description === '暂无已保存结果'))
+    await context.selectMode('all')
+    assert.doesNotMatch(textOf(context.root), /前期影像/)
+    await context.openRow('历史影像')
+    assert.match(textOf(context.root), /地物变化转移矩阵/)
   } finally { context.close() }
 })
 

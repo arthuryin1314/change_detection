@@ -2,6 +2,7 @@ import request from '@/utils/request'
 import { exportResultVector, type VectorExportFormat } from '@/api/vectorExport'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/historyDeletion'
 import type {
+  ChangeHistoryDeletionId,
   ChangeHistoryPage,
   ChangeHistoryDetail,
   ChangeHistoryMode,
@@ -29,14 +30,16 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
   })
 }
 
-export function previewChangeHistoryDeletion(resultIds: number[]): Promise<HistoryDeletionPreview<number>> {
-  return request.post<HistoryDeletionPreview<number>>('/change-results/history/delete-preview', {
+export function previewChangeHistoryDeletion(
+  resultIds: ChangeHistoryDeletionId[],
+): Promise<HistoryDeletionPreview<ChangeHistoryDeletionId>> {
+  return request.post<HistoryDeletionPreview<ChangeHistoryDeletionId>>('/change-results/history/delete-preview', {
     result_ids: resultIds,
   }, { silentError: true })
 }
 
-export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<number>> {
-  return request.post<HistoryDeletionResult<number>>('/change-results/history/delete-confirm', {
+export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<ChangeHistoryDeletionId>> {
+  return request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
     confirmation_token: token,
   }, { silentError: true })
 }
