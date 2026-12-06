@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import { exportResultVector, type VectorExportFormat } from '@/api/vectorExport'
+import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/historyDeletion'
 import type {
   CreateIdentificationResultPayload,
   IdentificationAreaSummary,
@@ -27,6 +28,18 @@ export function getIdentificationHistory(
   return request.get<IdentificationHistoryDetail>(`/identification-results/history/${resultId}`, {
     silentError: true,
   })
+}
+
+export function previewIdentificationHistoryDeletion(resultIds: string[]): Promise<HistoryDeletionPreview<string>> {
+  return request.post<HistoryDeletionPreview<string>>('/identification-results/history/delete-preview', {
+    result_ids: resultIds,
+  }, { silentError: true })
+}
+
+export function confirmIdentificationHistoryDeletion(token: string): Promise<HistoryDeletionResult<string>> {
+  return request.post<HistoryDeletionResult<string>>('/identification-results/history/delete-confirm', {
+    confirmation_token: token,
+  }, { silentError: true })
 }
 
 export function createIdentificationResult(

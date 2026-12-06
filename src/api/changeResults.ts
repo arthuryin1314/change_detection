@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import { exportResultVector, type VectorExportFormat } from '@/api/vectorExport'
+import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/historyDeletion'
 import type {
   ChangeHistoryPage,
   ChangeHistoryDetail,
@@ -26,6 +27,18 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
   return request.get<ChangeHistoryDetail>(`/change-results/history/${resultId}`, {
     silentError: true,
   })
+}
+
+export function previewChangeHistoryDeletion(resultIds: number[]): Promise<HistoryDeletionPreview<number>> {
+  return request.post<HistoryDeletionPreview<number>>('/change-results/history/delete-preview', {
+    result_ids: resultIds,
+  }, { silentError: true })
+}
+
+export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<number>> {
+  return request.post<HistoryDeletionResult<number>>('/change-results/history/delete-confirm', {
+    confirmation_token: token,
+  }, { silentError: true })
 }
 
 export function exportClassificationChangeVector(

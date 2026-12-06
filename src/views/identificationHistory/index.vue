@@ -2,8 +2,10 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  confirmIdentificationHistoryDeletion,
   getIdentificationHistory,
   listIdentificationHistory,
+  previewIdentificationHistoryDeletion,
 } from '@/api/identificationResults'
 import type { IdentificationHistoryItem } from '@/types/identificationResult'
 import { getApiErrorMessage } from '@/utils/apiError'
@@ -25,6 +27,7 @@ const {
   openResult,
   changePage,
   backToList,
+  refreshAfterDeletion,
 } = useResultHistoryPage({
   routeName: 'IdentificationHistory',
   api: { list: listIdentificationHistory, get: getIdentificationHistory },
@@ -38,8 +41,9 @@ function sourceName(item: IdentificationHistoryItem, field: 'image' | 'model'): 
   return source[field].name
 }
 
-const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(item => ({
+const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.items.map(item => ({
   id: item.result_id,
+  deleteId: item.result_id,
   title: sourceName(item, 'image'),
   subtitle: `模型：${sourceName(item, 'model')}${item.model_available ? '' : ' · 原模型不可用'}`,
   completedAt: item.completed_at,
@@ -56,6 +60,8 @@ const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(it
     subtitle="查看当前账号已保存的成功分类结果及其计算时来源。"
     back-label="返回地物识别"
     :rows="listRows"
+    :preview-deletion="previewIdentificationHistoryDeletion"
+    :confirm-deletion="confirmIdentificationHistoryDeletion"
     :total="sessionView.total"
     :page="sessionView.page"
     :page-size="sessionView.pageSize"
@@ -73,6 +79,7 @@ const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(it
     @page-change="changePage"
     @retry-list="session.loadList()"
     @refresh-detail="session.refreshDetail"
+    @deletion-completed="refreshAfterDeletion"
   >
     <IdentificationHistoryDetail
       v-if="sessionView.detail !== null"

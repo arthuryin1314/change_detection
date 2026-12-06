@@ -10,29 +10,47 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-const api = { list: null, detail: null }
+const api = { list: null, detail: null, messages: [] }
 globalThis.__changeHistoryTest = api
 const server = await createServer({
   configFile: false,
   optimizeDeps: { noDiscovery: true },
+  ssr: { noExternal: ['element-plus'] },
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { middlewareMode: true, hmr: false },
   plugins: [{
     name: 'change-history-test', enforce: 'pre',
+    resolveId(id, importer) {
+      if (id === 'element-plus' && importer?.endsWith('/ResultHistoryPage.vue')) return '\0history-test:message'
+    },
     async load(id) {
+      if (id === '\0history-test:message') return 'export const ElMessage = options => globalThis.__changeHistoryTest.messages.push(options)'
       if (id.endsWith('/utils/request.ts')) return `
         export default { get(url, options = {}) {
           const api = globalThis.__changeHistoryTest
           const { params } = options
+          if (url === '/identification-results/history') return api.identificationList(params)
+          if (url.startsWith('/identification-results/history/')) return api.identificationDetail(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178') return api.detail(178)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
           if (url === '/change-results/history/178/vector') return api.classificationVector(options)
           if (url.startsWith('/binary-change-tasks/')) return api.binary(url, options)
           throw new Error('Unexpected history request: ' + url)
+        }, post(url, body) {
+          const api = globalThis.__changeHistoryTest
+          if (url === '/identification-results/history/delete-preview') return api.identificationDeletePreview(body)
+          if (url === '/identification-results/history/delete-confirm') return api.identificationDeleteConfirm(body)
+          if (url === '/change-results/history/delete-preview') return api.deletePreview(body)
+          if (url === '/change-results/history/delete-confirm') return api.deleteConfirm(body)
+          throw new Error('Unexpected history request: ' + url)
         } }
       `
       if (id.endsWith('/api/images.ts')) return 'export const getImageDetails = () => { throw new Error("unexpected image request") }'
+      if (id.endsWith('/IdentificationHistoryDetail.vue')) return `
+        import { h } from 'vue'
+        export default { props: ['detail'], render() { return h('p', this.detail.source.image.name + '详情') } }
+      `
       if (['ChangeResultVisualization.vue', 'ImagePreviewDialog.vue'].some(name => id.endsWith(name))) {
         return 'export default { render() { return null } }'
       }
@@ -47,6 +65,7 @@ const server = await createServer({
   }],
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/changeHistory/index.vue')
+const { default: IdentificationPage } = await server.ssrLoadModule('/src/views/identificationHistory/index.vue')
 test.after(async () => { await server.close(); delete globalThis.__changeHistoryTest })
 
 const binaryTaskId = '00000000000000000000000000000178'
@@ -79,6 +98,74 @@ function textOf(node) {
 async function flush() {
   await setImmediate()
   await nextTick()
+}
+
+async function mountPage({ name, path, page, url }) {
+  api.messages.length = 0
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ name, path, component: page }],
+  })
+  await router.push(url)
+  const root = { children: [] }
+  const app = renderer.createApp(page)
+  app.use(router)
+  for (const name of ['ElButton', 'ElSelect', 'ElOption', 'ElTag', 'ElAlert', 'ElEmpty', 'ElPagination']) {
+    app.component(name, defineComponent({ setup(_, { attrs, slots }) {
+      return () => h(name, attrs, slots.default ? slots.default() : [])
+    } }))
+  }
+  app.component('ElDialog', defineComponent({
+    props: { modelValue: Boolean },
+    setup(props, { slots }) {
+      return () => props.modelValue ? h('dialog', {}, [...slots.default(), ...slots.footer()]) : null
+    },
+  }))
+  app.directive('loading', {})
+  app.mount(root)
+  await flush()
+  return { root, router, close: () => app.unmount() }
+}
+
+function messageText(options) {
+  if (typeof options.message === 'string') return options.message
+  const root = { children: [] }
+  renderer.render(options.message, root)
+  const text = textOf(root)
+  renderer.render(null, root)
+  return text
+}
+
+async function clickButton(root, label) {
+  const button = nodes(root).find(node => ['button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
+  assert.ok(button && !button.disabled, `应可点击“${label}”`)
+  button.onClick()
+  await flush()
+}
+
+async function check(root, label, checked = true) {
+  const checkbox = nodes(root).find(node => node.tag === 'input' && node['aria-label'] === label)
+  assert.ok(checkbox && !checkbox.disabled, `应可勾选“${label}”`)
+  checkbox.onChange({ target: { checked } })
+  await flush()
+}
+
+function mountIdentification(url = '/identification-history') {
+  return mountPage({ name: 'IdentificationHistory', path: '/identification-history', page: IdentificationPage, url })
+}
+
+function identificationRow(index) {
+  return {
+    result_id: `result-${index}`, model_available: true, completed_at: null, area_status: 'SUCCEEDED',
+    source: { image: { name: `识别影像 ${index}` }, model: { name: '识别模型' } },
+  }
+}
+
+function referenced(resultId, referenceId) {
+  return {
+    result_id: resultId, reason: 'REFERENCED',
+    references: [{ result_id: referenceId, before_image_name: '一期影像', after_image_name: '二期影像' }],
+  }
 }
 
 async function mount({
@@ -155,31 +242,10 @@ async function mount({
     assert.equal(options.responseType, 'blob')
     return new Blob(['original-classification-report'], { type: 'application/pdf' })
   }
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ name: 'ChangeHistory', path: '/change-history', component: Page }],
-  })
-  await router.push(url)
-  const root = { children: [] }
-  const app = renderer.createApp(Page)
-  app.use(router)
-  for (const name of ['ElButton', 'ElSelect', 'ElOption', 'ElTag', 'ElAlert', 'ElEmpty', 'ElPagination']) {
-    app.component(name, defineComponent({ setup(_, { attrs, slots }) {
-      return () => h(name, attrs, slots.default ? slots.default() : [])
-    } }))
-  }
-  app.component('ElDialog', defineComponent({
-    props: { modelValue: Boolean },
-    setup(props, { slots }) {
-      return () => props.modelValue ? h('dialog', {}, [...slots.default(), ...slots.footer()]) : null
-    },
-  }))
-  app.directive('loading', {})
-  app.mount(root)
-  await flush()
+  const { root, router, close } = await mountPage({ name: 'ChangeHistory', path: '/change-history', page: Page, url })
   return {
     root, router, listRequests, detailRequests, binaryRequests, classificationReportRequests,
-    close: () => app.unmount(),
+    close,
     async selectMode(mode) {
       const filter = nodes(root).find(node => node['aria-label'] === '检测模式')
       assert.ok(filter, '历史页应有模式筛选控件')
@@ -249,6 +315,265 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
     assert.match(textOf(context.root), /地物变化转移矩阵/)
     assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
   } finally { context.close() }
+})
+
+test('混合变化历史的全选本页只删除分类对比，二值结果仍可查看', async () => {
+  const context = await mount()
+  const requests = []
+  const confirmRequests = []
+  const list = api.list
+  api.deletePreview = async body => {
+    requests.push(body)
+    return { deletable_ids: [178], excluded: [], confirmation_token: 'preview-classification' }
+  }
+  api.deleteConfirm = async body => {
+    confirmRequests.push(body)
+    api.list = async (...args) => {
+      const page = await list(...args)
+      const items = page.items.filter(row => row.mode === 'binary')
+      return { ...page, items, total: items.length }
+    }
+    return { deleted_ids: [178], skipped: [] }
+  }
+  try {
+    const checkboxes = nodes(context.root).filter(node => node.tag === 'input' && node.type === 'checkbox')
+    assert.deepEqual(checkboxes.map(node => node['aria-label']), ['全选本页', '选择 历史影像 → 历史影像'])
+    checkboxes[0].onChange({ target: { checked: true } })
+    await flush()
+    const preview = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
+    assert.ok(preview && !preview.disabled)
+    preview.onClick()
+    await flush()
+    assert.deepEqual(requests, [{ result_ids: [178] }])
+    const dialog = nodes(context.root).find(node => node.tag === 'dialog')
+    assert.match(textOf(dialog), /可删除 1 条/)
+    assert.match(textOf(dialog), /历史影像/)
+    assert.doesNotMatch(textOf(dialog), /LCD-Net/)
+    await clickButton(context.root, '确认删除 1 条')
+    assert.deepEqual(confirmRequests, [{ confirmation_token: 'preview-classification' }])
+    assert.doesNotMatch(textOf(context.root), /历史影像/)
+    assert.equal(api.messages.length, 1)
+    assert.equal(api.messages[0].type, 'success')
+    assert.match(messageText(api.messages[0]), /已删除 1 条，跳过 0 条/)
+    assert.doesNotMatch(textOf(context.root), /已删除|跳过/)
+    await context.openRow('前期影像')
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    assert.deepEqual(context.detailRequests, [])
+  } finally { context.close() }
+})
+
+test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条并刷新跳过的详情', async () => {
+  const initialRows = [1, 2, 3, 4, 5].map(identificationRow)
+  let rows = initialRows
+  const detailRequests = []
+  api.identificationList = async ({ page, page_size }) => ({ items: rows, total: rows.length, page, page_size })
+  api.identificationDetail = async id => {
+    detailRequests.push(id)
+    return rows.find(row => row.result_id === id)
+  }
+  api.identificationDeletePreview = async body => {
+    assert.deepEqual(body, { result_ids: ['result-1', 'result-2', 'result-3', 'result-4', 'result-5'] })
+    return {
+      confirmation_token: 'only-1-2-3', deletable_ids: ['result-1', 'result-2', 'result-3'],
+      excluded: [referenced('result-4', 104), referenced('result-5', 105)],
+    }
+  }
+  api.identificationDeleteConfirm = async body => {
+    assert.deepEqual(body, { confirmation_token: 'only-1-2-3' })
+    rows = initialRows.slice(2)
+    return { deleted_ids: ['result-1', 'result-2'], skipped: [referenced('result-3', 103)] }
+  }
+  const { root, close, router } = await mountIdentification('/identification-history?resultId=result-3')
+  try {
+    await check(root, '全选本页')
+    await clickButton(root, '预览删除')
+    const dialog = nodes(root).find(node => node.tag === 'dialog')
+    assert.match(textOf(dialog), /已选 5 条/)
+    assert.match(textOf(dialog), /可删除 3 条/)
+    assert.match(textOf(dialog), /无法删除 2 条/)
+    assert.match(textOf(dialog), /被引用 2 条/)
+    assert.match(textOf(dialog), /仍被分类对比引用/)
+    assert.match(textOf(dialog), /对比 #104/)
+    await clickButton(root, '确认删除 3 条')
+    assert.equal(api.messages.length, 1)
+    assert.equal(api.messages[0].type, 'warning')
+    const message = messageText(api.messages[0])
+    assert.match(message, /已删除 2 条，跳过 1 条/)
+    assert.match(message, /识别影像 3.*仍被分类对比引用/)
+    assert.match(message, /对比 #103/)
+    assert.doesNotMatch(textOf(root), /已删除|跳过|对比 #103/)
+    assert.doesNotMatch(textOf(root), /识别影像 [12]\b/)
+    assert.match(textOf(root), /识别影像 4/)
+    assert.match(textOf(root), /识别影像 5/)
+    assert.match(textOf(root), /识别影像 3详情/)
+    assert.equal(router.currentRoute.value.query.resultId, 'result-3')
+    assert.deepEqual(detailRequests, ['result-3', 'result-3'])
+  } finally { close() }
+})
+
+test('单选的识别结果被引用时预览解释原因且不提供确认删除', async () => {
+  const rows = [identificationRow(1), identificationRow(2)]
+  api.identificationList = async ({ page, page_size }) => ({ items: rows, total: 2, page, page_size })
+  api.identificationDeletePreview = async body => {
+    assert.deepEqual(body, { result_ids: ['result-2'] })
+    return { confirmation_token: null, deletable_ids: [], excluded: [referenced('result-2', 102)] }
+  }
+  const { root, close } = await mountIdentification()
+  try {
+    await check(root, '选择 识别影像 2')
+    await clickButton(root, '预览删除')
+    const dialog = nodes(root).find(node => node.tag === 'dialog')
+    const preview = textOf(dialog)
+    assert.match(preview, /已选 1 条/)
+    assert.match(preview, /可删除 0 条/)
+    assert.match(preview, /被引用 1 条/)
+    assert.match(preview, /识别影像 2.*仍被分类对比引用/)
+    assert.match(preview, /一期影像.*二期影像.*对比 #102/)
+    assert.doesNotMatch(preview, /确认删除/)
+    await clickButton(root, '关闭')
+    assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
+  } finally { close() }
+})
+
+test('删除最后一页仅有的识别结果后关闭已删详情并回到仍有记录的页', async () => {
+  const firstPage = Array.from({ length: 20 }, (_, index) => identificationRow(index + 1))
+  const lastRow = identificationRow(21)
+  let deleted = false
+  const listPages = []
+  const detailRequests = []
+  api.identificationList = async ({ page, page_size }) => {
+    listPages.push(page)
+    return { items: page === 1 ? firstPage : deleted ? [] : [lastRow], total: deleted ? 20 : 21, page, page_size }
+  }
+  api.identificationDetail = async id => {
+    detailRequests.push(id)
+    return lastRow
+  }
+  api.identificationDeletePreview = async body => {
+    assert.deepEqual(body, { result_ids: ['result-21'] })
+    return { confirmation_token: 'last-row-token', deletable_ids: ['result-21'], excluded: [] }
+  }
+  api.identificationDeleteConfirm = async () => {
+    deleted = true
+    return { deleted_ids: ['result-21'], skipped: [] }
+  }
+  const { root, close, router } = await mountIdentification('/identification-history?page=2&resultId=result-21')
+  try {
+    await check(root, '选择 识别影像 21')
+    await clickButton(root, '预览删除')
+    await clickButton(root, '确认删除 1 条')
+    assert.match(messageText(api.messages[0]), /已删除 1 条/)
+    assert.match(textOf(root), /识别影像 20/)
+    assert.doesNotMatch(textOf(root), /识别影像 21/)
+    assert.deepEqual(router.currentRoute.value.query, { page: '1' })
+    assert.deepEqual(listPages, [2, 2, 1])
+    assert.deepEqual(detailRequests, ['result-21'])
+  } finally { close() }
+})
+
+test('取消和切页使已发出的预览失效，加载下一页时不能全选上一页', async () => {
+  const nextPage = Promise.withResolvers()
+  const requests = []
+  const previews = []
+  api.identificationList = async ({ page, page_size }) => page === 1
+    ? { items: [identificationRow(1), identificationRow(2)], total: 21, page, page_size }
+    : nextPage.promise
+  api.identificationDeletePreview = body => {
+    requests.push(body)
+    const preview = Promise.withResolvers()
+    previews.push(preview)
+    return preview.promise
+  }
+  const { root, close } = await mountIdentification()
+  try {
+    await check(root, '选择 识别影像 1')
+    await check(root, '选择 识别影像 2')
+    await clickButton(root, '预览删除')
+    await clickButton(root, '取消')
+    previews[0].resolve({ confirmation_token: 'cancelled', deletable_ids: ['result-1', 'result-2'], excluded: [] })
+    await flush()
+    assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
+
+    await check(root, '选择 识别影像 2', false)
+    await clickButton(root, '预览删除')
+    nodes(root).find(node => node.tag === 'ElPagination').onCurrentChange(2)
+    await flush()
+    assert.ok(!nodes(root).some(node => node['aria-label'] === '全选本页'))
+    assert.equal(nodes(root).find(node => node['aria-label'] === '选择 识别影像 1').disabled, true)
+    previews[1].resolve({ confirmation_token: 'old-page', deletable_ids: ['result-1'], excluded: [] })
+    nextPage.resolve({ items: [identificationRow(21)], total: 21, page: 2, page_size: 20 })
+    await flush()
+    assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
+    const previewButton = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
+    assert.equal(previewButton.disabled, true)
+    await check(root, '全选本页')
+    await clickButton(root, '预览删除')
+    assert.deepEqual(requests, [
+      { result_ids: ['result-1', 'result-2'] },
+      { result_ids: ['result-1'] },
+      { result_ids: ['result-21'] },
+    ])
+  } finally { close() }
+})
+
+test('切换同页的变化模式后，迟到的分类对比预览不会在二值历史中打开', async () => {
+  const context = await mount()
+  const pending = Promise.withResolvers()
+  api.deletePreview = () => pending.promise
+  try {
+    await check(context.root, '全选本页')
+    await clickButton(context.root, '预览删除')
+    await context.selectMode('binary')
+    pending.resolve({ confirmation_token: 'old-mode', deletable_ids: [178], excluded: [] })
+    await flush()
+    assert.match(textOf(context.root), /LCD-Net/)
+    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog' || node.type === 'checkbox'))
+    await context.selectMode('classification')
+    const previewButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
+    assert.equal(previewButton.disabled, true)
+  } finally { context.close() }
+})
+
+test('确认提交期间只发送一次请求，接口回滚后保留列表和详情且不计为已删除', async () => {
+  const row = identificationRow(1)
+  const pending = Promise.withResolvers()
+  const requests = []
+  const listRequests = []
+  api.identificationList = async ({ page, page_size }) => {
+    listRequests.push(page)
+    return { items: [row], total: 1, page, page_size }
+  }
+  api.identificationDetail = async () => row
+  api.identificationDeletePreview = async () => ({
+    confirmation_token: 'checked-one', deletable_ids: ['result-1'], excluded: [],
+  })
+  api.identificationDeleteConfirm = body => {
+    requests.push(body)
+    return pending.promise
+  }
+  const { root, close, router } = await mountIdentification('/identification-history?resultId=result-1')
+  try {
+    await check(root, '选择 识别影像 1')
+    await clickButton(root, '预览删除')
+    await clickButton(root, '确认删除 1 条')
+    const dialog = nodes(root).find(node => node.tag === 'dialog')
+    for (const label of ['确认删除 1 条', '取消']) {
+      const button = nodes(dialog).find(node => node.tag === 'ElButton' && textOf(node).trim() === label)
+      assert.equal(button.disabled, true)
+      button.onClick()
+    }
+    await flush()
+    assert.deepEqual(requests, [{ confirmation_token: 'checked-one' }])
+    assert.ok(nodes(root).some(node => node.tag === 'dialog'))
+    pending.reject({ isAxiosError: true, response: { status: 500, data: { detail: '删除失败，请重试' } } })
+    await flush()
+    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /删除失败，请重试/)
+    assert.deepEqual(api.messages, [])
+    assert.doesNotMatch(textOf(root), /已删除|跳过/)
+    assert.match(textOf(root), /识别影像 1详情/)
+    assert.equal(router.currentRoute.value.query.resultId, 'result-1')
+    assert.deepEqual(listRequests, [1])
+  } finally { close() }
 })
 
 test('手写的无效二值直达标识不打开详情，历史列表仍可用', async () => {

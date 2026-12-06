@@ -23,6 +23,7 @@ export interface ResultHistoryPage<Id extends string | number, Item, Detail> {
   openResult(id: string | number): void
   changePage(page: number): void
   backToList(): void
+  refreshAfterDeletion(deletedIds: (string | number)[]): Promise<void>
 }
 
 function queryValue(value: unknown): string | null {
@@ -55,12 +56,14 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
     set: session.setUnit,
   })
 
-  function navigate(page: number, resultId: Id | null): void {
+  function navigate(page: number, resultId: Id | null, replace = false): void {
     const query: Record<string, string> = { page: String(page) }
     const filter = readFilter()
     if (options.filterQueryKey !== undefined && filter !== null) query[options.filterQueryKey] = filter
     if (resultId !== null) query.resultId = String(resultId)
-    void router.push({ name: options.routeName, query })
+    const location = { name: options.routeName, query }
+    if (replace) void router.replace(location)
+    else void router.push(location)
   }
 
   function openResult(id: string | number): void {
@@ -74,6 +77,24 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
 
   function backToList(): void {
     navigate(view.value.page, null)
+  }
+
+  async function refreshAfterDeletion(deletedIds: (string | number)[]): Promise<void> {
+    const { page, selectedId } = view.value
+    const filter = readFilter()
+    const list = session.loadList(page)
+    if (selectedId !== null && deletedIds.some(id => String(id) === String(selectedId))) {
+      session.closeDetail()
+      navigate(page, null, true)
+    } else {
+      void session.refreshDetail()
+    }
+    await list
+    const refreshed = view.value
+    const lastPage = Math.max(1, Math.ceil(refreshed.total / refreshed.pageSize))
+    if (refreshed.listStatus === 'empty' && refreshed.page === page && page > lastPage && readFilter() === filter) {
+      navigate(lastPage, refreshed.selectedId, true)
+    }
   }
 
   watch(
@@ -95,5 +116,5 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
   })
   onBeforeUnmount(session.destroy)
 
-  return { session, view, selectedUnit, openResult, changePage, backToList }
+  return { session, view, selectedUnit, openResult, changePage, backToList, refreshAfterDeletion }
 }

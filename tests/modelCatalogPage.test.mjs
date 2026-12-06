@@ -122,8 +122,9 @@ async function mount(admin = false) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
     } }))
   }
-  app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { emit, slots }) {
+  app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { attrs, emit, slots }) {
     return () => props.modelValue ? h('el-dialog', {
+      ...attrs,
       'onUpdate:modelValue': value => emit('update:modelValue', value),
     }, [slots.default(), slots.footer ? slots.footer() : []]) : null
   } }))
@@ -189,6 +190,62 @@ test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重�
     await flush()
     assert.match(runtime.messages[0], /部分文件清理失败/)
     assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('删除受引用模型时按版本展示本账号、其他账号及各类记录数，关闭后清除明细', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '模型仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [
+              { version_id: 20, version: 'v1', accounts: [
+                { user_id: 1, is_self: true, username: null, phone: null, records: [
+                  { record_type: 'identification_history', count: 3 },
+                ] },
+                { user_id: 2, is_self: false, username: '测试账号乙', phone: '13800001234', records: [
+                  { record_type: 'classification_comparison_history', count: 2 },
+                  { record_type: 'binary_change_history', count: 1 },
+                  { record_type: 'binary_change_failed', count: 1 },
+                ] },
+              ], system_records: [] },
+              { version_id: 21, version: 'v2', accounts: [], system_records: [
+                { record_type: 'version_processing', count: 1 },
+              ] },
+            ],
+          },
+        } },
+      }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.ok(dialog, '引用详情应在删除受阻弹窗中显示')
+    assert.match(dialog.title, /土地 A/)
+    assert.match(textOf(dialog), /模型仍被历史结果引用/)
+    const versions = nodes(dialog).filter(node => node.tag === 'section').map(textOf)
+    assert.equal(versions.length, 2)
+    assert.match(versions[0], /版本 v1.*你.*地物识别历史[：\s]*3 条/)
+    assert.match(versions[0], /测试账号乙.*13800001234.*地物分类对比历史[：\s]*2 条.*二值变化检测历史[：\s]*1 条/)
+    assert.match(versions[0], /失败的二值变化检测任务[：\s]*1 条/)
+    assert.match(versions[1], /版本 v2.*版本处理中[：\s]*1 条/)
+    assert.doesNotMatch(versions[1], /测试账号乙|13800001234/)
+    assert.deepEqual(runtime.deletes, [15])
+    assert.deepEqual(runtime.messages, [])
+
+    button(dialog, '关闭').onClick()
+    await flush()
+    runtime.remove = async () => { throw { isAxiosError: true, response: { status: 409, data: { detail: '变化 B 暂时不能删除' } } } }
+    const otherModel = nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '删除模型')[1]
+    otherModel.onClick()
+    await flush()
+    assert.match(textOf(root), /变化 B 暂时不能删除/)
+    assert.doesNotMatch(textOf(root), /测试账号乙|13800001234/)
   } finally { app.unmount() }
 })
 

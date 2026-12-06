@@ -4,14 +4,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { deleteModel } from '@/api/model'
 import { getApiErrorMessage } from '@/utils/apiError'
-import type { ModelRecord } from '@/types/model'
+import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelRecord, ModelUploadResult } from '@/types/model'
 import { useModelCatalog } from '../useModelCatalog'
 import ModelCatalogFilters from './ModelCatalogFilters.vue'
 import ModelCatalogTable from './ModelCatalogTable.vue'
+import ModelDeletionReferencesDialog from './ModelDeletionReferencesDialog.vue'
 import ModelMetadataDialog from './ModelMetadataDialog.vue'
 import ModelUploadDialog from './ModelUploadDialog.vue'
 import ModelVersionsDialog from './ModelVersionsDialog.vue'
-import type { ModelUploadResult } from '@/types/model'
 
 const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
 const editingModel = shallowRef<ModelRecord | null>(null)
@@ -19,11 +19,17 @@ const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
 const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
 const deletingId = shallowRef<number | null>(null)
 const deleteError = shallowRef<string | null>(null)
+const deleteConflict = shallowRef<{
+  modelName: string
+  message: string
+  versions: ModelDeletionVersionReferences[]
+} | null>(null)
 
 async function remove(model: ModelRecord): Promise<void> {
   if (!canManage.value || deletingId.value !== null) return
   deletingId.value = model.id
   deleteError.value = null
+  deleteConflict.value = null
   try {
     try {
       await ElMessageBox.confirm(
@@ -44,8 +50,15 @@ async function remove(model: ModelRecord): Promise<void> {
     if (items.value.length === 1 && page.value > 1) page.value -= 1
     await refresh()
   } catch (cause) {
-    deleteError.value = getApiErrorMessage(cause, '删除模型失败')
-    if (isAxiosError(cause) && cause.response !== undefined && cause.response.status === 403) {
+    const message = getApiErrorMessage(cause, '删除模型失败')
+    const response = isAxiosError<{ data?: ModelDeletionConflict } | null>(cause) ? cause.response : undefined
+    const conflict = response?.data?.data
+    if (response?.status === 409 && conflict?.error_code === 'MODEL_DELETE_REFERENCED' && canManage.value) {
+      deleteConflict.value = { modelName: model.model_name, message, versions: conflict.versions }
+      return
+    }
+    deleteError.value = message
+    if (response?.status === 403) {
       await syncPermission()
     }
   } finally {
@@ -69,6 +82,7 @@ function startUpload(model: ModelRecord | null): void {
 async function syncPermission(): Promise<void> {
   canManage.value = false
   editingModel.value = null
+  deleteConflict.value = null
   await refresh()
 }
 
@@ -157,6 +171,13 @@ async function saved(): Promise<void> {
       @current-change="changePage"
     />
   </el-card>
+  <ModelDeletionReferencesDialog
+    v-if="canManage && deleteConflict !== null"
+    :model-name="deleteConflict.modelName"
+    :message="deleteConflict.message"
+    :versions="deleteConflict.versions"
+    @close="deleteConflict = null"
+  />
   <ModelMetadataDialog
     v-if="editingModel !== null"
     :model="editingModel"

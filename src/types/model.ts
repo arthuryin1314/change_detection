@@ -36,6 +36,45 @@ export interface ModelMetadataUpdate {
   tags: string[]
 }
 
+export type ModelDeletionRecordType =
+  | 'identification_history'
+  | 'classification_comparison_history'
+  | 'binary_change_history'
+  | 'identification_task'
+  | 'classification_comparison_task'
+  | 'binary_change_task'
+  | 'binary_change_failed'
+  | 'identification_cleanup_pending'
+  | 'binary_change_cleanup_pending'
+  | 'identification_retry'
+  | 'version_processing'
+  | 'build_cleanup_pending'
+
+interface ModelDeletionRecordCount {
+  record_type: ModelDeletionRecordType
+  count: number
+}
+
+type ModelDeletionAccount = {
+  user_id: number
+  records: ModelDeletionRecordCount[]
+} & (
+  | { is_self: true; username: null; phone: null }
+  | { is_self: false; username: string; phone: string }
+)
+
+export interface ModelDeletionVersionReferences {
+  version_id: number
+  version: string
+  accounts: ModelDeletionAccount[]
+  system_records: ModelDeletionRecordCount[]
+}
+
+export interface ModelDeletionConflict {
+  error_code: 'MODEL_DELETE_REFERENCED'
+  versions: ModelDeletionVersionReferences[]
+}
+
 export interface ModelListParams extends PaginationParams {
   keyword?: string
   modelType?: ModelType

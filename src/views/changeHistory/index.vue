@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getChangeHistory, listChangeHistory } from '@/api/changeResults'
+import {
+  confirmChangeHistoryDeletion,
+  getChangeHistory,
+  listChangeHistory,
+  previewChangeHistoryDeletion,
+} from '@/api/changeResults'
 import { isBinaryChangeTaskId } from '@/types/binaryChange'
 import type { ChangeHistoryDetail, ChangeHistoryMode } from '@/types/changeResult'
 import { getApiErrorMessage } from '@/utils/apiError'
@@ -58,6 +63,7 @@ const {
   openResult,
   changePage,
   backToList,
+  refreshAfterDeletion,
 } = useResultHistoryPage({
   routeName: 'ChangeHistory',
   filterQueryKey: 'mode',
@@ -74,11 +80,12 @@ const isBinaryView = computed(() => {
   return detail === null ? mode.value === 'binary' : detail.mode === 'binary'
 })
 
-const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(item => {
+const listRows = computed<HistoryListRow<number>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
   const modelUnavailable = item.mode === 'classification' && !item.model_available
   return {
     id: item.mode === 'binary' ? `${binaryIdPrefix}${item.result_id}` : String(item.result_id),
+    deleteId: item.mode === 'classification' ? item.result_id : null,
     title: `${before.name ?? '历史名称未记录'} → ${after.name ?? '历史名称未记录'}`,
     subtitle: `${modeLabels[item.mode]} · ${model.name ?? '历史模型未记录'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
     completedAt: item.completed_at,
@@ -95,6 +102,9 @@ const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(it
     subtitle="查看当前账号已保存的地物分类对比和二值变化检测结果。"
     :back-label="isBinaryView ? '返回二值变化检测' : '返回地物分类对比'"
     :rows="listRows"
+    :filter-key="mode"
+    :preview-deletion="previewChangeHistoryDeletion"
+    :confirm-deletion="confirmChangeHistoryDeletion"
     :total="sessionView.total"
     :page="sessionView.page"
     :page-size="sessionView.pageSize"
@@ -113,6 +123,7 @@ const listRows = computed<HistoryListRow[]>(() => sessionView.value.items.map(it
     @page-change="changePage"
     @retry-list="session.loadList()"
     @refresh-detail="session.refreshDetail"
+    @deletion-completed="refreshAfterDeletion"
   >
     <template #header-actions>
       <label class="mode-filter">
