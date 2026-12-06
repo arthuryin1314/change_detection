@@ -171,9 +171,14 @@ test('推理失败后显示后端原因、停止加载，并可使用同一逻�
     assert.equal(identifyButton(context.root).loading, false)
     assert.equal(identifyButton(context.root).disabled, false)
     assert.equal(nodes(context.root).some(node => node.role === 'status'), false)
+    runtime.messages.length = 0
+    assert.match(textOf(context.root), /推理任务超过时间限制/)
+
+    runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
     identifyButton(context.root).onClick()
     await flush()
     assert.equal(runtime.submissions.length, 2)
+    assert.doesNotMatch(textOf(context.root), /推理任务超过时间限制/)
   } finally { context.app.unmount() }
 })
 

@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
       :selected-model-id="sessionView.selectedModelId"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"
+      :identification-failure="sessionView.identificationFailure"
       :has-result="sessionView.hasResult"
       @select-image="handleImageSelected"
       @select-model="handleModelSelected"

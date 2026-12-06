@@ -11,6 +11,7 @@ const props = defineProps<{
   selectedModelId: number | null
   isIdentifying: boolean
   identificationStatus: string
+  identificationFailure: string | null
   hasResult: boolean
 }>()
 
@@ -94,6 +95,12 @@ function identify() {
       >
         {{ props.identificationStatus }}
       </p>
+      <p
+        v-else-if="props.identificationFailure !== null"
+        class="identification-status identification-failure"
+      >
+        {{ props.identificationFailure }}
+      </p>
       <template #footer>
         <el-button
           type="primary"
@@ -137,5 +144,9 @@ function identify() {
     color: var(--el-text-color-secondary);
     font-size: 13px;
     line-height: 1.5;
+}
+
+.identification-failure {
+    color: var(--el-color-danger);
 }
 </style>

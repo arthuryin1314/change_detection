@@ -63,6 +63,7 @@ export type IdentificationSessionState =
       model: ModelRecord
       bbox: ImageBbox
       inferenceSize: InferenceSize
+      failureDetail: string | null
     }
   | {
       kind: 'identifying'
@@ -98,6 +99,7 @@ export interface IdentificationSessionView {
   hasResult: boolean
   isIdentifying: boolean
   identificationStatus: string
+  identificationFailure: string | null
 }
 
 export interface IdentificationSession {
@@ -277,6 +279,7 @@ export function createIdentificationSession(
     hasResult: hasResult.value,
     isIdentifying: isIdentifying.value,
     identificationStatus: identificationStatus.value,
+    identificationFailure: state.value.kind === 'ready' ? state.value.failureDetail : null,
   }))
 
   function ensureActive(): void {
@@ -317,7 +320,7 @@ export function createIdentificationSession(
     const size = calculateInferenceSize(imageBbox)
     state.value = model === null
       ? { kind: 'image-selected', image, bbox: imageBbox, inferenceSize: size }
-      : { kind: 'ready', image, model, bbox: imageBbox, inferenceSize: size }
+      : { kind: 'ready', image, model, bbox: imageBbox, inferenceSize: size, failureDetail: null }
   }
 
   function removeSelectedImageLayer(): void {
@@ -517,6 +520,7 @@ export function createIdentificationSession(
     const model = current.model
     const imageBbox = current.bbox
     const size = current.inferenceSize
+    let failureDetail = current.kind === 'ready' ? current.failureDetail : null
     invalidate()
     const currentRequestSeq = requestSeq
     releaseResultImage()
@@ -551,6 +555,7 @@ export function createIdentificationSession(
     try {
       const created = await api.createIdentificationResult(payload)
       if (currentRequestSeq !== requestSeq) return null
+      failureDetail = null
 
       let result: IdentificationResultDetail
       let statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
@@ -570,7 +575,8 @@ export function createIdentificationSession(
         // Healthy processing has no time limit; only consecutive query failures time out.
         statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
         if (result.status === 'FAILED') {
-          throw new IdentificationSessionError(result.failure_detail || '地物识别失败')
+          failureDetail = result.failure_detail || '地物识别失败'
+          throw new IdentificationSessionError(failureDetail)
         }
         if (result.status === 'SUCCEEDED') break
         setWaitingStage(result.task_status === 'QUEUED' ? 'queued' : 'processing')
@@ -607,6 +613,7 @@ export function createIdentificationSession(
         model,
         bbox: imageBbox,
         inferenceSize: size,
+        failureDetail,
       }
       throw error
     }
