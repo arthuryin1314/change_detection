@@ -15,7 +15,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true },
   ssr: { noExternal: ['element-plus', 'vue-router'] },
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, ws: false },
   plugins: [{
     name: 'identification-page-test', enforce: 'pre',
     resolveId(id) {
@@ -73,10 +73,20 @@ const availableModel = {
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
 async function flush() { await setImmediate(); await nextTick() }
-function identifyButton(root) { return nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '地物识别') }
+function button(root, label) { return nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === label) }
+function identifyButton(root) { return button(root, '地物识别') }
+function selectFor(root, placeholder) { return nodes(root).find(node => node.tag === 'el-select' && node.placeholder === placeholder) }
+
+function clearSelect(select) {
+  const empty = select['value-on-clear']
+  select['onUpdate:modelValue']?.(empty)
+  select.onChange?.(empty)
+  select.onClear?.()
+}
 
 async function mount(models = [availableModel]) {
   runtime.queries = []; runtime.submissions = []; runtime.messages = []
+  runtime.render = async () => new Blob(['png'])
   runtime.get = async (url, config) => {
     if (url === '/models/list') {
       runtime.queries.push(config.params)
@@ -86,7 +96,7 @@ async function mount(models = [availableModel]) {
       id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
     }], total: 1, page: 1, pageSize: 100, totalPages: 1 }
     if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
-    if (url.endsWith('/render')) return new Blob(['png'])
+    if (url.endsWith('/render')) return runtime.render()
     if (url.startsWith('/identification-results/')) return runtime.result()
     throw new Error(`Unexpected GET ${url}`)
   }
@@ -144,6 +154,79 @@ test('十个 land-cover 模型通过 Worker 后可同时出现在模型选择器
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
     assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), names)
   } finally { context.app.unmount() }
+})
+
+test('识别成功后可清空模型并重选，真正不在目录的模型仍有提示', async () => {
+  const { app, root, select } = await mount([availableModel, { ...availableModel, id: 11, model_name: '第二个模型' }])
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.ok(button(root, '清除结果'))
+
+    clearSelect(selectFor(root, '请选择模型'))
+    await flush()
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(selectFor(root, '请选择模型')['model-value'], null)
+    assert.equal(selectFor(root, '请选择影像')['model-value'], 1)
+    assert.equal(identifyButton(root).disabled, true)
+    assert.equal(identifyButton(root).loading, false)
+    assert.equal(button(root, '清除结果'), undefined)
+    assert.ok(button(root, '识别历史'))
+
+    selectFor(root, '请选择模型').onChange(999)
+    await flush()
+    assert.deepEqual(runtime.messages, ['所选模型不在当前目录中'])
+    assert.equal(identifyButton(root).disabled, true)
+
+    selectFor(root, '请选择模型').onChange(11)
+    await flush()
+    assert.equal(identifyButton(root).disabled, false)
+    identifyButton(root).onClick()
+    await flush()
+    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }, { image_id: 1, model_id: 11 }])
+    assert.ok(button(root, '清除结果'))
+
+    runtime.messages.length = 0
+    clearSelect(selectFor(root, '请选择影像'))
+    await flush()
+    assert.equal(selectFor(root, '请选择影像')['model-value'], null)
+    assert.equal(selectFor(root, '请选择模型')['model-value'], 11)
+    assert.equal(identifyButton(root).disabled, true)
+    assert.equal(button(root, '清除结果'), undefined)
+    assert.deepEqual(runtime.messages, [])
+  } finally { app.unmount() }
+})
+
+test('渲染中清空模型会停止加载，重新选择后旧结果也不会回写', async () => {
+  const { app, root, select } = await mount([availableModel, { ...availableModel, id: 11, model_name: '第二个模型' }])
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  let finishOldRender
+  runtime.render = () => new Promise(resolve => { finishOldRender = resolve })
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.equal(identifyButton(root).loading, true)
+    assert.match(textOf(root), /正在加载结果/)
+
+    clearSelect(selectFor(root, '请选择模型'))
+    await flush()
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(identifyButton(root).disabled, true)
+    assert.equal(identifyButton(root).loading, false)
+    assert.equal(nodes(root).some(node => node.role === 'status'), false)
+
+    selectFor(root, '请选择模型').onChange(11)
+    await flush()
+    finishOldRender(new Blob(['obsolete']))
+    await flush()
+    assert.equal(selectFor(root, '请选择模型')['model-value'], 11)
+    assert.equal(identifyButton(root).disabled, false)
+    assert.equal(button(root, '清除结果'), undefined)
+    assert.deepEqual(runtime.messages, [])
+  } finally { app.unmount() }
 })
 
 test('GPU 队列等待在真实操作面板可见，期间禁止重复提交', async () => {

@@ -36,14 +36,6 @@ function handleModelChange(modelId: number | null) {
   emit('selectModel', modelId)
 }
 
-function clearImage() {
-  emit('selectImage', null)
-}
-
-function clearModel() {
-  emit('selectModel', null)
-}
-
 function identify() {
   emit('identify')
 }
@@ -60,10 +52,10 @@ function identify() {
         <el-select
           :model-value="props.selectedImageId"
           clearable
+          :value-on-clear="null"
           placeholder="请选择影像"
           style="width: 240px"
           @change="handleImageChange"
-          @clear="clearImage"
         >
           <el-option
             v-for="item in props.images"
@@ -75,10 +67,10 @@ function identify() {
         <el-select
           :model-value="props.selectedModelId"
           clearable
+          :value-on-clear="null"
           placeholder="请选择模型"
           style="width: 240px"
           @change="handleModelChange"
-          @clear="clearModel"
         >
           <el-option
             v-for="item in props.models"
