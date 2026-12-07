@@ -9,6 +9,7 @@ import {
   QuestionFilled,
   HomeFilled,
   DataAnalysis,
+  UserFilled,
   Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
@@ -30,6 +31,7 @@ defineOptions({
 const userStore = useUsersStore()
 const route = useRoute()
 const router = useRouter()
+const profileLoaded = ref(false)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -55,6 +57,7 @@ async function getInfo() {
   userStore.userInfo = user
   userInfoForm.value.username = user.username || ''
   userInfoForm.value.telNum = user.telNum || ''
+  profileLoaded.value = true
 }
 onMounted(async () => {
   await getInfo()
@@ -251,6 +254,15 @@ function passBtnOk() {
             <PieChart />
           </el-icon>
           <span>变化检测结果统计分析</span>
+        </el-menu-item>
+        <el-menu-item
+          v-if="profileLoaded && isAdmin"
+          index="/userManagement"
+        >
+          <el-icon>
+            <UserFilled />
+          </el-icon>
+          <span>用户管理</span>
         </el-menu-item>
       </el-menu>
     </aside>
