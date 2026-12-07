@@ -2,12 +2,14 @@ export interface User {
   id: number
   username: string
   telNum: string
+  is_admin: boolean
 }
 
 export interface RegisterPayload {
   name: string
   telNum: string
   password: string
+  is_admin: boolean
 }
 
 export interface LoginPayload {
