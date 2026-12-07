@@ -4,11 +4,13 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
 import { queryImages } from '@/api/images'
 import {
   createIdentificationResult,
+  exportIdentificationVector,
   getIdentificationResult,
   renderIdentificationResult,
 } from '@/api/identificationResults'
@@ -35,6 +37,10 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 })
 const sessionView = session.view
+const resultId = computed(() => {
+  const state = session.state.value
+  return state.kind === 'result' ? state.resultId : null
+})
 const resultOpacity = computed({
   get: () => sessionView.value.resultOpacity,
   set: session.setResultOpacity,
@@ -106,6 +112,13 @@ onBeforeUnmount(() => {
       >
         识别历史
       </el-button>
+      <ResultVectorExport
+        v-if="resultId !== null"
+        :key="resultId"
+        :result-id="resultId"
+        filename-prefix="identification"
+        :download-file="exportIdentificationVector"
+      />
     </div>
     <BaseOlMap
       class="map-container"
@@ -122,6 +135,7 @@ onBeforeUnmount(() => {
       :selected-model-id="sessionView.selectedModelId"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"
+      :identification-failure="sessionView.identificationFailure"
       :has-result="sessionView.hasResult"
       @select-image="handleImageSelected"
       @select-model="handleModelSelected"
@@ -157,6 +171,8 @@ onBeforeUnmount(() => {
 .header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 12px;
     padding: 0 16px;
     height: 50px;
     background-color: #1d283a;
@@ -177,9 +193,5 @@ onBeforeUnmount(() => {
     position: static;
     top: auto;
     right: auto;
-}
-
-.export-btn {
-    margin-left: auto;
 }
 </style>

@@ -207,14 +207,14 @@ test('变化任务仅提交输入标识，并使用短提交超时和静默错�
   assert.equal(requests[2].silentError, true)
 })
 
-test('分页读取变化历史并以稳定结果主键读取详情', async () => {
+test('统一变化历史按模式分页，旧分类详情仍按稳定结果主键读取', async () => {
   requests.length = 0
   responseData = { items: [], total: 0, page: 3, page_size: 20 }
 
-  assert.deepEqual(await changeResults.listChangeHistory(3, 20), responseData)
-  assert.equal(requests[0].url, '/change-results/history')
+  assert.deepEqual(await changeResults.listChangeHistory(3, 20, 'binary'), responseData)
+  assert.equal(requests[0].url, '/change-results/history/unified')
   assert.equal(requests[0].method, 'get')
-  assert.deepEqual(requests[0].params, { page: 3, page_size: 20 })
+  assert.deepEqual(requests[0].params, { page: 3, page_size: 20, mode: 'binary' })
   assert.equal(requests[0].silentError, true)
 
   responseData = { result_id: 41, status: 'SUCCEEDED' }

@@ -19,6 +19,7 @@ const form = ref<SignUpForm>({
   name: '',
   telNum: '',
   password: '',
+  is_admin: false,
   confirmPassword: ''
 })
 const signForm = ref<FormInstance>()
@@ -53,7 +54,8 @@ function backToLogin() {
 function btnOk() {
   signForm.value?.validate(async (valid) => {
     if (valid) {
-      const auth = await register(form.value)
+      const { name, telNum, password, is_admin } = form.value
+      const auth = await register({ name, telNum, password, is_admin })
       usersStore.token = auth.token
       usersStore.userInfo = auth.userInfo
       ElMessage({
@@ -161,6 +163,19 @@ function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+          </el-form-item>
+          <el-form-item
+            label="注册身份"
+            prop="is_admin"
+          >
+            <el-radio-group v-model="form.is_admin">
+              <el-radio :value="false">
+                普通用户
+              </el-radio>
+              <el-radio :value="true">
+                管理员
+              </el-radio>
+            </el-radio-group>
           </el-form-item>
           <div class="action-row single-action-row">
             <el-button

@@ -38,7 +38,12 @@ const server = await createServer({
       if (id.endsWith('.vue')) {
         const { descriptor } = parse(await readFile(id, 'utf8'))
         return (await transformWithEsbuild(
-          compileScript(descriptor, { id: 'catalog-test', inlineTemplate: true }).content,
+          compileScript(descriptor, {
+            id: 'catalog-test',
+            inlineTemplate: true,
+            // The in-memory renderer uses individual nodes for static content as well.
+            templateOptions: { compilerOptions: { hoistStatic: false } },
+          }).content,
           id + '.ts', { loader: 'ts' },
         )).code
       }
@@ -67,12 +72,25 @@ const catalogRows = [
     version: { id: 20, version: 'v1', status: 'AVAILABLE', framework: 'PyTorch', input_description: '单幅 RGB GeoTIFF',
       input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
   { id: 16, model_name: '变化 B', model_type: 'change-detection', description: null, tags: [],
-    production_version_id: null, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [], version: null },
+    production_version_id: 22, updated_at: '2026-10-24T10:00:00Z', business_capabilities: ['binary-change'],
+    version: { id: 22, version: 'v2', status: 'AVAILABLE', framework: 'PyTorch', input_description: '双时相 RGB GeoTIFF',
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
 ]
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
 async function flush() { await setImmediate(); await nextTick() }
-function button(root, label) { return nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === label) }
+function button(root, label) {
+  return nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
+}
+
+function mockNavigator(context, navigator) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator })
+  context.after(() => {
+    if (original === undefined) delete globalThis.navigator
+    else Object.defineProperty(globalThis, 'navigator', original)
+  })
+}
 
 async function mount(admin = false) {
   runtime.queries = []; runtime.updates = []; runtime.uploads = []; runtime.messages = []; runtime.admin = admin
@@ -104,8 +122,9 @@ async function mount(admin = false) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
     } }))
   }
-  app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { emit, slots }) {
+  app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { attrs, emit, slots }) {
     return () => props.modelValue ? h('el-dialog', {
+      ...attrs,
       'onUpdate:modelValue': value => emit('update:modelValue', value),
     }, [slots.default(), slots.footer ? slots.footer() : []]) : null
   } }))
@@ -174,6 +193,96 @@ test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重�
   } finally { app.unmount() }
 })
 
+test('删除受引用模型时按版本显示匿名分组、记录数与任务状态，关闭后清除明细', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '模型仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [
+              { version_id: 20, version: 'v1', accounts: [
+                { scope: 'self', records: [
+                  { record_type: 'identification_history', count: 3 },
+                ] },
+                { scope: 'ordinary_users', records: [
+                  { record_type: 'classification_comparison_history', count: 2 },
+                  { record_type: 'classification_comparison_task', count: 1, status: 'PROCESSING' },
+                  { record_type: 'identification_task', count: 2, status: 'QUEUED' },
+                  { record_type: 'identification_task', count: 1, status: 'RUNNING' },
+                ] },
+              ], system_records: [] },
+              { version_id: 21, version: 'v2', accounts: [
+                { scope: 'other_admins', records: [
+                  { record_type: 'identification_cleanup_pending', count: 1 },
+                ] },
+              ], system_records: [
+                { record_type: 'version_processing', count: 1 },
+              ] },
+            ],
+          },
+        } },
+      }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.ok(dialog, '引用详情应在删除受阻弹窗中显示')
+    assert.match(dialog.title, /土地 A/)
+    assert.match(textOf(dialog), /模型仍被历史结果引用/)
+    const versions = nodes(dialog).filter(node => node.tag === 'section').map(textOf)
+    assert.equal(versions.length, 2)
+    assert.match(versions[0], /版本 v1.*你.*地物识别历史[：\s]*3 条/)
+    assert.match(versions[0], /普通用户合计.*地物分类对比历史[：\s]*2 条/)
+    assert.match(versions[0], /地物分类对比任务（处理中）：1 条/)
+    assert.match(versions[0], /地物识别任务（排队中）：2 条.*地物识别任务（运行中）：1 条/)
+    assert.doesNotMatch(versions[0], /其他管理员合计/)
+    assert.match(versions[1], /版本 v2.*其他管理员合计.*地物识别任务待收尾（尚未完成清理）[：\s]*1 条/)
+    assert.match(versions[1], /版本处理中[：\s]*1 条/)
+    assert.doesNotMatch(versions.join(' '), /undefined/)
+    assert.deepEqual(runtime.deletes, [15])
+    assert.deepEqual(runtime.messages, [])
+
+    button(dialog, '关闭').onClick()
+    await flush()
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      return { cleanup_pending: false }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [15, 15])
+    assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '变化 B 仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [{ version_id: 22, version: 'v2', accounts: [
+              { scope: 'self', records: [{ record_type: 'binary_change_history', count: 1 }] },
+            ], system_records: [] }],
+          },
+        } },
+      }
+    }
+    const otherModel = nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '删除模型')[1]
+    otherModel.onClick()
+    await flush()
+    const binaryDialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(binaryDialog.title, /变化 B/)
+    assert.match(textOf(binaryDialog), /版本 v2.*你.*二值变化检测历史：1 条/)
+    assert.doesNotMatch(textOf(binaryDialog), /普通用户合计|其他管理员合计|待收尾/)
+    assert.deepEqual(runtime.deletes, [15, 15, 16])
+  } finally { app.unmount() }
+})
+
 test('删除时管理员权限撤销会隐藏管理入口并保留错误原因', async () => {
   const { app, root } = await mount(true)
   try {
@@ -214,6 +323,15 @@ test('普通用户看到动态系统目录，不显示编辑、删除或上传�
   } finally { app.unmount() }
 })
 
+test('可用的二值模型在模型目录显示可用于二值变化检测', async () => {
+  const { app, root } = await mount()
+  try {
+    const capabilities = nodes(root).filter(node => node.tag === 'cell').map(node => textOf(node).trim())
+    assert.ok(capabilities.includes('可用于二值变化检测'))
+    assert.equal(capabilities.filter(value => value === '暂不可调用').length, 1)
+  } finally { app.unmount() }
+})
+
 test('管理员上传新模型包，提交文件与目录信息并在完成后刷新目录', async () => {
   const { app, root } = await mount(true)
   try {
@@ -235,6 +353,148 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.ok(textOf(root).includes('上传完成'))
     assert.ok(textOf(root).includes('后台 Worker'))
     assert.equal(nodes(root).some(node => node.loading === true), false)
+  } finally { app.unmount() }
+})
+
+test('两种上传入口的打包说明默认收起、可互斥展开，已选文件仍可上传', async () => {
+  for (const entry of ['上传模型', '追加版本']) {
+    const { app, root } = await mount(true)
+    try {
+      button(root, entry).onClick()
+      await flush()
+      if (entry === '上传模型') {
+        nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
+      }
+      const file = new File(['zip'], 'model.zip', { type: 'application/zip' })
+      nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({ target: { files: [file] } })
+
+      const guide = button(root, '打包说明')
+      assert.ok(guide)
+      assert.equal(guide['aria-expanded'], false)
+      guide.onClick()
+      await flush()
+      assert.equal(guide['aria-expanded'], true)
+      const agent = button(root, '使用 Agent 打包')
+      const manual = button(root, '手工打包')
+      assert.ok(agent && manual)
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], false)
+      assert.equal(button(root, '复制提示词'), undefined)
+      assert.ok(!textOf(root).includes('第一步：新建一个打包文件夹'))
+
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], true)
+      assert.equal(manual['aria-expanded'], false)
+      assert.ok(button(root, '复制提示词'))
+      manual.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], true)
+      assert.equal(button(root, '复制提示词'), undefined)
+      assert.ok(textOf(root).includes('第一步：新建一个打包文件夹'))
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], true)
+      assert.equal(manual['aria-expanded'], false)
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], false)
+
+      guide.onClick()
+      await flush()
+      assert.equal(guide['aria-expanded'], false)
+      assert.ok(!textOf(root).includes('手工打包'))
+
+      button(root, '开始上传').onClick()
+      await flush()
+      assert.equal(runtime.uploads[0].payload.get('file').name, 'model.zip')
+    } finally { app.unmount() }
+  }
+})
+
+test('两种上传入口都把显示的完整 Agent 提示词复制到剪贴板', async context => {
+  const clipboard = []
+  mockNavigator(context, { clipboard: { async writeText(text) { clipboard.push(text) } } })
+  for (const entry of ['上传模型', '追加版本']) {
+    const { app, root } = await mount(true)
+    try {
+      button(root, entry).onClick()
+      await flush()
+      button(root, '打包说明').onClick()
+      await flush()
+      button(root, '使用 Agent 打包').onClick()
+      await flush()
+      const copy = button(root, '复制提示词')
+      assert.ok(copy)
+      const prompt = nodes(root).find(node => node['aria-label'] === 'Agent 提示词')
+      assert.ok(prompt.value)
+      copy.onClick()
+      await flush()
+      assert.equal(clipboard.at(-1), prompt.value)
+      assert.ok(nodes(root).some(node => node.role === 'status' && textOf(node) === '提示词已复制'))
+    } finally { app.unmount() }
+  }
+  assert.equal(clipboard.length, 2)
+  assert.equal(clipboard[0], clipboard[1])
+})
+
+test('剪贴板不可用或拒绝写入时，提示手动复制并保留完整提示词', async context => {
+  const navigator = {}
+  mockNavigator(context, navigator)
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    button(root, '使用 Agent 打包').onClick()
+    await flush()
+    const prompt = nodes(root).find(node => node['aria-label'] === 'Agent 提示词').value
+    for (const clipboard of [undefined, { async writeText() { throw new Error('Permission denied') } }]) {
+      navigator.clipboard = clipboard
+      await assert.doesNotReject(button(root, '复制提示词').onClick())
+      await flush()
+      assert.ok(nodes(root).some(node => node.role === 'status' && textOf(node).includes('手动复制')))
+      assert.equal(nodes(root).find(node => node['aria-label'] === 'Agent 提示词').value, prompt)
+    }
+  } finally { app.unmount() }
+})
+
+test('手工教程的第三步和第四步之间可查看两个配置示例', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    button(root, '手工打包').onClick()
+    await flush()
+    const tutorial = textOf(root)
+    const start = tutorial.indexOf('第三步：填写模型说明和环境依赖')
+    const end = tutorial.indexOf('第四步：让平台能够调用模型')
+    const examples = tutorial.slice(start, end)
+    assert.ok(examples.includes('单期地物识别示例'))
+    assert.ok(examples.includes('双时相变化检测示例'))
+  } finally { app.unmount() }
+})
+
+test('手工教程末尾可下载完整的 LCD-Net 1.1.0 示例', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    assert.equal(nodes(root).some(node => node.tag === 'a' && node.download === 'lcd-net-1.1.0.zip'), false)
+    button(root, '手工打包').onClick()
+    await flush()
+    const tutorial = nodes(root)
+    const lastStep = tutorial.findIndex(node => node.tag === 'h4' && textOf(node) === '第七步：检查后上传')
+    const link = tutorial.slice(lastStep + 1).find(node => node.tag === 'a' && node.download === 'lcd-net-1.1.0.zip')
+    assert.ok(lastStep >= 0 && link)
+    assert.equal(link.href, '/model-package-examples/lcd-net-1.1.0.zip')
   } finally { app.unmount() }
 })
 

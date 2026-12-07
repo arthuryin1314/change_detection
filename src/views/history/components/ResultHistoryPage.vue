@@ -1,18 +1,25 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="DeleteId extends string | number">
+import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/historyDeletion'
+import { getApiErrorMessage } from '@/utils/apiError'
 import type { AreaUnit } from '@/utils/areaUnits'
 import { AREA_UNIT_LABELS } from '@/utils/areaUnits'
 import type {
   HistoryDetailStatus,
   HistoryListStatus,
 } from '@/views/history/resultHistorySession'
+import HistoryDeletionReasons from './HistoryDeletionReasons.vue'
 import HistoryListPanel, { type HistoryListRow } from './HistoryListPanel.vue'
 
-defineProps<{
+const props = defineProps<{
   eyebrow: string
   title: string
   subtitle: string
   backLabel: string
-  rows: HistoryListRow[]
+  rows: HistoryListRow<DeleteId>[]
+  previewDeletion: (ids: DeleteId[]) => Promise<HistoryDeletionPreview<DeleteId>>
+  confirmDeletion: (token: string) => Promise<HistoryDeletionResult<DeleteId>>
   total: number
   page: number
   pageSize: number
@@ -23,6 +30,8 @@ defineProps<{
   detailError: string | null
   detailErrorFallback: string
   emptyDescription: string
+  hideUnit?: boolean
+  filterKey?: string
 }>()
 
 const emit = defineEmits<{
@@ -31,10 +40,93 @@ const emit = defineEmits<{
   pageChange: [page: number]
   retryList: []
   refreshDetail: []
+  deletionCompleted: [deletedIds: DeleteId[]]
 }>()
 
 const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
 const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
+const checkedIds = shallowRef<DeleteId[]>([])
+const deletionDialog = shallowRef<
+  | { status: 'closed' | 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'preview' | 'confirming'; data: HistoryDeletionPreview<DeleteId>; labels: Map<DeleteId, string> }
+>({ status: 'closed' })
+const review = computed(() => {
+  const dialog = deletionDialog.value
+  return dialog.status === 'preview' || dialog.status === 'confirming' ? dialog : null
+})
+const referencedCount = computed(() => review.value === null ? 0
+  : review.value.data.excluded.filter(item => item.reason === 'REFERENCED').length)
+const confirming = computed(() => deletionDialog.value.status === 'confirming')
+const closeLabel = computed(() => deletionDialog.value.status === 'loading'
+  || (review.value !== null && review.value.data.confirmation_token !== null) ? '取消' : '关闭')
+let deletionRevision = 0
+
+function closeDeletionDialog(): void {
+  if (deletionDialog.value.status === 'confirming') return
+  deletionRevision += 1
+  deletionDialog.value = { status: 'closed' }
+}
+
+watch([() => props.page, () => props.filterKey, () => props.listStatus], () => {
+  checkedIds.value = []
+  closeDeletionDialog()
+})
+onBeforeUnmount(() => { deletionRevision += 1 })
+
+async function requestDeletionPreview(): Promise<void> {
+  if (props.listStatus !== 'ready' || deletionDialog.value.status !== 'closed') return
+  const labels = new Map<DeleteId, string>()
+  for (const row of props.rows) {
+    if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) {
+      labels.set(row.deleteId, row.title)
+    }
+  }
+  if (labels.size === 0) return
+  const revision = ++deletionRevision
+  deletionDialog.value = { status: 'loading' }
+  try {
+    const data = await props.previewDeletion([...labels.keys()])
+    if (revision !== deletionRevision) return
+    deletionDialog.value = { status: 'preview', data, labels }
+  } catch (error) {
+    if (revision !== deletionRevision) return
+    deletionDialog.value = { status: 'error', message: getApiErrorMessage(error, '读取删除预览失败') }
+  }
+}
+
+async function submitDeletion(): Promise<void> {
+  const preview = deletionDialog.value
+  if (preview.status !== 'preview' || preview.data.confirmation_token === null) return
+  const revision = ++deletionRevision
+  deletionDialog.value = { ...preview, status: 'confirming' }
+  try {
+    const data = await props.confirmDeletion(preview.data.confirmation_token)
+    if (revision !== deletionRevision) return
+    checkedIds.value = []
+    deletionDialog.value = { status: 'closed' }
+    emit('deletionCompleted', data.deleted_ids)
+    const message = `已删除 ${data.deleted_ids.length} 条，跳过 ${data.skipped.length} 条。`
+    if (data.skipped.length === 0) {
+      ElMessage({ type: 'success', message })
+      return
+    }
+    ElMessage({
+      type: 'warning',
+      message: h('div', {
+        style: { maxWidth: 'min(520px, 70vw)', maxHeight: '45vh', overflowY: 'auto', lineHeight: 1.5 },
+      }, [
+        h('div', message),
+        h(HistoryDeletionReasons, { entries: data.skipped, labels: preview.labels }),
+      ]),
+      duration: 10000,
+      showClose: true,
+    })
+  } catch (error) {
+    if (revision !== deletionRevision) return
+    deletionDialog.value = { status: 'error', message: getApiErrorMessage(error, '未能确认删除结果') }
+  }
+}
 </script>
 
 <template>
@@ -50,7 +142,8 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
         </p>
       </div>
       <div class="header-actions">
-        <label>
+        <slot name="header-actions" />
+        <label v-if="!hideUnit">
           <span>显示单位</span>
           <el-select v-model="selectedUnit">
             <el-option
@@ -69,6 +162,7 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
 
     <div class="history-grid">
       <HistoryListPanel
+        v-model:checked-ids="checkedIds"
         :rows="rows"
         :total="total"
         :page="page"
@@ -79,6 +173,7 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
         @open="emit('open', $event)"
         @page-change="emit('pageChange', $event)"
         @retry="emit('retryList')"
+        @preview-deletion="requestDeletionPreview"
       />
 
       <section class="detail-shell">
@@ -113,6 +208,66 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
         </div>
       </section>
     </div>
+
+    <el-dialog
+      v-if="deletionDialog.status !== 'closed'"
+      :model-value="true"
+      title="删除历史预览"
+      width="min(560px, 92vw)"
+      :show-close="!confirming"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!confirming"
+      :before-close="closeDeletionDialog"
+    >
+      <p
+        v-if="deletionDialog.status === 'loading'"
+        role="status"
+      >
+        正在检查所选记录…
+      </p>
+      <p
+        v-else-if="deletionDialog.status === 'error'"
+        role="alert"
+      >
+        {{ deletionDialog.message }}
+      </p>
+      <template v-else-if="review !== null">
+        <p>已选 {{ review.labels.size }} 条，可删除 {{ review.data.deletable_ids.length }} 条，无法删除 {{ review.data.excluded.length }} 条（被引用 {{ referencedCount }} 条）。</p>
+        <template v-if="review.data.deletable_ids.length > 0">
+          <ul>
+            <li
+              v-for="id in review.data.deletable_ids"
+              :key="id"
+            >
+              {{ review.labels.get(id) }}
+            </li>
+          </ul>
+          <p>删除后无法恢复。</p>
+        </template>
+        <HistoryDeletionReasons
+          v-if="review.data.excluded.length > 0"
+          :entries="review.data.excluded"
+          :labels="review.labels"
+        />
+      </template>
+      <template #footer>
+        <el-button
+          :disabled="confirming"
+          @click="closeDeletionDialog"
+        >
+          {{ closeLabel }}
+        </el-button>
+        <el-button
+          v-if="review !== null && review.data.confirmation_token !== null"
+          type="danger"
+          :disabled="confirming"
+          :loading="confirming"
+          @click="submitDeletion"
+        >
+          确认删除 {{ review.data.deletable_ids.length }} 条
+        </el-button>
+      </template>
+    </el-dialog>
   </main>
 </template>
 
@@ -161,6 +316,7 @@ const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
   display: flex;
   align-items: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .header-actions label {

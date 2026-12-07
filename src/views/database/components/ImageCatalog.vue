@@ -34,7 +34,6 @@ async function refresh(): Promise<void> {
   } catch (error) {
     if (sequence !== refreshSequence) return
     console.error(error)
-    ElMessage.error('影像目录加载失败，请稍后重试')
   }
 }
 

@@ -1,8 +1,10 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="DeleteId extends string | number">
+import { computed } from 'vue'
 import type { HistoryListStatus } from '../resultHistorySession'
 
-export interface HistoryListRow {
+export interface HistoryListRow<DeleteId> {
   id: string | number
+  deleteId: DeleteId | null
   title: string
   subtitle: string
   completedAt: string | null
@@ -10,8 +12,8 @@ export interface HistoryListRow {
   statusType: 'success' | 'warning' | 'info'
 }
 
-defineProps<{
-  rows: HistoryListRow[]
+const props = defineProps<{
+  rows: HistoryListRow<DeleteId>[]
   total: number
   page: number
   pageSize: number
@@ -24,7 +26,24 @@ const emit = defineEmits<{
   open: [id: string | number]
   pageChange: [page: number]
   retry: []
+  previewDeletion: []
 }>()
+
+const checkedIds = defineModel<DeleteId[]>('checkedIds', { required: true })
+const selectableIds = computed(() => props.rows.flatMap(row => row.deleteId === null ? [] : [row.deleteId]))
+const allChecked = computed(() => selectableIds.value.every(id => checkedIds.value.includes(id)))
+
+function selectPage(event: Event): void {
+  if (props.status !== 'ready') return
+  checkedIds.value = (event.target as HTMLInputElement).checked ? selectableIds.value : []
+}
+
+function selectRow(id: DeleteId, event: Event): void {
+  if (props.status !== 'ready') return
+  checkedIds.value = (event.target as HTMLInputElement).checked
+    ? [...checkedIds.value, id]
+    : checkedIds.value.filter(checkedId => checkedId !== id)
+}
 
 function formatDate(value: string | null): string {
   if (value === null) return '完成时间未记录'
@@ -50,6 +69,31 @@ function formatDate(value: string | null): string {
         <h2>已保存结果</h2>
       </div>
       <span>{{ total }} 条</span>
+    </div>
+
+    <div
+      v-if="status === 'ready' && selectableIds.length > 0"
+      class="deletion-toolbar"
+    >
+      <label>
+        <input
+          type="checkbox"
+          aria-label="全选本页"
+          :checked="allChecked"
+          :indeterminate.prop="checkedIds.length > 0 && !allChecked"
+          @change="selectPage"
+        >
+        全选本页
+      </label>
+      <el-button
+        size="small"
+        type="danger"
+        plain
+        :disabled="checkedIds.length === 0"
+        @click="emit('previewDeletion')"
+      >
+        预览删除
+      </el-button>
     </div>
 
     <el-alert
@@ -82,26 +126,38 @@ function formatDate(value: string | null): string {
       v-loading="status === 'loading'"
       class="result-list"
     >
-      <button
+      <div
         v-for="row in rows"
         :key="row.id"
-        type="button"
-        class="result-card"
-        :class="{ selected: selectedId === row.id }"
-        @click="emit('open', row.id)"
+        class="result-row"
       >
-        <span class="card-copy">
-          <strong>{{ row.title }}</strong>
-          <small>{{ row.subtitle }}</small>
-          <time>{{ formatDate(row.completedAt) }}</time>
-        </span>
-        <el-tag
-          :type="row.statusType"
-          effect="plain"
+        <input
+          v-if="row.deleteId !== null"
+          type="checkbox"
+          :aria-label="`选择 ${row.title}`"
+          :checked="checkedIds.includes(row.deleteId)"
+          :disabled="status !== 'ready'"
+          @change="selectRow(row.deleteId, $event)"
         >
-          {{ row.statusLabel }}
-        </el-tag>
-      </button>
+        <button
+          type="button"
+          class="result-card"
+          :class="{ selected: selectedId === row.id }"
+          @click="emit('open', row.id)"
+        >
+          <span class="card-copy">
+            <strong>{{ row.title }}</strong>
+            <small>{{ row.subtitle }}</small>
+            <time>{{ formatDate(row.completedAt) }}</time>
+          </span>
+          <el-tag
+            :type="row.statusType"
+            effect="plain"
+          >
+            {{ row.statusLabel }}
+          </el-tag>
+        </button>
+      </div>
       <div
         v-if="rows.length === 0"
         class="loading-placeholder"
@@ -169,8 +225,23 @@ function formatDate(value: string | null): string {
   gap: 10px;
 }
 
+.deletion-toolbar,
+.deletion-toolbar label,
+.result-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.deletion-toolbar {
+  margin-bottom: 12px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
 .result-card {
   display: flex;
+  min-width: 0;
   width: 100%;
   padding: 13px;
   align-items: center;

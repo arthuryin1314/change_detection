@@ -31,17 +31,24 @@ const server = await createServer({
         items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'], framework: 'PyTorch' }], total: 1
       })`
       if (id.endsWith('/api/identificationResults.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'
-      if (id.endsWith('/api/changeResults.ts')) return `
-        export const createChangeResult = payload => globalThis.__changePageErrors.create(payload)
-        export const retryChangeResult = () => { throw new Error('unexpected retry') }
-        export const getChangeResult = () => { throw new Error('unexpected poll') }
+      if (id.endsWith('/utils/request.ts')) return `
+        export default {
+          post(url, payload) {
+            if (url === '/change-results') return globalThis.__changePageErrors.create(payload)
+            throw new Error('Unexpected POST: ' + url)
+          },
+          get(url, config) {
+            if (url === '/change-results/history/181/vector') return globalThis.__changePageErrors.vector(config)
+            throw new Error('Unexpected GET: ' + url)
+          },
+        }
       `
       if (id.endsWith('/ImageSelectionTable.vue')) return `import { defineComponent, h } from 'vue';
         export default defineComponent({ emits: ['select'], setup(_, { emit }) {
           globalThis.__changePageErrors.selectors.push(image => emit('select', image))
           return () => h('div')
         } })`
-      if (['/ChangeReportPreview.vue', '/ChangeResultVisualization.vue', '/ChangeMatrixSummary.vue'].some(name => id.endsWith(name))) {
+      if (['/ChangeReportPreview.vue', '/ChangeResultVisualization.vue'].some(name => id.endsWith(name))) {
         return 'export default { render() { return null } }'
       }
       if (id.endsWith('.vue')) {
@@ -84,7 +91,7 @@ async function mount(create) {
   runtime.create = create
   const root = { children: [] }
   const app = renderer.createApp(Page)
-  for (const name of ['el-button', 'el-select', 'el-option']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
     } }))
@@ -98,14 +105,17 @@ async function mount(create) {
   const selects = nodes(root).filter(node => node.tag === 'el-select')
   selects[0]['onUpdate:modelValue'](10)
   await flush()
-  runtime.selectors[0]({ id: 1, image_name: '变化前' })
-  runtime.selectors[1]({ id: 2, image_name: '变化后' })
+  runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+  runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
   await flush()
+  const detectButton = () => {
+    const matrix = nodes(root).find(node => node.class === 'matrix-panel')
+    return nodes(matrix).find(node => node.tag === 'el-button' && node.type === 'primary')
+  }
   return {
-    app, root,
+    app, root, detectButton,
     async detect() {
-      const matrix = nodes(root).find(node => node.class === 'matrix-panel')
-      const button = nodes(matrix).find(node => node.tag === 'el-button' && node.type === 'primary')
+      const button = detectButton()
       assert.equal(button.disabled, false)
       button.onClick()
       await flush()
@@ -127,6 +137,98 @@ function unavailable() {
 test.after(async () => {
   delete globalThis.__changePageErrors
   await server.close()
+})
+
+test('地物分类对比要求重选同一条影像，同日的不同记录可以提交', async () => {
+  const submitted = []
+  const context = await mount(async payload => {
+    submitted.push(payload)
+    throw unavailable()
+  })
+  try {
+    runtime.selectors[1]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    await flush()
+    assert.equal(context.detectButton().disabled, true)
+    assert.ok(nodes(context.root).some(node => typeof node.text === 'string'
+      && node.text.trim() === '两期影像不能选择同一条记录，请重新选择。'))
+    assert.deepEqual(submitted, [])
+
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+    await context.detect()
+    assert.deepEqual(submitted.map(payload => [payload.before_image_id, payload.after_image_id]), [[1, 2]])
+  } finally { context.app.unmount() }
+})
+
+function completedChange(payload, swappedArea) {
+  const classes = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地'].map((name, id) => ({ id, name }))
+  const snapshot = period => ({
+    status: 'SUCCEEDED', result_id: period, identity_sha256: `${period}-identity`,
+    area_status: 'SUCCEEDED', class_area_m2: [10000, 10000, 10000, 10000, 10000, 10000],
+  })
+  const before = snapshot('before')
+  const after = snapshot('after')
+  return {
+    status: 'SUCCEEDED', request_id: payload.request_id, result_id: 181,
+    inputs: payload, periods: { before, after }, before, after, classes,
+    calculated_at: '2026-09-10T00:00:05Z', common_valid_area_m2: 60000,
+    matrix_m2: [
+      [10000 - swappedArea, swappedArea, 0, 0, 0, 0],
+      [swappedArea, 10000 - swappedArea, 0, 0, 0, 0],
+      [0, 0, 10000, 0, 0, 0],
+      [0, 0, 0, 10000, 0, 0],
+      [0, 0, 0, 0, 10000, 0],
+      [0, 0, 0, 0, 0, 10000],
+    ],
+  }
+}
+
+test('分类矩阵全为对角项时提示零变化并展示成功结果，等面积空间互换时没有零变化提示', async () => {
+  const message = '检测完成，未发现变化（0 个图斑）'
+  for (const [swappedArea, expectsMessage] of [[0, true], [5000, false]]) {
+    const context = await mount(async payload => completedChange(payload, swappedArea))
+    try {
+      await context.detect()
+      const rendered = nodes(context.root)
+      assert.equal(rendered.some(node => typeof node.text === 'string' && node.text.trim() === message), expectsMessage)
+      assert.ok(rendered.some(node => node.tag === 'table'))
+      assert.ok(rendered.some(node => node.class === 'report-card'))
+      assert.deepEqual(runtime.messages, [])
+    } finally { context.app.unmount() }
+  }
+})
+
+test('分类对比完成后可从结果页选择和下载两种矢量格式', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  const formats = []
+  runtime.vector = async config => {
+    assert.equal(config.responseType, 'blob')
+    assert.equal(config.timeout, 300_000)
+    formats.push(config.params.format)
+    return new Blob(['saved vector'])
+  }
+  const downloads = []
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  try {
+    assert.ok(!nodes(context.root).some(node => node['aria-label'] === '矢量格式'))
+    await context.detect()
+    const select = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
+    assert.ok(select, '成功结果应提供矢量格式选择')
+    assert.deepEqual(nodes(select).filter(node => node.tag === 'option').map(node => node.text.trim()),
+      ['GeoPackage', 'Shapefile ZIP'])
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    assert.ok(button)
+    button.onClick()
+    await flush()
+    select.onChange({ target: { value: 'shp' } })
+    button.onClick()
+    await flush()
+    assert.deepEqual(formats, ['gpkg', 'shp'])
+    assert.deepEqual(downloads, ['classification-change-181.gpkg', 'classification-change-181.zip'])
+  } finally {
+    delete globalThis.document
+    context.app.unmount()
+  }
 })
 
 test('开始检测收到 503 后弹出服务端原因，同时保留面板中的错误信息', async () => {

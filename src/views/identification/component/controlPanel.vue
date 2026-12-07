@@ -11,6 +11,7 @@ const props = defineProps<{
   selectedModelId: number | null
   isIdentifying: boolean
   identificationStatus: string
+  identificationFailure: string | null
   hasResult: boolean
 }>()
 
@@ -35,14 +36,6 @@ function handleModelChange(modelId: number | null) {
   emit('selectModel', modelId)
 }
 
-function clearImage() {
-  emit('selectImage', null)
-}
-
-function clearModel() {
-  emit('selectModel', null)
-}
-
 function identify() {
   emit('identify')
 }
@@ -59,10 +52,10 @@ function identify() {
         <el-select
           :model-value="props.selectedImageId"
           clearable
+          :value-on-clear="null"
           placeholder="请选择影像"
           style="width: 240px"
           @change="handleImageChange"
-          @clear="clearImage"
         >
           <el-option
             v-for="item in props.images"
@@ -74,10 +67,10 @@ function identify() {
         <el-select
           :model-value="props.selectedModelId"
           clearable
+          :value-on-clear="null"
           placeholder="请选择模型"
           style="width: 240px"
           @change="handleModelChange"
-          @clear="clearModel"
         >
           <el-option
             v-for="item in props.models"
@@ -93,6 +86,12 @@ function identify() {
         role="status"
       >
         {{ props.identificationStatus }}
+      </p>
+      <p
+        v-else-if="props.identificationFailure !== null"
+        class="identification-status identification-failure"
+      >
+        {{ props.identificationFailure }}
       </p>
       <template #footer>
         <el-button
@@ -137,5 +136,9 @@ function identify() {
     color: var(--el-text-color-secondary);
     font-size: 13px;
     line-height: 1.5;
+}
+
+.identification-failure {
+    color: var(--el-color-danger);
 }
 </style>

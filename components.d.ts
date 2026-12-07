@@ -48,6 +48,7 @@ declare module 'vue' {
     ElUpload: typeof import('element-plus/es')['ElUpload']
     ImageSelectionTable: typeof import('./src/components/image/ImageSelectionTable.vue')['default']
     MapTools: typeof import('./src/components/map/MapTools.vue')['default']
+    ResultVectorExport: typeof import('./src/components/ResultVectorExport.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
   }

@@ -2,6 +2,7 @@ import databaseRouter from './database'
 import changeDetectionRouter from './changeDetection'
 import statisticRouter from './statistic'
 import modelDatabaseRouter from './modelDatabase'
+import userManagementRouter from './userManagement'
 import type { RouteRecordRaw } from 'vue-router'
 
 const layoutRouter = {
@@ -13,7 +14,8 @@ const layoutRouter = {
     databaseRouter,
     changeDetectionRouter,
     statisticRouter,
-    modelDatabaseRouter
+    modelDatabaseRouter,
+    userManagementRouter,
   ]
 } satisfies RouteRecordRaw
 

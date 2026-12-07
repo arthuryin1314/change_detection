@@ -1,0 +1,35 @@
+<script setup lang="ts" generic="DeleteId extends string | number">
+import type { HistoryDeletionExclusion } from '@/types/historyDeletion'
+
+defineProps<{
+  entries: HistoryDeletionExclusion<DeleteId>[]
+  labels: ReadonlyMap<DeleteId, string>
+}>()
+</script>
+
+<template>
+  <ul>
+    <li
+      v-for="entry in entries"
+      :key="entry.result_id"
+    >
+      {{ labels.get(entry.result_id) }}：{{ entry.reason === 'REFERENCED' ? '仍被分类对比引用' : '记录已不存在或无法访问' }}
+      <ul v-if="entry.references.length > 0">
+        <li
+          v-for="reference in entry.references"
+          :key="reference.result_id"
+        >
+          {{ reference.before_image_name ?? '前期名称未记录' }} → {{ reference.after_image_name ?? '后期名称未记录' }}
+          （对比 #{{ reference.result_id }}）
+        </li>
+      </ul>
+    </li>
+  </ul>
+</template>
+
+<style scoped>
+ul {
+  padding-inline-start: 1.25em;
+  overflow-wrap: anywhere;
+}
+</style>

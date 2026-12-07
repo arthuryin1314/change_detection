@@ -2,10 +2,12 @@ import request from '@/utils/request'
 import type {
   AuthResult,
   LoginPayload,
+  ManagedUser,
   RegisterPayload,
   UpdatePasswordPayload,
   UpdateUserInfoPayload,
   User,
+  UserRoleFilter,
 } from '@/types/user'
 
 export function register(user: RegisterPayload): Promise<AuthResult> {
@@ -18,6 +20,14 @@ export function login(user: LoginPayload): Promise<AuthResult> {
 
 export function getUserInfo(): Promise<User> {
   return request.get<User>('/users/info')
+}
+
+export function listManagedUsers(role: UserRoleFilter, signal: AbortSignal): Promise<ManagedUser[]> {
+  return request.get<ManagedUser[]>('/users/manage', { params: { role }, signal, silentError: true })
+}
+
+export function promoteUser(id: number): Promise<null> {
+  return request.post<null>(`/users/${id}/promote`)
 }
 
 export function updateUserInfo(data: UpdateUserInfoPayload): Promise<User> {

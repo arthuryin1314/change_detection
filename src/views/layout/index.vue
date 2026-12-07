@@ -9,13 +9,14 @@ import {
   QuestionFilled,
   HomeFilled,
   DataAnalysis,
+  UserFilled,
   Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
-import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
+import type { UpdatePasswordPayload, UpdateUserInfoPayload } from '@/types/user'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string
@@ -28,9 +29,9 @@ defineOptions({
 })
 // 页面初始化
 const userStore = useUsersStore()
-const userInfo = ref<User | null>(null)
 const route = useRoute()
 const router = useRouter()
+const profileLoaded = ref(false)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -49,22 +50,20 @@ const breadcrumbs = computed(() => {
   return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
 /**
- * 拉取当前登录用户信息，同步更新 userInfo、store 及表单初始值
+ * 拉取当前登录用户信息，同步更新 store 及表单初始值
  */
 async function getInfo() {
   const user = await getUserInfo()
-  userInfo.value = user
   userStore.userInfo = user
   userInfoForm.value.username = user.username || ''
   userInfoForm.value.telNum = user.telNum || ''
+  profileLoaded.value = true
 }
 onMounted(async () => {
   await getInfo()
 })
-const avatarText = computed(() => {
-  const username = userInfo.value?.username || ''
-  return username.charAt(0).toUpperCase()
-})
+const avatarText = computed(() => userStore.userInfo?.username.charAt(0).toUpperCase() ?? '')
+const isAdmin = computed(() => userStore.userInfo?.is_admin)
 //用户信息设置和退出登录和修改密码
 const formRef = ref<FormInstance>()
 const passFormRef = ref<FormInstance>()
@@ -238,15 +237,32 @@ function passBtnOk() {
           <el-menu-item index="/changeDetection/identification">
             地物识别
           </el-menu-item>
-          <el-menu-item index="/changeDetection/change">
-            变化检测
-          </el-menu-item>
+          <el-sub-menu index="/changeDetection/change-modes">
+            <template #title>
+              变化检测
+            </template>
+            <el-menu-item index="/changeDetection/change">
+              地物分类对比
+            </el-menu-item>
+            <el-menu-item index="/changeDetection/binary-change">
+              二值变化检测
+            </el-menu-item>
+          </el-sub-menu>
         </el-sub-menu>
         <el-menu-item index="/statistic">
           <el-icon>
             <PieChart />
           </el-icon>
           <span>变化检测结果统计分析</span>
+        </el-menu-item>
+        <el-menu-item
+          v-if="profileLoaded && isAdmin"
+          index="/userManagement"
+        >
+          <el-icon>
+            <UserFilled />
+          </el-icon>
+          <span>用户管理</span>
         </el-menu-item>
       </el-menu>
     </aside>
@@ -272,12 +288,33 @@ function passBtnOk() {
           <el-icon class="header-icon">
             <QuestionFilled />
           </el-icon>
-          <el-avatar
-            :size="40"
-            class="user-avatar"
+          <button
+            type="button"
+            class="user-avatar-trigger"
+            :class="{ 'is-admin': isAdmin }"
+            aria-label="查看个人资料"
+            @click="handleUserCommand('revise')"
           >
-            {{ avatarText }}
-          </el-avatar>
+            <el-avatar
+              :size="40"
+              class="user-avatar"
+            >
+              {{ avatarText }}
+            </el-avatar>
+            <svg
+              v-if="isAdmin"
+              class="user-avatar-crown"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M2.5 5.5 6 8l2-4 2 4 3.5-2.5-1.25 6.25h-8.5L2.5 5.5Zm2 8h7" />
+            </svg>
+          </button>
           <el-dropdown
             class="user-dropdown"
             popper-class="user-dropdown-menu"
@@ -358,6 +395,14 @@ function passBtnOk() {
           v-model="userInfoForm.telNum"
           autocomplete="off"
         />
+      </el-form-item>
+      <el-form-item
+        v-if="isAdmin !== undefined"
+        label="身份"
+        :label-width="formLabelWidth"
+        class="profile-form-item"
+      >
+        <span>{{ isAdmin ? '管理员' : '普通用户' }}</span>
       </el-form-item>
     </el-form>
     <template #footer>
@@ -526,6 +571,36 @@ function passBtnOk() {
   font-size: 36px;
   color: #70829b;
   cursor: pointer;
+}
+
+.user-avatar-trigger {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.user-avatar-trigger.is-admin {
+  color: #d28a22;
+  box-shadow: 0 0 0 1px #fff, 0 0 0 2px currentColor;
+}
+
+.user-avatar-trigger:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 4px;
+}
+
+.user-avatar-crown {
+  position: absolute;
+  top: -6px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
 }
 
 .user-avatar :deep(.el-avatar__text) {

@@ -4,7 +4,7 @@ const changeRouter = {
   path:'change',
   name:'Change',
   meta: {
-    title: '变化检测'
+    title: '地物分类对比'
   },
   component:()=>import('@/views/change/index.vue'),
 } satisfies RouteRecordRaw

@@ -2,12 +2,17 @@ export interface User {
   id: number
   username: string
   telNum: string
+  is_admin: boolean
 }
+
+export type ManagedUser = Pick<User, 'id' | 'username' | 'is_admin'>
+export type UserRoleFilter = 'all' | 'user' | 'admin'
 
 export interface RegisterPayload {
   name: string
   telNum: string
   password: string
+  is_admin: boolean
 }
 
 export interface LoginPayload {
