@@ -43,25 +43,25 @@ export type ModelDeletionRecordType =
   | 'identification_task'
   | 'classification_comparison_task'
   | 'binary_change_task'
-  | 'binary_change_failed'
   | 'identification_cleanup_pending'
   | 'binary_change_cleanup_pending'
   | 'identification_retry'
   | 'version_processing'
   | 'build_cleanup_pending'
 
+export type ModelDeletionAccountScope = 'self' | 'ordinary_users' | 'other_admins'
+export type ModelDeletionTaskStatus = 'QUEUED' | 'RUNNING' | 'PROCESSING'
+
 interface ModelDeletionRecordCount {
   record_type: ModelDeletionRecordType
   count: number
+  status?: ModelDeletionTaskStatus
 }
 
-type ModelDeletionAccount = {
-  user_id: number
+interface ModelDeletionAccount {
+  scope: ModelDeletionAccountScope
   records: ModelDeletionRecordCount[]
-} & (
-  | { is_self: true; username: null; phone: null }
-  | { is_self: false; username: string; phone: string }
-)
+}
 
 export interface ModelDeletionVersionReferences {
   version_id: number

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type { ModelDeletionRecordType, ModelDeletionVersionReferences } from '@/types/model'
+import type {
+  ModelDeletionAccountScope, ModelDeletionRecordType, ModelDeletionTaskStatus, ModelDeletionVersionReferences,
+} from '@/types/model'
 
 defineProps<{
   modelName: string
@@ -9,6 +11,18 @@ defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 
+const scopeLabels: Record<ModelDeletionAccountScope, string> = {
+  self: '你',
+  ordinary_users: '普通用户合计',
+  other_admins: '其他管理员合计',
+}
+
+const taskStatusLabels: Record<ModelDeletionTaskStatus, string> = {
+  QUEUED: '排队中',
+  RUNNING: '运行中',
+  PROCESSING: '处理中',
+}
+
 const recordLabels: Record<ModelDeletionRecordType, string> = {
   identification_history: '地物识别历史',
   classification_comparison_history: '地物分类对比历史',
@@ -16,9 +30,8 @@ const recordLabels: Record<ModelDeletionRecordType, string> = {
   identification_task: '地物识别任务',
   classification_comparison_task: '地物分类对比任务',
   binary_change_task: '二值变化检测任务',
-  binary_change_failed: '失败的二值变化检测任务',
-  identification_cleanup_pending: '待清理的地物识别任务',
-  binary_change_cleanup_pending: '待清理的二值变化检测任务',
+  identification_cleanup_pending: '地物识别任务待收尾（尚未完成清理）',
+  binary_change_cleanup_pending: '二值变化检测任务待收尾（尚未完成清理）',
   identification_retry: '可重试的地物识别任务',
   version_processing: '版本处理中',
   build_cleanup_pending: '待清理的构建记录',
@@ -45,21 +58,16 @@ const recordLabels: Record<ModelDeletionRecordType, string> = {
         <h3>版本 {{ version.version }}</h3>
         <div
           v-for="account in version.accounts"
-          :key="account.user_id"
+          :key="account.scope"
           class="reference-group"
         >
-          <h4 v-if="account.is_self">
-            你
-          </h4>
-          <h4 v-else>
-            {{ account.username }}（<span class="reference-phone">{{ account.phone }}</span>）
-          </h4>
+          <h4>{{ scopeLabels[account.scope] }}</h4>
           <ul>
             <li
               v-for="record in account.records"
-              :key="record.record_type"
+              :key="`${record.record_type}:${record.status}`"
             >
-              {{ recordLabels[record.record_type] }}：{{ record.count }} 条
+              {{ recordLabels[record.record_type] }}{{ record.status ? `（${taskStatusLabels[record.status]}）` : '' }}：{{ record.count }} 条
             </li>
           </ul>
         </div>
@@ -102,5 +110,4 @@ const recordLabels: Record<ModelDeletionRecordType, string> = {
 .reference-group { margin-top: 8px; }
 .reference-group h4 { margin: 0; }
 .reference-group ul { margin: 4px 0 0; padding-inline-start: 1.25em; }
-.reference-phone { white-space: nowrap; }
 </style>

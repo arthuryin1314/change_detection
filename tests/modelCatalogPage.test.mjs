@@ -193,7 +193,7 @@ test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重�
   } finally { app.unmount() }
 })
 
-test('删除受引用模型时按版本展示本账号、其他账号及各类记录数，关闭后清除明细', async () => {
+test('删除受引用模型时按版本显示匿名分组、记录数与任务状态，关闭后清除明细', async () => {
   const { app, root } = await mount(true)
   try {
     runtime.remove = async id => {
@@ -205,16 +205,21 @@ test('删除受引用模型时按版本展示本账号、其他账号及各类�
             error_code: 'MODEL_DELETE_REFERENCED',
             versions: [
               { version_id: 20, version: 'v1', accounts: [
-                { user_id: 1, is_self: true, username: null, phone: null, records: [
+                { scope: 'self', records: [
                   { record_type: 'identification_history', count: 3 },
                 ] },
-                { user_id: 2, is_self: false, username: '测试账号乙', phone: '13800001234', records: [
+                { scope: 'ordinary_users', records: [
                   { record_type: 'classification_comparison_history', count: 2 },
-                  { record_type: 'binary_change_history', count: 1 },
-                  { record_type: 'binary_change_failed', count: 1 },
+                  { record_type: 'classification_comparison_task', count: 1, status: 'PROCESSING' },
+                  { record_type: 'identification_task', count: 2, status: 'QUEUED' },
+                  { record_type: 'identification_task', count: 1, status: 'RUNNING' },
                 ] },
               ], system_records: [] },
-              { version_id: 21, version: 'v2', accounts: [], system_records: [
+              { version_id: 21, version: 'v2', accounts: [
+                { scope: 'other_admins', records: [
+                  { record_type: 'identification_cleanup_pending', count: 1 },
+                ] },
+              ], system_records: [
                 { record_type: 'version_processing', count: 1 },
               ] },
             ],
@@ -231,21 +236,50 @@ test('删除受引用模型时按版本展示本账号、其他账号及各类�
     const versions = nodes(dialog).filter(node => node.tag === 'section').map(textOf)
     assert.equal(versions.length, 2)
     assert.match(versions[0], /版本 v1.*你.*地物识别历史[：\s]*3 条/)
-    assert.match(versions[0], /测试账号乙.*13800001234.*地物分类对比历史[：\s]*2 条.*二值变化检测历史[：\s]*1 条/)
-    assert.match(versions[0], /失败的二值变化检测任务[：\s]*1 条/)
-    assert.match(versions[1], /版本 v2.*版本处理中[：\s]*1 条/)
-    assert.doesNotMatch(versions[1], /测试账号乙|13800001234/)
+    assert.match(versions[0], /普通用户合计.*地物分类对比历史[：\s]*2 条/)
+    assert.match(versions[0], /地物分类对比任务（处理中）：1 条/)
+    assert.match(versions[0], /地物识别任务（排队中）：2 条.*地物识别任务（运行中）：1 条/)
+    assert.doesNotMatch(versions[0], /其他管理员合计/)
+    assert.match(versions[1], /版本 v2.*其他管理员合计.*地物识别任务待收尾（尚未完成清理）[：\s]*1 条/)
+    assert.match(versions[1], /版本处理中[：\s]*1 条/)
+    assert.doesNotMatch(versions.join(' '), /undefined/)
     assert.deepEqual(runtime.deletes, [15])
     assert.deepEqual(runtime.messages, [])
 
     button(dialog, '关闭').onClick()
     await flush()
-    runtime.remove = async () => { throw { isAxiosError: true, response: { status: 409, data: { detail: '变化 B 暂时不能删除' } } } }
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      return { cleanup_pending: false }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [15, 15])
+    assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '变化 B 仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [{ version_id: 22, version: 'v2', accounts: [
+              { scope: 'self', records: [{ record_type: 'binary_change_history', count: 1 }] },
+            ], system_records: [] }],
+          },
+        } },
+      }
+    }
     const otherModel = nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '删除模型')[1]
     otherModel.onClick()
     await flush()
-    assert.match(textOf(root), /变化 B 暂时不能删除/)
-    assert.doesNotMatch(textOf(root), /测试账号乙|13800001234/)
+    const binaryDialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(binaryDialog.title, /变化 B/)
+    assert.match(textOf(binaryDialog), /版本 v2.*你.*二值变化检测历史：1 条/)
+    assert.doesNotMatch(textOf(binaryDialog), /普通用户合计|其他管理员合计|待收尾/)
+    assert.deepEqual(runtime.deletes, [15, 15, 16])
   } finally { app.unmount() }
 })
 
