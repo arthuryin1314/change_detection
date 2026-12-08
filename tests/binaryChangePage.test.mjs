@@ -211,8 +211,8 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       return pdf
     }
     assert.equal(path, '/models/list')
-    const { page, pageSize, business } = options.params
-    assert.equal(business, 'binary-change')
+    const { page, pageSize } = options.params
+    assert.deepEqual(options.params, { page, pageSize: 100, business: 'binary-change' })
     pages.push(page)
     return {
       items: catalog.slice((page - 1) * pageSize, page * pageSize),
