@@ -5,6 +5,11 @@ import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
 import { get as getProjection, transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import {
+  buildClassificationRenderParams,
+  createClassificationImageSource,
+  type ClassificationRenderGrid,
+} from '@/components/map/classificationRender'
 import type { MapScene } from '@/stores/mapView'
 import {
   getChangeHistoryArtifact,
@@ -67,7 +72,7 @@ let abortController: AbortController | null = null
 let mapFitted = false
 type ArtifactKey = 'transition_geotiff' | 'visualization_png' | 'legend'
 
-const resultGrid = computed(() => {
+const resultGrid = computed<ClassificationRenderGrid | null>(() => {
   const grid = props.result.grid
   if (
     grid === undefined
@@ -78,7 +83,7 @@ const resultGrid = computed(() => {
   ) return null
   const [minX, minY, maxX, maxY] = grid.bounds
   if (maxX <= minX || maxY <= minY) return null
-  return { crs: grid.crs, bounds: [minX, minY, maxX, maxY] as [number, number, number, number] }
+  return { crs: grid.crs, bounds: [minX, minY, maxX, maxY] }
 })
 
 const legacyMessage = computed(() => legacyTransitionMessage(props.result))
@@ -201,13 +206,7 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
   state.loading = true
   const size = renderSize()
   const classes = result.classes.map(item => item.id)
-  const params = {
-    bbox: grid.bounds.join(','),
-    width: size.width,
-    height: size.height,
-    srs: grid.crs,
-    classes,
-  }
+  const params = buildClassificationRenderParams(grid, size, classes)
   try {
     const blob = await renderIdentificationResult(result[period].result_id, params)
     if (revision !== requestRevision || signal.aborted) return
@@ -279,14 +278,16 @@ function removeLayers(): void {
   for (const layer of transitionLayers.splice(0)) map.removeLayer(layer)
 }
 
-function addLayer(url: string | null, opacity: number, zIndex: number): void {
+function addLayer(url: string | null, opacity: number, zIndex: number, kind: 'transition' | 'classification'): void {
   const map = mapInstance.value
   const grid = resultGrid.value
   if (map === null || grid === null || url === null) return
   const projection = getProjection(grid.crs)
   if (projection === null) return
   const layer = new ImageLayer({
-    source: new ImageStatic({ url, imageExtent: grid.bounds, projection }),
+    source: kind === 'classification'
+      ? createClassificationImageSource(url, grid)
+      : new ImageStatic({ url, imageExtent: grid.bounds, projection }),
     opacity,
     zIndex,
   })
@@ -297,13 +298,13 @@ function addLayer(url: string | null, opacity: number, zIndex: number): void {
 function updateMapLayers(): void {
   removeLayers()
   const transitionOpacity = selectedCode.value === null ? 0.9 : 1
-  if (activeMode.value === 'transition') addLayer(highlightedTransitionUrl.value || transitionUrl.value, transitionOpacity, 20)
-  if (activeMode.value === 'before') addLayer(beforeUrl.value, 0.95, 20)
-  if (activeMode.value === 'after') addLayer(afterUrl.value, 0.95, 20)
+  if (activeMode.value === 'transition') addLayer(highlightedTransitionUrl.value || transitionUrl.value, transitionOpacity, 20, 'transition')
+  if (activeMode.value === 'before') addLayer(beforeUrl.value, 0.95, 20, 'classification')
+  if (activeMode.value === 'after') addLayer(afterUrl.value, 0.95, 20, 'classification')
   if (activeMode.value === 'overlay') {
-    addLayer(beforeUrl.value, 0.48, 20)
-    addLayer(afterUrl.value, 0.64, 21)
-    addLayer(transitionUrl.value, 0.88, 22)
+    addLayer(beforeUrl.value, 0.48, 20, 'classification')
+    addLayer(afterUrl.value, 0.64, 21, 'classification')
+    addLayer(transitionUrl.value, 0.88, 22, 'transition')
   }
   const map = mapInstance.value
   if (map !== null && mapExtent.value !== null && !mapFitted) {

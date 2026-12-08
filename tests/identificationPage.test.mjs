@@ -134,7 +134,8 @@ test('地物识别页请求可调用生产模型目录，隐藏变化检测和�
   try {
     assert.deepEqual(runtime.queries, [{ page: 1, pageSize: 100, modelType: 'land-cover', business: 'land-cover' }])
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
-    assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), ['新登记的地物模型'])
+    const options = nodes(modelSelect).filter(node => node.tag === 'el-option')
+    assert.deepEqual(options.map(node => [node.label, node.value]), [['新登记的地物模型 · 1.0', 10]])
     assert.equal(identifyButton(context.root).disabled, true)
     await context.select()
     assert.equal(identifyButton(context.root).disabled, false)
@@ -148,11 +149,16 @@ test('十个 land-cover 模型通过 Worker 后可同时出现在模型选择器
   ]
   const models = names.map((model_name, index) => ({
     ...availableModel, id: 20 + index, model_name,
+    production_version_id: 40 + index,
+    version: { ...availableModel.version, id: 40 + index, version: `1.${index}` },
   }))
   const context = await mount(models)
   try {
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
-    assert.deepEqual(nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label), names)
+    assert.deepEqual(
+      nodes(modelSelect).filter(node => node.tag === 'el-option').map(node => node.label),
+      names.map((name, index) => `${name} · 1.${index}`),
+    )
   } finally { context.app.unmount() }
 })
 

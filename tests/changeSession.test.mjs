@@ -23,6 +23,8 @@ const modelA = {
   id: 10,
   model_name: '地物模型 A',
   model_type: 'land-cover', business_capabilities: ['land-cover'],
+  production_version_id: 1,
+  version: { id: 1, status: 'AVAILABLE', version: 'v1' },
   framework: 'PyTorch',
   weight: 'a.pth',
   model_file: 'a.py',
@@ -300,13 +302,38 @@ test('两期分别识别的变化入口排除技术可用的 LCD-Net，并保留
         { ...modelB, id: 64, model_type: 'change-detection', business_capabilities: ['land-cover'] },
         { ...modelB, id: 65, business_capabilities: [] },
       ],
-      total: 4,
+      total: 4, page: query.page, pageSize: query.pageSize, can_manage: false,
     }
   }
   await context.session.loadModels()
   assert.deepEqual(queries, [{ page: 1, pageSize: 100, modelType: 'land-cover', business: 'land-cover' }])
   assert.deepEqual(context.session.view.value.models.map(model => model.id), [10])
   context.session.destroy()
+})
+
+test('分类对比可选择第二页的生产模型，并在重载目录后保留选择', async () => {
+  const { session, api } = setup()
+  const catalog = Array.from({ length: 101 }, (_, index) => ({ ...modelA, id: index + 100 }))
+  catalog.push({ ...modelA, id: 201, business_capabilities: [] })
+  const pages = []
+  api.getModelList = async ({ page, pageSize }) => {
+    pages.push(page)
+    return {
+      items: catalog.slice((page - 1) * pageSize, page * pageSize),
+      total: catalog.length, page, pageSize, can_manage: false,
+    }
+  }
+
+  try {
+    await session.loadModels()
+    assert.equal(session.view.value.models.length, 101)
+    assert.deepEqual(pages, [1, 2])
+    await session.selectModel(200)
+    await session.loadModels()
+    assert.equal(session.view.value.selectedModelId, 200)
+  } finally {
+    session.destroy()
+  }
 })
 
 test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵和面积就绪', async () => {

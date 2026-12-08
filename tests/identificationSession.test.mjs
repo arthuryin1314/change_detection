@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
 import { fileURLToPath } from 'node:url'
+import { get as getProjection, transform } from 'ol/proj.js'
+import ReprojImage from 'ol/reproj/Image.js'
 import { createServer } from 'vite'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
@@ -45,6 +47,8 @@ const models = [
     model_name: '地物模型 A',
     model_type: 'land-cover',
     business_capabilities: ['land-cover'],
+    production_version_id: 1,
+    version: { id: 1, status: 'AVAILABLE', version: 'v1' },
     framework: 'PyTorch',
     weight: 'a.pth',
     model_file: 'a.py',
@@ -56,6 +60,8 @@ const models = [
     model_name: '地物模型 B',
     model_type: 'land-cover',
     business_capabilities: ['land-cover'],
+    production_version_id: 2,
+    version: { id: 2, status: 'AVAILABLE', version: 'v2' },
     framework: 'PyTorch',
     weight: 'b.pth',
     model_file: 'b.py',
@@ -128,6 +134,8 @@ function setup(imageRecord = image) {
             model_name: '变化模型',
             model_type: 'change-detection',
             business_capabilities: [],
+            production_version_id: null,
+            version: { id: 3, status: 'AVAILABLE', version: 'v1' },
             framework: 'PyTorch',
             weight: 'change.pth',
             model_file: 'change.py',
@@ -139,6 +147,8 @@ function setup(imageRecord = image) {
             model_name: '仅技术可用的地物模型',
             model_type: 'land-cover',
             business_capabilities: [],
+            production_version_id: null,
+            version: { id: 4, status: 'AVAILABLE', version: 'v1' },
             framework: 'PyTorch',
             weight: 'land.onnx',
             model_file: 'land.py',
@@ -261,6 +271,35 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
   assert.equal(context.map.layers.length, 2)
 })
 
+test('即时识别的 PNG 内部控制点在 Web Mercator 底图上正确定位，重挂地图后仍一致', async () => {
+  const context = await readySession({ ...image, bbox: [100, 30, 120, 50] })
+  const { session, map, renderCalls } = context
+  const mercator = getProjection('EPSG:3857')
+  await session.identify()
+
+  const [{ params }] = renderCalls
+  assert.deepEqual([params.bbox, params.srs, params.width, params.height], ['100,30,120,50', 'EPSG:4326', 1024, 1024])
+
+  function assertControlPoint(resultMap) {
+    const source = resultMap.layers[1].getSource()
+    const [west, south, east, north] = source.getImageExtent()
+    const geographicControl = [west + 256 / 1024 * (east - west), north - 256 / 1024 * (north - south)]
+    // PROJ 的 EPSG:4326 → EPSG:3857 控制点 (105°E, 45°N)，取整至米。
+    const actual = transform(geographicControl, source.getProjection(), mercator).map(Math.round)
+    assert.deepEqual(actual, [11688547, 5621521])
+    assert.ok(source.getImage(resultMap.fits[0], 10000, 1, mercator) instanceof ReprojImage)
+    assert.equal(source.getInterpolate(), false)
+  }
+
+  assertControlPoint(map)
+  const replacementMap = fakeMap()
+  session.attachMap(replacementMap)
+  assert.equal(map.layers.length, 0)
+  assertControlPoint(replacementMap)
+  assert.equal(renderCalls.length, 1)
+  session.destroy()
+})
+
 test('无 WMS 的影像仍按合法范围定位，且可识别并显示分类结果', async () => {
   const context = await readySession({ ...image, wms_url: null, layer_name: null })
   assert.equal(context.map.layers.length, 0)
@@ -269,7 +308,7 @@ test('无 WMS 的影像仍按合法范围定位，且可识别并显示分类结
   assert.equal(await context.session.identify(), 'result-1')
   assert.equal(context.session.view.value.hasResult, true)
   assert.equal(context.map.layers.length, 1)
-  assert.deepEqual(context.map.layers[0].getSource().getImageExtent(), context.map.fits[0])
+  assert.deepEqual(context.map.layers[0].getSource().getImageExtent(), image.bbox)
   context.session.destroy()
 })
 

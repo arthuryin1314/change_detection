@@ -9,6 +9,7 @@ import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { get as getProjection } from 'ol/proj.js'
 
 const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
+const classificationRenderPath = fileURLToPath(new URL('../src/components/map/classificationRender.ts', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../src/views/history/components/ResultSourceSummary.vue', import.meta.url))
 const exportPath = fileURLToPath(new URL('../src/components/ResultVectorExport.vue', import.meta.url))
 const calls = []
@@ -29,6 +30,7 @@ const server = await createServer({
     name: 'history-render-component-test',
     enforce: 'pre',
     resolveId(id) {
+      if (id === '@/components/map/classificationRender') return classificationRenderPath
       if (id === '@/views/history/components/ResultSourceSummary.vue') return summaryPath
       if (id === '@/components/ResultVectorExport.vue') return exportPath
       if (id.startsWith('@/')) return '\0history-test:' + id
@@ -96,6 +98,7 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
   assert.equal(calls[0].params.width / calls[0].params.height, 2)
   assert.deepEqual(layers[0].getSource().getImageExtent(), detail.render_grid.bounds)
   assert.equal(layers[0].getSource().getProjection().getCode(), 'EPSG:3857')
+  assert.equal(layers[0].getSource().getInterpolate(), false)
   assert.deepEqual(fits[0], detail.render_grid.bounds)
   assert.ok(!textOf(root).includes('getCode'))
 })

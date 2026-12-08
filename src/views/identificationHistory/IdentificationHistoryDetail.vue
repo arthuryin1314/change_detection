@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import ImageLayer from 'ol/layer/Image.js'
-import ImageStatic from 'ol/source/ImageStatic.js'
+import type ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import { buildClassificationRenderParams, createClassificationImageSource } from '@/components/map/classificationRender'
 import { exportIdentificationVector, renderIdentificationResult } from '@/api/identificationResults'
 import { getImageDetails } from '@/api/images'
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
@@ -80,21 +81,13 @@ async function loadRender(): Promise<void> {
   try {
     const extent = grid.bounds
     const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
-    const blob = await renderIdentificationResult(props.detail.result_id, {
-      bbox: grid.bounds.join(','),
-      width: size.width,
-      height: size.height,
-      srs: grid.crs,
-      classes: props.detail.classes.map(item => item.id),
-    })
+    const classes = props.detail.classes.map(item => item.id)
+    const params = buildClassificationRenderParams(grid, size, classes)
+    const blob = await renderIdentificationResult(props.detail.result_id, params)
     if (requestRevision !== renderRevision || map.value !== currentMap) return
     imageUrl = URL.createObjectURL(blob)
     const resultLayer = new ImageLayer<ImageStatic>({
-      source: new ImageStatic({
-        url: imageUrl,
-        imageExtent: extent,
-        projection: grid.crs,
-      }),
+      source: createClassificationImageSource(imageUrl, grid),
       opacity: 0.78,
       zIndex: 10,
     })

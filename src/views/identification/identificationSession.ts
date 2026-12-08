@@ -2,10 +2,15 @@ import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
 import { isAxiosError } from 'axios'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
-import ImageStatic from 'ol/source/ImageStatic.js'
+import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
-import { transformExtent } from 'ol/proj.js'
+import { getProductionModels, type ProductionModel } from '@/api/productionModelCatalog'
+import {
+  buildClassificationRenderParams,
+  createClassificationImageSource,
+  type ClassificationRenderGrid,
+} from '@/components/map/classificationRender'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
 import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image'
 import type {
@@ -83,13 +88,14 @@ export type IdentificationSessionState =
       inferenceSize: InferenceSize
       resultId: string
       imageUrl: string | null
+      renderGrid: ClassificationRenderGrid
       requestSeq: number
     }
   | { kind: 'destroyed' }
 
 export interface IdentificationSessionView {
   images: ImageRecord[]
-  models: ModelRecord[]
+  models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
   checkedLegends: LegendName[]
@@ -238,7 +244,7 @@ export function createIdentificationSession(
 ): IdentificationSession {
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
-  const models = ref<ModelRecord[]>([])
+  const models = ref<ProductionModel[]>([])
   const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
   const resultOpacity = shallowRef(0.7)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
@@ -383,15 +389,10 @@ export function createIdentificationSession(
     })
   }
 
-  function addResultLayer(imageUrl: string, imageBbox: ImageBbox): void {
+  function addResultLayer(imageUrl: string, grid: ClassificationRenderGrid): void {
     if (currentMap === null) return
-    const extent = transformExtent(imageBbox, 'EPSG:4326', 'EPSG:3857')
     const layer = new ImageLayer<ImageStatic>({
-      source: new ImageStatic({
-        url: imageUrl,
-        imageExtent: extent,
-        projection: 'EPSG:3857',
-      }),
+      source: createClassificationImageSource(imageUrl, grid),
       opacity: resultOpacity.value,
       zIndex: 10,
     })
@@ -411,36 +412,21 @@ export function createIdentificationSession(
     if (image !== null) addImagePreviewLayer(image)
     const current = state.value
     if (current.kind === 'result' && current.imageUrl !== null) {
-      addResultLayer(current.imageUrl, current.bbox)
-    }
-  }
-
-  async function loadModels(): Promise<ModelRecord[]> {
-    const items: ModelRecord[] = []
-    for (let page = 1; ; page += 1) {
-      const result = await api.getModelList({
-        page,
-        pageSize: 100,
-        modelType: 'land-cover',
-        business: 'land-cover',
-      })
-      items.push(...result.items)
-      if (page * result.pageSize >= result.total) return items
+      addResultLayer(current.imageUrl, current.renderGrid)
     }
   }
 
   async function loadCatalogs(): Promise<void> {
     ensureActive()
     const catalogRequestSeq = requestSeq
+    const isCurrent = () => catalogRequestSeq === requestSeq && state.value.kind !== 'destroyed'
     const [imagePage, modelItems] = await Promise.all([
       api.queryImages({ page: 1, pageSize: 100 }),
-      loadModels(),
+      getProductionModels('land-cover', api.getModelList, isCurrent),
     ])
-    if (catalogRequestSeq !== requestSeq || state.value.kind === 'destroyed') return
+    if (!isCurrent()) return
     images.value = imagePage.items
-    models.value = modelItems.filter(item => (
-      item.model_type === 'land-cover' && item.business_capabilities.includes('land-cover')
-    ))
+    models.value = modelItems
   }
 
   function selectImage(imageId: number | null): void {
@@ -539,13 +525,8 @@ export function createIdentificationSession(
     }
     setWaitingStage('submitting')
 
-    const renderParams: RenderIdentificationResultParams = {
-      bbox: imageBbox.join(','),
-      width: size.width,
-      height: size.height,
-      srs: 'EPSG:4326',
-      classes: selectedClassIds(checkedLegendState.value),
-    }
+    const renderGrid: ClassificationRenderGrid = { crs: 'EPSG:4326', bounds: imageBbox }
+    const classes = selectedClassIds(checkedLegendState.value)
 
     const payload: CreateIdentificationResultPayload = {
       image_id: image.id,
@@ -585,9 +566,10 @@ export function createIdentificationSession(
       if (currentRequestSeq !== requestSeq) return null
 
       let imageUrl: string | null = null
-      if (renderParams.classes.length > 0) {
+      if (classes.length > 0) {
         setWaitingStage('rendering')
-        const imageBlob = await api.renderIdentificationResult(created.result_id, renderParams)
+        const params = buildClassificationRenderParams(renderGrid, size, classes)
+        const imageBlob = await api.renderIdentificationResult(created.result_id, params)
         if (currentRequestSeq !== requestSeq) return null
         imageUrl = runtime.createObjectUrl(imageBlob)
       }
@@ -600,9 +582,10 @@ export function createIdentificationSession(
         inferenceSize: size,
         resultId: created.result_id,
         imageUrl,
+        renderGrid,
         requestSeq: currentRequestSeq,
       }
-      if (imageUrl !== null) addResultLayer(imageUrl, imageBbox)
+      if (imageUrl !== null) addResultLayer(imageUrl, renderGrid)
       return created.result_id
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
