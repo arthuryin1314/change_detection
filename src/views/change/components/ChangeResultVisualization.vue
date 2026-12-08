@@ -6,8 +6,8 @@ import ImageStatic from 'ol/source/ImageStatic.js'
 import { get as getProjection, transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import {
+  buildClassificationRenderParams,
   createClassificationImageSource,
-  requestClassificationPng,
   type ClassificationRenderGrid,
 } from '@/components/map/classificationRender'
 import type { MapScene } from '@/stores/mapView'
@@ -206,8 +206,9 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
   state.loading = true
   const size = renderSize()
   const classes = result.classes.map(item => item.id)
+  const params = buildClassificationRenderParams(grid, size, classes)
   try {
-    const blob = await requestClassificationPng(renderIdentificationResult, result[period].result_id, grid, size, classes)
+    const blob = await renderIdentificationResult(result[period].result_id, params)
     if (revision !== requestRevision || signal.aborted) return
     const target = period === 'before' ? beforeUrl : afterUrl
     releaseUrl(target)

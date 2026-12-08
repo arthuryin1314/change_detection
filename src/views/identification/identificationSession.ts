@@ -6,8 +6,8 @@ import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import {
+  buildClassificationRenderParams,
   createClassificationImageSource,
-  requestClassificationPng,
   type ClassificationRenderGrid,
 } from '@/components/map/classificationRender'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
@@ -582,7 +582,8 @@ export function createIdentificationSession(
       let imageUrl: string | null = null
       if (classes.length > 0) {
         setWaitingStage('rendering')
-        const imageBlob = await requestClassificationPng(api.renderIdentificationResult, created.result_id, renderGrid, size, classes)
+        const params = buildClassificationRenderParams(renderGrid, size, classes)
+        const imageBlob = await api.renderIdentificationResult(created.result_id, params)
         if (currentRequestSeq !== requestSeq) return null
         imageUrl = runtime.createObjectUrl(imageBlob)
       }

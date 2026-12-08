@@ -4,7 +4,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
-import { createClassificationImageSource, requestClassificationPng } from '@/components/map/classificationRender'
+import { buildClassificationRenderParams, createClassificationImageSource } from '@/components/map/classificationRender'
 import { exportIdentificationVector, renderIdentificationResult } from '@/api/identificationResults'
 import { getImageDetails } from '@/api/images'
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
@@ -82,7 +82,8 @@ async function loadRender(): Promise<void> {
     const extent = grid.bounds
     const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
     const classes = props.detail.classes.map(item => item.id)
-    const blob = await requestClassificationPng(renderIdentificationResult, props.detail.result_id, grid, size, classes)
+    const params = buildClassificationRenderParams(grid, size, classes)
+    const blob = await renderIdentificationResult(props.detail.result_id, params)
     if (requestRevision !== renderRevision || map.value !== currentMap) return
     imageUrl = URL.createObjectURL(blob)
     const resultLayer = new ImageLayer<ImageStatic>({

@@ -6,19 +6,18 @@ export interface ClassificationRenderGrid {
   bounds: [number, number, number, number]
 }
 
-export function requestClassificationPng(
-  render: (resultId: string, params: RenderIdentificationResultParams) => Promise<Blob>,
-  resultId: string,
+export function buildClassificationRenderParams(
   grid: ClassificationRenderGrid,
   size: { width: number; height: number },
   classes: number[],
-): Promise<Blob> {
-  return render(resultId, {
+): RenderIdentificationResultParams {
+  return {
     bbox: grid.bounds.join(','),
     srs: grid.crs,
-    ...size,
+    width: size.width,
+    height: size.height,
     classes,
-  })
+  }
 }
 
 export function createClassificationImageSource(url: string, grid: ClassificationRenderGrid): ImageStatic {
