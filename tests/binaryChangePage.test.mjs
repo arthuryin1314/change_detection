@@ -183,10 +183,18 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
   }
 })
 
-test('二值提交使用业务目录，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
+test('二值提交可选第二页的生产模型，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
   const reports = []
   const exports = []
   const pdf = new Blob(['binary-report'], { type: 'application/pdf' })
+  const [model] = modelPage.items
+  const catalog = [
+    ...Array.from({ length: 100 }, (_, index) => ({ ...model, id: index + 100 })),
+    { ...model, id: 201, business_capabilities: [] },
+    { ...model, id: 202, production_version_id: null, version: null },
+    model,
+  ]
+  const pages = []
   runtime.get = async (path, options) => {
     if (path === taskPath) return task
     if (path === resultPath) return detail
@@ -203,8 +211,13 @@ test('二值提交使用业务目录，拒绝相同记录并在同日两条记�
       return pdf
     }
     assert.equal(path, '/models/list')
-    assert.deepEqual(options.params, { page: 1, pageSize: 100, business: 'binary-change' })
-    return modelPage
+    const { page, pageSize, business } = options.params
+    assert.equal(business, 'binary-change')
+    pages.push(page)
+    return {
+      items: catalog.slice((page - 1) * pageSize, page * pageSize),
+      total: catalog.length, page, pageSize, can_manage: false,
+    }
   }
   const submissions = []
   runtime.post = async (path, payload) => {
@@ -217,7 +230,11 @@ test('二值提交使用业务目录，拒绝相同记录并在同日两条记�
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    const modelOption = nodes(root).find(node => node.tag === 'el-option')
+    const modelOptions = nodes(root).filter(node => node.tag === 'el-option')
+    assert.deepEqual(pages, [1, 2])
+    assert.equal(modelOptions.length, 101)
+    assert.equal(modelOptions.some(option => option.value === 201 || option.value === 202), false)
+    const modelOption = modelOptions.find(option => option.value === 12)
     assert.equal(modelOption.label, '外部二值模型 · v1.3.2')
     nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')

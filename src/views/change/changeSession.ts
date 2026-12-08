@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios'
 import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
+import { getProductionModels } from '@/api/productionModelCatalog'
 import type {
   ChangeResultDetail,
   ChangeResultErrorData,
@@ -656,16 +657,9 @@ export function createChangeSession(
   async function loadModels(): Promise<void> {
     isLoadingModels.value = true
     try {
-      const response = await api.getModelList({
-        page: 1,
-        pageSize: 100,
-        modelType: 'land-cover',
-        business: 'land-cover',
-      })
+      const modelItems = await getProductionModels('land-cover', api.getModelList, () => !destroyed)
       if (destroyed) return
-      models.value = response.items.filter(model => (
-        model.model_type === 'land-cover' && model.business_capabilities.includes('land-cover')
-      ))
+      models.value = modelItems
       if (
         selectedModelId.value !== null
         && !models.value.some(model => model.id === selectedModelId.value)

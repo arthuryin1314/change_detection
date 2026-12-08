@@ -5,6 +5,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
+import { getProductionModels } from '@/api/productionModelCatalog'
 import {
   buildClassificationRenderParams,
   createClassificationImageSource,
@@ -415,32 +416,17 @@ export function createIdentificationSession(
     }
   }
 
-  async function loadModels(): Promise<ModelRecord[]> {
-    const items: ModelRecord[] = []
-    for (let page = 1; ; page += 1) {
-      const result = await api.getModelList({
-        page,
-        pageSize: 100,
-        modelType: 'land-cover',
-        business: 'land-cover',
-      })
-      items.push(...result.items)
-      if (page * result.pageSize >= result.total) return items
-    }
-  }
-
   async function loadCatalogs(): Promise<void> {
     ensureActive()
     const catalogRequestSeq = requestSeq
+    const isCurrent = () => catalogRequestSeq === requestSeq && state.value.kind !== 'destroyed'
     const [imagePage, modelItems] = await Promise.all([
       api.queryImages({ page: 1, pageSize: 100 }),
-      loadModels(),
+      getProductionModels('land-cover', api.getModelList, isCurrent),
     ])
-    if (catalogRequestSeq !== requestSeq || state.value.kind === 'destroyed') return
+    if (!isCurrent()) return
     images.value = imagePage.items
-    models.value = modelItems.filter(item => (
-      item.model_type === 'land-cover' && item.business_capabilities.includes('land-cover')
-    ))
+    models.value = modelItems
   }
 
   function selectImage(imageId: number | null): void {

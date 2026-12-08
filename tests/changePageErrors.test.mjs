@@ -27,8 +27,10 @@ const server = await createServer({
       }`
       if (id === '\0change-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
       if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => ({ userInfo: { id: 7 } })'
-      if (id.endsWith('/api/model.ts')) return `export const getModelList = async () => ({
-        items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'], framework: 'PyTorch' }], total: 1
+      if (id.endsWith('/api/model.ts')) return `export const getModelList = async ({ page, pageSize }) => ({
+        items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'],
+          production_version_id: 1, version: { id: 1, status: 'AVAILABLE', version: 'v1' } }],
+        total: 1, page, pageSize, can_manage: false
       })`
       if (id.endsWith('/api/identificationResults.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'
       if (id.endsWith('/utils/request.ts')) return `

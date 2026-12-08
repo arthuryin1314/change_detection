@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { getModelList } from '@/api/model'
+import { getProductionModels } from '@/api/productionModelCatalog'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/binaryChange'
 import type { ImageRecord } from '@/types/image'
@@ -47,23 +48,13 @@ const taskFailure = computed(() => {
 async function loadModels(): Promise<void> {
   loadingModels.value = true
   modelError.value = null
-  const options: typeof modelOptions.value = []
-  const pageSize = 100
   try {
-    let page = 1
-    let total: number
-    do {
-      const data = await getModelList({ page, pageSize, business: 'binary-change' })
-      if (!mounted) return
-      for (const model of data.items) {
-        if (model.version !== null && model.business_capabilities.includes('binary-change')) {
-          options.push({ id: model.id, label: `${model.model_name} · ${model.version.version}` })
-        }
-      }
-      total = data.total
-      page += 1
-    } while ((page - 1) * pageSize < total)
-    modelOptions.value = options
+    const models = await getProductionModels('binary-change', getModelList, () => mounted)
+    if (!mounted) return
+    modelOptions.value = models.map(model => ({
+      id: model.id,
+      label: `${model.model_name} · ${model.version.version}`,
+    }))
   } catch (error) {
     if (mounted) modelError.value = getApiErrorMessage(error, '未能加载二值检测生产模型')
   } finally {
