@@ -204,6 +204,38 @@ test('历史新记录读取持久化 artifact，图例缺失不使用前端 fall
   app.unmount()
 })
 
+test('前后期分类 PNG 按原结果网格请求和叠加，切换模式沿用底图视口', async () => {
+  calls.render.length = 0
+  layers.length = 0
+  fits.length = 0
+  const { app, root } = mount(baseResult({
+    grid: { crs: 'EPSG:4326', bounds: [100, 30, 102, 31], width: 200, height: 100 },
+    artifacts: {
+      visualization_png: { filename: 'visualization.png', media_type: 'image/png', width: 400, height: 200 },
+      legend: { filename: 'legend.json', media_type: 'application/json' },
+    },
+  }))
+  try {
+    await settle()
+    const params = { srs: 'EPSG:4326', bbox: '100,30,102,31', width: 400, height: 200, classes: [0, 1, 2, 3, 4, 5] }
+    assert.deepEqual(calls.render, [{ resultId: 'before-1', params }, { resultId: 'after-1', params }])
+
+    findButton(root, '前后叠加').onClick()
+    await nextTick()
+    assert.deepEqual(layers.map(layer => layer.getOpacity()), [0.48, 0.64, 0.88])
+    for (const layer of layers.slice(0, 2)) {
+      const source = layer.getSource()
+      assert.equal(source.getProjection().getCode(), 'EPSG:4326')
+      assert.deepEqual(source.getImageExtent(), [100, 30, 102, 31])
+      assert.equal(source.getInterpolate(), false)
+    }
+    assert.equal(layers[2].getSource().getInterpolate(), true)
+    assert.deepEqual(fits.map(extent => extent.map(Math.round)), [[11131949, 3503550, 11354588, 3632749]])
+  } finally {
+    app.unmount()
+  }
+})
+
 test('单期分类图失败时保留另一张图和转移结果', async () => {
   calls.metadata.length = 0
   calls.artifact.length = 0
