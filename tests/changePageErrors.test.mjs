@@ -141,13 +141,17 @@ test.after(async () => {
   await server.close()
 })
 
-test('地物分类对比要求重选同一条影像，同日的不同记录可以提交', async () => {
+test('分类对比显示模型生产版本，同日的不同影像可按模型 ID 提交', async () => {
   const submitted = []
   const context = await mount(async payload => {
     submitted.push(payload)
     throw unavailable()
   })
   try {
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    const options = nodes(modelSelect).filter(node => node.tag === 'el-option')
+    assert.deepEqual(options.map(node => [node.label, node.value]), [['地物模型 · v1', 10]])
+
     runtime.selectors[1]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
     await flush()
     assert.equal(context.detectButton().disabled, true)
@@ -158,7 +162,7 @@ test('地物分类对比要求重选同一条影像，同日的不同记录可�
     runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
     await context.detect()
-    assert.deepEqual(submitted.map(payload => [payload.before_image_id, payload.after_image_id]), [[1, 2]])
+    assert.deepEqual(submitted.map(payload => [payload.before_image_id, payload.after_image_id, payload.model_id]), [[1, 2, 10]])
   } finally { context.app.unmount() }
 })
 

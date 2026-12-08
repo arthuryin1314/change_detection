@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
+import type { ProductionModel } from '@/api/productionModelCatalog'
 import type { ImageRecord } from '@/types/image'
-import type { ModelRecord } from '@/types/model'
 
 const props = defineProps<{
   images: ImageRecord[]
-  models: ModelRecord[]
+  models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
   isIdentifying: boolean
@@ -75,7 +75,7 @@ function identify() {
           <el-option
             v-for="item in props.models"
             :key="item.id"
-            :label="item.model_name"
+            :label="`${item.model_name} · ${item.version.version}`"
             :value="item.id"
           />
         </el-select>

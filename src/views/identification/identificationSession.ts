@@ -5,7 +5,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
-import { getProductionModels } from '@/api/productionModelCatalog'
+import { getProductionModels, type ProductionModel } from '@/api/productionModelCatalog'
 import {
   buildClassificationRenderParams,
   createClassificationImageSource,
@@ -95,7 +95,7 @@ export type IdentificationSessionState =
 
 export interface IdentificationSessionView {
   images: ImageRecord[]
-  models: ModelRecord[]
+  models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
   checkedLegends: LegendName[]
@@ -244,7 +244,7 @@ export function createIdentificationSession(
 ): IdentificationSession {
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
-  const models = ref<ModelRecord[]>([])
+  const models = ref<ProductionModel[]>([])
   const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
   const resultOpacity = shallowRef(0.7)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])

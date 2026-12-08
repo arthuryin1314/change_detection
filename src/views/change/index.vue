@@ -120,7 +120,7 @@ onBeforeUnmount(session.destroy)
             <el-option
               v-for="model in sessionView.models"
               :key="model.id"
-              :label="model.model_name"
+              :label="`${model.model_name} · ${model.version.version}`"
               :value="model.id"
             />
           </el-select>

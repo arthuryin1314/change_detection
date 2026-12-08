@@ -1,6 +1,6 @@
 import type { ModelBusiness, ModelListData, ModelListParams, ModelRecord, ModelVersionSummary } from '@/types/model'
 
-type ProductionModel = ModelRecord & { version: ModelVersionSummary }
+export type ProductionModel = ModelRecord & { version: ModelVersionSummary }
 
 export async function getProductionModels(
   business: ModelBusiness,

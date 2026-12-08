@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
-import { getProductionModels } from '@/api/productionModelCatalog'
+import { getProductionModels, type ProductionModel } from '@/api/productionModelCatalog'
 import type {
   ChangeResultDetail,
   ChangeResultErrorData,
@@ -14,7 +14,7 @@ import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
 } from '@/types/identificationResult'
-import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
+import type { ModelListData, ModelListParams } from '@/types/model'
 import type { AreaUnit } from '@/utils/areaUnits'
 import { getApiErrorMessage } from '@/utils/apiError'
 
@@ -99,7 +99,7 @@ export interface ChangeReportReference {
 }
 
 export interface ChangeSessionView {
-  models: ModelRecord[]
+  models: ProductionModel[]
   selectedModelId: number | null
   beforeImage: ImageRecord | null
   afterImage: ImageRecord | null
@@ -296,7 +296,7 @@ export function createChangeSession(
   api: ChangeSessionApi,
   options: ChangeSessionOptions = {},
 ): ChangeSession {
-  const models = ref<ModelRecord[]>([])
+  const models = ref<ProductionModel[]>([])
   const selectedModelId = shallowRef<number | null>(null)
   const unit = shallowRef<AreaUnit>('ha')
   const isLoadingModels = shallowRef(false)
