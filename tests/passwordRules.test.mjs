@@ -31,20 +31,22 @@ test('login rejects empty and oversized passwords', async () => {
 })
 
 test('original-password validation checks length without reapplying new-password complexity', async () => {
-  await assert.doesNotReject(old.validate({ password: 'abcdef' }))
-  for (const password of ['', 'abcde', 'a'.repeat(129)]) {
+  for (const password of ['a', 'abcde', 'a'.repeat(128)]) {
+    await assert.doesNotReject(old.validate({ password }))
+  }
+  for (const password of ['', 'a'.repeat(129)]) {
     await assert.rejects(old.validate({ password }))
   }
 })
 
 test('registration and password changes accept special characters with letters and digits', async () => {
-  for (const password of ['Example!123', 'Example_123', 'Ab1\n!xy', 'Ab1' + '!'.repeat(125)]) {
+  for (const password of ['abcde1', 'ABCDE1', 'Example!123', 'Ab1\n!xy', 'Ab1' + '!'.repeat(17)]) {
     await assert.doesNotReject(fresh.validate({ password }))
   }
 })
 
-test('new passwords still require six to 128 characters, a Latin letter and a digit', async () => {
-  for (const password of ['', 'Ab1!x', 'abcdef!', '123456!', '!!!!!!', 'Ab1' + '!'.repeat(126)]) {
+test('new passwords require six to 20 characters including an English letter and a decimal digit from 0 to 9', async () => {
+  for (const password of ['', 'Ab1!x', 'abcdef!', '123456!', 'abcde١', 'Ab1' + '!'.repeat(18)]) {
     await assert.rejects(fresh.validate({ password }))
   }
 })

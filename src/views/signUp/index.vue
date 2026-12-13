@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { register } from '@/api/users'
+import PasswordHint from '@/components/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -51,22 +53,19 @@ function backToLogin() {
   router.push('/login')
 }
 //注册按钮功能
-function btnOk() {
-  signForm.value?.validate(async (valid) => {
-    if (valid) {
-      const { name, telNum, password, is_admin } = form.value
-      const auth = await register({ name, telNum, password, is_admin })
-      usersStore.token = auth.token
-      usersStore.userInfo = auth.userInfo
-      ElMessage({
-        message: '注册成功',
-        type: 'success',
-      })
-      router.push('/')
-    } else {
-      console.log('注册表单验证失败')
-      return
-    }
+async function btnOk() {
+  await signForm.value?.validate(async (valid) => {
+    if (!valid) return
+    const { name, telNum, password, is_admin } = form.value
+    const auth = await register({ name, telNum, password, is_admin }).catch((error: unknown) => {
+      if (!isAxiosError(error)) throw error
+    })
+    if (!auth) return
+
+    usersStore.token = auth.token
+    usersStore.userInfo = auth.userInfo
+    ElMessage.success('注册成功')
+    await router.push('/')
   })
 }
 </script>
@@ -131,11 +130,13 @@ function btnOk() {
           <el-form-item
             class="form-item-wrap"
             prop="password"
+            inline-message
           >
             <el-input
               v-model="form.password"
               class="form-item"
               placeholder="请输入密码"
+              aria-describedby="signup-password-hint"
               type="password"
               show-password
             >
@@ -145,6 +146,7 @@ function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <PasswordHint id="signup-password-hint" />
           </el-form-item>
           <el-form-item
             class="form-item-wrap"

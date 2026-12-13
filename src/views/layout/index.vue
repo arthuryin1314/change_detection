@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { newPasswordRules, oldPasswordRules } from '@/utils/passwordRules'
 import { computed, onMounted, ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
+import PasswordHint from '@/components/PasswordHint.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PieChart,
@@ -155,13 +157,6 @@ function infoBtnCancle() {
   formRef.value?.resetFields()
   dialogFormVisible.value = false
 }
-/**
- * 关闭修改密码弹窗并重置表单
- */
-function passBtnCancle() {
-  passFormRef.value?.resetFields()
-  passDialogFormVisible.value = false
-}
 const formLabelWidth = '88px'
 /**
  * 提交修改用户资料：校验通过后调接口并同步更新 store
@@ -182,18 +177,23 @@ async function infoBtnOk() {
 /**
  * 提交修改密码：校验通过后调接口，成功后重定向到登录页
  */
-function passBtnOk() {
-  passFormRef.value?.validate(async (valid) => {
-    if (valid) {
-      await updatePassword(passWordForm.value)
-      ElMessage.success('修改密码成功')
-      passDialogFormVisible.value = false
-      passFormRef.value?.resetFields()
-      await redirectToLogin()
-    } else {
+async function passBtnOk() {
+  await passFormRef.value?.validate(async (valid) => {
+    if (!valid) {
       ElMessage.error('请填写完整信息')
       return
     }
+
+    const { oldPassword, password } = passWordForm.value
+    try {
+      await updatePassword({ oldPassword, password })
+    } catch (error) {
+      if (!isAxiosError(error)) throw error
+      return
+    }
+    ElMessage.success('修改密码成功')
+    passDialogFormVisible.value = false
+    await redirectToLogin()
   })
 }
 </script>
@@ -424,6 +424,7 @@ function passBtnOk() {
     title="修改密码"
     width="520"
     class="profile-dialog"
+    @close="passFormRef?.resetFields()"
   >
     <el-form
       ref="passFormRef"
@@ -449,13 +450,16 @@ function passBtnOk() {
         label="新密码"
         prop="password"
         class="profile-form-item"
+        inline-message
       >
         <el-input
           v-model="passWordForm.password"
           autocomplete="off"
+          aria-describedby="change-password-hint"
           type="password"
           show-password
         />
+        <PasswordHint id="change-password-hint" />
       </el-form-item>
       <el-form-item
         label="确认新密码"
@@ -478,7 +482,7 @@ function passBtnOk() {
         >
           确认
         </el-button>
-        <el-button @click="passBtnCancle">
+        <el-button @click="passDialogFormVisible = false">
           取消
         </el-button>
       </div>

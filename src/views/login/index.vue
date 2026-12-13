@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/users'
 import { useUsersStore } from '@/stores/users'
@@ -25,16 +26,19 @@ const rules: FormRules<LoginPayload> = {
   password: loginPasswordRules,
 }
 //登录按钮功能
-function btnOk() {
-  loginForm.value?.validate(async (valid) => {
-    if (valid) {
-      const auth = await login(form.value)
-      usersStore.token = auth.token
-      usersStore.userInfo = auth.userInfo
+async function btnOk() {
+  await loginForm.value?.validate(async (valid) => {
+    if (!valid) return
+    const auth = await login(form.value).catch((error: unknown) => {
+      if (!isAxiosError(error)) throw error
+    })
+    if (!auth) return
 
-      ElMessage.success('登录成功')
-      router.push('/')
-    }
+    usersStore.token = auth.token
+    usersStore.userInfo = auth.userInfo
+
+    ElMessage.success('登录成功')
+    await router.push('/')
   })
 }
 </script>
