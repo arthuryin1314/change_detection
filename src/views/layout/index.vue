@@ -59,12 +59,14 @@ async function getInfo() {
   if (profileLoading.value) return
 
   const token = userStore.token
+  const previousUser = userStore.userInfo
   profileLoading.value = true
   try {
     const user = await getUserInfo()
     if (userStore.token !== token) return
-    userStore.userInfo = user
-    userInfoForm.value.username = user.username
+    if (userStore.userInfo === previousUser) userStore.userInfo = user
+    if (!userStore.userInfo) return
+    userInfoForm.value.username = userStore.userInfo.username
     profileLoaded.value = true
   } catch (error) {
     if (!isAxiosError(error)) throw error

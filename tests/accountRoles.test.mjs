@@ -740,6 +740,77 @@ const ownAccount = { id: 21, username: '当前管理员', is_admin: true }
 const ordinaryAccount = { id: 22, username: '待升级账号', is_admin: false }
 const adminSession = { token: 'admin-token', userInfo: managingAdmin }
 
+test('等待用户管理导航时成功改名，随后返回的旧资料不会覆盖保存结果', async context => {
+  const previousProfile = { ...managingAdmin, username: 'Before', phone_verified: true }
+  const currentProfile = { ...previousProfile, username: 'After', telNum: '13800000023', phone_verified: false }
+  const guardStarted = Promise.withResolvers()
+  const guardResponse = Promise.withResolvers()
+  let profileReads = 0
+  const { root, router, storage } = await mountPage(context, RouterView, '/database', config => {
+    if (config.url === '/users/manage') return [ownAccount, ordinaryAccount]
+    if (config.url === '/users/updateInfo') {
+      assert.deepEqual(JSON.parse(config.data), { username: 'After' })
+      return currentProfile
+    }
+    assert.equal(config.url, '/users/info')
+    profileReads++
+    if (profileReads === 1) return previousProfile
+    guardStarted.resolve()
+    return guardResponse.promise
+  }, { token: 'admin-token', userInfo: previousProfile })
+  await setImmediate()
+  assert.match(textContent(root), /用户管理/)
+
+  const navigation = router.push('/userManagement')
+  await guardStarted.promise
+  const dialog = await openProfileDialog(root)
+  await fillInput(dialog, formField(dialog, '用户名'), 'After')
+  await clickButton(dialog, '确认')
+  assertAvatar(profileAvatar(root), 'A', true)
+
+  guardResponse.resolve(previousProfile)
+  await navigation
+  assert.equal(profileReads, 2)
+  assert.equal(router.currentRoute.value.path, '/userManagement')
+  assert.deepEqual(JSON.parse(storage.get('users')).userInfo, currentProfile)
+  const reopened = await openProfileDialog(root)
+  assert.equal(find(reopened, formField(reopened, '用户名')).value, 'After')
+  assert.equal(find(reopened, formField(reopened, '手机号')).value, currentProfile.telNum)
+  assert.match(textContent(reopened), /未验证/)
+})
+
+test('布局初次刷新与用户管理导航重叠时，迟到的布局响应不覆盖路由读到的资料', async context => {
+  const previousProfile = { ...managingAdmin, username: 'Before', phone_verified: true }
+  const currentProfile = { ...previousProfile, username: 'After', telNum: '13800000023', phone_verified: false }
+  const layoutStarted = Promise.withResolvers()
+  const layoutResponse = Promise.withResolvers()
+  let profileReads = 0
+  const { root, router, storage } = await mountPage(context, RouterView, '/database', config => {
+    if (config.url === '/users/manage') return [ownAccount, ordinaryAccount]
+    assert.equal(config.url, '/users/info')
+    if (++profileReads === 1) {
+      layoutStarted.resolve()
+      return layoutResponse.promise
+    }
+    return currentProfile
+  }, { token: 'admin-token', userInfo: previousProfile })
+
+  await layoutStarted.promise
+  await router.push('/userManagement')
+  const dialog = await openProfileDialog(root)
+  assert.equal(find(dialog, formField(dialog, '用户名')).disabled, true)
+  layoutResponse.resolve(previousProfile)
+  await setImmediate()
+
+  assert.equal(router.currentRoute.value.path, '/userManagement')
+  assert.deepEqual(JSON.parse(storage.get('users')).userInfo, currentProfile)
+  const username = find(dialog, formField(dialog, '用户名'))
+  assert.equal(username.disabled, false)
+  assert.equal(username.value, 'After')
+  assert.equal(find(dialog, formField(dialog, '手机号')).value, currentProfile.telNum)
+  assert.match(textContent(dialog), /未验证/)
+})
+
 test('进入用户管理期间更换会话时，迟到的旧资料不会覆盖新身份', async context => {
   const nextUser = { ...ordinaryAccount, telNum: '13800000022' }
   const guardRequestStarted = Promise.withResolvers()
