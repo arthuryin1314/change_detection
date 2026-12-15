@@ -14,6 +14,15 @@ export interface RegisterPayload {
   telNum: string
   password: string
   is_admin: boolean
+  request_id: string
+  code: string
+}
+
+export interface RegistrationSmsResult {
+  request_id: string
+  masked_phone: string
+  sign: string
+  retry_after: number
 }
 
 export interface LoginPayload {

@@ -4,6 +4,7 @@ import type {
   LoginPayload,
   ManagedUser,
   RegisterPayload,
+  RegistrationSmsResult,
   UpdatePasswordPayload,
   UpdateUserInfoPayload,
   User,
@@ -11,7 +12,11 @@ import type {
 } from '@/types/user'
 
 export function register(user: RegisterPayload): Promise<AuthResult> {
-  return request.post<AuthResult>('/users/register', user)
+  return request.post<AuthResult>('/users/register', user, { silentError: true })
+}
+
+export function sendRegistrationSms(telNum: string): Promise<RegistrationSmsResult> {
+  return request.post<RegistrationSmsResult>('/users/register/sms', { telNum }, { silentError: true })
 }
 
 export function login(user: LoginPayload): Promise<AuthResult> {
