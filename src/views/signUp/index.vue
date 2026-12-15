@@ -9,6 +9,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/user'
 import { newPasswordRules } from '@/utils/passwordRules'
+import { phoneFormatRule } from '@/utils/phoneRules'
 import { usePhoneSms } from '@/composables/usePhoneSms'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
@@ -37,7 +38,7 @@ const rules: FormRules<SignUpForm> = {
   ],
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
+    phoneFormatRule,
   ],
   password: newPasswordRules,
   confirmPassword: [

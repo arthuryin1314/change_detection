@@ -9,6 +9,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/user'
 import { loginPasswordRules } from '@/utils/passwordRules'
+import { phoneFormatRule } from '@/utils/phoneRules'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -21,7 +22,7 @@ const form = ref<LoginPayload>({
 const rules: FormRules<LoginPayload> = {
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
+    phoneFormatRule,
   ],
   password: loginPasswordRules,
 }

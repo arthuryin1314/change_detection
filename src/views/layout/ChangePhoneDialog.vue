@@ -7,6 +7,7 @@ import { usePhoneSms } from '@/composables/usePhoneSms'
 import { useUsersStore } from '@/stores/users'
 import type { User } from '@/types/user'
 import { oldPasswordRules } from '@/utils/passwordRules'
+import { phoneFormatRule } from '@/utils/phoneRules'
 
 const emit = defineEmits<{
   close: []
@@ -25,7 +26,7 @@ onScopeDispose(() => { active = false })
 const rules: FormRules<typeof form> = {
   telNum: [
     { required: true, message: '请输入新手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' },
+    phoneFormatRule,
   ],
   oldPassword: oldPasswordRules,
 }
