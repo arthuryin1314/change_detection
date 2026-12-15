@@ -9,16 +9,19 @@ export interface User {
 export type ManagedUser = Pick<User, 'id' | 'username' | 'is_admin'>
 export type UserRoleFilter = 'all' | 'user' | 'admin'
 
-export interface RegisterPayload {
-  name: string
-  telNum: string
-  password: string
-  is_admin: boolean
+export interface SmsProof {
   request_id: string
   code: string
 }
 
-export interface RegistrationSmsResult {
+export interface RegisterPayload extends SmsProof {
+  name: string
+  telNum: string
+  password: string
+  is_admin: boolean
+}
+
+export interface SmsRequestResult {
   request_id: string
   masked_phone: string
   sign: string
@@ -42,4 +45,9 @@ export interface UpdateUserInfoPayload {
 export interface UpdatePasswordPayload {
   oldPassword: string
   password: string
+}
+
+export interface ChangePhonePayload extends SmsProof {
+  telNum: string
+  oldPassword: string
 }

@@ -184,7 +184,12 @@ async function mountPage(context, page, path, adapter, storedSession) {
     props: { modelValue: Boolean },
     emits: ['close', 'update:modelValue'],
     setup(props, { attrs, emit, slots }) {
-      watch(() => props.modelValue, visible => { if (!visible) emit('close') })
+      watch(() => props.modelValue, visible => {
+        if (!visible) {
+          emit('close')
+          emit('update:modelValue', false)
+        }
+      })
       return () => props.modelValue ? h('el-dialog', attrs, [
         h('button', { 'aria-label': '关闭此对话框', onClick: () => emit('update:modelValue', false) }),
         slots.default?.(),
@@ -587,6 +592,243 @@ function formField(dialog, label) {
   const fieldLabel = find(dialog, node => node.tag === 'label' && textContent(node).trim() === label)
   return node => node.id === fieldLabel.for
 }
+
+async function openPhoneChange(root, profile) {
+  await clickButton(profile, '更换手机号')
+  return find(root, node => node.tag === 'el-dialog' && node.title === '更换登录手机号')
+}
+
+test('未验证旧号使用原密码和新号验证码换号，继续使用原账号且保留未保存的用户名', async context => {
+  const account = { id: 8, username: 'Before', telNum: '13800000002', is_admin: true, phone_verified: false }
+  const updated = { ...account, telNum: '13900000003', phone_verified: true }
+  const requests = []
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    const payload = JSON.parse(config.data)
+    requests.push([config.method, config.url, config.params, payload])
+    assert.equal(config.headers.Authorization, 'Bearer session-token')
+    if (config.url === '/users/changePhone/sms') {
+      return { request_id: 'phone-proof', masked_phone: '139****0003', sign: '换号签名', retry_after: 60 }
+    }
+    return updated
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+  const profile = await openProfileDialog(root)
+  await fillInput(profile, formField(profile, '用户名'), 'Draft')
+  const dialog = await openPhoneChange(root, profile)
+  await fillInput(dialog, formField(dialog, '新手机号'), updated.telNum)
+  await clickButton(dialog, '获取验证码')
+  assert.match(textContent(dialog), /验证码已发送至 139\*\*\*\*0003，请留意【换号签名】发送的短信。/)
+  await fillInput(dialog, formField(dialog, '当前密码'), legacyPassword)
+  await fillInput(dialog, formField(dialog, '短信验证码'), '012345')
+  await clickButton(dialog, '确认更换')
+
+  assert.deepEqual(requests, [
+    ['post', '/users/changePhone/sms', undefined, { telNum: updated.telNum }],
+    ['put', '/users/changePhone', undefined, { telNum: updated.telNum, oldPassword: legacyPassword, request_id: 'phone-proof', code: '012345' }],
+  ])
+  assert.equal(router.currentRoute.value.fullPath, '/')
+  assert.deepEqual(store.userInfo, updated)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: 'session-token', userInfo: updated })
+  const visibleProfile = find(root, node => node.tag === 'el-dialog' && node.title === '修改用户资料')
+  assert.equal(find(visibleProfile, formField(visibleProfile, '用户名')).value, 'Draft')
+  assert.equal(find(visibleProfile, formField(visibleProfile, '手机号')).value, updated.telNum)
+  assert.match(textContent(visibleProfile), /已验证/)
+  assert.doesNotMatch(textContent(root), /当前密码|换号签名/)
+})
+
+test('已验证账号换号失败时保留原绑定，错误密码和验证码可更正，已消费的结果必须重发', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const telNum = '13900000003'
+  const updated = { ...account, telNum }
+  const attempts = []
+  let sent = 0
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    if (config.url === '/users/changePhone/sms') {
+      assert.deepEqual(JSON.parse(config.data), { telNum })
+      return { request_id: `proof-${++sent}`, masked_phone: '139****0003', sign: '换号签名', retry_after: 0 }
+    }
+    assert.equal(config.url, '/users/changePhone')
+    const payload = JSON.parse(config.data)
+    attempts.push(payload)
+    if (payload.oldPassword !== legacyPassword) {
+      throw registrationError(config, 400, '当前密码不正确')
+    }
+    if (payload.code !== '012345') {
+      throw registrationError(config, 400, '验证码错误，请重新输入', { error_code: 'incorrect_code' })
+    }
+    if (payload.request_id === 'proof-1') {
+      throw registrationError(config, 500, '更换失败，请重新获取验证码', { error_code: 'reapply' })
+    }
+    return updated
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+  const dialog = await openPhoneChange(root, await openProfileDialog(root))
+  const passwordField = formField(dialog, '当前密码')
+  const codeField = formField(dialog, '短信验证码')
+
+  await fillInput(dialog, formField(dialog, '新手机号'), telNum)
+  await fillInput(dialog, passwordField, 'wrong')
+  await fillInput(dialog, codeField, '999999')
+  await clickButton(dialog, '确认更换')
+  assert.equal(attempts.length, 0)
+  assert.match(textContent(dialog), /请先获取短信验证码/)
+
+  await clickButton(dialog, '获取验证码')
+  await fillInput(dialog, codeField, '999999')
+  await clickButton(dialog, '确认更换')
+  assert.match(textContent(dialog), /当前密码不正确/)
+  assert.equal(find(dialog, codeField).value, '999999')
+  assert.deepEqual(store.userInfo, account)
+
+  await fillInput(dialog, passwordField, legacyPassword)
+  await clickButton(dialog, '确认更换')
+  assert.match(textContent(dialog), /验证码错误，请重新输入/)
+  assert.doesNotMatch(textContent(dialog), /当前密码不正确/)
+  assert.equal(find(dialog, codeField).value, '999999')
+
+  await fillInput(dialog, codeField, '012345')
+  await clickButton(dialog, '确认更换')
+  assert.match(textContent(dialog), /更换失败，请重新获取验证码/)
+  assert.doesNotMatch(textContent(dialog), /换号签名/)
+  assert.equal(find(dialog, codeField).value, '')
+  await clickButton(dialog, '确认更换')
+  assert.equal(attempts.length, 3)
+  assert.equal(router.currentRoute.value.fullPath, '/')
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: 'session-token', userInfo: account })
+  assert.deepEqual(errors, [])
+
+  await clickButton(dialog, '重新获取')
+  await fillInput(dialog, codeField, '012345')
+  await clickButton(dialog, '确认更换')
+  assert.equal(attempts.length, 4)
+  assert.deepEqual(attempts[3], { telNum, oldPassword: legacyPassword, request_id: 'proof-2', code: '012345' })
+  assert.deepEqual(store.userInfo, updated)
+})
+
+test('换号只为有效且未占用的新号码发码，按服务端等待时间恢复重试', async context => {
+  context.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const sent = []
+  const { root } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    assert.equal(config.url, '/users/changePhone/sms')
+    const { telNum } = JSON.parse(config.data)
+    sent.push(telNum)
+    if (sent.length === 1) throw registrationError(config, 409, '该手机号已被占用，请更换手机号')
+    if (sent.length === 2) {
+      throw registrationError(config, 429, '请等待倒计时结束后重试', { error_code: 'wait', retry_after: 2 })
+    }
+    return { request_id: 'current-proof', masked_phone: '139****0004', sign: '换号签名', retry_after: 3 }
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+  const dialog = await openPhoneChange(root, await openProfileDialog(root))
+  const phoneField = formField(dialog, '新手机号')
+  await fillInput(dialog, phoneField, '123')
+  await clickButton(dialog, '获取验证码')
+  assert.equal(sent.length, 0)
+  const invalid = find(dialog, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, phoneField))
+
+  await fillInput(dialog, phoneField, '13900000003')
+  await clickButton(dialog, '获取验证码')
+  assert.match(textContent(dialog), /该手机号已被占用，请更换手机号/)
+  await fillInput(dialog, phoneField, '13900000004')
+  assert.doesNotMatch(textContent(dialog), /已被占用/)
+  await clickButton(dialog, '获取验证码')
+  assert.match(textContent(dialog), /请等待倒计时结束后重试/)
+  await clickButton(dialog, '2 秒后重发')
+  assert.deepEqual(sent, ['13900000003', '13900000004'])
+  context.mock.timers.tick(2000)
+  await nextTick()
+  assert.doesNotMatch(textContent(dialog), /请等待倒计时结束后重试/)
+  await clickButton(dialog, '重新获取')
+  assert.match(textContent(dialog), /验证码已发送至 139\*\*\*\*0004，请留意【换号签名】/)
+  assert.match(textContent(dialog), /3 秒后重发/)
+  assert.deepEqual(sent, ['13900000003', '13900000004', '13900000004'])
+})
+
+test('换号改填号码或取消时清空验证码，迟到的发码响应不会写入当前表单', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const beforeEdit = Promise.withResolvers()
+  const beforeCancel = Promise.withResolvers()
+  const sent = []
+  const { root, storage } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    assert.equal(config.url, '/users/changePhone/sms')
+    sent.push(JSON.parse(config.data).telNum)
+    if (sent.length === 1) return beforeEdit.promise
+    return beforeCancel.promise
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+  const profile = await openProfileDialog(root)
+  await fillInput(profile, formField(profile, '用户名'), 'Draft')
+  const dialog = await openPhoneChange(root, profile)
+  const phoneField = formField(dialog, '新手机号')
+  const codeField = formField(dialog, '短信验证码')
+  await fillInput(dialog, phoneField, '13900000003')
+  await clickButton(dialog, '获取验证码')
+  await clickButton(dialog, '获取验证码')
+  assert.deepEqual(sent, ['13900000003'])
+
+  await fillInput(dialog, codeField, '012345')
+  await fillInput(dialog, phoneField, '13900000004')
+  assert.equal(find(dialog, codeField).value, '')
+  await clickButton(dialog, '获取验证码')
+  assert.deepEqual(sent, ['13900000003', '13900000004'])
+  beforeEdit.resolve({ request_id: 'stale', masked_phone: '139****0003', sign: '旧签名', retry_after: 5 })
+  await setImmediate()
+  assert.doesNotMatch(textContent(dialog), /旧签名|5 秒后重发/)
+
+  await fillInput(dialog, formField(dialog, '当前密码'), legacyPassword)
+  await clickButton(dialog, '取消')
+  assert.equal(find(profile, formField(profile, '用户名')).value, 'Draft')
+  assert.doesNotMatch(textContent(root), /当前密码/)
+  const reopened = await openPhoneChange(root, profile)
+  beforeCancel.resolve({ request_id: 'canceled', masked_phone: '139****0004', sign: '已取消签名', retry_after: 8 })
+  await setImmediate()
+  for (const label of ['新手机号', '当前密码', '短信验证码']) {
+    assert.equal(find(reopened, formField(reopened, label)).value, '')
+  }
+  assert.doesNotMatch(textContent(reopened), /已取消签名|8 秒后重发/)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: 'session-token', userInfo: account })
+})
+
+test('换号提交中不可重复提交或取消，收到 401 后按既有流程清除会话并回登录页', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const pending = Promise.withResolvers()
+  const submissions = []
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    if (config.url === '/users/changePhone/sms') {
+      return { request_id: 'phone-proof', masked_phone: '139****0003', sign: '换号签名', retry_after: 0 }
+    }
+    assert.equal(config.url, '/users/changePhone')
+    submissions.push(config)
+    return pending.promise
+  }, { token: 'expired-token', userInfo: account })
+  await setImmediate()
+  const dialog = await openPhoneChange(root, await openProfileDialog(root))
+  await fillInput(dialog, formField(dialog, '新手机号'), '13900000003')
+  await clickButton(dialog, '获取验证码')
+  await fillInput(dialog, formField(dialog, '当前密码'), legacyPassword)
+  await fillInput(dialog, formField(dialog, '短信验证码'), '012345')
+  await clickButton(dialog, '确认更换')
+  await clickButton(dialog, '确认更换')
+  await clickButton(dialog, '取消')
+  assert.equal(submissions.length, 1)
+  assert.equal(find(dialog, formField(dialog, '当前密码')).disabled, true)
+  assert.equal(find(root, node => node.tag === 'el-dialog' && node.title === '更换登录手机号'), dialog)
+
+  pending.reject(registrationError(submissions[0], 401, '登录过期'))
+  await setImmediate()
+  assert.deepEqual(errors, ['登录已过期，请重新登录'])
+  assert.equal(router.currentRoute.value.fullPath, '/login')
+  assert.equal(store.userInfo, null)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: null, userInfo: null })
+  assert.doesNotMatch(textContent(root), /当前密码|换号签名/)
+})
 
 async function fillPasswordChange(dialog, { oldPassword, password, confirmPassword = password }) {
   await fillInput(dialog, formField(dialog, '原密码'), oldPassword)

@@ -1,10 +1,11 @@
 import request from '@/utils/request'
 import type {
   AuthResult,
+  ChangePhonePayload,
   LoginPayload,
   ManagedUser,
   RegisterPayload,
-  RegistrationSmsResult,
+  SmsRequestResult,
   UpdatePasswordPayload,
   UpdateUserInfoPayload,
   User,
@@ -15,8 +16,16 @@ export function register(user: RegisterPayload): Promise<AuthResult> {
   return request.post<AuthResult>('/users/register', user, { silentError: true })
 }
 
-export function sendRegistrationSms(telNum: string): Promise<RegistrationSmsResult> {
-  return request.post<RegistrationSmsResult>('/users/register/sms', { telNum }, { silentError: true })
+export function sendRegistrationSms(telNum: string): Promise<SmsRequestResult> {
+  return request.post<SmsRequestResult>('/users/register/sms', { telNum }, { silentError: true })
+}
+
+export function sendChangePhoneSms(telNum: string): Promise<SmsRequestResult> {
+  return request.post<SmsRequestResult>('/users/changePhone/sms', { telNum }, { silentError: true })
+}
+
+export function changePhone(data: ChangePhonePayload): Promise<User> {
+  return request.put<User>('/users/changePhone', data, { silentError: true })
 }
 
 export function login(user: LoginPayload): Promise<AuthResult> {

@@ -2,14 +2,14 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-import { register } from '@/api/users'
+import { register, sendRegistrationSms } from '@/api/users'
 import PasswordHint from '@/components/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/user'
 import { newPasswordRules } from '@/utils/passwordRules'
-import { useRegistrationSms } from './useRegistrationSms'
+import { usePhoneSms } from '@/composables/usePhoneSms'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
   confirmPassword: string
@@ -27,7 +27,7 @@ const form = ref<SignUpForm>({
 const signForm = ref<FormInstance>()
 const submitting = shallowRef(false)
 const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
-  useRegistrationSms(() => form.value.telNum)
+  usePhoneSms(() => form.value.telNum, sendRegistrationSms)
 let pageActive = true
 onScopeDispose(() => { pageActive = false })
 const rules: FormRules<SignUpForm> = {
@@ -74,7 +74,7 @@ async function btnOk() {
     if (!valid || !proof) return
     const { name, telNum, password, is_admin } = form.value
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
-      if (pageActive) showError(cause, 'register')
+      if (pageActive) showError(cause, 'submit', '注册失败，请重试')
     })
     if (!pageActive || !auth) return
 

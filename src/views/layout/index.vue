@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
 import PasswordHint from '@/components/PasswordHint.vue'
+import ChangePhoneDialog from './ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PieChart,
@@ -18,7 +19,7 @@ import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
-import type { UpdatePasswordPayload, UpdateUserInfoPayload } from '@/types/user'
+import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string
@@ -82,6 +83,7 @@ const phoneVerified = computed(() => profileLoaded.value ? userStore.userInfo?.p
 const formRef = ref<FormInstance>()
 const passFormRef = ref<FormInstance>()
 const dialogFormVisible = ref(false)
+const changePhoneOpen = ref(false)
 const passDialogFormVisible = ref(false)
 const profileSubmitting = ref(false)
 const passwordSubmitting = ref(false)
@@ -188,6 +190,11 @@ async function infoBtnOk() {
   } finally {
     profileSubmitting.value = false
   }
+}
+
+function applyChangedPhone(user: User) {
+  userStore.userInfo = user
+  changePhoneOpen.value = false
 }
 /**
  * 提交修改密码：校验通过后调接口，成功后重定向到登录页
@@ -423,6 +430,14 @@ async function passBtnOk() {
           v-if="phoneVerified !== undefined"
           id="profile-phone-verification"
         >{{ phoneVerified ? '已验证' : '未验证' }}</span>
+        <el-button
+          class="change-phone-trigger"
+          link
+          type="primary"
+          @click="changePhoneOpen = true"
+        >
+          更换手机号
+        </el-button>
       </el-form-item>
       <el-form-item
         v-if="isAdmin !== undefined"
@@ -459,6 +474,11 @@ async function passBtnOk() {
         </el-button>
       </div>
     </template>
+    <ChangePhoneDialog
+      v-if="changePhoneOpen && userStore.token"
+      @changed="applyChangedPhone"
+      @close="changePhoneOpen = false"
+    />
   </el-dialog>
   <el-dialog
     v-model="passDialogFormVisible"
@@ -750,6 +770,10 @@ async function passBtnOk() {
   margin-bottom: 18px;
 }
 
+.change-phone-trigger {
+  margin-left: 12px;
+}
+
 :deep(.profile-form .el-form-item__label) {
   color: #53627a;
   font-weight: 500;
@@ -768,5 +792,21 @@ async function passBtnOk() {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .layout-header {
+    justify-content: flex-end;
+    padding-inline: 8px;
+  }
+
+  .header-left,
+  .header-icon {
+    display: none;
+  }
+
+  .header-right {
+    gap: 6px;
+  }
 }
 </style>

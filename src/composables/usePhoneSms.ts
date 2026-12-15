@@ -1,17 +1,16 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { sendRegistrationSms } from '@/api/users'
-import type { RegisterPayload, RegistrationSmsResult } from '@/types/user'
+import type { SmsProof, SmsRequestResult } from '@/types/user'
 import { getApiErrorMessage } from '@/utils/apiError'
 import type { ApiErrorPayload } from '@/utils/apiError'
 
-interface RegistrationErrorPayload extends ApiErrorPayload {
+interface SmsErrorPayload extends ApiErrorPayload {
   data?: { error_code?: string; retry_after?: number }
 }
 
-export function useRegistrationSms(phone: () => string) {
+export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Promise<SmsRequestResult>) {
   const code = shallowRef('')
-  const receipt = shallowRef<RegistrationSmsResult>()
+  const receipt = shallowRef<SmsRequestResult>()
   const sending = shallowRef(false)
   const remainingSeconds = shallowRef(0)
   const requestError = shallowRef<{ message: string; onlyWhileWaiting: boolean }>()
@@ -66,12 +65,11 @@ export function useRegistrationSms(phone: () => string) {
   })
   const sendDisabled = computed(() => sending.value || remainingSeconds.value > 0)
 
-  function showError(cause: unknown, action: 'send' | 'register') {
-    if (!isAxiosError<RegistrationErrorPayload>(cause)) throw cause
+  function showError(cause: unknown, action: 'send' | 'submit', fallback: string) {
+    if (!isAxiosError<SmsErrorPayload>(cause)) throw cause
     const details = cause.response?.data?.data
     const errorCode = details?.error_code
     const retryAfter = details?.retry_after
-    const fallback = action === 'send' ? '短信发送失败，请重试' : '注册失败，请重试'
     const message = getApiErrorMessage(cause.response ? cause : null, fallback)
 
     if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
@@ -92,13 +90,13 @@ export function useRegistrationSms(phone: () => string) {
     requestError.value = undefined
     codeError.value = ''
     try {
-      const result = await sendRegistrationSms(phone())
+      const result = await sendSms(phone())
       if (version !== phoneVersion) return
       clearReceipt()
       receipt.value = result
       startCountdown(result.retry_after)
     } catch (cause) {
-      if (version === phoneVersion) showError(cause, 'send')
+      if (version === phoneVersion) showError(cause, 'send', '短信发送失败，请重试')
     } finally {
       if (version === phoneVersion) {
         hasRequestedCode.value = true
@@ -107,7 +105,7 @@ export function useRegistrationSms(phone: () => string) {
     }
   }
 
-  function validateCode(): Pick<RegisterPayload, 'request_id' | 'code'> | undefined {
+  function validateCode(): SmsProof | undefined {
     if (!receipt.value) {
       if (!error.value) codeError.value = '请先获取短信验证码'
       return
