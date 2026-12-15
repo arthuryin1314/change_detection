@@ -111,7 +111,7 @@ async function submit() {
             maxlength="6"
           />
           <el-button
-            :disabled="sendDisabled"
+            :disabled="submitting || sendDisabled"
             :loading="sending"
             @click="sendCode"
           >

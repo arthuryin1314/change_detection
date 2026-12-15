@@ -819,6 +819,7 @@ test('换号提交中不可重复提交或取消，收到 401 后按既有流程
   await clickButton(dialog, '取消')
   assert.equal(submissions.length, 1)
   assert.equal(find(dialog, formField(dialog, '当前密码')).disabled, true)
+  assert.equal(find(dialog, node => node.tag === 'button' && textContent(node).trim() === '重新获取').disabled, true)
   assert.equal(find(root, node => node.tag === 'el-dialog' && node.title === '更换登录手机号'), dialog)
 
   pending.reject(registrationError(submissions[0], 401, '登录过期'))
