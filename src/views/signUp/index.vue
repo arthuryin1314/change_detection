@@ -163,7 +163,7 @@ async function btnOk() {
               />
               <el-button
                 :loading="sending"
-                :disabled="sendDisabled"
+                :disabled="submitting || sendDisabled"
                 @click="sendCode"
               >
                 {{ sendLabel }}

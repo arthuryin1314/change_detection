@@ -492,6 +492,7 @@ test('提交后离开注册页，迟到的成功响应不会写入会话或覆�
   await fillRegistrationCode(root, '012345')
   await clickButton(root, '注册完成')
   assert.equal(find(root, node => node.tag === 'button' && textContent(node).trim() === '注册完成').disabled, true)
+  assert.equal(find(root, node => node.tag === 'button' && textContent(node).trim() === '重新获取').disabled, true)
   await router.push('/login')
   await nextTick()
   finishRegistration({
