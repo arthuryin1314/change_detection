@@ -3,6 +3,7 @@ export interface User {
   username: string
   telNum: string
   is_admin: boolean
+  phone_verified: boolean
 }
 
 export type ManagedUser = Pick<User, 'id' | 'username' | 'is_admin'>
@@ -27,7 +28,6 @@ export interface AuthResult {
 
 export interface UpdateUserInfoPayload {
   username: string
-  telNum: string
 }
 
 export interface UpdatePasswordPayload {

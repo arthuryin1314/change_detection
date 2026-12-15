@@ -30,8 +30,8 @@ export function promoteUser(id: number): Promise<null> {
   return request.post<null>(`/users/${id}/promote`)
 }
 
-export function updateUserInfo(data: UpdateUserInfoPayload): Promise<User> {
-  return request.put<User>('/users/updateInfo', data)
+export function updateUserInfo({ username }: UpdateUserInfoPayload): Promise<User> {
+  return request.put<User>('/users/updateInfo', { username })
 }
 
 export function updatePassword(data: UpdatePasswordPayload): Promise<null> {

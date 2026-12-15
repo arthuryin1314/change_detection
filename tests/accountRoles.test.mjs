@@ -11,8 +11,14 @@ import { createServer, transformWithEsbuild } from 'vite'
 import { createRenderer, defineComponent, h, nextTick, watch } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
-test.before(() => { globalThis.MouseEvent = class MouseEvent extends Event {} })
-test.after(() => { delete globalThis.MouseEvent })
+test.before(() => {
+  globalThis.MouseEvent = class MouseEvent extends Event {}
+  globalThis.document = { activeElement: null }
+})
+test.after(() => {
+  delete globalThis.MouseEvent
+  delete globalThis.document
+})
 
 const boundaryModules = {
   '\0account-role-messages': `
@@ -297,9 +303,9 @@ test('选择管理员后真实注册表单提交该身份并保存管理员会�
   assert.equal(router.currentRoute.value.path, '/')
 })
 
-test('普通登录无需验证码，首尾有空格的长旧密码原样提交并保存登录身份', async context => {
+test('未验证账号无需验证码，原样提交旧密码并保留登录身份和验证状态', async context => {
   const payload = { telNum: '13800000002', password: legacyPassword }
-  const userInfo = { id: 8, username: '测试管理员', telNum: payload.telNum, is_admin: true }
+  const userInfo = { id: 8, username: '测试管理员', telNum: payload.telNum, is_admin: true, phone_verified: false }
   const requests = []
   const { root, router, store } = await mountPage(context, Login, '/login', config => {
     requests.push([config.url, config.params, JSON.parse(config.data)])
@@ -324,6 +330,12 @@ function passwordDialog(root) {
   return [...descendants(root)].find(node => node.tag === 'el-dialog' && node.title === '修改密码')
 }
 
+async function openProfileDialog(root) {
+  await profileAvatar(root).onClick()
+  await nextTick()
+  return find(root, node => node.tag === 'el-dialog' && node.title === '修改用户资料')
+}
+
 async function openPasswordDialog(root) {
   const menu = find(root, node => node.tag === 'el-dropdown')
   const item = find(menu, node => node.tag === 'el-dropdown-item' && textContent(node).trim() === '修改密码')
@@ -334,15 +346,15 @@ async function openPasswordDialog(root) {
   return dialog
 }
 
-function passwordField(dialog, label) {
+function formField(dialog, label) {
   const fieldLabel = find(dialog, node => node.tag === 'label' && textContent(node).trim() === label)
   return node => node.id === fieldLabel.for
 }
 
 async function fillPasswordChange(dialog, { oldPassword, password, confirmPassword = password }) {
-  await fillInput(dialog, passwordField(dialog, '原密码'), oldPassword)
-  await fillInput(dialog, passwordField(dialog, '新密码'), password)
-  await fillInput(dialog, passwordField(dialog, '确认新密码'), confirmPassword)
+  await fillInput(dialog, formField(dialog, '原密码'), oldPassword)
+  await fillInput(dialog, formField(dialog, '新密码'), password)
+  await fillInput(dialog, formField(dialog, '确认新密码'), confirmPassword)
 }
 
 test('个人菜单改密原样提交历史原密码与新密码，成功后清除持久会话并返回登录', async context => {
@@ -379,7 +391,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
   }, { token: 'session-token', userInfo: account })
 
   const dialog = await openPasswordDialog(root)
-  const newInput = find(dialog, passwordField(dialog, '新密码'))
+  const newInput = find(dialog, formField(dialog, '新密码'))
   const hint = find(dialog, node => node.id === newInput['aria-describedby'])
   assert.equal(textContent(hint), newPasswordHint)
 
@@ -393,7 +405,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
     await clickButton(dialog, '确认')
     assert.deepEqual(requests, [])
     const invalid = find(dialog, node => typeof node.class === 'string' && node.class.includes('is-error'))
-    assert.ok(find(invalid, passwordField(dialog, invalidField)))
+    assert.ok(find(invalid, formField(dialog, invalidField)))
     assert.equal(textContent(hint), newPasswordHint)
   }
 
@@ -402,7 +414,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
   assert.equal(passwordDialog(root), undefined)
   const reopened = await openPasswordDialog(root)
   for (const label of ['原密码', '新密码', '确认新密码']) {
-    assert.equal(find(reopened, passwordField(reopened, label)).value, '')
+    assert.equal(find(reopened, formField(reopened, label)).value, '')
   }
 })
 
@@ -411,12 +423,14 @@ test('个人菜单改密被服务端拒绝后保留登录和表单，可修正�
   const session = { token: 'session-token', userInfo: account }
   const currentPassword = 'Valid!1'
   const newPassword = 'New!12'
+  const pending = Promise.withResolvers()
   let attempts = 0
-  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', async config => {
     if (config.url === '/users/info') return account
     assert.equal(config.url, '/users/updatePassword')
     assert.equal(config.headers.Authorization, 'Bearer session-token')
     attempts++
+    if (attempts === 1) await pending.promise
     const { oldPassword, password } = JSON.parse(config.data)
     if (oldPassword !== currentPassword || password === currentPassword) {
       const [status, detail] = oldPassword !== currentPassword
@@ -437,10 +451,19 @@ test('个人菜单改密被服务端拒绝后保留登录和表单，可修正�
   for (const [oldPassword, password, message] of invalidAttempts) {
     await fillPasswordChange(dialog, { oldPassword, password })
     await clickButton(dialog, '确认')
+    const confirm = find(dialog, node => node.tag === 'button' && textContent(node).trim() === '确认')
+    if (attempts === 1) {
+      assert.equal(confirm.disabled, true)
+      await clickButton(dialog, '确认')
+      assert.equal(attempts, 1)
+      pending.resolve()
+      await setImmediate()
+    }
+    assert.equal(confirm.disabled, false)
     assert.equal(errors.at(-1), message)
     assert.equal(passwordDialog(root), dialog)
-    assert.ok(find(dialog, passwordField(dialog, '原密码')).value === oldPassword)
-    assert.ok(find(dialog, passwordField(dialog, '新密码')).value === password)
+    assert.ok(find(dialog, formField(dialog, '原密码')).value === oldPassword)
+    assert.ok(find(dialog, formField(dialog, '新密码')).value === password)
     assert.equal(router.currentRoute.value.path, '/')
     assert.deepEqual({ token: store.token, userInfo: store.userInfo }, session)
     assert.deepEqual(JSON.parse(storage.get('users')), session)
@@ -459,8 +482,8 @@ function assertAvatar(avatar, initial, isAdmin) {
   assert.equal([...descendants(avatar)].some(node => node.tag === 'svg'), isAdmin)
 }
 
-test('管理员头像立即从会话显示，刷新后采用服务端角色，普通用户资料身份只读', async context => {
-  const cachedUser = { id: 8, username: 'Admin', telNum: '13800000002', is_admin: true }
+test('资料刷新采用服务端的身份和手机号，普通用户看到只读手机号及未验证状态', async context => {
+  const cachedUser = { id: 8, username: 'Admin', telNum: '13800000002', is_admin: true, phone_verified: true }
   const info = Promise.withResolvers()
   const { root, store } = await mountPage(context, Layout, '/', config => {
     assert.equal(config.url, '/users/info')
@@ -471,7 +494,7 @@ test('管理员头像立即从会话显示，刷新后采用服务端角色，�
   const avatar = profileAvatar(root)
   assertAvatar(avatar, 'A', true)
 
-  const user = { ...cachedUser, is_admin: false }
+  const user = { ...cachedUser, telNum: '13800000003', is_admin: false, phone_verified: false }
   info.resolve(user)
   await setImmediate()
   assert.deepEqual(store.userInfo, user)
@@ -482,29 +505,34 @@ test('管理员头像立即从会话显示，刷新后采用服务端角色，�
   const dialog = find(root, node => node.tag === 'el-dialog' && node.title === '修改用户资料')
   assert.match(textContent(dialog), /身份[\s]*普通用户/)
   assert.equal([...descendants(dialog)].filter(node => node.tag === 'input').length, 2)
+  const phoneInput = find(dialog, formField(dialog, '手机号'))
+  assert.equal(phoneInput.value, user.telNum)
+  assert.equal(phoneInput.readonly, true)
+  const verification = find(dialog, node => node.id === phoneInput['aria-describedby'])
+  assert.equal(textContent(verification).trim(), '未验证')
 })
 
-test('旧会话刷新后补全管理员身份，保存资料只提交用户名和手机号', async context => {
+test('旧会话补全管理员身份和已验证状态，改名后采用服务器返回的当前绑定', async context => {
   const cachedUser = { id: 8, username: 'Admin', telNum: '13800000002' }
-  const updatedProfile = { username: 'Updated', telNum: '13800000003' }
+  const updatedProfile = { username: 'Updated' }
   const profileUpdates = []
-  let user = { ...cachedUser, is_admin: true }
-  const { root, store } = await mountPage(context, Layout, '/', config => {
+  const account = { ...cachedUser, is_admin: true, phone_verified: true }
+  const updatedAccount = { ...account, ...updatedProfile, telNum: '13800000003', phone_verified: false }
+  const { root, storage, store } = await mountPage(context, Layout, '/', config => {
     assert.equal(config.headers.Authorization, 'Bearer legacy-token')
     if (config.url === '/users/updateInfo') {
       profileUpdates.push(JSON.parse(config.data))
-      user = { ...user, ...updatedProfile }
-    } else {
-      assert.equal(config.url, '/users/info')
+      return updatedAccount
     }
-    return user
+    assert.equal(config.url, '/users/info')
+    return account
   }, { token: 'legacy-token', userInfo: cachedUser })
 
   const avatar = profileAvatar(root)
   assertAvatar(avatar, 'A', false)
   await setImmediate()
   assertAvatar(avatar, 'A', true)
-  assert.deepEqual(store.userInfo, user)
+  assert.deepEqual(store.userInfo, account)
 
   await avatar.onClick()
   await nextTick()
@@ -512,13 +540,163 @@ test('旧会话刷新后补全管理员身份，保存资料只提交用户名�
   assert.match(textContent(dialog), /身份\s*管理员/)
   const fields = [...descendants(dialog)].filter(node => node.tag === 'input')
   assert.deepEqual(fields.map(input => input.value), [cachedUser.username, cachedUser.telNum])
+  assert.match(textContent(dialog), /已验证/)
   await fillInput(dialog, node => node === fields[0], updatedProfile.username)
-  await fillInput(dialog, node => node === fields[1], updatedProfile.telNum)
   await clickButton(dialog, '确认')
 
   assert.deepEqual(profileUpdates, [updatedProfile])
-  assert.deepEqual(store.userInfo, user)
+  assert.deepEqual(store.userInfo, updatedAccount)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: 'legacy-token', userInfo: updatedAccount })
   assertAvatar(avatar, 'U', true)
+
+  await avatar.onClick()
+  await nextTick()
+  const reopened = find(root, node => node.tag === 'el-dialog' && node.title === '修改用户资料')
+  assert.deepEqual([...descendants(reopened)].filter(node => node.tag === 'input').map(input => input.value), [
+    updatedAccount.username,
+    updatedAccount.telNum,
+  ])
+  assert.match(textContent(reopened), /未验证/)
+})
+
+test('资料提交防重，保存失败可重试，改密和资料各自清理自己的草稿', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: false }
+  const pending = Promise.withResolvers()
+  const updates = []
+  const { root, store } = await mountPage(context, Layout, '/', async config => {
+    if (config.url === '/users/info') return account
+    assert.equal(config.url, '/users/updateInfo')
+    updates.push(JSON.parse(config.data))
+    if (updates.length === 1) {
+      await pending.promise
+      throw new AxiosError('请求失败', undefined, config, undefined, {
+        status: 409, data: { detail: '用户名已存在' }, headers: {}, config,
+      })
+    }
+    return { ...account, ...updates.at(-1) }
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+
+  const abandoned = await openProfileDialog(root)
+  await fillInput(abandoned, formField(abandoned, '用户名'), 'Abandoned')
+  find(abandoned, node => node['aria-label'] === '关闭此对话框').onClick()
+  await nextTick()
+
+  const password = await openPasswordDialog(root)
+  await fillPasswordChange(password, { oldPassword: legacyPassword, password: 'New!12' })
+  await clickButton(password, '取消')
+  const dialog = await openProfileDialog(root)
+  const nameInput = find(dialog, formField(dialog, '用户名'))
+  assert.equal(nameInput.value, account.username)
+  await fillInput(dialog, formField(dialog, '用户名'), 'Taken')
+
+  await clickButton(dialog, '确认')
+  const cancel = find(dialog, node => node.tag === 'button' && textContent(node).trim() === '取消')
+  const submit = find(dialog, node => node.tag === 'button' && textContent(node).trim() === '确认')
+  assert.equal(cancel.disabled, true)
+  assert.equal(submit.disabled, true)
+  await clickButton(dialog, '确认')
+  assert.deepEqual(updates, [{ username: 'Taken' }])
+  pending.resolve()
+  await setImmediate()
+
+  assert.equal(errors.at(-1), '用户名已存在')
+  assert.equal(nameInput.value, 'Taken')
+  assert.equal(cancel.disabled, false)
+  assert.equal(submit.disabled, false)
+  assert.deepEqual(store.userInfo, account)
+  await fillInput(dialog, formField(dialog, '用户名'), 'Updated')
+  await clickButton(dialog, '确认')
+  assert.deepEqual(updates, [{ username: 'Taken' }, { username: 'Updated' }])
+  assert.equal(store.userInfo.username, 'Updated')
+
+  const reopened = await openPasswordDialog(root)
+  for (const label of ['原密码', '新密码', '确认新密码']) {
+    assert.equal(find(reopened, formField(reopened, label)).value, '')
+  }
+})
+
+test('刷新资料完成前无法改名，首次读取失败后可在弹窗重试', async context => {
+  const cached = { id: 8, username: 'Cached', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const current = { ...cached, username: 'Current', telNum: '13800000003', phone_verified: false }
+  const pending = Promise.withResolvers()
+  const requests = []
+  const { root } = await mountPage(context, Layout, '/', async config => {
+    requests.push(config.url)
+    if (requests.length === 1) {
+      await pending.promise
+      throw new AxiosError('请求失败', undefined, config, undefined, {
+        status: 503, data: { detail: '暂时无法读取资料' }, headers: {}, config,
+      })
+    }
+    return current
+  }, { token: 'session-token', userInfo: cached })
+  const dialog = await openProfileDialog(root)
+  const username = find(dialog, formField(dialog, '用户名'))
+  assert.equal(username.disabled, true)
+  assert.doesNotMatch(textContent(dialog), /已验证/)
+  await clickButton(dialog, '确认')
+  assert.deepEqual(requests, ['/users/info'])
+  pending.resolve()
+  await setImmediate()
+
+  assert.equal(errors.at(-1), '暂时无法读取资料')
+  assert.equal(username.disabled, true)
+  await clickButton(dialog, '重试')
+  assert.deepEqual(requests, ['/users/info', '/users/info'])
+  assert.equal(username.disabled, false)
+  assert.equal(username.value, 'Current')
+  assert.equal(find(dialog, formField(dialog, '手机号')).value, current.telNum)
+  assert.match(textContent(dialog), /未验证/)
+})
+
+test('保存个人资料时登录过期会清除持久会话，并返回登录页', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: false }
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    assert.equal(config.url, '/users/updateInfo')
+    assert.equal(config.headers.Authorization, 'Bearer expired-token')
+    throw new AxiosError('请求失败', undefined, config, undefined, {
+      status: 401, data: { detail: '登录过期' }, headers: {}, config,
+    })
+  }, { token: 'expired-token', userInfo: account })
+  await setImmediate()
+  const dialog = await openProfileDialog(root)
+  await fillInput(dialog, formField(dialog, '用户名'), 'Updated')
+  await clickButton(dialog, '确认')
+
+  assert.deepEqual(errors, ['登录已过期，请重新登录'])
+  assert.equal(router.currentRoute.value.path, '/login')
+  assert.equal(store.token, null)
+  assert.equal(store.userInfo, null)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: null, userInfo: null })
+})
+
+test('其他请求使登录过期后，迟到的改名响应不会恢复已清除的资料', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const pending = Promise.withResolvers()
+  const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    if (config.url === '/users/updateInfo') return pending.promise
+    assert.equal(config.url, '/images/catalog')
+    throw new AxiosError('请求失败', undefined, config, undefined, {
+      status: 401, data: { detail: '登录过期' }, headers: {}, config,
+    })
+  }, { token: 'expired-token', userInfo: account })
+  await setImmediate()
+  const dialog = await openProfileDialog(root)
+  await fillInput(dialog, formField(dialog, '用户名'), 'Updated')
+  await clickButton(dialog, '确认')
+
+  await assert.rejects(request.get('/images/catalog'))
+  pending.resolve({ ...account, username: 'Updated' })
+  await setImmediate()
+
+  assert.deepEqual(errors, ['登录已过期，请重新登录'])
+  assert.equal(router.currentRoute.value.path, '/login')
+  assert.equal(store.token, null)
+  assert.equal(store.userInfo, null)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: null, userInfo: null })
 })
 
 test('缓存管理员身份的普通用户直达用户管理页时返回影像数据管理', async context => {
