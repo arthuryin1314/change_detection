@@ -72,7 +72,7 @@ const { ElInput } = await server.ssrLoadModule('element-plus/es/components/input
 const { ElRadio, ElRadioGroup } = await server.ssrLoadModule('element-plus/es/components/radio/index.mjs')
 const { ID_INJECTION_KEY } = await server.ssrLoadModule('element-plus/es/hooks/use-id/index.mjs')
 
-const { errors } = await server.ssrLoadModule('\0account-role-messages')
+const { errors, ElMessageBox } = await server.ssrLoadModule('\0account-role-messages')
 const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router')
 const { default: request } = await server.ssrLoadModule('/src/utils/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
@@ -523,20 +523,24 @@ test('提交后离开注册页，迟到的成功响应不会写入会话或覆�
   assert.equal(router.currentRoute.value.path, '/login')
 })
 
-test('选择管理员后真实注册表单提交该身份并保存管理员会话', async context => {
+test('管理员注册取消或关闭后恢复普通用户并保留表单，重新选择并确认后才注册', async context => {
+  context.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const decision = Promise.withResolvers()
+  ElMessageBox.confirm = context.mock.fn(() => decision.promise)
+  context.after(() => { delete ElMessageBox.confirm })
   const payload = { name: '测试管理员', telNum: '13800000002', password, is_admin: true }
   const userInfo = { id: 8, username: '测试管理员', telNum: payload.telNum, is_admin: true, phone_verified: true }
   const requests = []
   const { root, router, store } = await mountPage(context, SignUp, '/signup', config => {
     if (config.url === '/users/register/sms') {
-      return { request_id: 'admin-sms-request', masked_phone: '138****0002', sign: '测试签名', retry_after: 0 }
+      return { request_id: 'admin-sms-request', masked_phone: '138****0002', sign: '测试签名', retry_after: 60 }
     }
     requests.push([config.url, JSON.parse(config.data)])
     return { token: 'admin-registration-token', userInfo }
   })
 
   const ordinaryLabel = find(root, node => node.tag === 'label' && textContent(node).trim() === '普通用户')
-  const adminLabel = find(root, node => node.tag === 'label' && textContent(node).trim() === '管理员')
+  const adminLabel = find(root, node => node.tag === 'label' && textContent(node).trim() === '成为管理员')
   const ordinaryRadio = find(ordinaryLabel, node => node.type === 'radio')
   const adminRadio = find(adminLabel, node => node.type === 'radio')
   assert.equal(ordinaryRadio.checked, true)
@@ -548,8 +552,27 @@ test('选择管理员后真实注册表单提交该身份并保存管理员会�
 
   await fillSignUp(root, payload)
   await clickButton(root, '获取验证码')
-  await fillRegistrationCode(root, '012345')
   await clickButton(root, '注册完成')
+  assert.equal(ElMessageBox.confirm.mock.callCount(), 0)
+  await fillRegistrationCode(root, '012345')
+  for (const action of ['cancel', 'close']) {
+    ElMessageBox.confirm.mock.mockImplementationOnce(() => Promise.reject(action))
+    await clickButton(root, '注册完成')
+    assert.deepEqual(requests, [])
+    assert.equal(router.currentRoute.value.path, '/signup')
+    assert.equal(ordinaryRadio.checked, true)
+    assert.equal(adminRadio.checked, false)
+    adminRadio.listeners.change()
+    await nextTick()
+  }
+  context.mock.timers.tick(1000)
+  await clickButton(root, '注册完成')
+  assert.match(textContent(root), /59 秒后重发/)
+  assert.equal(ElMessageBox.confirm.mock.callCount(), 3)
+  assert.equal(ElMessageBox.confirm.mock.calls.at(-1).arguments[0], '您即将注册成管理员，是否确认？')
+  assert.deepEqual(requests, [])
+  decision.resolve('confirm')
+  await setImmediate()
 
   assert.deepEqual(requests, [['/users/register', { ...payload, request_id: 'admin-sms-request', code: '012345' }]])
   assert.equal(store.token, 'admin-registration-token')

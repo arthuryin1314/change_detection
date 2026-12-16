@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { register, sendRegistrationSms } from '@/api/users'
 import PasswordHint from '@/components/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/user'
 import { newPasswordRules } from '@/utils/passwordRules'
@@ -74,6 +74,19 @@ async function btnOk() {
     const proof = validateCode()
     if (!valid || !proof) return
     const { name, telNum, password, is_admin } = form.value
+    if (is_admin) {
+      try {
+        await ElMessageBox.confirm('您即将注册成管理员，是否确认？', '提示', {
+          confirmButtonText: '确认',
+          cancelButtonText: '取消',
+        })
+      } catch (action) {
+        if (action !== 'cancel' && action !== 'close') throw action
+        form.value.is_admin = false
+        return
+      }
+      if (!pageActive) return
+    }
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
       if (pageActive) showError(cause, 'submit', '注册失败，请重试')
     })
@@ -235,7 +248,7 @@ async function btnOk() {
                 普通用户
               </el-radio>
               <el-radio :value="true">
-                管理员
+                成为管理员
               </el-radio>
             </el-radio-group>
           </el-form-item>
