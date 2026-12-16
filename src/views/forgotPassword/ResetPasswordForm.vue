@@ -22,8 +22,6 @@ const rules: FormRules<typeof form> = {
 }
 const saving = shallowRef(false)
 const saveError = shallowRef('')
-const showPassword = shallowRef(false)
-const showConfirmation = shallowRef(false)
 const expiredMessage = '重置授权已过期，请重新获取验证码并验证。'
 let active = true
 
@@ -89,21 +87,12 @@ async function savePassword() {
     >
       <el-input
         v-model="form.password"
-        :type="showPassword ? 'text' : 'password'"
+        type="password"
+        show-password
         placeholder="请输入新密码"
         autocomplete="new-password"
         aria-describedby="recovery-password-hint"
-      >
-        <template #suffix>
-          <el-button
-            link
-            :aria-label="showPassword ? '隐藏新密码' : '显示新密码'"
-            @click="showPassword = !showPassword"
-          >
-            {{ showPassword ? '隐藏' : '显示' }}
-          </el-button>
-        </template>
-      </el-input>
+      />
       <PasswordHint id="recovery-password-hint" />
     </el-form-item>
     <el-form-item
@@ -113,20 +102,11 @@ async function savePassword() {
     >
       <el-input
         v-model="form.confirmation"
-        :type="showConfirmation ? 'text' : 'password'"
+        type="password"
+        show-password
         placeholder="请再次输入新密码"
         autocomplete="new-password"
-      >
-        <template #suffix>
-          <el-button
-            link
-            :aria-label="showConfirmation ? '隐藏确认密码' : '显示确认密码'"
-            @click="showConfirmation = !showConfirmation"
-          >
-            {{ showConfirmation ? '隐藏' : '显示' }}
-          </el-button>
-        </template>
-      </el-input>
+      />
     </el-form-item>
     <p
       v-if="saveError"

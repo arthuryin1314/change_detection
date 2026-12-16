@@ -710,12 +710,18 @@ test('找回密码校验两次输入并防止重复提交，仅保存成功后�
 
   const password = ' aB3!cD '
   await fillResetPassword(root, password)
-  for (const [label, placeholder] of [['显示新密码', '请输入新密码'], ['显示确认密码', '请再次输入新密码']]) {
-    const input = () => find(root, node => node.tag === 'input' && node.placeholder === placeholder)
-    assert.equal(input().type, 'password')
-    find(root, node => node['aria-label'] === label).onClick(new MouseEvent('click'))
+  const first = find(root, node => node.tag === 'input' && node.placeholder === '请输入新密码')
+  const second = find(root, node => node.tag === 'input' && node.placeholder === '请再次输入新密码')
+  for (const [input, other] of [[first, second], [second, first]]) {
+    const eye = find(input.parent, node => node.class?.includes('el-input__password'))
+    assert.equal(input.type, 'password')
+    eye.onClick(new MouseEvent('click'))
     await nextTick()
-    assert.equal(input().type, 'text')
+    assert.equal(input.type, 'text')
+    assert.equal(other.type, 'password')
+    eye.onClick(new MouseEvent('click'))
+    await nextTick()
+    assert.equal(input.type, 'password')
   }
 
   await clickButton(root, '确认修改')
