@@ -28,6 +28,17 @@ export interface SmsRequestResult {
   retry_after: number
 }
 
+export interface PasswordResetAuthorization {
+  reset_token: string
+  expires_in: number
+}
+
+export interface ResetPasswordPayload {
+  telNum: string
+  reset_token: string
+  password: string
+}
+
 export interface LoginPayload {
   telNum: string
   password: string

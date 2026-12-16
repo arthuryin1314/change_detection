@@ -10,6 +10,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/user'
 import { loginPasswordRules } from '@/utils/passwordRules'
 import { phoneFormatRule } from '@/utils/phoneRules'
+import { prefillRecoveryPhone } from '@/views/forgotPassword/phonePrefill'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -25,6 +26,11 @@ const rules: FormRules<LoginPayload> = {
     phoneFormatRule,
   ],
   password: loginPasswordRules,
+}
+
+function forgotPassword() {
+  prefillRecoveryPhone(form.value.telNum)
+  return router.push({ name: 'ForgotPassword' })
 }
 //登录按钮功能
 async function btnOk() {
@@ -97,6 +103,14 @@ async function btnOk() {
               </template>
             </el-input>
           </el-form-item>
+          <el-button
+            class="forgot-password"
+            type="primary"
+            link
+            @click="forgotPassword"
+          >
+            忘记密码？
+          </el-button>
           <div class="action-row">
             <el-button
               type="primary"
@@ -180,6 +194,10 @@ async function btnOk() {
 
 .form-item :deep(.el-input__wrapper) {
   min-height: 40px;
+}
+
+.forgot-password {
+  align-self: flex-end;
 }
 
 .action-row {

@@ -6,4 +6,10 @@ const loginRouter = {
   name:'Login',
 } satisfies RouteRecordRaw
 
+export const forgotPasswordRouter = {
+  path: '/forgot-password',
+  component: () => import('@/views/forgotPassword/index.vue'),
+  name: 'ForgotPassword',
+} satisfies RouteRecordRaw
+
 export default loginRouter

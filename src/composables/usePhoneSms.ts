@@ -119,5 +119,5 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
     return { request_id: receipt.value.request_id, code: code.value }
   }
 
-  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError }
+  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt }
 }

@@ -39,6 +39,7 @@ export async function redirectToLogin(): Promise<void> {
 // 添加请求拦截器
 axiosInstance.interceptors.request.use(function (config) {
   // 在发送请求之前做些什么
+  if (config.anonymous) return config
   const token = useUsersStore().token
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
@@ -60,7 +61,7 @@ axiosInstance.interceptors.response.use(function (response) {
   const status = error.response?.status
   const message = getApiErrorMessage(error, '请求失败')
 
-  if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
+  if (!error.config?.anonymous && (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message))) {
     const usersStore = useUsersStore()
     if (usersStore.token !== null) {
       ElMessage.error('登录已过期，请重新登录')
