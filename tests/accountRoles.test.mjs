@@ -773,15 +773,16 @@ test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存�
   assert.match(textContent(root), /密码修改成功.*请使用新密码重新登录/)
 })
 
-test('找回密码从核验成功后独立计时，到期后清除授权，改号清除旧提示', async context => {
+test('找回授权从核验成功后独立计时，到期不退出已有登录，改号清除旧提示', async context => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] })
-  const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+  const session = { token: 'current-session', userInfo: { id: 8, telNum: '13800000021' } }
+  const { root, router, storage } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     if (config.url === '/users/resetPassword/sms') {
       return { ...recoverySmsReceipt, retry_after: 60 }
     }
     assert.equal(config.url, '/users/resetPassword/verify')
     return recoveryAuthorization
-  })
+  }, session)
 
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000021')
   await clickButton(root, '获取验证码')
@@ -800,6 +801,9 @@ test('找回密码从核验成功后独立计时，到期后清除授权，改�
   assert.match(textContent(root), /重置授权已过期，请重新获取验证码并验证/)
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '')
   assert.doesNotMatch(textContent(root), /请使用新密码重新登录/)
+  assert.equal(router.currentRoute.value.path, '/forgot-password')
+  assert.deepEqual(JSON.parse(storage.get('users')), session)
+  assert.deepEqual(errors, [])
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000022')
   await nextTick()
   assert.doesNotMatch(textContent(root), /重置授权已过期/)
@@ -829,10 +833,11 @@ test('找回密码复用新密码长度、英文字母和数字规则，合规�
   assert.deepEqual(submitted, valid)
 })
 
-test('旧密码及网络失败可在第二步改正，服务端拒绝授权后必须重新核验', async context => {
+test('旧密码及网络失败可重试，服务端拒绝过期授权后须重新核验并保留登录', async context => {
   let sends = 0
   const submitted = []
-  const { root, router, store } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+  const session = { token: 'current-session', userInfo: { id: 8, telNum: '13800000021' } }
+  const { root, router, storage } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     assert.equal(config.headers.Authorization, undefined)
     if (config.url === '/users/resetPassword/sms') {
       return { ...recoverySmsReceipt, request_id: `sms-${++sends}` }
@@ -844,10 +849,10 @@ test('旧密码及网络失败可在第二步改正，服务端拒绝授权后�
     if (submitted.length === 1) throw registrationError(config, 400, '新密码不能与旧密码相同')
     if (submitted.length === 2) throw new AxiosError('Network Error', 'ERR_NETWORK', config)
     if (submitted.length === 3) {
-      throw registrationError(config, 400, '重置授权已失效，请重新验证', { error_code: 'reapply' })
+      throw registrationError(config, 400, '请重新获取短信验证码', { error_code: 'reapply' })
     }
     return null
-  }, { token: 'old-session', userInfo: { id: 1 } })
+  }, session)
 
   await verifyRecovery(root)
   await fillResetPassword(root, 'PreviousExample1')
@@ -859,9 +864,9 @@ test('旧密码及网络失败可在第二步改正，服务端拒绝授权后�
   assert.match(textContent(root), /修改密码失败，请重试/)
   assert.doesNotMatch(textContent(root), /密码修改成功/)
   await clickButton(root, '确认修改')
-  assert.match(textContent(root), /重置授权已失效，请重新验证/)
+  assert.match(textContent(root), /请重新获取短信验证码/)
   assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '验证身份')
-  assert.equal(store.token, 'old-session')
+  assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.equal(router.currentRoute.value.path, '/forgot-password')
   assert.deepEqual(errors, [])
 
@@ -940,6 +945,42 @@ test('找回发码可在频控和服务故障后重试，改号后丢弃迟到�
   assert.deepEqual(sends, ['13800000021', '13800000022', '13800000022', '13800000022'])
 })
 
+test('重新进入找回并填写新号码后，迟到的旧核验结果不能进入修改密码', async context => {
+  const previousPhone = '13800000021'
+  const currentPhone = '13800000022'
+  const previousVerification = Promise.withResolvers()
+  const verifications = []
+  const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    const payload = JSON.parse(config.data)
+    if (config.url === '/users/resetPassword/sms') {
+      return payload.telNum === previousPhone ? recoverySmsReceipt : {
+        request_id: 'current-request', masked_phone: '138****0022', sign: '当前签名', retry_after: 0,
+      }
+    }
+    assert.equal(config.url, '/users/resetPassword/verify')
+    verifications.push(payload)
+    return payload.telNum === previousPhone ? previousVerification.promise : recoveryAuthorization
+  })
+
+  await verifyRecovery(root, previousPhone)
+  assert.deepEqual(verifications, [{ telNum: previousPhone, request_id: 'sms-1', code: '000003' }])
+  await clickButton(root, '返回登录')
+  await fillInput(root, node => node.placeholder === '请输入手机号', currentPhone)
+  await clickButton(root, '忘记密码？')
+  await clickButton(root, '获取验证码')
+  await fillRegistrationCode(root, '000004')
+
+  previousVerification.resolve({ ...recoveryAuthorization, reset_token: 'obsolete-authorization' })
+  await setImmediate()
+  assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '验证身份')
+  assert.match(textContent(root), /若 138\*\*\*\*0022 已绑定并验证，请留意【当前签名】/)
+  assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '000004')
+
+  await clickButton(root, '下一步')
+  assert.deepEqual(verifications[1], { telNum: currentPhone, request_id: 'current-request', code: '000004' })
+  assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '修改密码')
+})
+
 test('重置成功后两份旧登录会话各自访问受保护资源时清理并返回登录', async context => {
   const account = { id: 8, username: 'Member', telNum: '13800000021', is_admin: false, phone_verified: true }
   const protectedReads = []
@@ -981,6 +1022,50 @@ test('重置成功后两份旧登录会话各自访问受保护资源时清理�
   }
   assert.deepEqual(protectedReads, ['Bearer old-one', 'Bearer old-two', 'Bearer old-one', 'Bearer old-two'])
   assert.deepEqual(errors, ['登录已过期，请重新登录', '登录已过期，请重新登录'])
+})
+
+test('重置后用新密码登录，旧会话迟到的 401 保留新的登录状态', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000021', is_admin: false, phone_verified: true }
+  const previousSession = { token: 'old-session', userInfo: account }
+  const currentSession = { token: 'new-session', userInfo: account }
+  const oldRequestStarted = Promise.withResolvers()
+  const replyToOldRequest = Promise.withResolvers()
+  let resetCompleted = false
+  const { root, router, store, storage } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    switch (config.url) {
+    case '/users/info':
+      oldRequestStarted.resolve(config.headers.Authorization)
+      return replyToOldRequest.promise.then(() => { throw registrationError(config, 401, '登录已过期') })
+    case '/users/resetPassword/sms': return recoverySmsReceipt
+    case '/users/resetPassword/verify': return recoveryAuthorization
+    case '/users/resetPassword':
+      resetCompleted = true
+      return null
+    case '/users/login':
+      assert.ok(resetCompleted)
+      assert.deepEqual(JSON.parse(config.data), { telNum: account.telNum, password })
+      return currentSession
+    default: assert.fail(`意外的请求 ${config.url}`)
+    }
+  }, previousSession)
+
+  const pendingProfileRead = assert.rejects(request.get('/users/info'), { message: '登录已过期' })
+  assert.equal(await oldRequestStarted.promise, 'Bearer old-session')
+  await verifyRecovery(root, account.telNum)
+  await fillResetPassword(root, password)
+  await clickButton(root, '确认修改')
+  await clickButton(root, '返回登录')
+  await fillInput(root, node => node.placeholder === '请输入手机号', account.telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', password)
+  await clickButton(root, '登录')
+  assert.deepEqual({ token: store.token, userInfo: store.userInfo }, currentSession)
+
+  replyToOldRequest.resolve()
+  await pendingProfileRead
+  await setImmediate()
+  assert.equal(router.currentRoute.value.path, '/')
+  assert.deepEqual(JSON.parse(storage.get('users')), currentSession)
+  assert.deepEqual(errors, [])
 })
 
 function profileAvatar(root) {
