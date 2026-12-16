@@ -1,5 +1,5 @@
-import axios from 'axios'
-import type { AxiosError, AxiosRequestConfig } from 'axios'
+import axios, { AxiosError } from 'axios'
+import type { AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users'
 import router from '@/router'
@@ -39,6 +39,7 @@ export async function redirectToLogin(): Promise<void> {
 // 添加请求拦截器
 axiosInstance.interceptors.request.use(function (config) {
   // 在发送请求之前做些什么
+  if (config.anonymous) return config
   const token = useUsersStore().token
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
@@ -53,6 +54,7 @@ axiosInstance.interceptors.request.use(function (config) {
 axiosInstance.interceptors.response.use(function (response) {
   // 2xx 范围内的状态码都会触发该函数。
   if (response.config.responseType === 'blob') return response.data
+  if (response.data == null) throw new AxiosError('接口响应缺少响应体', AxiosError.ERR_BAD_RESPONSE)
   return (response.data as ApiResponse<unknown>).data as typeof response
 }, function (error: AxiosError) {
   // 超出 2xx 范围的状态码都会触发该函数。
@@ -60,9 +62,9 @@ axiosInstance.interceptors.response.use(function (response) {
   const status = error.response?.status
   const message = getApiErrorMessage(error, '请求失败')
 
-  if (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)) {
+  if (!error.config?.anonymous && (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message))) {
     const usersStore = useUsersStore()
-    if (usersStore.token !== null) {
+    if (usersStore.token !== null && error.config?.headers.get('Authorization') === `Bearer ${usersStore.token}`) {
       ElMessage.error('登录已过期，请重新登录')
       redirectToLogin()
     }

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { newPasswordRules, oldPasswordRules } from '@/utils/passwordRules'
 import { computed, onMounted, ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
+import PasswordHint from '@/components/PasswordHint.vue'
+import ChangePhoneDialog from './ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PieChart,
@@ -16,7 +19,7 @@ import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/request'
-import type { UpdatePasswordPayload, UpdateUserInfoPayload } from '@/types/user'
+import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string
@@ -32,6 +35,7 @@ const userStore = useUsersStore()
 const route = useRoute()
 const router = useRouter()
 const profileLoaded = ref(false)
+const profileLoading = ref(false)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -53,25 +57,38 @@ const breadcrumbs = computed(() => {
  * 拉取当前登录用户信息，同步更新 store 及表单初始值
  */
 async function getInfo() {
-  const user = await getUserInfo()
-  userStore.userInfo = user
-  userInfoForm.value.username = user.username || ''
-  userInfoForm.value.telNum = user.telNum || ''
-  profileLoaded.value = true
+  if (profileLoading.value) return
+
+  const token = userStore.token
+  const previousUser = userStore.userInfo
+  profileLoading.value = true
+  try {
+    const user = await getUserInfo()
+    if (userStore.token !== token) return
+    if (userStore.userInfo === previousUser) userStore.userInfo = user
+    if (!userStore.userInfo) return
+    userInfoForm.value.username = userStore.userInfo.username
+    profileLoaded.value = true
+  } catch (error) {
+    if (!isAxiosError(error)) throw error
+  } finally {
+    profileLoading.value = false
+  }
 }
-onMounted(async () => {
-  await getInfo()
-})
+onMounted(getInfo)
 const avatarText = computed(() => userStore.userInfo?.username.charAt(0).toUpperCase() ?? '')
 const isAdmin = computed(() => userStore.userInfo?.is_admin)
+const phoneVerified = computed(() => profileLoaded.value ? userStore.userInfo?.phone_verified : undefined)
 //用户信息设置和退出登录和修改密码
 const formRef = ref<FormInstance>()
 const passFormRef = ref<FormInstance>()
 const dialogFormVisible = ref(false)
+const changePhoneOpen = ref(false)
 const passDialogFormVisible = ref(false)
+const profileSubmitting = ref(false)
+const passwordSubmitting = ref(false)
 const userInfoForm = ref<UpdateUserInfoPayload>({
   username: '',
-  telNum: '',
 })
 const passWordForm = ref<PasswordForm>({
   oldPassword: '',
@@ -80,7 +97,6 @@ const passWordForm = ref<PasswordForm>({
 })
 const userInfoRules: FormRules<UpdateUserInfoPayload> = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-  telNum: [{ required: true, message: '请输入电话号码', trigger: 'blur' }],
 }
 const passWordRules: FormRules<PasswordForm> = {
   oldPassword: oldPasswordRules,
@@ -105,7 +121,7 @@ const passWordRules: FormRules<PasswordForm> = {
  */
 async function handleUserCommand(command: UserCommand) {
   if (command === 'revise') {
-    // 处理修改用户资料的逻辑
+    userInfoForm.value.username = userStore.userInfo?.username ?? ''
     dialogFormVisible.value = true
   } else if (command === 'logout') {
     ElMessageBox.confirm(
@@ -148,53 +164,63 @@ async function handleUserCommand(command: UserCommand) {
     })
   }
 }
-/**
- * 关闭修改用户资料弹窗并重置表单
- */
-function infoBtnCancle() {
-  formRef.value?.resetFields()
-  dialogFormVisible.value = false
-}
-/**
- * 关闭修改密码弹窗并重置表单
- */
-function passBtnCancle() {
-  passFormRef.value?.resetFields()
-  passDialogFormVisible.value = false
-}
 const formLabelWidth = '88px'
 /**
  * 提交修改用户资料：校验通过后调接口并同步更新 store
  */
 async function infoBtnOk() {
-  formRef.value?.validate(async (valid) => {
-    if (valid) {
+  if (!profileLoaded.value || profileSubmitting.value || !formRef.value) return
+
+  const token = userStore.token
+  profileSubmitting.value = true
+  try {
+    await formRef.value.validate(async (valid) => {
+      if (!valid) {
+        ElMessage.error('请填写完整信息')
+        return
+      }
+
       const user = await updateUserInfo(userInfoForm.value)
+      if (userStore.token !== token) return
       userStore.userInfo = user
       dialogFormVisible.value = false
-      getInfo()
-    } else {
-      ElMessage.error('请填写完整信息')
-      return
-    }
-  })
+    })
+  } catch (error) {
+    if (!isAxiosError(error)) throw error
+  } finally {
+    profileSubmitting.value = false
+  }
+}
+
+function applyChangedPhone(user: User) {
+  userStore.userInfo = user
+  changePhoneOpen.value = false
 }
 /**
  * 提交修改密码：校验通过后调接口，成功后重定向到登录页
  */
-function passBtnOk() {
-  passFormRef.value?.validate(async (valid) => {
-    if (valid) {
-      await updatePassword(passWordForm.value)
+async function passBtnOk() {
+  if (passwordSubmitting.value || !passFormRef.value) return
+
+  passwordSubmitting.value = true
+  try {
+    await passFormRef.value.validate(async (valid) => {
+      if (!valid) {
+        ElMessage.error('请填写完整信息')
+        return
+      }
+
+      const { oldPassword, password } = passWordForm.value
+      await updatePassword({ oldPassword, password })
       ElMessage.success('修改密码成功')
       passDialogFormVisible.value = false
-      passFormRef.value?.resetFields()
       await redirectToLogin()
-    } else {
-      ElMessage.error('请填写完整信息')
-      return
-    }
-  })
+    })
+  } catch (error) {
+    if (!isAxiosError(error)) throw error
+  } finally {
+    passwordSubmitting.value = false
+  }
 }
 </script>
 
@@ -364,13 +390,18 @@ function passBtnOk() {
   <el-dialog
     v-model="dialogFormVisible"
     title="修改用户资料"
-    width="520"
+    width="min(520px, calc(100% - 32px))"
     class="profile-dialog"
+    :show-close="!profileSubmitting"
+    :close-on-click-modal="!profileSubmitting"
+    :close-on-press-escape="!profileSubmitting"
+    @close="formRef?.clearValidate()"
   >
     <el-form
       ref="formRef"
       :model="userInfoForm"
       :rules="userInfoRules"
+      :disabled="!profileLoaded || profileSubmitting"
       class="profile-form"
       label-position="right"
     >
@@ -386,15 +417,27 @@ function passBtnOk() {
         />
       </el-form-item>
       <el-form-item
-        label="电话号码"
+        label="手机号"
         :label-width="formLabelWidth"
-        prop="telNum"
         class="profile-form-item"
       >
         <el-input
-          v-model="userInfoForm.telNum"
-          autocomplete="off"
+          :model-value="userStore.userInfo?.telNum"
+          :aria-describedby="phoneVerified === undefined ? undefined : 'profile-phone-verification'"
+          readonly
         />
+        <span
+          v-if="phoneVerified !== undefined"
+          id="profile-phone-verification"
+        >{{ phoneVerified ? '已验证' : '未验证' }}</span>
+        <el-button
+          class="change-phone-trigger"
+          link
+          type="primary"
+          @click="changePhoneOpen = true"
+        >
+          更换手机号
+        </el-button>
       </el-form-item>
       <el-form-item
         v-if="isAdmin !== undefined"
@@ -408,27 +451,50 @@ function passBtnOk() {
     <template #footer>
       <div class="dialog-footer">
         <el-button
+          v-if="!profileLoaded && !profileLoading"
           type="primary"
+          @click="getInfo"
+        >
+          重试
+        </el-button>
+        <el-button
+          v-else
+          type="primary"
+          :loading="profileLoading"
+          :disabled="!profileLoaded || profileSubmitting"
           @click="infoBtnOk"
         >
           确认
         </el-button>
-        <el-button @click="infoBtnCancle">
+        <el-button
+          :disabled="profileSubmitting"
+          @click="dialogFormVisible = false"
+        >
           取消
         </el-button>
       </div>
     </template>
+    <ChangePhoneDialog
+      v-if="changePhoneOpen && userStore.token"
+      @changed="applyChangedPhone"
+      @close="changePhoneOpen = false"
+    />
   </el-dialog>
   <el-dialog
     v-model="passDialogFormVisible"
     title="修改密码"
-    width="520"
+    width="min(520px, calc(100% - 32px))"
     class="profile-dialog"
+    :show-close="!passwordSubmitting"
+    :close-on-click-modal="!passwordSubmitting"
+    :close-on-press-escape="!passwordSubmitting"
+    @close="passFormRef?.resetFields()"
   >
     <el-form
       ref="passFormRef"
       :model="passWordForm"
       :rules="passWordRules"
+      :disabled="passwordSubmitting"
       class="profile-form"
       label-position="right"
       label-width="120px"
@@ -449,13 +515,16 @@ function passBtnOk() {
         label="新密码"
         prop="password"
         class="profile-form-item"
+        inline-message
       >
         <el-input
           v-model="passWordForm.password"
           autocomplete="off"
+          aria-describedby="change-password-hint"
           type="password"
           show-password
         />
+        <PasswordHint id="change-password-hint" />
       </el-form-item>
       <el-form-item
         label="确认新密码"
@@ -474,11 +543,15 @@ function passBtnOk() {
       <div class="dialog-footer">
         <el-button
           type="primary"
+          :disabled="passwordSubmitting"
           @click="passBtnOk"
         >
           确认
         </el-button>
-        <el-button @click="passBtnCancle">
+        <el-button
+          :disabled="passwordSubmitting"
+          @click="passDialogFormVisible = false"
+        >
           取消
         </el-button>
       </div>
@@ -697,6 +770,10 @@ function passBtnOk() {
   margin-bottom: 18px;
 }
 
+.change-phone-trigger {
+  margin-left: 12px;
+}
+
 :deep(.profile-form .el-form-item__label) {
   color: #53627a;
   font-weight: 500;
@@ -715,5 +792,21 @@ function passBtnOk() {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .layout-header {
+    justify-content: flex-end;
+    padding-inline: 8px;
+  }
+
+  .header-left,
+  .header-icon {
+    display: none;
+  }
+
+  .header-right {
+    gap: 6px;
+  }
 }
 </style>

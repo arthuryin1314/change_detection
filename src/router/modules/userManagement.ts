@@ -11,10 +11,11 @@ const userManagementRouter = {
   async beforeEnter() {
     const users = useUsersStore()
     const token = users.token
+    const previousUser = users.userInfo
     try {
       const user = await getUserInfo()
       if (users.token !== token) return false
-      users.userInfo = user
+      if (users.userInfo === previousUser) users.userInfo = user
       if (user.is_admin) return true
       ElMessage.warning('仅管理员可访问用户管理')
     } catch {

@@ -8,6 +8,7 @@ declare module 'axios' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any
   interface AxiosRequestConfig<D = any> {
     silentError?: boolean
+    anonymous?: boolean
   }
 }
 

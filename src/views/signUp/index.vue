@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onScopeDispose, ref, shallowRef } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-import { register } from '@/api/users'
+import { register, sendRegistrationSms } from '@/api/users'
+import PasswordHint from '@/components/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/user'
 import { newPasswordRules } from '@/utils/passwordRules'
+import { phoneFormatRule } from '@/utils/phoneRules'
+import { usePhoneSms } from '@/composables/usePhoneSms'
 
-interface SignUpForm extends RegisterPayload {
+interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
   confirmPassword: string
 }
 
@@ -23,6 +26,11 @@ const form = ref<SignUpForm>({
   confirmPassword: ''
 })
 const signForm = ref<FormInstance>()
+const submitting = shallowRef(false)
+const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
+  usePhoneSms(() => form.value.telNum, sendRegistrationSms)
+let pageActive = true
+onScopeDispose(() => { pageActive = false })
 const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -30,7 +38,7 @@ const rules: FormRules<SignUpForm> = {
   ],
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
+    phoneFormatRule,
   ],
   password: newPasswordRules,
   confirmPassword: [
@@ -50,24 +58,47 @@ function backToLogin() {
   signForm.value?.resetFields()
   router.push('/login')
 }
+async function sendCode() {
+  const phone = form.value.telNum
+  if (await signForm.value?.validateField('telNum', () => {}) && pageActive && form.value.telNum === phone && !submitting.value) {
+    await send()
+  }
+}
 //注册按钮功能
-function btnOk() {
-  signForm.value?.validate(async (valid) => {
-    if (valid) {
-      const { name, telNum, password, is_admin } = form.value
-      const auth = await register({ name, telNum, password, is_admin })
-      usersStore.token = auth.token
-      usersStore.userInfo = auth.userInfo
-      ElMessage({
-        message: '注册成功',
-        type: 'success',
-      })
-      router.push('/')
-    } else {
-      console.log('注册表单验证失败')
-      return
+async function btnOk() {
+  if (submitting.value || sending.value) return
+  submitting.value = true
+  try {
+    const valid = await signForm.value?.validate(() => {})
+    if (!pageActive) return
+    const proof = validateCode()
+    if (!valid || !proof) return
+    const { name, telNum, password, is_admin } = form.value
+    if (is_admin) {
+      try {
+        await ElMessageBox.confirm('您即将注册成管理员，是否确认？', '提示', {
+          confirmButtonText: '确认',
+          cancelButtonText: '取消',
+        })
+      } catch (action) {
+        if (action !== 'cancel' && action !== 'close') throw action
+        form.value.is_admin = false
+        return
+      }
+      if (!pageActive) return
     }
-  })
+    const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
+      if (pageActive) showError(cause, 'submit', '注册失败，请重试')
+    })
+    if (!pageActive || !auth) return
+
+    usersStore.token = auth.token
+    usersStore.userInfo = auth.userInfo
+    ElMessage.success('注册成功')
+    await router.push('/')
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -82,6 +113,7 @@ function btnOk() {
       >
         <el-button
           :icon="Back"
+          :disabled="submitting"
           class="back-btn"
           @click="backToLogin"
         >
@@ -95,6 +127,7 @@ function btnOk() {
           class="login-form"
           :model="form"
           :rules="rules"
+          :disabled="submitting"
         >
           <el-form-item
             class="form-item-wrap"
@@ -120,6 +153,7 @@ function btnOk() {
               v-model="form.telNum"
               class="form-item"
               placeholder="请输入手机号"
+              type="tel"
             >
               <template #prefix>
                 <el-icon>
@@ -128,14 +162,54 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
+          <el-form-item class="form-item-wrap">
+            <div class="sms-controls">
+              <el-input
+                v-model="code"
+                class="sms-code-input"
+                aria-label="短信验证码"
+                :aria-invalid="Boolean(codeError)"
+                aria-describedby="signup-sms-status signup-sms-error"
+                placeholder="请输入验证码"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+              />
+              <el-button
+                :loading="sending"
+                :disabled="submitting || sendDisabled"
+                @click="sendCode"
+              >
+                {{ sendLabel }}
+              </el-button>
+            </div>
+            <p
+              v-if="receipt"
+              id="signup-sms-status"
+              class="sms-status"
+              role="status"
+            >
+              验证码已发送至 {{ receipt.masked_phone }}，请留意【{{ receipt.sign }}】发送的短信。
+            </p>
+            <p
+              v-if="smsError || codeError"
+              id="signup-sms-error"
+              class="sms-error"
+              role="alert"
+            >
+              {{ codeError || smsError }}
+            </p>
+          </el-form-item>
           <el-form-item
             class="form-item-wrap"
             prop="password"
+            inline-message
           >
             <el-input
               v-model="form.password"
               class="form-item"
               placeholder="请输入密码"
+              aria-describedby="signup-password-hint"
               type="password"
               show-password
             >
@@ -145,6 +219,7 @@ function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <PasswordHint id="signup-password-hint" />
           </el-form-item>
           <el-form-item
             class="form-item-wrap"
@@ -173,13 +248,15 @@ function btnOk() {
                 普通用户
               </el-radio>
               <el-radio :value="true">
-                管理员
+                成为管理员
               </el-radio>
             </el-radio-group>
           </el-form-item>
           <div class="action-row single-action-row">
             <el-button
               type="primary"
+              :loading="submitting"
+              :disabled="sending"
               class="action-btn"
               @click="btnOk()"
             >
@@ -256,6 +333,36 @@ function btnOk() {
   min-height: 40px;
 }
 
+.sms-controls {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 8px;
+}
+
+.sms-code-input {
+  min-width: 0;
+}
+
+.sms-controls :deep(.el-button) {
+  height: 40px;
+}
+
+.sms-status,
+.sms-error {
+  margin: 4px 0 0;
+  line-height: 1.5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.sms-status {
+  color: #43536a;
+}
+
+.sms-error {
+  color: #ad2626;
+}
+
 .action-row {
   margin-top: auto;
   display: flex;
@@ -284,6 +391,20 @@ function btnOk() {
 
   .login-form-wrap {
     flex: 1;
+  }
+}
+
+@media (max-width: 420px) {
+  .login-form-wrap {
+    padding-inline: 16px;
+  }
+
+  .login-card :deep(.el-card__body) {
+    padding-inline: 20px;
+  }
+
+  .sms-controls :deep(.el-button) {
+    padding-inline: 10px;
   }
 }
 </style>

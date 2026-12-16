@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/users'
 import { useUsersStore } from '@/stores/users'
@@ -8,6 +9,8 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/user'
 import { loginPasswordRules } from '@/utils/passwordRules'
+import { phoneFormatRule } from '@/utils/phoneRules'
+import { prefillRecoveryPhone } from '@/views/forgotPassword/phonePrefill'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -20,21 +23,29 @@ const form = ref<LoginPayload>({
 const rules: FormRules<LoginPayload> = {
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
+    phoneFormatRule,
   ],
   password: loginPasswordRules,
 }
-//登录按钮功能
-function btnOk() {
-  loginForm.value?.validate(async (valid) => {
-    if (valid) {
-      const auth = await login(form.value)
-      usersStore.token = auth.token
-      usersStore.userInfo = auth.userInfo
 
-      ElMessage.success('登录成功')
-      router.push('/')
-    }
+function forgotPassword() {
+  prefillRecoveryPhone(form.value.telNum)
+  return router.push({ name: 'ForgotPassword' })
+}
+//登录按钮功能
+async function btnOk() {
+  await loginForm.value?.validate(async (valid) => {
+    if (!valid) return
+    const auth = await login(form.value).catch((error: unknown) => {
+      if (!isAxiosError(error)) throw error
+    })
+    if (!auth) return
+
+    usersStore.token = auth.token
+    usersStore.userInfo = auth.userInfo
+
+    ElMessage.success('登录成功')
+    await router.push('/')
   })
 }
 </script>
@@ -92,6 +103,14 @@ function btnOk() {
               </template>
             </el-input>
           </el-form-item>
+          <el-button
+            class="forgot-password"
+            type="primary"
+            link
+            @click="forgotPassword"
+          >
+            忘记密码？
+          </el-button>
           <div class="action-row">
             <el-button
               type="primary"
@@ -175,6 +194,10 @@ function btnOk() {
 
 .form-item :deep(.el-input__wrapper) {
   min-height: 40px;
+}
+
+.forgot-password {
+  align-self: flex-end;
 }
 
 .action-row {
