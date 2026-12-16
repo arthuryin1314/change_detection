@@ -576,6 +576,11 @@ test('未验证账号无需验证码，原样提交旧密码并保留登录身�
   assert.equal(router.currentRoute.value.path, '/')
 })
 
+const recoverySmsReceipt = Object.freeze({
+  request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 0,
+})
+const recoveryAuthorization = Object.freeze({ reset_token: 'test-authorization', expires_in: 300 })
+
 test('匿名用户从登录页打开找回密码，沿用可编辑号码并保留登录与注册入口', async context => {
   const { root, router } = await mountPage(context, Login, '/login', () => {
     assert.fail('打开找回密码无需请求 API')
@@ -599,7 +604,7 @@ test('找回密码只为格式正确的手机号发码，使用统一脱敏提�
   const requests = []
   const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     requests.push([config.method, config.url, JSON.parse(config.data)])
-    return { request_id: 'recovery-sms', masked_phone: '138****0021', sign: '找回签名', retry_after: 2 }
+    return { ...recoverySmsReceipt, request_id: 'recovery-sms', retry_after: 2 }
   })
 
   await fillInput(root, node => node.placeholder === '请输入手机号', '12000000021')
@@ -627,7 +632,7 @@ test('找回密码先核验当前请求，输错可纠正，已消费的结果�
   const { root, store, router } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     assert.equal(config.headers.Authorization, undefined)
     if (config.url === '/users/resetPassword/sms') {
-      return { request_id: `sms-${++sends}`, masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
+      return { ...recoverySmsReceipt, request_id: `sms-${++sends}` }
     }
     assert.equal(config.url, '/users/resetPassword/verify')
     assert.equal(config.method, 'post')
@@ -636,7 +641,7 @@ test('找回密码先核验当前请求，输错可纠正，已消费的结果�
     if (checks.length === 2) {
       throw registrationError(config, 400, '登录过期，请重新申请验证码', { error_code: 'reapply' })
     }
-    return { reset_token: 'test-authorization', expires_in: 300 }
+    return recoveryAuthorization
   }, { token: 'old-session', userInfo: { id: 1 } })
 
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000021')
@@ -690,10 +695,8 @@ test('找回密码校验两次输入并防止重复提交，仅保存成功后�
   const pending = Promise.withResolvers()
   const requests = []
   const { root, router, store, storage } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
-    if (config.url === '/users/resetPassword/sms') {
-      return { request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
-    }
-    if (config.url === '/users/resetPassword/verify') return { reset_token: 'test-authorization', expires_in: 300 }
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    if (config.url === '/users/resetPassword/verify') return recoveryAuthorization
     requests.push([config.method, config.url, JSON.parse(config.data)])
     return pending.promise
   })
@@ -734,14 +737,50 @@ test('找回密码校验两次输入并防止重复提交，仅保存成功后�
   assert.equal(find(root, node => node.tag === 'input' && node.placeholder === '请输入密码').value, '')
 })
 
+test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存回执后才显示成功', async context => {
+  const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    assert.equal(config.url, '/users/resetPassword/verify')
+    return recoveryAuthorization
+  })
+  const verifyAdapter = request.defaults.adapter
+  const responses = [
+    { data: '<!doctype html><title>Proxy</title>', contentType: 'text/html' },
+    { data: { code: 200 }, contentType: 'application/json' },
+    { data: 'null', contentType: 'application/json' },
+    { data: { code: 200, data: false }, contentType: 'application/json' },
+    { data: { code: 200, message: '密码重置成功，请重新登录', data: null }, contentType: 'application/json' },
+  ]
+  let saves = 0
+  request.defaults.adapter = async config => {
+    if (config.url !== '/users/resetPassword') return verifyAdapter(config)
+    assert.equal(config.method, 'put')
+    const { data, contentType } = responses[saves++]
+    return { status: 200, data, headers: { 'content-type': contentType }, config }
+  }
+
+  await verifyRecovery(root)
+  await fillResetPassword(root, 'Example1')
+  for (let attempt = 1; attempt < responses.length; attempt += 1) {
+    await clickButton(root, '确认修改')
+    assert.equal(saves, attempt)
+    assert.doesNotMatch(textContent(root), /密码修改成功/)
+    assert.match(textContent(root), /修改密码失败，请重试/)
+    assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '修改密码')
+  }
+  await clickButton(root, '确认修改')
+  assert.equal(saves, responses.length)
+  assert.match(textContent(root), /密码修改成功.*请使用新密码重新登录/)
+})
+
 test('找回密码从核验成功后独立计时，到期后清除授权，改号清除旧提示', async context => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] })
   const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     if (config.url === '/users/resetPassword/sms') {
-      return { request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 60 }
+      return { ...recoverySmsReceipt, retry_after: 60 }
     }
     assert.equal(config.url, '/users/resetPassword/verify')
-    return { reset_token: 'test-authorization', expires_in: 300 }
+    return recoveryAuthorization
   })
 
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000021')
@@ -769,10 +808,8 @@ test('找回密码从核验成功后独立计时，到期后清除授权，改�
 test('找回密码复用新密码长度、英文字母和数字规则，合规密码提交时保持原样', async context => {
   const submitted = []
   const { root } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
-    if (config.url === '/users/resetPassword/sms') {
-      return { request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
-    }
-    if (config.url === '/users/resetPassword/verify') return { reset_token: 'test-authorization', expires_in: 300 }
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    if (config.url === '/users/resetPassword/verify') return recoveryAuthorization
     submitted.push(JSON.parse(config.data).password)
     throw registrationError(config, 500, '修改密码暂未完成，请重试')
   })
@@ -798,9 +835,11 @@ test('旧密码及网络失败可在第二步改正，服务端拒绝授权后�
   const { root, router, store } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     assert.equal(config.headers.Authorization, undefined)
     if (config.url === '/users/resetPassword/sms') {
-      return { request_id: `sms-${++sends}`, masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
+      return { ...recoverySmsReceipt, request_id: `sms-${++sends}` }
     }
-    if (config.url === '/users/resetPassword/verify') return { reset_token: `test-authorization-${sends}`, expires_in: 300 }
+    if (config.url === '/users/resetPassword/verify') {
+      return { ...recoveryAuthorization, reset_token: `test-authorization-${sends}` }
+    }
     submitted.push(JSON.parse(config.data).reset_token)
     if (submitted.length === 1) throw registrationError(config, 400, '新密码不能与旧密码相同')
     if (submitted.length === 2) throw new AxiosError('Network Error', 'ERR_NETWORK', config)
@@ -838,11 +877,9 @@ test('旧密码及网络失败可在第二步改正，服务端拒绝授权后�
 
 test('返回验证或重新进入找回密码页都不能使用上一次的授权', async context => {
   const { root, router, storage } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
-    if (config.url === '/users/resetPassword/sms') {
-      return { request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
-    }
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
     assert.equal(config.url, '/users/resetPassword/verify')
-    return { reset_token: 'test-authorization', expires_in: 300 }
+    return recoveryAuthorization
   })
 
   await verifyRecovery(root)
@@ -913,10 +950,8 @@ test('重置成功后两份旧登录会话各自访问受保护资源时清理�
       if (changed) throw registrationError(config, 401, '登录已过期')
       return account
     }
-    if (config.url === '/users/resetPassword/sms') {
-      return { request_id: 'sms-1', masked_phone: '138****0021', sign: '找回签名', retry_after: 0 }
-    }
-    if (config.url === '/users/resetPassword/verify') return { reset_token: 'test-authorization', expires_in: 300 }
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    if (config.url === '/users/resetPassword/verify') return recoveryAuthorization
     assert.equal(config.url, '/users/resetPassword')
     changed = true
     return null

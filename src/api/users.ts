@@ -52,8 +52,12 @@ export async function verifyPasswordResetSms(telNum: string, proof: SmsProof): P
   return { reset_token, expires_in }
 }
 
-export function resetPassword(data: ResetPasswordPayload): Promise<null> {
-  return request.put<null>('/users/resetPassword', data, passwordRecoveryRequest)
+export async function resetPassword(data: ResetPasswordPayload): Promise<null> {
+  const result = await request.put<unknown>('/users/resetPassword', data, passwordRecoveryRequest)
+  if (result !== null) {
+    throw new AxiosError('密码重置回执无效', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return result
 }
 
 export function sendChangePhoneSms(telNum: string): Promise<SmsRequestResult> {

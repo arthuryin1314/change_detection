@@ -1,5 +1,5 @@
-import axios from 'axios'
-import type { AxiosError, AxiosRequestConfig } from 'axios'
+import axios, { AxiosError } from 'axios'
+import type { AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users'
 import router from '@/router'
@@ -54,6 +54,7 @@ axiosInstance.interceptors.request.use(function (config) {
 axiosInstance.interceptors.response.use(function (response) {
   // 2xx 范围内的状态码都会触发该函数。
   if (response.config.responseType === 'blob') return response.data
+  if (response.data == null) throw new AxiosError('接口响应缺少响应体', AxiosError.ERR_BAD_RESPONSE)
   return (response.data as ApiResponse<unknown>).data as typeof response
 }, function (error: AxiosError) {
   // 超出 2xx 范围的状态码都会触发该函数。
