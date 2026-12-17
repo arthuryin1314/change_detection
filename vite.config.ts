@@ -7,6 +7,7 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
+import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/vectorExportTimeout'
 
 const backendAgent = new Agent({ keepAlive: true })
 const identificationAgent = new Agent({ keepAlive: false })
@@ -44,12 +45,12 @@ export default defineConfig({
         proxyTimeout: 600000,
         agent: backendAgent,
       },
-      // 矢量成面与文件写出使用独立的五分钟预算。
+      // 大图矢量化和下载共用客户端的超时设置。
       '^/api/(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector(?:\\?|$)': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
-        timeout: 300000,
-        proxyTimeout: 300000,
+        timeout: VECTOR_EXPORT_TIMEOUT_MS,
+        proxyTimeout: VECTOR_EXPORT_TIMEOUT_MS,
         agent: backendAgent,
       },
       // 识别状态请求短且频繁，关闭连接复用以避免复用已被后端关闭的套接字。

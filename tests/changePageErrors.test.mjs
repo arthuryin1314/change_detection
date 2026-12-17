@@ -209,7 +209,7 @@ test('分类对比完成后可从结果页选择和下载两种矢量格式', as
   const formats = []
   runtime.vector = async config => {
     assert.equal(config.responseType, 'blob')
-    assert.equal(config.timeout, 300_000)
+    assert.equal(config.timeout, 1_800_000)
     formats.push(config.params.format)
     return new Blob(['saved vector'])
   }
@@ -235,6 +235,21 @@ test('分类对比完成后可从结果页选择和下载两种矢量格式', as
     delete globalThis.document
     context.app.unmount()
   }
+})
+
+test('矢量导出超时显示中文提示并允许重试', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  runtime.vector = async () => {
+    throw Object.assign(new Error('timeout of 1800000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' })
+  }
+  try {
+    await context.detect()
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    await button.onClick()
+    await flush()
+    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /矢量导出超时.*稍后重试/)
+    assert.equal(button.disabled, false)
+  } finally { context.app.unmount() }
 })
 
 test('开始检测收到 503 后弹出服务端原因，同时保留面板中的错误信息', async () => {
