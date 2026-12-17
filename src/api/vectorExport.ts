@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios'
 import request from '@/utils/request'
+import { VECTOR_EXPORT_TIMEOUT_MS } from './vectorExportTimeout'
 
 export type VectorExportFormat = 'gpkg' | 'shp'
 
@@ -12,12 +13,16 @@ export async function exportResultVector(
     return await request.get<Blob>(path, {
       params: { format },
       responseType: 'blob',
-      timeout: 300000,
+      timeout: VECTOR_EXPORT_TIMEOUT_MS,
       silentError: true,
       signal,
     })
   } catch (error) {
-    if (isAxiosError(error) && error.response !== undefined && error.response.data instanceof Blob) {
+    if (!isAxiosError(error)) throw error
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || error.response?.status === 504) {
+      throw new Error('矢量导出超时，大图处理可能仍在进行，请稍后重试。', { cause: error })
+    }
+    if (error.response?.data instanceof Blob) {
       try {
         error.response.data = JSON.parse(await error.response.data.text())
       } catch {

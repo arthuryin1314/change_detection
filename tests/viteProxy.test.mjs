@@ -78,6 +78,19 @@ for (const scenario of [
   })
 }
 
+test('三种矢量下载均优先匹配三十分钟超时的代理', () => {
+  for (const path of [
+    '/api/identification-results/0123456789abcdef0123456789abcdef/vector?format=gpkg',
+    '/api/change-results/history/192/vector?format=shp',
+    '/api/binary-change-tasks/0123456789abcdef0123456789abcdef/result/vector?format=shp',
+  ]) {
+    const key = Object.keys(proxy).find(prefix =>
+      prefix.startsWith('^') ? new RegExp(prefix).test(path) : path.startsWith(prefix))
+    assert.equal(proxy[key].timeout, 1_800_000)
+    assert.equal(proxy[key].proxyTimeout, 1_800_000)
+  }
+})
+
 test('识别结果代理使用短连接并设置显式超时', () => {
   const identification = proxy['/api/identification-results']
 
