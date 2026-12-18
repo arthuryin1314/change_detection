@@ -7,7 +7,7 @@ import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/auth/authent
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import ResetPasswordForm from './components/ResetPasswordForm.vue'
-import { takeRecoveryPhone } from '../../../utils/auth/phonePrefill'
+import { takeRecoveryPhone } from '@/utils/auth/phonePrefill'
 
 const router = useRouter()
 const phone = reactive({ telNum: takeRecoveryPhone() })
