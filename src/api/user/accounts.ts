@@ -1,5 +1,11 @@
 import request from '@/utils/http/request'
-import type { ChangePhonePayload, ManagedUser, UpdateUserInfoPayload, User, UserRoleFilter } from '@/types/user/accounts'
+import type {
+  ChangePhonePayload,
+  ManagedUser,
+  UpdateUserInfoPayload,
+  User,
+  UserRoleFilter,
+} from '@/types/user/accounts'
 
 export function changePhone(data: ChangePhonePayload): Promise<User> {
   return request.put<User>('/users/changePhone', data, { silentError: true })

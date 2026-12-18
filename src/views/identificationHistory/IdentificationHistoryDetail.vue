@@ -5,7 +5,10 @@ import type ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import { buildClassificationRenderParams, createClassificationImageSource } from '@/utils/map/classificationRender'
-import { exportIdentificationVector, renderIdentificationResult } from '@/api/identification/results'
+import {
+  exportIdentificationVector,
+  renderIdentificationResult,
+} from '@/api/identification/results'
 import { getImageDetails } from '@/api/image/catalog'
 import ImagePreviewDialog from '@/views/database/components/ImagePreviewDialog.vue'
 import type { IdentificationHistoryDetail } from '@/types/identification/results'

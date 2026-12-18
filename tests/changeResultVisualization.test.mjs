@@ -42,7 +42,12 @@ const server = await createServer({
       if (id === '@/api/identification/results' || normalized.endsWith('/src/api/identification/results')) return '\0change-test:identification-results'
       if (id === '@/components/map/BaseOlMap.vue' || normalized.endsWith('/src/components/map/BaseOlMap.vue')) return '\0change-test:base-map'
       if (id === '@/utils/result/areaUnits' || normalized.endsWith('/src/utils/result/areaUnits')) return '\0change-test:area-units'
-      if (id === '@/utils/change/changeResultVisualization' || normalized.endsWith('/src/utils/change/changeResultVisualization')) return '\0change-test:visual-utils'
+      if (
+        id === '@/utils/change/changeResultVisualization'
+        || normalized.endsWith('/src/utils/change/changeResultVisualization')
+      ) {
+        return '\0change-test:visual-utils'
+      }
     },
     load(id) {
       if (id === componentPath || id.replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {

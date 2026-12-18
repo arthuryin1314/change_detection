@@ -46,7 +46,9 @@ const server = await createServer({
       if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
         export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
       if (id.endsWith('api/image/catalog')) return 'export const getImageDetails = () => {}'
-      if (id.endsWith('utils/http/apiError')) return 'export const getApiErrorMessage = e => e.message'
+      if (id.endsWith('utils/http/apiError')) {
+        return 'export const getApiErrorMessage = e => e.message'
+      }
       if (id.endsWith('historyImagePreview')) return 'export const createHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {
