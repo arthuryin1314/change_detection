@@ -113,9 +113,10 @@ export interface IdentificationSessionView {
 export interface IdentificationSession {
   readonly state: Readonly<Ref<IdentificationSessionState>>
   readonly view: ComputedRef<IdentificationSessionView>
-  loadImages(): Promise<void>
+  loadImages(): Promise<boolean>
   attachMap(map: Map): void
   selectImage(imageId: number | null): void
+  updateSelectedImage(image: ImageRecord | null): void
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
@@ -246,6 +247,7 @@ export function createIdentificationSession(
 ): IdentificationSession {
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
+  const catalogSelection = shallowRef<ImageRecord | null>(null)
   const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
   const resultOpacity = shallowRef(0.7)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
@@ -254,6 +256,7 @@ export function createIdentificationSession(
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
   let currentMap: Map | null = null
   let requestSeq = 0
+  let imageRequestSeq = 0
 
   function currentTime(): number {
     return runtime.now === undefined ? Date.now() : runtime.now()
@@ -300,8 +303,7 @@ export function createIdentificationSession(
   }
 
   function selectedImage(): ImageRecord | null {
-    const current = state.value
-    return 'image' in current ? current.image : null
+    return catalogSelection.value
   }
 
   function selectedModel(): ModelRecord | null {
@@ -310,6 +312,7 @@ export function createIdentificationSession(
   }
 
   function setSelection(image: ImageRecord | null, model: ModelRecord | null): void {
+    catalogSelection.value = image
     if (image === null) {
       state.value = model === null
         ? { kind: 'empty' }
@@ -421,11 +424,13 @@ export function createIdentificationSession(
     }
   }
 
-  async function loadImages(): Promise<void> {
+  async function loadImages(): Promise<boolean> {
     ensureActive()
+    const sequence = ++imageRequestSeq
     const imagePage = await api.queryImages({ page: 1, pageSize: 100 })
-    if (state.value.kind === 'destroyed') return
+    if (state.value.kind === 'destroyed' || sequence !== imageRequestSeq) return false
     images.value = imagePage.items
+    return true
   }
 
   function selectImage(imageId: number | null): void {
@@ -443,6 +448,16 @@ export function createIdentificationSession(
 
     setSelection(image, model)
     addImagePreviewLayer(image)
+  }
+
+  function updateSelectedImage(image: ImageRecord | null): void {
+    ensureActive()
+    const kind = state.value.kind
+    if (kind === 'identifying' || kind === 'result') catalogSelection.value = image
+    else setSelection(image, selectedModel())
+
+    removeSelectedImageLayer()
+    if (image !== null) addImagePreviewLayer(image)
   }
 
   function selectModel(modelId: number | null): void {
@@ -501,18 +516,20 @@ export function createIdentificationSession(
       throw new IdentificationSessionError('请先选择影像和模型再进行地物识别')
     }
 
-    const image = current.image
+    const image = selectedImage()
+    if (image === null) throw new IdentificationSessionError('请先选择影像再进行地物识别')
     const productionModel = selectedProductionModel.value
     if (productionModel === undefined) throw new IdentificationSessionError('所选模型已不可调用或目录正在更新，请重新选择模型')
     const model = productionModel
-    const imageBbox = current.bbox
-    const size = current.inferenceSize
+    const imageBbox = normalizeImageBbox(image)
+    if (imageBbox === null) throw new IdentificationSessionError('所选影像缺少有效范围')
+    const size = calculateInferenceSize(imageBbox)
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
     invalidate()
     const currentRequestSeq = requestSeq
     releaseResultImage()
     const startedAt = currentTime()
-    function setWaitingStage(stage: IdentificationStage): void {
+    const setWaitingStage = (stage: IdentificationStage): void => {
       state.value = {
         kind: 'identifying',
         stage,
@@ -591,14 +608,8 @@ export function createIdentificationSession(
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
       if (state.value.kind === 'result') releaseResultImage()
-      state.value = {
-        kind: 'ready',
-        image,
-        model,
-        bbox: imageBbox,
-        inferenceSize: size,
-        failureDetail,
-      }
+      setSelection(selectedImage(), model)
+      if (state.value.kind === 'ready') state.value = { ...state.value, failureDetail }
       throw error
     }
   }
@@ -617,6 +628,7 @@ export function createIdentificationSession(
     removeSelectedImageLayer()
     currentMap = null
     state.value = { kind: 'destroyed' }
+    catalogSelection.value = null
     images.value = []
   }
 
@@ -626,6 +638,7 @@ export function createIdentificationSession(
     loadImages,
     attachMap,
     selectImage,
+    updateSelectedImage,
     selectModel,
     setCheckedLegends,
     setResultOpacity,

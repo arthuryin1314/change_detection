@@ -38,6 +38,8 @@ const server = await createTestServer({
   }],
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/identification/detection/index.vue')
+const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
+const sourceImage = { id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null }
 const availableModel = {
   id: 10, model_name: '新登记的地物模型', model_type: 'land-cover', description: null,
   tags: [], production_version_id: 20, business_capabilities: ['land-cover'], updated_at: '2026-10-26',
@@ -66,9 +68,7 @@ async function mount(models = [availableModel]) {
       runtime.queries.push(config.params)
       return { items: models, total: models.length, page: 1, pageSize: 100, can_manage: false }
     }
-    if (url === '/images') return { items: [{
-      id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
-    }], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    if (url === '/images') return { items: [sourceImage], total: 1, page: 1, pageSize: 100, totalPages: 1 }
     if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
     if (url.endsWith('/render')) return runtime.render()
     if (url.startsWith('/identification-results/')) return runtime.result()
@@ -81,7 +81,8 @@ async function mount(models = [availableModel]) {
   }
   const root = { children: [] }
   const app = renderer.createApp(Page)
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
   for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
@@ -90,7 +91,7 @@ async function mount(models = [availableModel]) {
   app.mount(root)
   await flush()
   return {
-    app, root,
+    app, root, pinia,
     async select() {
       const selects = nodes(root).filter(node => node.tag === 'el-select')
       selects[0].onChange(1); selects[1].onChange(10)
@@ -99,6 +100,39 @@ async function mount(models = [availableModel]) {
   }
 }
 test.after(async () => { await server.close(); delete globalThis.__identificationPage })
+
+test('识别页刷新候选影像，保留已完成的结果且阻止再提交已删除影像', async () => {
+  const { app, root, pinia, select } = await mount()
+  const catalog = useImageCatalogStore(pinia)
+  const get = runtime.get
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  let items = [{ ...sourceImage, image_name: '修改后的影像' }]
+  runtime.get = async (url, config) => {
+    if (url === '/images/1') return items[0]
+    if (url === '/images') return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1 }
+    return get(url, config)
+  }
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.ok(button(root, '清除结果'))
+    catalog.notify(1, 'updated')
+    await flush()
+    let imageSelector = selectFor(root, '请选择影像')
+    assert.equal(imageSelector['model-value'], 1)
+    assert.deepEqual(nodes(imageSelector).filter(node => node.tag === 'el-option').map(node => node.label), ['修改后的影像'])
+
+    items = []
+    catalog.notify(1, 'deleted')
+    await flush()
+    imageSelector = selectFor(root, '请选择影像')
+    assert.equal(imageSelector['model-value'], null)
+    assert.equal(selectFor(root, '请选择模型')['model-value'], 10)
+    assert.equal(identifyButton(root).disabled, true)
+    assert.ok(button(root, '清除结果'))
+  } finally { app.unmount() }
+})
 
 test('地物识别页请求可调用生产模型目录，隐藏变化检测和不可调用模型', async () => {
   const context = await mount([

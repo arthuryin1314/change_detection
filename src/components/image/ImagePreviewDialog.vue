@@ -44,7 +44,13 @@ const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
 let dialogOpened = false
 let fitRevision = 0
 
+function removePreviewLayer(): void {
+  if (mapInstance.value && wmsLayer.value) mapInstance.value.removeLayer(wmsLayer.value)
+  wmsLayer.value = null
+}
+
 function loadPreviewLayer(image: ImageRecord): void {
+  removePreviewLayer()
   const map = mapInstance.value
   const config = parseWmsConfig(image)
   if (!map || !config) {
@@ -52,7 +58,6 @@ function loadPreviewLayer(image: ImageRecord): void {
     return
   }
 
-  if (wmsLayer.value) map.removeLayer(wmsLayer.value)
   wmsLayer.value = new TileLayer({
     source: new TileWMS({
       url: config.serviceUrl,
@@ -99,21 +104,27 @@ function handleClose(): void {
   fitRevision += 1
   const map = mapInstance.value
   if (map !== null) map.getView().cancelAnimations()
+  removePreviewLayer()
 }
 
 function handleMapReady(map: Map): void {
   mapInstance.value = map
-  if (props.image) loadPreviewLayer(props.image)
+  if (props.modelValue && props.image) loadPreviewLayer(props.image)
 }
 
 function handleMapDestroyed(): void {
   handleClose()
   mapInstance.value = null
-  wmsLayer.value = null
 }
 
-watch(() => props.image, image => {
-  if (props.modelValue && image && mapInstance.value) loadPreviewLayer(image)
+watch([() => props.modelValue, () => props.image], ([visible, image]) => {
+  if (!visible || image === null) {
+    fitRevision += 1
+    mapInstance.value?.getView().cancelAnimations()
+    removePreviewLayer()
+  } else if (mapInstance.value) {
+    loadPreviewLayer(image)
+  }
 })
 </script>
 

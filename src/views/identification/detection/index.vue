@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
@@ -15,6 +15,8 @@ import {
   renderIdentificationResult,
 } from '@/api/identification/results'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
+import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
+import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
@@ -64,6 +66,7 @@ function handleMapDestroyed() {
 function handleImageSelected(imageId: number | null) {
   try {
     session.selectImage(imageId)
+    acceptSelection()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '选择影像失败')
   }
@@ -93,9 +96,8 @@ function identify() {
   })
 }
 
-onMounted(() => {
-  session.loadImages().catch(() => undefined)
-})
+useImageCatalogRefresh(() => session.loadImages().catch(() => false))
+const acceptSelection = useImageCatalogSelection(() => sessionView.value.selectedImageId, session.updateSelectedImage)
 
 onBeforeUnmount(() => {
   session.destroy()

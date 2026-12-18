@@ -48,7 +48,9 @@ function mapFixture() {
     fits.push(options.callback)
     fit(extent, { ...options, duration: undefined, callback: undefined })
   }
-  return { view, fits, events, getView: () => view, addLayer() {}, removeLayer() {},
+  const layers = new Set()
+  return { view, fits, events, layers, getView: () => view,
+    addLayer(layer) { layers.add(layer) }, removeLayer(layer) { layers.delete(layer) },
     updateSize() { events.push('resize'); view.setViewportSize([768, 400]) },
   }
 }
@@ -158,5 +160,22 @@ test('弹窗展开后才取得影像时仍按完整范围定位', async () => {
     await nextTick()
     assert.deepEqual(context.map.events, ['resize', 'fit'])
     assert.ok(context.map.view.getZoom() < 12)
+  } finally { context.app.unmount() }
+})
+
+test('切换到仍在加载的来源时移除原影像图层，仅显示新来源', async () => {
+  const context = await mount()
+  try {
+    runtime.dialog('opened')
+    const [previous] = context.map.layers
+    assert.ok(previous)
+    context.selected.value = null
+    await nextTick()
+    assert.equal(context.map.layers.size, 0)
+    context.selected.value = { ...image, id: 2, layer_name: 'wetlands' }
+    await nextTick()
+    const [layer] = context.map.layers
+    assert.equal(context.map.layers.size, 1)
+    assert.equal(layer.getSource().getParams().LAYERS, 'change-detection:wetlands')
   } finally { context.app.unmount() }
 })

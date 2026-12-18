@@ -27,7 +27,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
-  saved: []
 }>()
 
 const visible = computed({
@@ -264,7 +263,6 @@ async function submit(): Promise<void> {
       if (signal.aborted) return
       ElMessage.success('影像上传成功')
     }
-    emit('saved')
     visible.value = false
   } catch (error) {
     if (signal.aborted || isCancel(error)) return

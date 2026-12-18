@@ -10,6 +10,7 @@ import {
   retryChangeResult,
 } from '@/api/change/classification'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
+import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
@@ -72,6 +73,7 @@ const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
 
 function selectImage(period: ChangePeriod, image: ImageRecord): void {
   void session.value.selectImage(period, image)
+  acceptSelection[period]()
 }
 
 function refresh(period: ChangePeriod): void {
@@ -115,6 +117,11 @@ onBeforeUnmount(() => {
   pageActive = false
   session.value.destroy()
 })
+
+const acceptSelection = {
+  before: useImageCatalogSelection(() => sessionView.value.beforeImage?.id ?? null, image => session.value.updateSelectedImage('before', image)),
+  after: useImageCatalogSelection(() => sessionView.value.afterImage?.id ?? null, image => session.value.updateSelectedImage('after', image)),
+}
 </script>
 
 <template>

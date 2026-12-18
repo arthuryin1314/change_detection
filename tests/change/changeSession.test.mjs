@@ -766,6 +766,27 @@ test('切换输入会取消旧轮询、清除恢复记录并忽略迟到结果',
   assert.equal(context.scheduler.tasks.size, 0)
 })
 
+test('目录删除已选影像后原任务仍能完成，但不能用旧影像再次提交', async () => {
+  const pending = Promise.withResolvers()
+  const { session, scheduler, calls } = setup({ getImpl: () => pending.promise })
+  await selectInputs(session)
+  await session.detectChange()
+  const requestId = calls.create[0].request_id
+  const polling = scheduler.runNext()
+
+  session.updateSelectedImage('before', null)
+  assert.equal(session.view.value.beforeImage, null)
+  assert.equal(session.view.value.afterImage.id, 2)
+  pending.resolve(succeededChange(requestId))
+  await polling
+
+  assert.equal(session.view.value.change.kind, 'ready')
+  assert.equal(session.view.value.change.requestId, requestId)
+  assert.equal(session.view.value.canDetectChange, false)
+  await session.detectChange()
+  assert.equal(calls.create.length, 1)
+})
+
 test('切换模型后，旧模型迟到的结果不会覆盖新模型的成功结果', async () => {
   const pending = Promise.withResolvers()
   const context = setup({

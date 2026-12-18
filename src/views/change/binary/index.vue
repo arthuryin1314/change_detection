@@ -2,6 +2,7 @@
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
+import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -17,6 +18,11 @@ const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '未能加载二值检测生产模型') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
+
+const acceptSelection = {
+  before: useImageCatalogSelection(() => before.value?.id ?? null, image => { before.value = image }),
+  after: useImageCatalogSelection(() => after.value?.id ?? null, image => { after.value = image }),
+}
 
 const formLocked = computed(() => submitting.value || pending.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
@@ -51,6 +57,7 @@ function selectImage(period: 'before' | 'after', image: ImageRecord): void {
   const selection = period === 'before' ? before : after
   if (selection.value !== null && selection.value.id === image.id) return
   selection.value = image
+  acceptSelection[period]()
   reset()
 }
 

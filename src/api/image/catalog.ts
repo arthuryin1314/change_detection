@@ -1,4 +1,6 @@
 import request from '@/utils/http/request'
+import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCatalog'
+import { useUsersStore } from '@/stores/users'
 import type {
   BeginImageUploadInput,
   ImagePage,
@@ -30,7 +32,7 @@ export function uploadImageChunk(
 }
 
 export function createImage(data: FormData): Promise<ImageRecord> {
-  return request.post<ImageRecord>('/images', data, { timeout: 300000 })
+  return notifyAfterWrite('created', () => request.post<ImageRecord>('/images', data, { timeout: 300000 }))
 }
 
 export function getImageDetails(
@@ -47,9 +49,21 @@ export function getImageDetails(
 }
 
 export function updateImage(imageId: number, data: FormData): Promise<ImageRecord> {
-  return request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 })
+  return notifyAfterWrite('updated', () => request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 }))
 }
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {
-  return request.delete<{ id: number }>(`/images/delete/${imageId}`)
+  return notifyAfterWrite('deleted', () => request.delete<{ id: number }>(`/images/delete/${imageId}`))
+}
+
+async function notifyAfterWrite<T extends { id: number }>(
+  change: ImageCatalogChange,
+  write: () => Promise<T>,
+): Promise<T> {
+  const users = useUsersStore()
+  const session = users.sessionVersion
+  const authenticated = Boolean(users.token)
+  const result = await write()
+  if (authenticated && session === users.sessionVersion) useImageCatalogStore().notify(result.id, change)
+  return result
 }

@@ -17,6 +17,7 @@ import {
 import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
+import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 
 defineOptions({
   name: 'CompareIndexView',
@@ -79,12 +80,22 @@ function imageTitle(image: ImageRecord | null): string {
   return image === null ? '未选择图像' : image.image_name
 }
 
-function handleImageSelected(side: CompareSide, image: ImageRecord): void {
+function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
   try {
     session.selectImage(side, image)
   } catch (error) {
     showSessionError(error, '所选影像缺少有效的 WMS 配置')
   }
+}
+
+const acceptSelection = {
+  left: useImageCatalogSelection(() => selectedImageId('left'), image => handleImageSelected('left', image)),
+  right: useImageCatalogSelection(() => selectedImageId('right'), image => handleImageSelected('right', image)),
+}
+
+function selectImage(side: CompareSide, image: ImageRecord): void {
+  handleImageSelected(side, image)
+  if (selectedImageId(side) === image.id) acceptSelection[side]()
 }
 
 function updateWipeRatio(event: PointerEvent): void {
@@ -200,7 +211,7 @@ onBeforeUnmount(() => {
         </div>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('left')"
-          @select="(image) => handleImageSelected('left', image)"
+          @select="(image) => selectImage('left', image)"
         />
       </div>
     </div>
@@ -236,7 +247,7 @@ onBeforeUnmount(() => {
         </div>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('right')"
-          @select="(image) => handleImageSelected('right', image)"
+          @select="(image) => selectImage('right', image)"
         />
       </div>
     </div>

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { createPinia } from 'pinia'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import View from 'ol/View.js'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -7,7 +9,8 @@ import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 globalThis.window = { location: { origin: 'http://localhost' } }
 const maps = []
 const selectors = []
-globalThis.__compareResetTest = { maps, selectors }
+const editedImages = new Map()
+globalThis.__compareResetTest = { maps, selectors, editedImages }
 const server = await createTestServer({
   server: { hmr: false },
   plugins: [{
@@ -15,6 +18,9 @@ const server = await createTestServer({
     resolveId(id) { if (id === 'element-plus') return '\0reset-message' },
     load(id) {
       if (id === '\0reset-message') return 'export const ElMessage = { error(message) { throw new Error(message) } }'
+      if (id.endsWith('/utils/http/request.ts')) return `export default {
+        get: async url => globalThis.__compareResetTest.editedImages.get(url),
+      }`
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready', 'destroyed'], setup(_, { emit }) {
           const map = globalThis.__compareResetTest.maps.shift();
@@ -30,6 +36,7 @@ const server = await createTestServer({
   }],
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/compare/index.vue')
+const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [], style: {} }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -64,6 +71,8 @@ async function mount() {
   selectors.length = 0
   const root = { children: [] }
   const app = renderer.createApp(Page)
+  const pinia = createPinia()
+  app.use(pinia)
   for (const name of ['el-button', 'el-switch', 'el-radio-group', 'el-radio', 'el-divider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -72,7 +81,7 @@ async function mount() {
   app.mount(root)
   await nextTick()
   const tools = descendants(root, node => node.class === 'tool-button')
-  return { app, root, left, right, resetLeft: () => tools[2].onClick(), resetRight: () => tools[5].onClick() }
+  return { app, root, left, right, pinia, resetLeft: () => tools[2].onClick(), resetRight: () => tools[5].onClick() }
 }
 const image = { id: 1, image_name: '影像一', bbox: [100, 30, 102, 31], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
 function finishFit(map, center, zoom) {
@@ -95,6 +104,32 @@ test('对比页实际复位按钮在移动缩放后回到选中影像定位视�
     assert.equal(context.left.view.getZoom(), 8)
     assert.deepEqual(context.right.view.getCenter(), [0, 0])
   } finally { context.app.unmount() }
+})
+
+test('对比页独立更新已选影像和清除被删除的影像', async () => {
+  const context = await mount()
+  const catalog = useImageCatalogStore(context.pinia)
+  const left = { ...image, id: 5, image_name: '左图旧名' }
+  const right = { ...image, id: 2, image_name: '右图原名' }
+  const title = () => descendants(context.root, node => node.tag === 'h1')[0].text
+  try {
+    selectors[0](left)
+    selectors[1](right)
+    await nextTick()
+    assert.match(title(), /左图旧名 vs 右图原名/)
+
+    editedImages.set('/images/5', { ...left, image_name: '左图新名' })
+    catalog.notify(5, 'updated')
+    await setImmediate()
+    assert.match(title(), /左图新名 vs 右图原名/)
+
+    catalog.notify(2, 'deleted')
+    await nextTick()
+    assert.match(title(), /左图新名 vs 未选择图像/)
+  } finally {
+    editedImages.clear()
+    context.app.unmount()
+  }
 })
 
 

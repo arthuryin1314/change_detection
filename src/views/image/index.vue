@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onDeactivated, ref } from 'vue'
 import type { ImageRecord } from '@/types/image/catalog'
 import ImageCatalog from './components/ImageCatalog.vue'
 import ImageFormDialog from './components/ImageFormDialog.vue'
@@ -9,13 +9,7 @@ defineOptions({
   name: 'DatabasePage'
 })
 
-type ImageCatalogRef = {
-  refresh: () => Promise<void>
-}
-
-const catalogRef = ref<ImageCatalogRef | null>(null)
 const formVisible = ref(false)
-const previewVisible = ref(false)
 const editingImage = ref<ImageRecord | null>(null)
 const previewImage = ref<ImageRecord | null>(null)
 
@@ -31,17 +25,17 @@ function openEditDialog(image: ImageRecord) {
 
 function openPreviewDialog(image: ImageRecord) {
   previewImage.value = image
-  previewVisible.value = true
 }
 
-async function refreshCatalog() {
-  await catalogRef.value?.refresh()
+function updatePreviewVisibility(visible: boolean): void {
+  if (!visible) previewImage.value = null
 }
+
+onDeactivated(() => { previewImage.value = null })
 </script>
 
 <template>
   <ImageCatalog
-    ref="catalogRef"
     @create="openCreateDialog"
     @edit="openEditDialog"
     @preview="openPreviewDialog"
@@ -49,10 +43,10 @@ async function refreshCatalog() {
   <ImageFormDialog
     v-model="formVisible"
     :image="editingImage"
-    @saved="refreshCatalog"
   />
   <ImagePreviewDialog
-    v-model="previewVisible"
+    :model-value="previewImage !== null"
     :image="previewImage"
+    @update:model-value="updatePreviewVisibility"
   />
 </template>

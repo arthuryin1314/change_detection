@@ -61,3 +61,13 @@ test('快速切换两期影像时忽略先发后到的旧响应', async () => {
 
   assert.equal(preview.view.value.image.id, 4)
 })
+
+test('关闭仍在加载的预览后，旧请求失败也不会重新显示错误', async () => {
+  const deferred = Promise.withResolvers()
+  const preview = useHistoryImagePreview(() => deferred.promise)
+  const open = preview.open(3, 'c'.repeat(64))
+  preview.close()
+  deferred.reject(new Error('已关闭影像读取失败'))
+  await open
+  assert.deepEqual(preview.view.value, { visible: false, image: null, status: 'idle', error: null })
+})

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { AxiosError } from 'axios'
+import { createPinia } from 'pinia'
 import { h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
@@ -83,6 +84,7 @@ async function mountCatalog(context, adapter) {
   context.mock.method(console, 'error', () => {})
   const root = { children: [] }
   const app = renderer.createApp(ImageCatalog)
+  app.use(createPinia())
   for (const tag of ['el-card', 'el-input', 'el-button', 'el-tag', 'el-table', 'el-table-column', 'el-pagination']) {
     app.component(tag, (_, { attrs, slots }) => h(tag, attrs, [
       slots.header?.(),

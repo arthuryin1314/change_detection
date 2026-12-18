@@ -117,6 +117,7 @@ export interface ChangeSession {
   readonly view: ComputedRef<ChangeSessionView>
   selectModel(modelId: number | null): Promise<void>
   selectImage(period: ChangePeriod, image: ImageRecord | null): Promise<void>
+  updateSelectedImage(period: ChangePeriod, image: ImageRecord | null): void
   refresh(period: ChangePeriod): Promise<void>
   retryAreas(period: ChangePeriod): Promise<void>
   detectChange(): Promise<void>
@@ -352,12 +353,7 @@ export function createChangeSession(
   }
 
   function current(job: ActiveJob): boolean {
-    const inputs = currentInputs()
-    return !destroyed
-      && activeJob === job
-      && job.revision === revision
-      && inputs !== null
-      && sameInputs(job, inputs)
+    return !destroyed && activeJob === job && job.revision === revision
   }
 
   function cancelPoll(): void {
@@ -671,6 +667,10 @@ export function createChangeSession(
     slots[period].image.value = image
   }
 
+  function updateSelectedImage(period: ChangePeriod, image: ImageRecord | null): void {
+    slots[period].image.value = image
+  }
+
   async function refresh(period: ChangePeriod): Promise<void> {
     if (
       slots[period].state.value.kind === 'area-failed'
@@ -848,6 +848,7 @@ export function createChangeSession(
     view,
     selectModel,
     selectImage,
+    updateSelectedImage,
     refresh,
     retryAreas,
     detectChange,

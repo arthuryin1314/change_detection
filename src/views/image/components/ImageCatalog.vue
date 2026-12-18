@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Search, UploadFilled } from '@element-plus/icons-vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isCancel } from 'axios'
 import { deleteImage, queryImages } from '@/api/image/catalog'
+import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 
@@ -26,8 +27,8 @@ const sessionVersion = users.sessionVersion
 let active = true
 const isCurrent = () => active && users.sessionVersion === sessionVersion
 
-async function refresh(): Promise<void> {
-  if (!isCurrent()) return
+async function refresh(): Promise<boolean> {
+  if (!isCurrent()) return false
   const sequence = ++refreshSequence
   try {
     const page = await queryImages({
@@ -35,12 +36,13 @@ async function refresh(): Promise<void> {
       pageSize: pageForm.value.pageSize,
       ...(activeSearchKeyword.value ? { keyword: activeSearchKeyword.value } : {})
     })
-    if (!isCurrent() || sequence !== refreshSequence) return
+    if (!isCurrent() || sequence !== refreshSequence) return false
     tableData.value = page.items
     totalCount.value = page.total
+    return true
   } catch (error) {
-    if (!isCurrent() || sequence !== refreshSequence || isCancel(error)) return
-    console.error(error)
+    if (isCurrent() && sequence === refreshSequence && !isCancel(error)) console.error(error)
+    return false
   }
 }
 
@@ -73,8 +75,6 @@ function deleteCatalogImage(image: ImageRecord): void {
     if (!isCurrent()) return
     try {
       await deleteImage(image.id)
-      if (!isCurrent()) return
-      await refresh()
       if (isCurrent()) ElMessage.success('影像删除成功')
     } catch (error) {
       if (!isCurrent() || isCancel(error)) return
@@ -84,13 +84,12 @@ function deleteCatalogImage(image: ImageRecord): void {
   }).catch(() => undefined)
 }
 
-onMounted(refresh)
+useImageCatalogRefresh(refresh)
 onBeforeUnmount(() => {
   active = false
   if (searchTimer) clearTimeout(searchTimer)
 })
 
-defineExpose({ refresh })
 </script>
 
 <template>
