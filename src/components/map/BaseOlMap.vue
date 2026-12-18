@@ -29,6 +29,7 @@ const emit = defineEmits<{
 const target = shallowRef<HTMLElement | null>(null)
 const mapInstance = shallowRef<Map | null>(null)
 const mapViewStore = useMapViewStore()
+const viewVersion = mapViewStore.viewVersion
 let moveEndKey: EventsKey | null = null
 
 onMounted(() => {
@@ -48,7 +49,7 @@ onMounted(() => {
     mapViewStore.saveView(props.scene, {
       center: [center[0], center[1]],
       zoom,
-    })
+    }, viewVersion)
   })
   emit('ready', map)
 })

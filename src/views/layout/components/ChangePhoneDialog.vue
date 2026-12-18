@@ -6,16 +6,15 @@ import { sendChangePhoneSms } from '@/api/auth/authentication'
 import { changePhone } from '@/api/user/accounts'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
 import { useUsersStore } from '@/stores/users'
-import type { User } from '@/types/user/accounts'
 import { oldPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 
 const emit = defineEmits<{
   close: []
-  changed: [user: User]
+  changed: []
 }>()
 const usersStore = useUsersStore()
-const token = usersStore.token
+const sessionVersion = usersStore.sessionVersion
 const form = reactive({ telNum: '', oldPassword: '' })
 const formRef = useTemplateRef<FormInstance>('formRef')
 const submitting = shallowRef(false)
@@ -35,7 +34,7 @@ const rules: FormRules<typeof form> = {
 async function sendCode() {
   const phone = form.telNum
   const valid = await formRef.value?.validateField('telNum', () => {})
-  if (valid && active && usersStore.token === token && form.telNum === phone && !submitting.value) await send()
+  if (valid && active && usersStore.sessionVersion === sessionVersion && form.telNum === phone && !submitting.value) await send()
 }
 
 async function submit() {
@@ -43,15 +42,15 @@ async function submit() {
   submitting.value = true
   try {
     const valid = await formRef.value?.validate(() => {})
-    if (!valid || !active || usersStore.token !== token) return
+    if (!valid || !active || usersStore.sessionVersion !== sessionVersion) return
     const proof = validateCode()
     if (!proof) return
     const { telNum, oldPassword } = form
     const user = await changePhone({ telNum, oldPassword, ...proof }).catch((cause: unknown) => {
-      if (active && usersStore.token === token) showError(cause, 'submit', '更换手机号失败，请重试')
+      if (active && usersStore.sessionVersion === sessionVersion) showError(cause, 'submit', '更换手机号失败，请重试')
     })
-    if (!user || !active || usersStore.token !== token) return
-    emit('changed', user)
+    if (!user || !active || !usersStore.updateProfile(user, sessionVersion)) return
+    emit('changed')
     ElMessage.success('登录手机号已更换')
   } finally {
     submitting.value = false

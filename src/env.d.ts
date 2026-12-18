@@ -9,6 +9,7 @@ declare module 'axios' {
   interface AxiosRequestConfig<D = any> {
     silentError?: boolean
     anonymous?: boolean
+    sessionVersion?: number
   }
 }
 

@@ -16,6 +16,7 @@ import {
   newPasswordHint,
   Layout,
   errors,
+  ElMessageBox,
   request,
   profileAvatar,
   openProfileDialog,
@@ -280,8 +281,90 @@ async function fillPasswordChange(dialog, { oldPassword, password, confirmPasswo
   await fillInput(dialog, formField(dialog, '确认新密码'), confirmPassword)
 }
 
+const firstAccount = { id: 8, username: 'First', telNum: '13800000002', is_admin: false, phone_verified: true }
+const nextAccount = { id: 9, username: 'Next', telNum: '13900000003', is_admin: true, phone_verified: true }
+
+for (const [command, endpoint] of [
+  ['password', '/users/updatePassword'],
+  ['logout', '/users/logout'],
+  ['deleteUser', '/users/deleteUser'],
+]) {
+  test(`T04-04 旧会话的 ${endpoint} 迟到成功不会清除新会话`, async context => {
+    const pending = Promise.withResolvers()
+    const requests = []
+    ElMessageBox.confirm = async () => {}
+    const { root, router, store, storage } = await mountPage(context, Layout, '/', config => {
+      if (config.url === '/users/info') return firstAccount
+      requests.push([config.url, config.headers.Authorization])
+      return pending.promise
+    }, { token: 'first-token', userInfo: firstAccount })
+
+    if (command === 'password') {
+      const dialog = await openPasswordDialog(root)
+      await fillPasswordChange(dialog, { oldPassword: legacyPassword, password: 'New!12' })
+      await clickButton(dialog, '确认')
+    } else {
+      find(root, node => node.tag === 'el-dropdown').onCommand(command)
+      await setImmediate()
+    }
+    assert.deepEqual(requests, [[endpoint, 'Bearer first-token']])
+    const nextSession = { token: 'next-token', userInfo: nextAccount }
+    store.startSession(nextSession, store.sessionVersion)
+    pending.resolve(command === 'deleteUser' ? { id: firstAccount.id, deleted_images: 0 } : null)
+    await setImmediate()
+
+    assert.equal(router.currentRoute.value.path, '/')
+    assert.equal(store.token, 'next-token')
+    assert.deepEqual(store.userInfo, nextAccount)
+    assert.deepEqual(JSON.parse(storage.get('users')), nextSession)
+  })
+}
+
+for (const command of ['logout', 'deleteUser']) {
+  test(`T04-04 ${command} 的确认弹窗不能在换号后对新会话发送请求`, async context => {
+    const confirmation = Promise.withResolvers()
+    ElMessageBox.confirm = () => confirmation.promise
+    const requests = []
+    const { root, router, store } = await mountPage(context, Layout, '/', config => {
+      if (config.url === '/users/info') return firstAccount
+      requests.push(config.url)
+      return null
+    }, { token: 'first-token', userInfo: firstAccount })
+
+    find(root, node => node.tag === 'el-dropdown').onCommand(command)
+    store.startSession({ token: 'next-token', userInfo: nextAccount }, store.sessionVersion)
+    confirmation.resolve()
+    await setImmediate()
+    assert.deepEqual(requests, [])
+    assert.equal(store.token, 'next-token')
+    assert.equal(router.currentRoute.value.path, '/')
+  })
+}
+
+test('T04-04 注销被拒绝时保留当前会话，再次成功注销时清理会话', async context => {
+  ElMessageBox.confirm = async () => {}
+  const session = { token: 'first-token', userInfo: firstAccount }
+  let attempts = 0
+  const { root, router, store, storage } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return firstAccount
+    assert.equal(config.url, '/users/deleteUser')
+    if (++attempts === 1) throw registrationError(config, 403, '注销被拒绝')
+    return { id: firstAccount.id, deleted_images: 0 }
+  }, session)
+  const dropdown = find(root, node => node.tag === 'el-dropdown')
+  await dropdown.onCommand('deleteUser')
+  assert.deepEqual(errors, ['注销被拒绝'])
+  assert.equal(router.currentRoute.value.path, '/')
+  assert.deepEqual(JSON.parse(storage.get('users')), session)
+
+  await dropdown.onCommand('deleteUser')
+  assert.equal(router.currentRoute.value.path, '/login')
+  assert.equal(store.token, null)
+  assert.deepEqual(JSON.parse(storage.get('users')), { token: null, userInfo: null })
+})
+
 test('个人菜单改密原样提交历史原密码与新密码，成功后清除持久会话并返回登录', async context => {
-  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false }
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: false }
   const session = { token: 'session-token', userInfo: account }
   const updates = []
   const { root, router, storage, store } = await mountPage(context, Layout, '/', config => {
@@ -306,7 +389,7 @@ test('个人菜单改密原样提交历史原密码与新密码，成功后清�
 })
 
 test('菜单改密要求原密码、检查新密码长度和确认值，关闭后清空表单', async context => {
-  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false }
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: false }
   const requests = []
   const { root } = await mountPage(context, Layout, '/', config => {
     if (config.url !== '/users/info') requests.push(config.url)
@@ -342,7 +425,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
 })
 
 test('个人菜单改密被服务端拒绝后保留登录和表单，可修正后再次提交', async context => {
-  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false }
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: false }
   const session = { token: 'session-token', userInfo: account }
   const currentPassword = 'Valid!1'
   const newPassword = 'New!12'

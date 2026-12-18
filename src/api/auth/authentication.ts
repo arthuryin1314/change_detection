@@ -1,5 +1,6 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
+import { parseAuthResult } from '@/utils/auth/sessionResponse'
 import type {
   AuthResult,
   LoginPayload,
@@ -14,11 +15,11 @@ import type { SmsProof } from '@/types/common'
 const passwordRecoveryRequest = { anonymous: true, silentError: true }
 
 export function register(user: RegisterPayload): Promise<AuthResult> {
-  return request.post<AuthResult>('/users/register', user, { silentError: true })
+  return request.post<unknown>('/users/register', user, { anonymous: true, silentError: true }).then(parseAuthResult)
 }
 
 export function sendRegistrationSms(telNum: string): Promise<SmsRequestResult> {
-  return request.post<SmsRequestResult>('/users/register/sms', { telNum }, { silentError: true })
+  return request.post<SmsRequestResult>('/users/register/sms', { telNum }, { anonymous: true, silentError: true })
 }
 
 export async function sendPasswordResetSms(telNum: string): Promise<SmsRequestResult> {
@@ -60,7 +61,7 @@ export function sendChangePhoneSms(telNum: string): Promise<SmsRequestResult> {
 }
 
 export function login(user: LoginPayload): Promise<AuthResult> {
-  return request.post<AuthResult>('/users/login', user)
+  return request.post<unknown>('/users/login', user, { anonymous: true, silentError: true }).then(parseAuthResult)
 }
 
 export function updatePassword(data: UpdatePasswordPayload): Promise<null> {

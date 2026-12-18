@@ -4,13 +4,14 @@ import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/auth/authentication'
 import { useUsersStore } from '@/stores/users'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/auth/authentication'
 import { loginPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/utils/auth/phonePrefill'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -27,6 +28,8 @@ const rules: FormRules<LoginPayload> = {
   ],
   password: loginPasswordRules,
 }
+let loginAttempt = 0
+onBeforeRouteLeave(() => { loginAttempt++ })
 
 function forgotPassword() {
   prefillRecoveryPhone(form.value.telNum)
@@ -34,15 +37,18 @@ function forgotPassword() {
 }
 //登录按钮功能
 async function btnOk() {
+  const attempt = ++loginAttempt
+  const sessionVersion = usersStore.sessionVersion
+  const isCurrentAttempt = () => attempt === loginAttempt
   await loginForm.value?.validate(async (valid) => {
-    if (!valid) return
+    if (!valid || !isCurrentAttempt() || usersStore.sessionVersion !== sessionVersion) return
     const auth = await login(form.value).catch((error: unknown) => {
       if (!isAxiosError(error)) throw error
+      if (isCurrentAttempt() && usersStore.sessionVersion === sessionVersion) {
+        ElMessage.error(getApiErrorMessage(error, '登录失败，请重试'))
+      }
     })
-    if (!auth) return
-
-    usersStore.token = auth.token
-    usersStore.userInfo = auth.userInfo
+    if (!auth || !isCurrentAttempt() || !usersStore.startSession(auth, sessionVersion)) return
 
     ElMessage.success('登录成功')
     await router.push('/')

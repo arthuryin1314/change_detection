@@ -67,12 +67,14 @@ const { errors, ElMessageBox } = await server.ssrLoadModule('\0account-role-mess
 const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router')
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { useMapViewStore } = await server.ssrLoadModule('/src/stores/mapView.ts')
 const { default: SignUp } = await server.ssrLoadModule('/src/views/auth/signUp/index.vue')
 const { default: Login } = await server.ssrLoadModule('/src/views/auth/login/index.vue')
 const { default: Layout } = await server.ssrLoadModule('/src/views/layout/index.vue')
 const { default: layoutRoute } = await server.ssrLoadModule('/src/router/modules/layout.ts')
 const { default: loginRoute, forgotPasswordRouter } = await server.ssrLoadModule('/src/router/modules/login.ts')
 const { default: ForgotPassword } = await server.ssrLoadModule('/src/views/auth/forgotPassword/index.vue')
+const { default: App } = await server.ssrLoadModule('/src/App.vue')
 
 function* descendants(node) {
   yield node
@@ -164,12 +166,15 @@ async function mountPage(context, page, path, adapter, storedSession) {
   }))
   const emptyPage = { render: () => null }
   const router = createTestRouter(page === RouterView
-    ? [{
-      ...layoutRoute,
-      children: layoutRoute.children.map(route => route.path === '/database'
-        ? { ...route, component: emptyPage }
-        : route),
-    }]
+    ? [
+      {
+        ...layoutRoute,
+        children: layoutRoute.children.map(route => route.path === '/database'
+          ? { ...route, component: emptyPage }
+          : route),
+      },
+      { ...loginRoute, component: Login },
+    ]
     : [
       { path: '/', component: emptyPage },
       { ...loginRoute, component: Login },
@@ -177,7 +182,7 @@ async function mountPage(context, page, path, adapter, storedSession) {
       { ...forgotPasswordRouter, component: ForgotPassword },
     ],
   )
-  const app = renderer.createApp(page === Layout ? Layout : RouterView)
+  const app = renderer.createApp(page === Layout ? Layout : App)
   app.use(pinia).use(router)
   bindRouter(router)
   app.provide(ID_INJECTION_KEY, { prefix: 1, current: 0 })
@@ -248,6 +253,7 @@ export {
   request,
   bindRouter,
   useUsersStore,
+  useMapViewStore,
 }
 
 export function profileAvatar(root) {

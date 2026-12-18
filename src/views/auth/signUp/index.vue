@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { register, sendRegistrationSms } from '@/api/auth/authentication'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
@@ -30,7 +30,9 @@ const submitting = shallowRef(false)
 const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
   usePhoneSms(() => form.value.telNum, sendRegistrationSms)
 let pageActive = true
+let registrationAttempt = 0
 onScopeDispose(() => { pageActive = false })
+onBeforeRouteLeave(() => { registrationAttempt++ })
 const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -67,10 +69,13 @@ async function sendCode() {
 //注册按钮功能
 async function btnOk() {
   if (submitting.value || sending.value) return
+  const attempt = ++registrationAttempt
+  const sessionVersion = usersStore.sessionVersion
+  const isCurrentAttempt = () => pageActive && registrationAttempt === attempt && usersStore.sessionVersion === sessionVersion
   submitting.value = true
   try {
     const valid = await signForm.value?.validate(() => {})
-    if (!pageActive) return
+    if (!isCurrentAttempt()) return
     const proof = validateCode()
     if (!valid || !proof) return
     const { name, telNum, password, is_admin } = form.value
@@ -85,15 +90,12 @@ async function btnOk() {
         form.value.is_admin = false
         return
       }
-      if (!pageActive) return
+      if (!isCurrentAttempt()) return
     }
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
-      if (pageActive) showError(cause, 'submit', '注册失败，请重试')
+      if (isCurrentAttempt()) showError(cause, 'submit', '注册失败，请重试')
     })
-    if (!pageActive || !auth) return
-
-    usersStore.token = auth.token
-    usersStore.userInfo = auth.userInfo
+    if (!auth || !isCurrentAttempt() || !usersStore.startSession(auth, sessionVersion)) return
     ElMessage.success('注册成功')
     await router.push('/')
   } finally {

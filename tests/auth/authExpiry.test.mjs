@@ -13,6 +13,14 @@ globalThis.__authExpiryTest = {
   store: {
     token: 'expired-token',
     userInfo: { id: 1 },
+    sessionVersion: 0,
+    endSession(version) {
+      if (this.sessionVersion !== version || !this.token) return false
+      this.sessionVersion++
+      this.token = null
+      this.userInfo = null
+      return true
+    },
   },
 }
 

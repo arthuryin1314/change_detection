@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { newPasswordRules, oldPasswordRules } from '@/utils/auth/passwordRules'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { updatePassword, logout } from '@/api/auth/authentication'
-import { getUserInfo, updateUserInfo, deleteUser } from '@/api/user/accounts'
+import { updateUserInfo, deleteUser } from '@/api/user/accounts'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,11 +17,12 @@ import {
   Setting
 } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
+import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/http/request'
 import type { UpdatePasswordPayload } from '@/types/auth/authentication'
-import type { UpdateUserInfoPayload, User } from '@/types/user/accounts'
+import type { UpdateUserInfoPayload } from '@/types/user/accounts'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string
@@ -36,8 +37,8 @@ defineOptions({
 const userStore = useUsersStore()
 const route = useRoute()
 const router = useRouter()
-const profileLoaded = ref(false)
-const profileLoading = ref(false)
+const { profileLoaded } = storeToRefs(userStore)
+const profileLoading = computed(() => !profileLoaded.value && userStore.profileLoading)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -55,32 +56,23 @@ const breadcrumbs = computed(() => {
 
   return [{ title: '首页', path: '/database' }, ...matchedItems]
 })
-/**
- * 拉取当前登录用户信息，同步更新 store 及表单初始值
- */
 async function getInfo() {
-  if (profileLoading.value) return
-
-  const token = userStore.token
-  const previousUser = userStore.userInfo
-  profileLoading.value = true
   try {
-    const user = await getUserInfo()
-    if (userStore.token !== token) return
-    if (userStore.userInfo === previousUser) userStore.userInfo = user
-    if (!userStore.userInfo) return
-    userInfoForm.value.username = userStore.userInfo.username
-    profileLoaded.value = true
+    await userStore.loadProfile()
   } catch (error) {
     if (!isAxiosError(error)) throw error
-  } finally {
-    profileLoading.value = false
   }
 }
-onMounted(getInfo)
+onMounted(() => {
+  if (!profileLoaded.value) void getInfo()
+})
 const avatarText = computed(() => userStore.userInfo?.username.charAt(0).toUpperCase() ?? '')
 const isAdmin = computed(() => userStore.userInfo?.is_admin)
 const phoneVerified = computed(() => profileLoaded.value ? userStore.userInfo?.phone_verified : undefined)
+const showingUserManagement = computed(() => route.name === 'userManagement')
+watch(() => showingUserManagement.value && profileLoaded.value && !isAdmin.value, accessDenied => {
+  if (accessDenied) void router.replace('/database')
+})
 //用户信息设置和退出登录和修改密码
 const formRef = ref<FormInstance>()
 const passFormRef = ref<FormInstance>()
@@ -91,6 +83,9 @@ const profileSubmitting = ref(false)
 const passwordSubmitting = ref(false)
 const userInfoForm = ref<UpdateUserInfoPayload>({
   username: '',
+})
+watch(profileLoaded, loaded => {
+  if (loaded && userStore.userInfo) userInfoForm.value.username = userStore.userInfo.username
 })
 const passWordForm = ref<PasswordForm>({
   oldPassword: '',
@@ -125,45 +120,36 @@ async function handleUserCommand(command: UserCommand) {
   if (command === 'revise') {
     userInfoForm.value.username = userStore.userInfo?.username ?? ''
     dialogFormVisible.value = true
-  } else if (command === 'logout') {
-    ElMessageBox.confirm(
-      '确定退出登录么',
-      '提醒',
-      {
-        confirmButtonText: '确认退出登录',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    ).then(async () => {
-      await logout()
-      ElMessage.success('退出登录')
-      await redirectToLogin()
-
-    }).catch(() => {
-      ElMessage.info('已取消')
-    })
-
   } else if (command === 'password') {
-    // 处理修改密码的逻辑
     passDialogFormVisible.value = true
-  } else if (command === 'deleteUser') {
-    // 处理删除用户的逻辑
-    ElMessageBox.confirm(
-      '确认删除用户么？此操作不可恢复',
-      '警告',
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    ).then(async () => {
-      await deleteUser()
-      ElMessage.success('用户删除成功')
-      await redirectToLogin()
-
-    }).catch(() => {
-      ElMessage.info('已取消删除')
-    })
+  } else {
+    const sessionVersion = userStore.sessionVersion
+    const deleting = command === 'deleteUser'
+    try {
+      await ElMessageBox.confirm(
+        deleting ? '确认删除用户么？此操作不可恢复' : '确定退出登录么',
+        deleting ? '警告' : '提醒',
+        {
+          confirmButtonText: deleting ? '确认删除' : '确认退出登录',
+          cancelButtonText: '取消',
+          type: 'warning',
+        },
+      )
+    } catch (action) {
+      if (action !== 'cancel' && action !== 'close') throw action
+      if (userStore.sessionVersion === sessionVersion) ElMessage.info(deleting ? '已取消删除' : '已取消')
+      return
+    }
+    if (userStore.sessionVersion !== sessionVersion) return
+    try {
+      await (deleting ? deleteUser() : logout())
+    } catch (error) {
+      if (!isAxiosError(error)) throw error
+      return
+    }
+    if (userStore.sessionVersion !== sessionVersion) return
+    ElMessage.success(deleting ? '用户删除成功' : '退出登录')
+    await redirectToLogin(sessionVersion)
   }
 }
 const formLabelWidth = '88px'
@@ -173,7 +159,7 @@ const formLabelWidth = '88px'
 async function infoBtnOk() {
   if (!profileLoaded.value || profileSubmitting.value || !formRef.value) return
 
-  const token = userStore.token
+  const sessionVersion = userStore.sessionVersion
   profileSubmitting.value = true
   try {
     await formRef.value.validate(async (valid) => {
@@ -182,10 +168,9 @@ async function infoBtnOk() {
         return
       }
 
+      if (userStore.sessionVersion !== sessionVersion) return
       const user = await updateUserInfo(userInfoForm.value)
-      if (userStore.token !== token) return
-      userStore.userInfo = user
-      dialogFormVisible.value = false
+      if (userStore.updateProfile(user, sessionVersion)) dialogFormVisible.value = false
     })
   } catch (error) {
     if (!isAxiosError(error)) throw error
@@ -194,16 +179,13 @@ async function infoBtnOk() {
   }
 }
 
-function applyChangedPhone(user: User) {
-  userStore.userInfo = user
-  changePhoneOpen.value = false
-}
 /**
  * 提交修改密码：校验通过后调接口，成功后重定向到登录页
  */
 async function passBtnOk() {
   if (passwordSubmitting.value || !passFormRef.value) return
 
+  const sessionVersion = userStore.sessionVersion
   passwordSubmitting.value = true
   try {
     await passFormRef.value.validate(async (valid) => {
@@ -212,11 +194,13 @@ async function passBtnOk() {
         return
       }
 
+      if (userStore.sessionVersion !== sessionVersion) return
       const { oldPassword, password } = passWordForm.value
       await updatePassword({ oldPassword, password })
+      if (userStore.sessionVersion !== sessionVersion) return
       ElMessage.success('修改密码成功')
       passDialogFormVisible.value = false
-      await redirectToLogin()
+      await redirectToLogin(sessionVersion)
     })
   } catch (error) {
     if (!isAxiosError(error)) throw error
@@ -382,6 +366,7 @@ async function passBtnOk() {
           <keep-alive :include="keepAliveNames">
             <component
               :is="Component"
+              v-if="!showingUserManagement || (profileLoaded && isAdmin)"
               :key="route.matched[1]?.name || route.name"
             />
           </keep-alive>
@@ -478,7 +463,7 @@ async function passBtnOk() {
     </template>
     <ChangePhoneDialog
       v-if="changePhoneOpen && userStore.token"
-      @changed="applyChangedPhone"
+      @changed="changePhoneOpen = false"
       @close="changePhoneOpen = false"
     />
   </el-dialog>

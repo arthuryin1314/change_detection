@@ -1,6 +1,5 @@
 import { ElMessage } from 'element-plus'
 import type { RouteRecordRaw } from 'vue-router'
-import { getUserInfo } from '@/api/user/accounts'
 import { useUsersStore } from '@/stores/users'
 
 const userManagementRouter = {
@@ -10,18 +9,18 @@ const userManagementRouter = {
   component: () => import('@/views/userManagement/index.vue'),
   async beforeEnter() {
     const users = useUsersStore()
-    const token = users.token
-    const previousUser = users.userInfo
+    const sessionVersion = users.sessionVersion
     try {
-      const user = await getUserInfo()
-      if (users.token !== token) return false
-      if (users.userInfo === previousUser) users.userInfo = user
-      if (user.is_admin) return true
-      ElMessage.warning('仅管理员可访问用户管理')
+      await users.loadProfile()
     } catch {
       // 请求层负责错误提示和失效会话处理。
+      if (users.sessionVersion !== sessionVersion) return false
+      return users.token ? '/database' : '/login'
     }
-    return users.token ? '/database' : '/login'
+    if (users.sessionVersion !== sessionVersion) return false
+    if (users.userInfo?.is_admin) return true
+    ElMessage.warning('仅管理员可访问用户管理')
+    return '/database'
   },
 } satisfies RouteRecordRaw
 
