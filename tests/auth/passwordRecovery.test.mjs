@@ -433,6 +433,58 @@ test('重新进入找回并填写新号码后，迟到的旧核验结果不能�
   assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '修改密码')
 })
 
+test('返回登录的导航尚未结束时，迟到的找回核验结果不会开放改密表单', async context => {
+  const verification = Promise.withResolvers()
+  const navigation = Promise.withResolvers()
+  const { root, router } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    assert.equal(config.url, '/users/resetPassword/verify')
+    return verification.promise
+  })
+  router.beforeResolve(to => {
+    if (to.name === 'Login') return navigation.promise
+  })
+
+  await verifyRecovery(root)
+  await clickButton(root, '返回登录')
+  verification.resolve(recoveryAuthorization)
+  await setImmediate()
+  assert.equal(router.currentRoute.value.name, 'ForgotPassword')
+  assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '验证身份')
+
+  navigation.resolve()
+  await setImmediate()
+  assert.equal(router.currentRoute.value.name, 'Login')
+})
+
+test('离开改密步骤的导航尚未结束时，迟到的保存结果不会更新找回页面', async context => {
+  const saving = Promise.withResolvers()
+  const navigation = Promise.withResolvers()
+  const { root, router } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
+    if (config.url === '/users/resetPassword/verify') return recoveryAuthorization
+    assert.equal(config.url, '/users/resetPassword')
+    return saving.promise
+  })
+  router.beforeResolve(to => {
+    if (to.name === 'Login') return navigation.promise
+  })
+
+  await verifyRecovery(root)
+  await fillResetPassword(root, 'Example1')
+  await clickButton(root, '确认修改')
+  const leaving = router.push('/login')
+  await setImmediate()
+  saving.resolve(null)
+  await setImmediate()
+  assert.equal(router.currentRoute.value.name, 'ForgotPassword')
+  assert.doesNotMatch(textContent(root), /密码修改成功/)
+
+  navigation.resolve()
+  await leaving
+  assert.equal(router.currentRoute.value.name, 'Login')
+})
+
 test('重置成功后两份旧登录会话各自访问受保护资源时清理并返回登录', async context => {
   const account = { id: 8, username: 'Member', telNum: '13800000021', is_admin: false, phone_verified: true }
   const protectedReads = []

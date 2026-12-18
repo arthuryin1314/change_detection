@@ -19,11 +19,14 @@ export function register(user: RegisterPayload): Promise<AuthResult> {
 }
 
 export function sendRegistrationSms(telNum: string): Promise<SmsRequestResult> {
-  return request.post<SmsRequestResult>('/users/register/sms', { telNum }, { anonymous: true, silentError: true })
+  return request.post<unknown>('/users/register/sms', { telNum }, { anonymous: true, silentError: true }).then(parseSmsReceipt)
 }
 
-export async function sendPasswordResetSms(telNum: string): Promise<SmsRequestResult> {
-  const result = await request.post<unknown>('/users/resetPassword/sms', { telNum }, passwordRecoveryRequest)
+export function sendPasswordResetSms(telNum: string): Promise<SmsRequestResult> {
+  return request.post<unknown>('/users/resetPassword/sms', { telNum }, passwordRecoveryRequest).then(parseSmsReceipt)
+}
+
+function parseSmsReceipt(result: unknown): SmsRequestResult {
   if (!result || typeof result !== 'object' ||
       !('request_id' in result) || typeof result.request_id !== 'string' || !result.request_id ||
       !('masked_phone' in result) || typeof result.masked_phone !== 'string' ||
@@ -57,7 +60,7 @@ export async function resetPassword(data: ResetPasswordPayload): Promise<null> {
 }
 
 export function sendChangePhoneSms(telNum: string): Promise<SmsRequestResult> {
-  return request.post<SmsRequestResult>('/users/changePhone/sms', { telNum }, { silentError: true })
+  return request.post<unknown>('/users/changePhone/sms', { telNum }, { silentError: true }).then(parseSmsReceipt)
 }
 
 export function login(user: LoginPayload): Promise<AuthResult> {

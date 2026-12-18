@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onScopeDispose, ref } from 'vue'
+import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/auth/authentication'
+import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
@@ -29,15 +30,14 @@ const rules: FormRules<LoginPayload> = {
   ],
   password: loginPasswordRules,
 }
-let loginAttempt = 0
+const { submitting, run, invalidate } = useAuthSubmit(() => usersStore.sessionVersion)
 let navigatingAway = false
-onBeforeRouteLeave(() => { loginAttempt++ })
-onScopeDispose(() => { loginAttempt++ })
+onBeforeRouteLeave(invalidate)
 
 async function leaveLogin(to: RouteLocationRaw) {
   if (navigatingAway) return
   navigatingAway = true
-  loginAttempt++
+  invalidate()
   try {
     await router.push(to)
   } finally {
@@ -52,21 +52,20 @@ function forgotPassword() {
 //登录按钮功能
 async function btnOk() {
   if (navigatingAway) return
-  const attempt = ++loginAttempt
-  const sessionVersion = usersStore.sessionVersion
-  const isCurrentAttempt = () => attempt === loginAttempt
-  await loginForm.value?.validate(async (valid) => {
-    if (!valid || !isCurrentAttempt() || usersStore.sessionVersion !== sessionVersion) return
+  await run(async isCurrent => {
+    const sessionVersion = usersStore.sessionVersion
+    const valid = await loginForm.value?.validate(() => {})
+    if (!valid || !isCurrent()) return
     const auth = await login(form.value).catch((error: unknown) => {
       if (!isAxiosError(error)) throw error
-      if (isCurrentAttempt() && usersStore.sessionVersion === sessionVersion) {
+      if (isCurrent()) {
         ElMessage.error(getApiErrorMessage(error, '登录失败，请重试'))
       }
     })
-    if (!auth || !isCurrentAttempt() || !usersStore.startSession(auth, sessionVersion)) return
+    if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
 
     ElMessage.success('登录成功')
-    await router.push('/')
+    await leaveLogin('/')
   })
 }
 </script>
@@ -136,6 +135,7 @@ async function btnOk() {
             <el-button
               type="primary"
               class="action-btn"
+              :loading="submitting"
               @click="btnOk"
             >
               登录

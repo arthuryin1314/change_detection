@@ -308,6 +308,38 @@ test('提交后离开注册页，迟到的成功响应不会写入会话或覆�
   assert.equal(router.currentRoute.value.path, '/login')
 })
 
+test('注册成功后首页仍在加载时，旧注册页不能重发验证码或再次注册', async context => {
+  const telNum = '13800000001'
+  const navigation = Promise.withResolvers()
+  const requests = []
+  const { root, router } = await mountPage(context, SignUp, '/signup', config => {
+    requests.push(config.url)
+    if (config.url === '/users/register/sms') {
+      return { request_id: 'sms-request', masked_phone: '138****0001', sign: '测试签名', retry_after: 0 }
+    }
+    return {
+      token: 'registration-token',
+      userInfo: { id: 7, username: '测试用户', telNum, is_admin: false, phone_verified: true },
+    }
+  })
+  router.beforeResolve(to => {
+    if (to.path === '/') return navigation.promise
+  })
+
+  await fillSignUp(root, { name: '测试用户', telNum, password })
+  await clickButton(root, '获取验证码')
+  await fillRegistrationCode(root, '012345')
+  await clickButton(root, '注册完成')
+  assert.equal(router.currentRoute.value.path, '/signup')
+  await clickButton(root, '获取验证码')
+  await clickButton(root, '注册完成')
+  assert.deepEqual(requests, ['/users/register/sms', '/users/register'])
+
+  navigation.resolve()
+  await setImmediate()
+  assert.equal(router.currentRoute.value.path, '/')
+})
+
 test('管理员注册取消或关闭后恢复普通用户并保留表单，重新选择并确认后才注册', async context => {
   context.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const decision = Promise.withResolvers()

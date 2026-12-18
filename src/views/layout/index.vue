@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { newPasswordRules, oldPasswordRules } from '@/utils/auth/passwordRules'
 import { computed, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { updatePassword, logout } from '@/api/auth/authentication'
-import { updateUserInfo, deleteUser } from '@/api/user/accounts'
-import PasswordHint from '@/components/auth/PasswordHint.vue'
+import { logout } from '@/api/auth/authentication'
+import { deleteUser } from '@/api/user/accounts'
+import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
+import ProfileDialog from './components/ProfileDialog.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -19,14 +19,7 @@ import {
 import { useUsersStore } from '@/stores/users'
 import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
 import { redirectToLogin } from '@/utils/http/request'
-import type { UpdatePasswordPayload } from '@/types/auth/authentication'
-import type { UpdateUserInfoPayload } from '@/types/user/accounts'
-
-interface PasswordForm extends UpdatePasswordPayload {
-  confirmPassword: string
-}
 
 type UserCommand = 'revise' | 'logout' | 'password' | 'deleteUser'
 
@@ -38,7 +31,6 @@ const userStore = useUsersStore()
 const route = useRoute()
 const router = useRouter()
 const { profileLoaded } = storeToRefs(userStore)
-const profileLoading = computed(() => !profileLoaded.value && userStore.profileLoading)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -68,60 +60,29 @@ onMounted(() => {
 })
 const avatarText = computed(() => userStore.userInfo?.username.charAt(0).toUpperCase() ?? '')
 const isAdmin = computed(() => userStore.userInfo?.is_admin)
-const phoneVerified = computed(() => profileLoaded.value ? userStore.userInfo?.phone_verified : undefined)
 const showingUserManagement = computed(() => route.name === 'userManagement')
 watch(() => showingUserManagement.value && profileLoaded.value && !isAdmin.value, accessDenied => {
   if (accessDenied) void router.replace('/database')
 })
-//用户信息设置和退出登录和修改密码
-const formRef = ref<FormInstance>()
-const passFormRef = ref<FormInstance>()
-const dialogFormVisible = ref(false)
+const profileOpen = ref(false)
 const changePhoneOpen = ref(false)
-const passDialogFormVisible = ref(false)
-const profileSubmitting = ref(false)
-const passwordSubmitting = ref(false)
-const userInfoForm = ref<UpdateUserInfoPayload>({
-  username: '',
-})
-watch(profileLoaded, loaded => {
-  if (loaded && userStore.userInfo) userInfoForm.value.username = userStore.userInfo.username
-})
-const passWordForm = ref<PasswordForm>({
-  oldPassword: '',
-  password: '',
-  confirmPassword: ''
-})
-const userInfoRules: FormRules<UpdateUserInfoPayload> = {
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+const passwordOpen = ref(false)
+
+function closeProfile() {
+  changePhoneOpen.value = false
+  profileOpen.value = false
 }
-const passWordRules: FormRules<PasswordForm> = {
-  oldPassword: oldPasswordRules,
-  password: newPasswordRules,
-  confirmPassword: [
-    { required: true, message: '请确认密码', trigger: 'blur' },
-    {
-      validator: (rule, value, callback) => {
-        if (value !== passWordForm.value.password) {
-          callback(new Error('两次输入的密码不一致'))
-        } else {
-          callback()
-        }
-      },
-      trigger: 'blur'
-    }
-  ]
-}
-/**
- * 顶部用户下拉菜单的统一指令处理器
- * @param {'revise'|'logout'|'password'|'deleteUser'} command - 菜单项指令
- */
+
+watch(() => userStore.sessionVersion, () => {
+  closeProfile()
+  passwordOpen.value = false
+}, { flush: 'sync' })
+
 async function handleUserCommand(command: UserCommand) {
   if (command === 'revise') {
-    userInfoForm.value.username = userStore.userInfo?.username ?? ''
-    dialogFormVisible.value = true
+    profileOpen.value = true
   } else if (command === 'password') {
-    passDialogFormVisible.value = true
+    passwordOpen.value = true
   } else {
     const sessionVersion = userStore.sessionVersion
     const deleting = command === 'deleteUser'
@@ -150,62 +111,6 @@ async function handleUserCommand(command: UserCommand) {
     if (userStore.sessionVersion !== sessionVersion) return
     ElMessage.success(deleting ? '用户删除成功' : '退出登录')
     await redirectToLogin(sessionVersion)
-  }
-}
-const formLabelWidth = '88px'
-/**
- * 提交修改用户资料：校验通过后调接口并同步更新 store
- */
-async function infoBtnOk() {
-  if (!profileLoaded.value || profileSubmitting.value || !formRef.value) return
-
-  const sessionVersion = userStore.sessionVersion
-  profileSubmitting.value = true
-  try {
-    await formRef.value.validate(async (valid) => {
-      if (!valid) {
-        ElMessage.error('请填写完整信息')
-        return
-      }
-
-      if (userStore.sessionVersion !== sessionVersion) return
-      const user = await updateUserInfo(userInfoForm.value)
-      if (userStore.updateProfile(user, sessionVersion)) dialogFormVisible.value = false
-    })
-  } catch (error) {
-    if (!isAxiosError(error)) throw error
-  } finally {
-    profileSubmitting.value = false
-  }
-}
-
-/**
- * 提交修改密码：校验通过后调接口，成功后重定向到登录页
- */
-async function passBtnOk() {
-  if (passwordSubmitting.value || !passFormRef.value) return
-
-  const sessionVersion = userStore.sessionVersion
-  passwordSubmitting.value = true
-  try {
-    await passFormRef.value.validate(async (valid) => {
-      if (!valid) {
-        ElMessage.error('请填写完整信息')
-        return
-      }
-
-      if (userStore.sessionVersion !== sessionVersion) return
-      const { oldPassword, password } = passWordForm.value
-      await updatePassword({ oldPassword, password })
-      if (userStore.sessionVersion !== sessionVersion) return
-      ElMessage.success('修改密码成功')
-      passDialogFormVisible.value = false
-      await redirectToLogin(sessionVersion)
-    })
-  } catch (error) {
-    if (!isAxiosError(error)) throw error
-  } finally {
-    passwordSubmitting.value = false
   }
 }
 </script>
@@ -374,176 +279,21 @@ async function passBtnOk() {
       </main>
     </section>
   </div>
-  <el-dialog
-    v-model="dialogFormVisible"
-    title="修改用户资料"
-    width="min(520px, calc(100% - 32px))"
-    class="profile-dialog"
-    :show-close="!profileSubmitting"
-    :close-on-click-modal="!profileSubmitting"
-    :close-on-press-escape="!profileSubmitting"
-    @close="formRef?.clearValidate()"
-  >
-    <el-form
-      ref="formRef"
-      :model="userInfoForm"
-      :rules="userInfoRules"
-      :disabled="!profileLoaded || profileSubmitting"
-      class="profile-form"
-      label-position="right"
-    >
-      <el-form-item
-        label="用户名"
-        :label-width="formLabelWidth"
-        prop="username"
-        class="profile-form-item"
-      >
-        <el-input
-          v-model="userInfoForm.username"
-          autocomplete="off"
-        />
-      </el-form-item>
-      <el-form-item
-        label="手机号"
-        :label-width="formLabelWidth"
-        class="profile-form-item"
-      >
-        <el-input
-          :model-value="userStore.userInfo?.telNum"
-          :aria-describedby="phoneVerified === undefined ? undefined : 'profile-phone-verification'"
-          readonly
-        />
-        <span
-          v-if="phoneVerified !== undefined"
-          id="profile-phone-verification"
-        >{{ phoneVerified ? '已验证' : '未验证' }}</span>
-        <el-button
-          class="change-phone-trigger"
-          link
-          type="primary"
-          @click="changePhoneOpen = true"
-        >
-          更换手机号
-        </el-button>
-      </el-form-item>
-      <el-form-item
-        v-if="isAdmin !== undefined"
-        label="身份"
-        :label-width="formLabelWidth"
-        class="profile-form-item"
-      >
-        <span>{{ isAdmin ? '管理员' : '普通用户' }}</span>
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <div class="dialog-footer">
-        <el-button
-          v-if="!profileLoaded && !profileLoading"
-          type="primary"
-          @click="getInfo"
-        >
-          重试
-        </el-button>
-        <el-button
-          v-else
-          type="primary"
-          :loading="profileLoading"
-          :disabled="!profileLoaded || profileSubmitting"
-          @click="infoBtnOk"
-        >
-          确认
-        </el-button>
-        <el-button
-          :disabled="profileSubmitting"
-          @click="dialogFormVisible = false"
-        >
-          取消
-        </el-button>
-      </div>
-    </template>
-    <ChangePhoneDialog
-      v-if="changePhoneOpen && userStore.token"
-      @changed="changePhoneOpen = false"
-      @close="changePhoneOpen = false"
-    />
-  </el-dialog>
-  <el-dialog
-    v-model="passDialogFormVisible"
-    title="修改密码"
-    width="min(520px, calc(100% - 32px))"
-    class="profile-dialog"
-    :show-close="!passwordSubmitting"
-    :close-on-click-modal="!passwordSubmitting"
-    :close-on-press-escape="!passwordSubmitting"
-    @close="passFormRef?.resetFields()"
-  >
-    <el-form
-      ref="passFormRef"
-      :model="passWordForm"
-      :rules="passWordRules"
-      :disabled="passwordSubmitting"
-      class="profile-form"
-      label-position="right"
-      label-width="120px"
-    >
-      <el-form-item
-        label="原密码"
-        prop="oldPassword"
-        class="profile-form-item"
-      >
-        <el-input
-          v-model="passWordForm.oldPassword"
-          autocomplete="off"
-          type="password"
-          show-password
-        />
-      </el-form-item>
-      <el-form-item
-        label="新密码"
-        prop="password"
-        class="profile-form-item"
-        inline-message
-      >
-        <el-input
-          v-model="passWordForm.password"
-          autocomplete="off"
-          aria-describedby="change-password-hint"
-          type="password"
-          show-password
-        />
-        <PasswordHint id="change-password-hint" />
-      </el-form-item>
-      <el-form-item
-        label="确认新密码"
-        prop="confirmPassword"
-        class="profile-form-item"
-      >
-        <el-input
-          v-model="passWordForm.confirmPassword"
-          autocomplete="off"
-          type="password"
-          show-password
-        />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <div class="dialog-footer">
-        <el-button
-          type="primary"
-          :disabled="passwordSubmitting"
-          @click="passBtnOk"
-        >
-          确认
-        </el-button>
-        <el-button
-          :disabled="passwordSubmitting"
-          @click="passDialogFormVisible = false"
-        >
-          取消
-        </el-button>
-      </div>
-    </template>
-  </el-dialog>
+  <ProfileDialog
+    v-if="profileOpen"
+    @close="closeProfile"
+    @retry="getInfo"
+    @change-phone="changePhoneOpen = true"
+  />
+  <ChangePhoneDialog
+    v-if="changePhoneOpen && userStore.token"
+    @changed="changePhoneOpen = false"
+    @close="changePhoneOpen = false"
+  />
+  <ChangePasswordDialog
+    v-if="passwordOpen"
+    @close="passwordOpen = false"
+  />
 </template>
 
 <style scoped>
@@ -727,58 +477,6 @@ async function passBtnOk() {
 
 .layout-content.no-padding {
   padding: 0;
-}
-
-:deep(.profile-dialog .el-dialog) {
-  border-radius: 12px;
-}
-
-:deep(.profile-dialog .el-dialog__header) {
-  margin-right: 0;
-  padding: 20px 24px 12px;
-  border-bottom: 1px solid #eef2f6;
-}
-
-:deep(.profile-dialog .el-dialog__title) {
-  font-size: 16px;
-  font-weight: 600;
-  color: #25324b;
-}
-
-:deep(.profile-dialog .el-dialog__body) {
-  padding: 18px 24px 8px;
-}
-
-.profile-form {
-  padding-right: 12px;
-}
-
-.profile-form-item {
-  margin-bottom: 18px;
-}
-
-.change-phone-trigger {
-  margin-left: 12px;
-}
-
-:deep(.profile-form .el-form-item__label) {
-  color: #53627a;
-  font-weight: 500;
-}
-
-:deep(.profile-form .el-input__wrapper) {
-  width: 100%;
-}
-
-:deep(.profile-dialog .el-dialog__footer) {
-  padding: 8px 24px 20px;
-  border-top: 1px solid #f2f5f9;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
 }
 
 @media (max-width: 600px) {

@@ -4,15 +4,20 @@ import type { SmsRequestResult } from '@/types/auth/authentication'
 import type { SmsProof } from '@/types/common'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { ApiErrorPayload } from '@/utils/http/apiError'
+import { useAuthSubmit } from './useAuthSubmit'
 
 interface SmsErrorPayload extends ApiErrorPayload {
   data?: { error_code?: string; retry_after?: number }
 }
 
-export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Promise<SmsRequestResult>) {
+export function usePhoneSms(
+  phone: () => string,
+  sendSms: (phone: string) => Promise<SmsRequestResult>,
+  session?: () => number,
+) {
   const code = shallowRef('')
   const receipt = shallowRef<SmsRequestResult>()
-  const sending = shallowRef(false)
+  const { submitting: sending, run, invalidate } = useAuthSubmit()
   const remainingSeconds = shallowRef(0)
   const requestError = shallowRef<{ message: string; onlyWhileWaiting: boolean }>()
   const error = computed(() => {
@@ -22,7 +27,6 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
   })
   const codeError = shallowRef('')
   const hasRequestedCode = shallowRef(false)
-  let phoneVersion = 0
   let countdown: ReturnType<typeof setInterval> | undefined
 
   function stopCountdown() {
@@ -33,10 +37,10 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
   function startCountdown(seconds: number) {
     stopCountdown()
     if (seconds <= 0) return
-    const deadline = Date.now() + seconds * 1000
+    const startedAt = Date.now()
     remainingSeconds.value = seconds
     countdown = setInterval(() => {
-      remainingSeconds.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+      remainingSeconds.value = Math.max(0, seconds - Math.floor((Date.now() - startedAt) / 1000))
       if (remainingSeconds.value === 0) stopCountdown()
     }, 1000)
   }
@@ -48,15 +52,14 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
   }
 
   function reset() {
-    phoneVersion += 1
+    invalidate()
     clearReceipt()
     requestError.value = undefined
     hasRequestedCode.value = false
-    sending.value = false
     stopCountdown()
   }
 
-  watch(phone, reset, { flush: 'sync' })
+  watch(() => [phone(), session?.()], reset, { flush: 'sync' })
   watch(code, () => { codeError.value = '' }, { flush: 'sync' })
   onScopeDispose(reset)
 
@@ -84,26 +87,25 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
     }
   }
 
-  async function send() {
+  async function send(validatePhone: () => Promise<boolean> | undefined) {
     if (sendDisabled.value) return
-    const version = phoneVersion
-    sending.value = true
-    requestError.value = undefined
-    codeError.value = ''
-    try {
-      const result = await sendSms(phone())
-      if (version !== phoneVersion) return
-      clearReceipt()
-      receipt.value = result
-      startCountdown(result.retry_after)
-    } catch (cause) {
-      if (version === phoneVersion) showError(cause, 'send', '短信发送失败，请重试')
-    } finally {
-      if (version === phoneVersion) {
-        hasRequestedCode.value = true
-        sending.value = false
+    await run(async isCurrent => {
+      const valid = await validatePhone()
+      if (!valid || !isCurrent()) return
+      requestError.value = undefined
+      codeError.value = ''
+      try {
+        const result = await sendSms(phone())
+        if (!isCurrent()) return
+        clearReceipt()
+        receipt.value = result
+        startCountdown(result.retry_after)
+      } catch (cause) {
+        if (isCurrent()) showError(cause, 'send', '短信发送失败，请重试')
+      } finally {
+        if (isCurrent()) hasRequestedCode.value = true
       }
-    }
+    })
   }
 
   function validateCode(): SmsProof | undefined {
@@ -120,5 +122,5 @@ export function usePhoneSms(phone: () => string, sendSms: (phone: string) => Pro
     return { request_id: receipt.value.request_id, code: code.value }
   }
 
-  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt }
+  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt, reset }
 }

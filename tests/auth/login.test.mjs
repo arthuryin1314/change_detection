@@ -4,8 +4,10 @@ import { setImmediate } from 'node:timers/promises'
 import {
   fillInput,
   clickButton,
+  errors,
   mountPage,
   legacyPassword,
+  registrationError,
   Login,
 } from '../support/accountPage.mjs'
 
@@ -25,6 +27,57 @@ test('未验证账号无需验证码，原样提交旧密码并保留登录身�
   assert.deepEqual(requests, [['/users/login', undefined, payload]])
   assert.equal(store.token, 'login-token')
   assert.deepEqual(store.userInfo, userInfo)
+  assert.equal(router.currentRoute.value.path, '/')
+})
+
+test('登录请求进行中不会重复提交，失败后可以修正并重试', async context => {
+  const telNum = '13800000002'
+  const userInfo = { id: 8, username: '普通用户', telNum, is_admin: false, phone_verified: true }
+  const pending = Promise.withResolvers()
+  const submissions = []
+  const { root, router } = await mountPage(context, Login, '/login', config => {
+    submissions.push(JSON.parse(config.data))
+    if (submissions.length === 1) {
+      return pending.promise.then(() => { throw registrationError(config, 400, '手机号或密码错误') })
+    }
+    return { token: 'current-token', userInfo }
+  })
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', 'wrong-password')
+  await clickButton(root, '登录')
+  await clickButton(root, '登录')
+  assert.deepEqual(submissions, [{ telNum, password: 'wrong-password' }])
+
+  pending.resolve()
+  await setImmediate()
+  assert.deepEqual(errors, ['手机号或密码错误'])
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '登录')
+  assert.deepEqual(submissions[1], { telNum, password: legacyPassword })
+  assert.equal(router.currentRoute.value.path, '/')
+})
+
+test('登录成功后首页仍在加载时，不能再次发起登录请求', async context => {
+  const telNum = '13800000002'
+  const userInfo = { id: 8, username: '普通用户', telNum, is_admin: false, phone_verified: true }
+  const navigation = Promise.withResolvers()
+  let requests = 0
+  const { root, router } = await mountPage(context, Login, '/login', () => {
+    requests++
+    return { token: 'current-token', userInfo }
+  })
+  router.beforeResolve(to => {
+    if (to.path === '/') return navigation.promise
+  })
+
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '登录')
+  assert.equal(router.currentRoute.value.name, 'Login')
+  await clickButton(root, '登录')
+  assert.equal(requests, 1)
+  navigation.resolve()
+  await setImmediate()
   assert.equal(router.currentRoute.value.path, '/')
 })
 

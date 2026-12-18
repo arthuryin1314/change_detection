@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, shallowRef } from 'vue'
+import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { register, sendRegistrationSms } from '@/api/auth/authentication'
@@ -11,6 +11,7 @@ import type { RegisterPayload } from '@/types/auth/authentication'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
+import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
   confirmPassword: string
@@ -26,13 +27,15 @@ const form = ref<SignUpForm>({
   confirmPassword: ''
 })
 const signForm = ref<FormInstance>()
-const submitting = shallowRef(false)
-const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
-  usePhoneSms(() => form.value.telNum, sendRegistrationSms)
-let pageActive = true
-let registrationAttempt = 0
-onScopeDispose(() => { pageActive = false })
-onBeforeRouteLeave(() => { registrationAttempt++ })
+const phone = () => form.value.telNum
+const session = () => usersStore.sessionVersion
+const { submitting, run, invalidate } = useAuthSubmit(phone, session)
+const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError, reset } =
+  usePhoneSms(phone, sendRegistrationSms, session)
+onBeforeRouteLeave(() => {
+  invalidate()
+  reset()
+})
 const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -56,26 +59,22 @@ const rules: FormRules<SignUpForm> = {
 }
 //返回按钮功能
 const router = useRouter()
+let navigatingHome = false
 function backToLogin() {
   signForm.value?.resetFields()
   router.push('/login')
 }
 async function sendCode() {
-  const phone = form.value.telNum
-  if (await signForm.value?.validateField('telNum', () => {}) && pageActive && form.value.telNum === phone && !submitting.value) {
-    await send()
-  }
+  if (submitting.value || navigatingHome) return
+  await send(() => signForm.value?.validateField('telNum', () => {}))
 }
 //注册按钮功能
 async function btnOk() {
-  if (submitting.value || sending.value) return
-  const attempt = ++registrationAttempt
-  const sessionVersion = usersStore.sessionVersion
-  const isCurrentAttempt = () => pageActive && registrationAttempt === attempt && usersStore.sessionVersion === sessionVersion
-  submitting.value = true
-  try {
+  if (sending.value || navigatingHome) return
+  await run(async isCurrent => {
+    const sessionVersion = usersStore.sessionVersion
     const valid = await signForm.value?.validate(() => {})
-    if (!isCurrentAttempt()) return
+    if (!isCurrent()) return
     const proof = validateCode()
     if (!valid || !proof) return
     const { name, telNum, password, is_admin } = form.value
@@ -87,20 +86,23 @@ async function btnOk() {
         })
       } catch (action) {
         if (action !== 'cancel' && action !== 'close') throw action
-        form.value.is_admin = false
+        if (isCurrent()) form.value.is_admin = false
         return
       }
-      if (!isCurrentAttempt()) return
+      if (!isCurrent()) return
     }
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
-      if (isCurrentAttempt()) showError(cause, 'submit', '注册失败，请重试')
+      if (isCurrent()) showError(cause, 'submit', '注册失败，请重试')
     })
-    if (!auth || !isCurrentAttempt() || !usersStore.startSession(auth, sessionVersion)) return
+    if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
     ElMessage.success('注册成功')
-    await router.push('/')
-  } finally {
-    submitting.value = false
-  }
+    navigatingHome = true
+    try {
+      await router.push('/')
+    } finally {
+      navigatingHome = false
+    }
+  })
 }
 </script>
 

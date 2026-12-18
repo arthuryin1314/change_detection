@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onScopeDispose, reactive, shallowRef, useTemplateRef } from 'vue'
+import { reactive, useTemplateRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { sendChangePhoneSms } from '@/api/auth/authentication'
 import { changePhone } from '@/api/user/accounts'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
+import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import { oldPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
@@ -14,14 +15,13 @@ const emit = defineEmits<{
   changed: []
 }>()
 const usersStore = useUsersStore()
-const sessionVersion = usersStore.sessionVersion
 const form = reactive({ telNum: '', oldPassword: '' })
 const formRef = useTemplateRef<FormInstance>('formRef')
-const submitting = shallowRef(false)
+const phone = () => form.telNum
+const session = () => usersStore.sessionVersion
+const { submitting, run } = useAuthSubmit(phone, session)
 const { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
-  usePhoneSms(() => form.telNum, sendChangePhoneSms)
-let active = true
-onScopeDispose(() => { active = false })
+  usePhoneSms(phone, sendChangePhoneSms, session)
 
 const rules: FormRules<typeof form> = {
   telNum: [
@@ -32,29 +32,26 @@ const rules: FormRules<typeof form> = {
 }
 
 async function sendCode() {
-  const phone = form.telNum
-  const valid = await formRef.value?.validateField('telNum', () => {})
-  if (valid && active && usersStore.sessionVersion === sessionVersion && form.telNum === phone && !submitting.value) await send()
+  if (submitting.value) return
+  await send(() => formRef.value?.validateField('telNum', () => {}))
 }
 
 async function submit() {
-  if (submitting.value || sending.value) return
-  submitting.value = true
-  try {
+  if (sending.value) return
+  await run(async isCurrent => {
+    const sessionVersion = usersStore.sessionVersion
     const valid = await formRef.value?.validate(() => {})
-    if (!valid || !active || usersStore.sessionVersion !== sessionVersion) return
+    if (!valid || !isCurrent()) return
     const proof = validateCode()
     if (!proof) return
     const { telNum, oldPassword } = form
     const user = await changePhone({ telNum, oldPassword, ...proof }).catch((cause: unknown) => {
-      if (active && usersStore.sessionVersion === sessionVersion) showError(cause, 'submit', '更换手机号失败，请重试')
+      if (isCurrent()) showError(cause, 'submit', '更换手机号失败，请重试')
     })
-    if (!user || !active || !usersStore.updateProfile(user, sessionVersion)) return
+    if (!user || !isCurrent() || !usersStore.updateProfile(user, sessionVersion)) return
     emit('changed')
     ElMessage.success('登录手机号已更换')
-  } finally {
-    submitting.value = false
-  }
+  })
 }
 </script>
 

@@ -275,6 +275,27 @@ test('换号提交中不可重复提交或取消，收到 401 后按既有流程
   assert.doesNotMatch(textContent(root), /当前密码|换号签名/)
 })
 
+test('关闭个人资料后重新打开，迟到的换绑回执不能重新打开换绑弹窗', async context => {
+  const account = { id: 8, username: 'Member', telNum: '13800000002', is_admin: false, phone_verified: true }
+  const pending = Promise.withResolvers()
+  const { root } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    assert.equal(config.url, '/users/changePhone/sms')
+    return pending.promise
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+  const profile = await openProfileDialog(root)
+  const dialog = await openPhoneChange(root, profile)
+  await fillInput(dialog, formField(dialog, '新手机号'), '13900000003')
+  await clickButton(dialog, '获取验证码')
+  find(profile, node => node['aria-label'] === '关闭此对话框').onClick()
+  await nextTick()
+  await openProfileDialog(root)
+  pending.resolve({ request_id: 'previous', masked_phone: '139****0003', sign: '旧签名', retry_after: 10 })
+  await setImmediate()
+  assert.doesNotMatch(textContent(root), /新手机号|旧签名|秒后重发/)
+})
+
 async function fillPasswordChange(dialog, { oldPassword, password, confirmPassword = password }) {
   await fillInput(dialog, formField(dialog, '原密码'), oldPassword)
   await fillInput(dialog, formField(dialog, '新密码'), password)

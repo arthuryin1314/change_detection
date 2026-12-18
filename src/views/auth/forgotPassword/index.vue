@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onScopeDispose, reactive, shallowRef, useTemplateRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { reactive, shallowRef, useTemplateRef, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { CircleCheckFilled } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/auth/authentication'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
+import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import ResetPasswordForm from './components/ResetPasswordForm.vue'
 import { takeRecoveryPhone } from '@/utils/auth/phonePrefill'
@@ -12,7 +13,7 @@ import { takeRecoveryPhone } from '@/utils/auth/phonePrefill'
 const router = useRouter()
 const phone = reactive({ telNum: takeRecoveryPhone() })
 const verifyForm = useTemplateRef<FormInstance>('verifyForm')
-const verifying = shallowRef(false)
+const { submitting: verifying, run, invalidate } = useAuthSubmit(() => phone.telNum)
 const authorization = shallowRef<{ token: string; expiresAt: number }>()
 const reverifyMessage = shallowRef('')
 const complete = shallowRef(false)
@@ -21,39 +22,34 @@ const phoneRules: FormRules<typeof phone> = {
 }
 const {
   code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send,
-  validateCode, showError, clearReceipt,
+  validateCode, showError, clearReceipt, reset,
 } = usePhoneSms(() => phone.telNum, sendPasswordResetSms)
 watch(() => phone.telNum, () => { reverifyMessage.value = '' })
-let pageActive = true
-onScopeDispose(() => { pageActive = false })
+onBeforeRouteLeave(() => {
+  invalidate()
+  reset()
+})
 
 async function sendCode() {
-  const telNum = phone.telNum
-  if (await verifyForm.value?.validateField('telNum', () => {}) && pageActive && phone.telNum === telNum && !verifying.value) {
-    reverifyMessage.value = ''
-    await send()
-  }
+  if (verifying.value) return
+  reverifyMessage.value = ''
+  await send(() => verifyForm.value?.validateField('telNum', () => {}))
 }
 
 async function verifyCode() {
-  if (verifying.value || sending.value) return
-  verifying.value = true
-  try {
+  if (sending.value) return
+  await run(async isCurrent => {
     const valid = await verifyForm.value?.validate(() => {})
-    if (!valid || !pageActive) return
+    if (!valid || !isCurrent()) return
     const proof = validateCode()
     if (!proof) return
     const result = await verifyPasswordResetSms(phone.telNum, proof).catch((cause: unknown) => {
-      if (pageActive && receipt.value?.request_id === proof.request_id) {
-        showError(cause, 'submit', '短信验证失败，请重试')
-      }
+      if (isCurrent()) showError(cause, 'submit', '短信验证失败，请重试')
     })
-    if (!result || !pageActive || receipt.value?.request_id !== proof.request_id) return
+    if (!result || !isCurrent()) return
     clearReceipt()
     authorization.value = { token: result.reset_token, expiresAt: Date.now() + result.expires_in * 1000 }
-  } finally {
-    verifying.value = false
-  }
+  })
 }
 
 function reverify(message = '') {

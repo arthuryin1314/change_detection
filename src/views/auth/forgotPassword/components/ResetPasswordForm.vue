@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onScopeDispose, reactive, shallowRef, useTemplateRef } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { isAxiosError } from 'axios'
 import type { FormInstance, FormRules } from 'element-plus'
 import { resetPassword } from '@/api/auth/authentication'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
+import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { ApiErrorPayload } from '@/utils/http/apiError'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
@@ -20,54 +22,51 @@ const rules: FormRules<typeof form> = {
     { validator: (_rule, value) => value === form.password || new Error('两次输入的密码不一致'), trigger: 'blur' },
   ],
 }
-const saving = shallowRef(false)
+const { submitting: saving, run, invalidate } = useAuthSubmit()
 const saveError = shallowRef('')
 const expiredMessage = '重置授权已过期，请重新获取验证码并验证。'
-let active = true
+onBeforeRouteLeave(invalidate)
 
 const expiration = setTimeout(() => {
   if (!saving.value) emit('reverify', expiredMessage)
 }, Math.max(0, expiresAt - Date.now()))
 onScopeDispose(() => {
-  active = false
   clearTimeout(expiration)
   form.password = ''
   form.confirmation = ''
 })
 
 async function savePassword() {
-  if (saving.value) return
-  saving.value = true
-  saveError.value = ''
-  try {
+  await run(async isCurrent => {
+    saveError.value = ''
     const valid = await resetForm.value?.validate(() => {})
-    if (!active) return
+    if (!isCurrent()) return
     if (Date.now() >= expiresAt) {
       emit('reverify', expiredMessage)
       return
     }
     if (!valid) return
 
-    await resetPassword({ telNum, reset_token: token, password: form.password })
-    if (active) {
-      form.password = ''
-      form.confirmation = ''
-      emit('saved')
+    try {
+      await resetPassword({ telNum, reset_token: token, password: form.password })
+    } catch (cause) {
+      if (!isAxiosError<ApiErrorPayload & { data?: { error_code?: string } }>(cause)) throw cause
+      if (!isCurrent()) return
+      const message = getApiErrorMessage(cause.response ? cause : null, '修改密码失败，请重试')
+      if (cause.response?.data?.data?.error_code === 'reapply') {
+        emit('reverify', message)
+      } else if (Date.now() >= expiresAt) {
+        emit('reverify', expiredMessage)
+      } else {
+        saveError.value = message
+      }
+      return
     }
-  } catch (cause) {
-    if (!isAxiosError<ApiErrorPayload & { data?: { error_code?: string } }>(cause)) throw cause
-    if (!active) return
-    const message = getApiErrorMessage(cause.response ? cause : null, '修改密码失败，请重试')
-    if (cause.response?.data?.data?.error_code === 'reapply') {
-      emit('reverify', message)
-    } else if (Date.now() >= expiresAt) {
-      emit('reverify', expiredMessage)
-    } else {
-      saveError.value = message
-    }
-  } finally {
-    saving.value = false
-  }
+    if (!isCurrent()) return
+    form.password = ''
+    form.confirmation = ''
+    emit('saved')
+  })
 }
 </script>
 
