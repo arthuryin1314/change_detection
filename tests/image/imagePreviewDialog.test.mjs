@@ -3,25 +3,43 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPinia } from 'pinia'
 import { createRenderer, defineComponent, h, nextTick, shallowRef } from 'vue'
+import Observable from 'ol/Observable.js'
 import View from 'ol/View.js'
-import { compileTestComponent, createTestServer } from '../support/vite.mjs'
+import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
 const runtime = { map: null, dialog: null }
 globalThis.__previewTest = runtime
+const mapBoundary = '\0preview-test:openlayers'
 const server = await createTestServer({
   server: { hmr: false },
-  plugins: [{ name: 'preview-component-test', enforce: 'pre', load(id) {
-    if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted, onBeforeUnmount } from 'vue';
-      export default defineComponent({ emits: ['ready','destroyed'], setup(_, { emit }) {
-        onMounted(() => emit('ready', globalThis.__previewTest.map));
-        onBeforeUnmount(() => emit('destroyed')); return () => h('div');
-      } })`
-    if (id.endsWith('.vue')) return compileTestComponent(id, 'preview-test')
-  } }],
+  resolve: {
+    alias: [
+      { find: /^@\/utils\/map\/openlayers$/, replacement: mapBoundary },
+      { find: '@', replacement: sourceRoot },
+    ],
+  },
+  plugins: [{
+    name: 'preview-component-test',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === mapBoundary) return id
+    },
+    load(id) {
+      if (id === mapBoundary) return `
+        export { DEFAULT_CENTER, DEFAULT_ZOOM, fitMapToBbox, fitViewToBbox, parseWmsConfig } from '/src/utils/map/openlayers.ts'
+        export function createOpenLayersMap(_target, { center, zoom }) {
+          const { map } = globalThis.__previewTest
+          map.view.setCenter(center)
+          map.view.setZoom(zoom)
+          return map
+        }
+      `
+      if (id.endsWith('.vue')) return compileTestComponent(id, 'preview-test')
+    },
+  }],
 })
 const { default: Preview } = await server.ssrLoadModule('/src/components/image/ImagePreviewDialog.vue')
-const { useMapViewStore } = await server.ssrLoadModule('/src/stores/mapView.ts')
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [], style: {} }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -51,16 +69,17 @@ function mapFixture() {
     fit(extent, { ...options, duration: undefined, callback: undefined })
   }
   const layers = new Set()
-  return { view, fits, events, layers, getView: () => view,
+  return Object.assign(new Observable(), { view, fits, events, layers, getView: () => view,
     getSize: () => [768, 400],
     addLayer(layer) { layers.add(layer) }, removeLayer(layer) { layers.delete(layer) },
     updateSize() { events.push('resize'); view.setViewportSize([768, 400]) },
-  }
+    setTarget() {},
+  })
 }
 function nodes(node) {
   return [node, ...(node.children || []).flatMap(nodes)]
 }
-async function mount(savedView = null) {
+async function mount() {
   const map = mapFixture()
   runtime.map = map
   const selected = shallowRef(image)
@@ -69,12 +88,7 @@ async function mount(savedView = null) {
   const app = renderer.createApp(defineComponent({ setup() {
     return () => h(Preview, { modelValue: visible.value, image: selected.value })
   } }))
-  const pinia = createPinia()
-  app.use(pinia)
-  const views = useMapViewStore(pinia)
-  if (savedView !== null) {
-    views.saveView('databasePreview', savedView, views.viewVersion, '1:120.965508,32.001416,121.191854,32.207536')
-  }
+  app.use(createPinia())
   app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['opened', 'close', 'update:modelValue'], setup(props, { emit, slots }) {
     runtime.dialog = event => emit(event)
     return () => h('div', props.modelValue && slots.default ? slots.default() : [])
@@ -86,6 +100,24 @@ async function mount(savedView = null) {
   await nextTick()
   return { map, selected, visible, app, root, reset() { nodes(root).filter(n => n.tag === 'button')[2].onClick() } }
 }
+
+function movePreview(map, { center, zoom }) {
+  map.view.setCenter(center)
+  map.view.setZoom(zoom)
+  map.dispatchEvent('moveend')
+}
+
+async function reopenPreview(context, image) {
+  runtime.dialog('close')
+  context.visible.value = false
+  await nextTick()
+  context.map = mapFixture()
+  runtime.map = context.map
+  context.selected.value = image
+  context.visible.value = true
+  await nextTick()
+}
+
 test.after(() => { delete globalThis.__previewTest; return server.close() })
 test('预览等待弹窗展开更新尺寸后定位到完整影像，复位使用定位结果', async () => {
   const context = await mount()
@@ -106,10 +138,12 @@ test('预览等待弹窗展开更新尺寸后定位到完整影像，复位使�
 
 test('T03 相同影像异步到达时恢复视角，复位适配全图，换影像仍自动定位', async t => {
   const saved = { center: [13200000, 3700000], zoom: 14 }
-  const context = await mount(saved)
+  const context = await mount()
   t.after(() => context.app.unmount())
-  context.selected.value = null
-  await nextTick()
+  runtime.dialog('opened')
+  movePreview(context.map, saved)
+  await reopenPreview(context, null)
+  context.map.dispatchEvent('moveend')
   runtime.dialog('opened')
   context.selected.value = image
   await nextTick()
@@ -127,10 +161,11 @@ test('T03 相同影像异步到达时恢复视角，复位适配全图，换影�
 })
 
 test('T03 影像文件替换后即使 ID 不变，也按新范围定位', async t => {
-  const context = await mount({ center: [13200000, 3700000], zoom: 14 })
+  const context = await mount()
   t.after(() => context.app.unmount())
-  context.selected.value = { ...image, bbox: [100, 25, 102, 26] }
-  await nextTick()
+  runtime.dialog('opened')
+  movePreview(context.map, { center: [13200000, 3700000], zoom: 14 })
+  await reopenPreview(context, { ...image, bbox: [100, 25, 102, 26] })
   runtime.dialog('opened')
   assert.equal(context.map.fits.length, 1)
   assert.ok(context.map.view.getCenter()[0] < 12000000)
@@ -147,12 +182,7 @@ for (const action of ['switch', 'reopen']) {
       if (action === 'switch') {
         context.selected.value = { ...image, id: 2, bbox: [100, 30, 102, 31] }
       } else {
-        runtime.dialog('close')
-        context.visible.value = false
-        await nextTick()
-        context.map = mapFixture()
-        runtime.map = context.map
-        context.visible.value = true
+        await reopenPreview(context, image)
       }
       await nextTick()
       if (action === 'reopen') {

@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { createRenderer, defineComponent, h, nextTick } from 'vue'
+import { createRenderer, defineComponent, h, nextTick, shallowRef, unref } from 'vue'
 import { get as getProjection } from 'ol/proj.js'
 import { createTestServer } from '../support/vite.mjs'
 
@@ -40,9 +40,10 @@ const server = await createTestServer({
         return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
       }
       if (!id.startsWith('\0history-test:')) return
-      if (id.endsWith('BaseOlMap.vue')) return `import { defineComponent, onMounted, h } from "vue";
+      if (id.endsWith('BaseOlMap.vue')) return `import { defineComponent, onBeforeUnmount, onMounted, h } from "vue";
         export default defineComponent({ props: { viewKey: String }, emits: ["ready", "destroyed"], setup(props, { emit }) {
           onMounted(() => { const { map, savedResultId } = globalThis.__historyRenderTest; emit("ready", map, props.viewKey === savedResultId) });
+          onBeforeUnmount(() => emit("destroyed"));
           return () => h("div");
         } })`
       if (id.endsWith('.vue')) return stub
@@ -66,8 +67,15 @@ const { default: Detail } = await server.ssrLoadModule(componentPath)
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [] }), createText: text => ({ text }), createComment: text => ({ text }),
   setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
-  parentNode: node => node.parent, nextSibling: () => null, patchProp: (node, key, previous, value) => { node[key] = value },
-  insert(node, parent) { node.parent = parent; parent.children.push(node) }, remove: () => {},
+  parentNode: node => node.parent, nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+  patchProp: (node, key, previous, value) => { node[key] = value },
+  insert(node, parent, anchor = null) {
+    node.parent = parent
+    const index = parent.children.indexOf(anchor)
+    if (index < 0) parent.children.push(node)
+    else parent.children.splice(index, 0, node)
+  },
+  remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1) },
 })
 const detail = {
   model_available: true,
@@ -81,7 +89,7 @@ const detail = {
 const mounted = []
 function mount(data) {
   const root = { children: [] }
-  const app = renderer.createApp(Detail, { detail: data, unit: 'm2' })
+  const app = renderer.createApp({ render: () => h(Detail, { detail: unref(data), unit: 'm2' }) })
   const element = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default ? slots.default() : []) } })
   app.component('ElTag', element)
   app.component('ElButton', element)
@@ -111,16 +119,28 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
 test('T03 重开同一识别记录时显示图层并保留视角，打开另一条记录时重新定位', async () => {
   const fitCount = fits.length
   const layerCount = layers.length
+  const callCount = calls.length
+  const selected = shallowRef(detail)
   globalThis.__historyRenderTest.savedResultId = detail.result_id
   try {
-    mount(detail)
+    mount(selected)
     await settle()
     assert.equal(fits.length, fitCount)
     assert.equal(layers.length, layerCount + 1)
 
-    mount({ ...detail, result_id: 'another-result' })
+    const bounds = [11000000, 3200000, 11003000, 3201000]
+    selected.value = {
+      ...detail,
+      result_id: 'another-result',
+      render_grid: { ...detail.render_grid, bounds },
+    }
     await settle()
-    assert.equal(fits.length, fitCount + 1)
+    assert.deepEqual(calls.slice(callCount).map(call => [call.id, call.params.bbox]), [
+      [detail.result_id, detail.render_grid.bounds.join(',')],
+      ['another-result', bounds.join(',')],
+    ])
+    assert.deepEqual(fits.slice(fitCount), [bounds])
+    assert.deepEqual(layers.at(-1).getSource().getImageExtent(), bounds)
   } finally {
     globalThis.__historyRenderTest.savedResultId = null
   }
