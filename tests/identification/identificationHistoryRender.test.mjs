@@ -20,7 +20,7 @@ const map = {
   getView: () => ({ getProjection: () => getProjection('EPSG:3857'), fit: extent => fits.push(extent) }),
   addLayer: layer => layers.push(layer), removeLayer: () => {},
 }
-globalThis.__historyRenderTest = { calls, map, vectorCalls }
+globalThis.__historyRenderTest = { calls, map, vectorCalls, savedResultId: null }
 const stub = 'import { defineComponent, h } from "vue"; export default defineComponent({ setup(_, { slots }) { return () => h("div", slots.default ? slots.default() : []) } })'
 const server = await createTestServer({
   resolve: { alias: {} },
@@ -40,7 +40,11 @@ const server = await createTestServer({
         return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
       }
       if (!id.startsWith('\0history-test:')) return
-      if (id.endsWith('BaseOlMap.vue')) return 'import { defineComponent, onMounted, h } from "vue"; export default defineComponent({ emits: ["ready", "destroyed"], setup(_, { emit }) { onMounted(() => emit("ready", globalThis.__historyRenderTest.map)); return () => h("div") } })'
+      if (id.endsWith('BaseOlMap.vue')) return `import { defineComponent, onMounted, h } from "vue";
+        export default defineComponent({ props: { viewKey: String }, emits: ["ready", "destroyed"], setup(props, { emit }) {
+          onMounted(() => { const { map, savedResultId } = globalThis.__historyRenderTest; emit("ready", map, props.viewKey === savedResultId) });
+          return () => h("div");
+        } })`
       if (id.endsWith('.vue')) return stub
       if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
         export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
@@ -102,6 +106,24 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
   assert.equal(layers[0].getSource().getInterpolate(), false)
   assert.deepEqual(fits[0], detail.render_grid.bounds)
   assert.ok(!textOf(root).includes('getCode'))
+})
+
+test('T03 重开同一识别记录时显示图层并保留视角，打开另一条记录时重新定位', async () => {
+  const fitCount = fits.length
+  const layerCount = layers.length
+  globalThis.__historyRenderTest.savedResultId = detail.result_id
+  try {
+    mount(detail)
+    await settle()
+    assert.equal(fits.length, fitCount)
+    assert.equal(layers.length, layerCount + 1)
+
+    mount({ ...detail, result_id: 'another-result' })
+    await settle()
+    assert.equal(fits.length, fitCount + 1)
+  } finally {
+    globalThis.__historyRenderTest.savedResultId = null
+  }
 })
 
 test('原模型不可用时本人历史详情仍能导出当前记录的两种格式', async () => {

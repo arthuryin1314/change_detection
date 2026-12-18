@@ -1,6 +1,7 @@
 /* eslint vue/one-component-per-file: "off" -- Component integration test with local UI stubs. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createPinia } from 'pinia'
 import { createRenderer, defineComponent, h, nextTick, shallowRef } from 'vue'
 import View from 'ol/View.js'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -20,6 +21,7 @@ const server = await createTestServer({
   } }],
 })
 const { default: Preview } = await server.ssrLoadModule('/src/components/image/ImagePreviewDialog.vue')
+const { useMapViewStore } = await server.ssrLoadModule('/src/stores/mapView.ts')
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [], style: {} }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -50,6 +52,7 @@ function mapFixture() {
   }
   const layers = new Set()
   return { view, fits, events, layers, getView: () => view,
+    getSize: () => [768, 400],
     addLayer(layer) { layers.add(layer) }, removeLayer(layer) { layers.delete(layer) },
     updateSize() { events.push('resize'); view.setViewportSize([768, 400]) },
   }
@@ -57,7 +60,7 @@ function mapFixture() {
 function nodes(node) {
   return [node, ...(node.children || []).flatMap(nodes)]
 }
-async function mount() {
+async function mount(savedView = null) {
   const map = mapFixture()
   runtime.map = map
   const selected = shallowRef(image)
@@ -66,6 +69,12 @@ async function mount() {
   const app = renderer.createApp(defineComponent({ setup() {
     return () => h(Preview, { modelValue: visible.value, image: selected.value })
   } }))
+  const pinia = createPinia()
+  app.use(pinia)
+  const views = useMapViewStore(pinia)
+  if (savedView !== null) {
+    views.saveView('databasePreview', savedView, views.viewVersion, '1:120.965508,32.001416,121.191854,32.207536')
+  }
   app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['opened', 'close', 'update:modelValue'], setup(props, { emit, slots }) {
     runtime.dialog = event => emit(event)
     return () => h('div', props.modelValue && slots.default ? slots.default() : [])
@@ -93,6 +102,38 @@ test('预览等待弹窗展开更新尺寸后定位到完整影像，复位使�
     assert.deepEqual(context.map.view.getCenter(), center)
     assert.equal(context.map.view.getZoom(), zoom)
   } finally { context.app.unmount() }
+})
+
+test('T03 相同影像异步到达时恢复视角，复位适配全图，换影像仍自动定位', async t => {
+  const saved = { center: [13200000, 3700000], zoom: 14 }
+  const context = await mount(saved)
+  t.after(() => context.app.unmount())
+  context.selected.value = null
+  await nextTick()
+  runtime.dialog('opened')
+  context.selected.value = image
+  await nextTick()
+  assert.deepEqual(context.map.view.getCenter(), saved.center)
+  assert.equal(context.map.view.getZoom(), saved.zoom)
+  assert.equal(context.map.fits.length, 0)
+
+  context.reset()
+  assert.equal(context.map.fits.length, 0)
+  assert.ok(context.map.view.getZoom() < 12)
+
+  context.selected.value = { ...image, id: 2, bbox: [100, 30, 102, 31] }
+  await nextTick()
+  assert.equal(context.map.fits.length, 1)
+})
+
+test('T03 影像文件替换后即使 ID 不变，也按新范围定位', async t => {
+  const context = await mount({ center: [13200000, 3700000], zoom: 14 })
+  t.after(() => context.app.unmount())
+  context.selected.value = { ...image, bbox: [100, 25, 102, 26] }
+  await nextTick()
+  runtime.dialog('opened')
+  assert.equal(context.map.fits.length, 1)
+  assert.ok(context.map.view.getCenter()[0] < 12000000)
 })
 
 

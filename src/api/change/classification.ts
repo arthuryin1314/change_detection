@@ -95,8 +95,12 @@ export function getChangeReport(resultId: number, unit: AreaUnit, signal?: Abort
   })
 }
 
-export function getChangeResultArtifacts(requestId: string): Promise<ChangeResultArtifacts | null> {
+export function getChangeResultArtifacts(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<ChangeResultArtifacts | null> {
   return request.get<ChangeResultArtifacts | null>(`/change-results/${requestId}/artifacts`, {
+    signal,
     silentError: true,
   })
 }

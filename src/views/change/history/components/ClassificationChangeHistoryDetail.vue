@@ -124,7 +124,8 @@ function setImagePreviewVisible(value: boolean): void {
       <ChangeResultVisualization
         :result="result"
         :unit="unit"
-        scene="identificationHistory"
+        scene="changeHistory"
+        resource-source="history"
       />
     </section>
   </article>

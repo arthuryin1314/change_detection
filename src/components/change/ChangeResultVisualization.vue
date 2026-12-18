@@ -49,6 +49,7 @@ const props = defineProps<{
   result: ChangeResultDetail
   unit: AreaUnit
   scene: MapScene
+  resourceSource: 'current' | 'history'
 }>()
 
 const mapInstance = shallowRef<Map | null>(null)
@@ -178,15 +179,23 @@ function renderSize(): { width: number; height: number } {
   }
 }
 
+function fetchArtifact(result: ChangeResultDetail, filename: string, signal: AbortSignal): Promise<Blob> {
+  return props.resourceSource === 'history'
+    ? getChangeHistoryArtifact(result.result_id, filename, signal)
+    : getChangeResultArtifact(result.request_id, filename, signal)
+}
+
 async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
-  let metadata = result.artifacts || null
-  if (metadata === null) metadata = await getChangeResultArtifacts(result.request_id)
+  let metadata = result.artifacts ?? null
+  if (metadata === null && props.resourceSource === 'current') {
+    metadata = await getChangeResultArtifacts(result.request_id, signal)
+  }
   if (revision !== requestRevision || signal.aborted) return
   artifacts.value = metadata
 
   const visual = metadata?.visualization_png
   if (visual !== undefined) {
-    const blob = await getChangeResultArtifact(result.request_id, visual.filename, signal)
+    const blob = await fetchArtifact(result, visual.filename, signal)
     if (revision !== requestRevision || signal.aborted) return
     transitionBlob.value = blob
     transitionUrl.value = createUrl(blob)
@@ -194,9 +203,10 @@ async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal
 
   const legendDescriptor = metadata?.legend
   if (legendDescriptor !== undefined) {
-    const blob = await getChangeResultArtifact(result.request_id, legendDescriptor.filename, signal)
+    const blob = await fetchArtifact(result, legendDescriptor.filename, signal)
+    const text = await blob.text()
     if (revision !== requestRevision || signal.aborted) return
-    legend.value = parseLegend(JSON.parse(await blob.text()))
+    legend.value = parseLegend(JSON.parse(text))
   }
 }
 
@@ -235,6 +245,8 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
+  downloadBusy.value = null
+  downloadError.value = null
   for (const period of classificationPeriods) {
     classificationState[period].loading = false
     classificationState[period].error = null
@@ -244,7 +256,6 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   legend.value = null
   selectedCode.value = null
   highlightRevision += 1
-  mapFitted = false
   error.value = null
   loading.value = true
   if (!hasTransitionSnapshot(result)) {
@@ -269,8 +280,14 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   }
 }
 
-function onMapReady(map: Map): void {
+function onMapReady(map: Map, restored: boolean): void {
+  mapFitted = restored
   mapInstance.value = map
+}
+
+function onMapDestroyed(): void {
+  removeLayers()
+  mapInstance.value = null
 }
 
 function removeLayers(): void {
@@ -383,7 +400,7 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value)
 }
 
-async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
@@ -392,40 +409,34 @@ async function downloadBlob(blob: Blob, filename: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-async function downloadArtifact(name: ArtifactKey): Promise<void> {
-  const item = descriptor(name)
-  if (item === null) return
+async function download(name: ArtifactKey | 'zip'): Promise<void> {
+  if (abortController === null || downloadBusy.value !== null) return
+  const { result, resourceSource } = props
+  const { signal } = abortController
+  const filename = name === 'zip'
+    ? `变化检测结果-${result.result_id}.zip`
+    : descriptor(name)?.filename
+  if (filename === undefined) return
   downloadBusy.value = name
   downloadError.value = null
   try {
-    const blob = props.scene === 'identificationHistory'
-      ? await getChangeHistoryArtifact(props.result.result_id, item.filename)
-      : await getChangeResultArtifact(props.result.request_id, item.filename)
-    await downloadBlob(blob, item.filename)
+    const blob = await (name === 'zip'
+      ? resourceSource === 'history'
+        ? getChangeHistoryDownloadZip(result.result_id, signal)
+        : getChangeResultDownloadZip(result.request_id, signal)
+      : fetchArtifact(result, filename, signal))
+    if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    downloadError.value = reason instanceof Error ? reason.message : '下载变化结果 artifact 失败'
+    if (!signal.aborted) {
+      downloadError.value = reason instanceof Error ? reason.message : `下载变化结果${name === 'zip' ? '压缩包' : ' artifact'}失败`
+    }
   } finally {
-    downloadBusy.value = null
-  }
-}
-
-async function downloadZip(): Promise<void> {
-  downloadBusy.value = 'zip'
-  downloadError.value = null
-  try {
-    const blob = props.scene === 'identificationHistory'
-      ? await getChangeHistoryDownloadZip(props.result.result_id)
-      : await getChangeResultDownloadZip(props.result.request_id)
-    await downloadBlob(blob, `变化检测结果-${props.result.result_id}.zip`)
-  } catch (reason) {
-    downloadError.value = reason instanceof Error ? reason.message : '下载变化结果压缩包失败'
-  } finally {
-    downloadBusy.value = null
+    if (!signal.aborted) downloadBusy.value = null
   }
 }
 
 watch(
-  () => props.result,
+  [() => props.result, () => props.resourceSource],
   () => { void loadResources(props.result) },
   { immediate: true },
 )
@@ -497,7 +508,7 @@ onBeforeUnmount(() => {
           v-if="descriptor('visualization_png') !== null"
           type="button"
           :disabled="downloadBusy !== null"
-          @click="downloadArtifact('visualization_png')"
+          @click="download('visualization_png')"
         >
           下载 PNG
         </button>
@@ -505,7 +516,7 @@ onBeforeUnmount(() => {
           v-if="descriptor('transition_geotiff') !== null"
           type="button"
           :disabled="downloadBusy !== null"
-          @click="downloadArtifact('transition_geotiff')"
+          @click="download('transition_geotiff')"
         >
           下载 GeoTIFF
         </button>
@@ -513,14 +524,14 @@ onBeforeUnmount(() => {
           v-if="descriptor('legend') !== null"
           type="button"
           :disabled="downloadBusy !== null"
-          @click="downloadArtifact('legend')"
+          @click="download('legend')"
         >
           下载图例
         </button>
         <button
           type="button"
           :disabled="downloadBusy !== null"
-          @click="downloadZip"
+          @click="download('zip')"
         >
           下载全部 ZIP
         </button>
@@ -578,8 +589,10 @@ onBeforeUnmount(() => {
       <div class="map-frame">
         <BaseOlMap
           :scene="scene"
+          :view-key="result.result_id"
           :initial-zoom="4"
           @ready="onMapReady"
+          @destroyed="onMapDestroyed"
         />
         <span
           v-if="!hasVisualArtifact && activeMode === 'transition'"

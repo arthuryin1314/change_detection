@@ -95,6 +95,14 @@ export function fitMapToBbox(
   bbox: ImageRecord['bbox'] | string | null | undefined,
   options: FitOptions = {},
 ): void {
+  fitViewToBbox(map.getView(), bbox, options)
+}
+
+export function fitViewToBbox(
+  view: View,
+  bbox: ImageRecord['bbox'] | string | null | undefined,
+  options: FitOptions = {},
+): void {
   const values = (Array.isArray(bbox) ? bbox : bbox?.split(',') ?? []).map(Number)
   if (
     values.length !== 4
@@ -104,7 +112,6 @@ export function fitMapToBbox(
   const extent = values as [number, number, number, number]
   if (extent[2] <= extent[0] || extent[3] <= extent[1]) return
 
-  const view = map.getView()
   view.fit(transformExtent(extent, 'EPSG:4326', view.getProjection()), {
     padding: [40, 40, 40, 40],
     duration: 500,

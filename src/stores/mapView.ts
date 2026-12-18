@@ -10,6 +10,8 @@ export interface MapViewState {
   zoom: number
 }
 
+export type MapViewKey = string | number
+
 type MapViews = Record<MapScene, MapViewState | null>
 
 function emptyViews(): MapViews {
@@ -27,13 +29,16 @@ function emptyViews(): MapViews {
 export const useMapViewStore = defineStore('mapView', () => {
   const views = ref(emptyViews())
   const viewVersion = ref(0)
+  const viewKeys = new Map<MapScene, MapViewKey | undefined>()
 
-  function getView(scene: MapScene): MapViewState | null {
+  function getView(scene: MapScene, key?: MapViewKey): MapViewState | null {
+    if (key !== undefined && key !== viewKeys.get(scene)) return null
     return views.value[scene]
   }
 
-  function saveView(scene: MapScene, view: MapViewState, expectedVersion: number): void {
+  function saveView(scene: MapScene, view: MapViewState, expectedVersion: number, key?: MapViewKey): void {
     if (expectedVersion !== viewVersion.value) return
+    viewKeys.set(scene, key)
     views.value[scene] = {
       center: [...view.center],
       zoom: view.zoom,
@@ -42,6 +47,7 @@ export const useMapViewStore = defineStore('mapView', () => {
 
   function resetViews(): void {
     viewVersion.value++
+    viewKeys.clear()
     views.value = emptyViews()
   }
 

@@ -40,6 +40,7 @@ const imagePreview = useHistoryImagePreview(
 const imagePreviewView = imagePreview.view
 let imageUrl: string | null = null
 let renderRevision = 0
+let mapPositioned = false
 
 function formatDate(value: string | null): string {
   if (value === null) return '未记录'
@@ -96,11 +97,14 @@ async function loadRender(): Promise<void> {
     })
     layer.value = resultLayer
     currentMap.addLayer(resultLayer)
-    currentMap.getView().fit(extent, {
-      padding: [32, 32, 32, 32],
-      duration: 350,
-      maxZoom: 16,
-    })
+    if (!mapPositioned) {
+      currentMap.getView().fit(extent, {
+        padding: [32, 32, 32, 32],
+        duration: 350,
+        maxZoom: 16,
+      })
+      mapPositioned = true
+    }
     renderStatus.value = 'ready'
   } catch (error) {
     if (requestRevision !== renderRevision) return
@@ -109,7 +113,8 @@ async function loadRender(): Promise<void> {
   }
 }
 
-function handleMapReady(mapInstance: Map): void {
+function handleMapReady(mapInstance: Map, restored: boolean): void {
+  mapPositioned = restored
   map.value = mapInstance
   void loadRender()
 }
@@ -124,8 +129,8 @@ function setImagePreviewVisible(value: boolean): void {
   if (!value) imagePreview.close()
 }
 
-watch(() => props.detail, () => {
-  void loadRender()
+watch(() => props.detail, (detail, previous) => {
+  if (detail.result_id === previous.result_id) void loadRender()
 })
 
 onBeforeUnmount(() => {
@@ -198,7 +203,9 @@ onBeforeUnmount(() => {
       </div>
       <div class="map-frame">
         <BaseOlMap
+          :key="detail.result_id"
           scene="identificationHistory"
+          :view-key="detail.result_id"
           @ready="handleMapReady"
           @destroyed="handleMapDestroyed"
         />

@@ -37,6 +37,20 @@ const boundaryModules = {
     export function bindRouter(value) { router = value }
     export default { replace(path) { return router.replace(path) } }
   `,
+  '\0account-role-openlayers': `
+    import Observable from 'ol/Observable.js'
+    import View from 'ol/View.js'
+    export const DEFAULT_CENTER = [0, 0]
+    export const DEFAULT_ZOOM = 4
+    export function createOpenLayersMap(_target, options) {
+      const map = new Observable()
+      const view = new View(options)
+      map.getView = () => view
+      map.setTarget = () => {}
+      map.updateSize = () => {}
+      return map
+    }
+  `,
 }
 
 const server = await createTestServer({
@@ -55,6 +69,7 @@ const server = await createTestServer({
       { find: /^element-plus$/, replacement: '\0account-role-messages' },
       { find: /^async-validator$/, replacement: 'async-validator/dist-web/index.js' },
       { find: /^@\/router$/, replacement: '\0account-role-request-router' },
+      { find: /^@\/utils\/map\/openlayers$/, replacement: '\0account-role-openlayers' },
       { find: '@', replacement: sourceRoot },
     ],
   },
@@ -75,6 +90,7 @@ const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const { useMapViewStore } = await server.ssrLoadModule('/src/stores/mapView.ts')
+const { default: BaseOlMap } = await server.ssrLoadModule('/src/components/map/BaseOlMap.vue')
 const { default: SignUp } = await server.ssrLoadModule('/src/views/auth/signUp/index.vue')
 const { default: Login } = await server.ssrLoadModule('/src/views/auth/login/index.vue')
 const { default: Layout } = await server.ssrLoadModule('/src/views/layout/index.vue')
@@ -274,6 +290,7 @@ export {
   bindRouter,
   useUsersStore,
   useMapViewStore,
+  BaseOlMap,
 }
 
 export function profileAvatar(root) {

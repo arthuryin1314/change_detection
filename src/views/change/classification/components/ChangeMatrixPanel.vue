@@ -78,7 +78,8 @@ const periodFailures = computed(() => {
       v-if="state.kind === 'ready'"
       :result="state.result"
       :unit="unit"
-      scene="identification"
+      scene="change"
+      resource-source="current"
     />
 
     <div

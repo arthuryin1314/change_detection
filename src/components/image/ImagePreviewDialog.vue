@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map'
+import View from 'ol/View.js'
 import type { Coordinate } from 'ol/coordinate'
 import TileLayer from 'ol/layer/Tile'
 import TileWMS from 'ol/source/TileWMS'
@@ -10,9 +11,11 @@ import {
   DEFAULT_CENTER,
   DEFAULT_ZOOM,
   fitMapToBbox,
+  fitViewToBbox,
   parseWmsConfig,
 } from '@/utils/map/openlayers'
 import type { ImageRecord } from '@/types/image/catalog'
+import { useMapViewStore } from '@/stores/mapView'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -34,7 +37,9 @@ const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
+const imageViewKey = computed(() => props.image === null ? null : previewViewKey(props.image))
 const mapInstance = shallowRef<Map | null>(null)
+const mapViews = useMapViewStore()
 const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
 const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
@@ -43,6 +48,10 @@ const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
 
 let dialogOpened = false
 let fitRevision = 0
+
+function previewViewKey(image: ImageRecord): string {
+  return `${image.id}:${image.bbox?.join(',') ?? ''}`
+}
 
 function removePreviewLayer(): void {
   if (mapInstance.value && wmsLayer.value) mapInstance.value.removeLayer(wmsLayer.value)
@@ -75,19 +84,37 @@ function fitPreview(image: ImageRecord): void {
   const map = mapInstance.value
   if (map === null) return
   const revision = ++fitRevision
-  map.getView().cancelAnimations()
+  const view = map.getView()
+  view.cancelAnimations()
   map.updateSize()
+  const fitOptions = { padding: [50, 50, 50, 50], maxZoom: 16 }
+  const saved = mapViews.getView('databasePreview', previewViewKey(image))
+  if (saved !== null) {
+    view.setCenter([...saved.center])
+    view.setZoom(saved.zoom)
+
+    // Calculate the reset target without fitting the visible map over the saved view.
+    const resetView = new View({ projection: view.getProjection() })
+    fitViewToBbox(resetView, image.bbox, {
+      ...fitOptions,
+      size: map.getSize(),
+      duration: undefined,
+    })
+    const center = resetView.getCenter()
+    const zoom = resetView.getZoom()
+    if (center && zoom != null) previewView.value = { center, zoom }
+    return
+  }
   fitMapToBbox(map, image.bbox, {
-    padding: [50, 50, 50, 50],
+    ...fitOptions,
     duration: 1000,
-    maxZoom: 16,
     callback: isFinished => {
       if (
         !isFinished || !dialogOpened || !props.modelValue
         || revision !== fitRevision || mapInstance.value !== map || props.image !== image
       ) return
-      const center = map.getView().getCenter()
-      const zoom = map.getView().getZoom()
+      const center = view.getCenter()
+      const zoom = view.getZoom()
       if (center && zoom != null) previewView.value = { center: [...center], zoom }
     },
   })
@@ -149,6 +176,7 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
       />
       <BaseOlMap
         scene="databasePreview"
+        :view-key="imageViewKey"
         :initial-center="DEFAULT_CENTER"
         :initial-zoom="DEFAULT_ZOOM"
         @ready="handleMapReady"
