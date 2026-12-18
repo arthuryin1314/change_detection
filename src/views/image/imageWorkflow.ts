@@ -1,4 +1,5 @@
 import SparkMD5 from 'spark-md5'
+import { isCancel } from 'axios'
 import {
   beginImageUpload,
   createImage as createImageRequest,
@@ -43,24 +44,26 @@ function reportProgress(
   })
 }
 
-async function calculateHash(file: File): Promise<string> {
+async function calculateHash(file: File, signal?: AbortSignal): Promise<string> {
   const spark = new SparkMD5.ArrayBuffer()
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
   for (let index = 0; index < totalChunks; index += 1) {
     const start = index * CHUNK_SIZE
     const buffer = await file.slice(start, Math.min(start + CHUNK_SIZE, file.size)).arrayBuffer()
+    signal?.throwIfAborted()
     spark.append(buffer)
   }
   return spark.end()
 }
 
-async function uploadChunkWithRetry(uploadId: string, index: number, chunk: Blob): Promise<void> {
+async function uploadChunkWithRetry(uploadId: string, index: number, chunk: Blob, signal?: AbortSignal): Promise<void> {
   for (let attempt = 0; attempt <= CHUNK_RETRIES; attempt += 1) {
+    signal?.throwIfAborted()
     try {
       await uploadImageChunk(uploadId, index, chunk)
       return
     } catch (error) {
-      if (attempt === CHUNK_RETRIES) throw error
+      if (isCancel(error) || attempt === CHUNK_RETRIES) throw error
     }
   }
 }
@@ -93,10 +96,13 @@ async function runChunkUploads(
 async function uploadFile(
   file: File,
   onProgress?: ProgressHandler,
+  signal?: AbortSignal,
 ): Promise<ImageUploadSession> {
+  signal?.throwIfAborted()
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
   reportProgress(onProgress, 'hashing', 0, totalChunks)
-  const fileHash = await calculateHash(file)
+  const fileHash = await calculateHash(file, signal)
+  signal?.throwIfAborted()
   const session = await beginImageUpload({
     fileName: file.name,
     fileSize: file.size,
@@ -104,6 +110,7 @@ async function uploadFile(
     totalChunks,
     fileHash,
   })
+  signal?.throwIfAborted()
   const uploaded = new Set(session.uploadedChunks)
   let uploadedCount = uploaded.size
   reportProgress(onProgress, 'uploading', uploadedCount, session.totalChunks)
@@ -116,7 +123,8 @@ async function uploadFile(
   await runChunkUploads(pending, async index => {
     const start = index * CHUNK_SIZE
     const chunk = file.slice(start, Math.min(start + CHUNK_SIZE, file.size))
-    await uploadChunkWithRetry(session.uploadId, index, chunk)
+    await uploadChunkWithRetry(session.uploadId, index, chunk, signal)
+    signal?.throwIfAborted()
     uploadedCount += 1
     reportProgress(onProgress, 'uploading', uploadedCount, session.totalChunks)
   })
@@ -150,12 +158,14 @@ function appendBoundaryFiles(data: FormData, files: [File, File, File]): void {
 export async function createImage(
   input: CreateImageInput,
   onProgress?: ProgressHandler,
+  signal?: AbortSignal,
 ): Promise<ImageRecord> {
-  const session = await uploadFile(input.imageFile, onProgress)
+  const session = await uploadFile(input.imageFile, onProgress, signal)
   const data = buildFormData(input)
   data.append('uploadId', session.uploadId)
   appendBoundaryFiles(data, input.boundaryFiles)
   reportProgress(onProgress, 'saving', session.totalChunks, session.totalChunks)
+  signal?.throwIfAborted()
   return createImageRequest(data)
 }
 
@@ -163,9 +173,10 @@ export async function editImage(
   imageId: number,
   input: EditImageInput,
   onProgress?: ProgressHandler,
+  signal?: AbortSignal,
 ): Promise<ImageRecord> {
   const session = input.imageFile
-    ? await uploadFile(input.imageFile, onProgress)
+    ? await uploadFile(input.imageFile, onProgress, signal)
     : undefined
   const data = buildFormData(input)
   if (session) data.append('uploadId', session.uploadId)
@@ -176,5 +187,6 @@ export async function editImage(
     session?.totalChunks ?? 0,
     session?.totalChunks ?? 0,
   )
+  signal?.throwIfAborted()
   return updateImageRequest(imageId, data)
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test, { after } from 'node:test'
+import { CanceledError } from 'axios'
 import { createTestServer } from '../support/vite.mjs'
 
 const calls = {
@@ -189,6 +190,56 @@ test('createImage stops after two chunk retries', async () => {
     boundaryFiles: boundaryFiles(),
   }), /chunk failed/)
   assert.equal(attempts, 3)
+})
+
+test('会话切换取消分片时不重试、不再提交后续分片和合并', async () => {
+  const started = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  const indexes = []
+  globalThis.__imageWorkflowApi = {
+    async begin() { return { uploadId: 'outgoing-upload', uploadedChunks: [], totalChunks: 4 } },
+    async chunk(_uploadId, index) {
+      indexes.push(index)
+      if (indexes.length === 3) started.resolve()
+      return pending.promise
+    },
+    async create() { assert.fail('旧会话不应发起合并') },
+  }
+
+  const upload = assert.rejects(workflow.createImage({
+    ...metadata,
+    imageFile: largeFile('outgoing.tif', 4),
+    boundaryFiles: boundaryFiles(),
+  }), { code: 'ERR_CANCELED' })
+  await started.promise
+  pending.reject(new CanceledError())
+  await upload
+  assert.deepEqual(indexes, [0, 1, 2])
+})
+
+test('计算指纹时销毁旧页面，完成读文件后也不会发起上传', async () => {
+  const controller = new AbortController()
+  const hashRead = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  const file = {
+    name: 'old-account.tif',
+    size: 1,
+    slice() {
+      hashRead.resolve()
+      return { arrayBuffer: () => pending.promise }
+    },
+  }
+  globalThis.__imageWorkflowApi = {
+    async begin() { assert.fail('旧页面读完文件后不应开始上传') },
+  }
+
+  const upload = assert.rejects(workflow.createImage({
+    ...metadata, imageFile: file, boundaryFiles: boundaryFiles(),
+  }, undefined, controller.signal), { name: 'AbortError' })
+  await hashRead.promise
+  controller.abort()
+  pending.resolve(Uint8Array.of(7).buffer)
+  await upload
 })
 
 test('createImage stops all workers before reporting a chunk failure', async () => {

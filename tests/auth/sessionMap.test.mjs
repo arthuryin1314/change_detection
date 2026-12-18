@@ -73,7 +73,7 @@ test('T04-05 切换账号后旧页面请求不能交付成功结果或干扰新�
   const maps = useMapViewStore(pinia)
   maps.saveView('databasePreview', saved, maps.viewVersion)
   const stalePage = assert.rejects(request.get('/images'), { code: 'ERR_CANCELED' })
-  const staleExpiry = assert.rejects(request.get('/models/list'), { message: '登录过期' })
+  const staleExpiry = assert.rejects(request.get('/models/list'), { code: 'ERR_CANCELED' })
   assert.equal(oldExpiryConfig.headers.Authorization, 'Bearer same-token')
 
   profile = second

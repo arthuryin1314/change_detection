@@ -48,7 +48,8 @@ axiosInstance.interceptors.response.use(function (response) {
   if (response.data == null) throw new AxiosError('接口响应缺少响应体', AxiosError.ERR_BAD_RESPONSE)
   return (response.data as ApiResponse<unknown>).data as typeof response
 }, function (error: AxiosError) {
-  if (isCancel(error) || isStaleRequest(error.config)) return Promise.reject(error)
+  if (isStaleRequest(error.config)) throw new CanceledError()
+  if (isCancel(error)) return Promise.reject(error)
   // 超出 2xx 范围的状态码都会触发该函数。
   // 对响应错误做点什么
   const status = error.response?.status

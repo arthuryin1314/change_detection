@@ -27,9 +27,10 @@ globalThis.__authExpiryTest = {
 const virtualModules = new Map([
   ['virtual:auth-expiry:element-plus', `
     export const ElMessage = {
-      error(message) { globalThis.__authExpiryTest.messages.push(message) }
+      error(message) { globalThis.__authExpiryTest.messages.push(message) },
+      success(message) { globalThis.__authExpiryTest.messages.push(message) },
     }
-    export const ElMessageBox = {}
+    export const ElMessageBox = { confirm() { return globalThis.__authExpiryTest.confirm() } }
   `],
   ['virtual:auth-expiry:users-store', `
     export function useUsersStore() { return globalThis.__authExpiryTest.store }
@@ -68,8 +69,8 @@ const server = await createTestServer({
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
 
-function findNode(node, tag) {
-  return node.tag === tag ? node : node.children?.map(child => findNode(child, tag)).find(Boolean)
+function findNode(node, tag, matches = () => true) {
+  return node.tag === tag && matches(node) ? node : node.children?.map(child => findNode(child, tag, matches)).find(Boolean)
 }
 
 async function mountCatalog(context, adapter) {
@@ -84,7 +85,10 @@ async function mountCatalog(context, adapter) {
   const app = renderer.createApp(ImageCatalog)
   for (const tag of ['el-card', 'el-input', 'el-button', 'el-tag', 'el-table', 'el-table-column', 'el-pagination']) {
     app.component(tag, (_, { attrs, slots }) => h(tag, attrs, [
-      slots.header?.(), tag === 'el-table-column' ? undefined : slots.default?.(),
+      slots.header?.(),
+      tag === 'el-table-column'
+        ? slots.default?.({ row: { id: 7, image_name: '待删除影像' } })
+        : slots.default?.(),
     ]))
   }
   app.mount(root)
@@ -92,6 +96,35 @@ async function mountCatalog(context, adapter) {
   await setImmediate()
   await nextTick()
   return root
+}
+
+for (const waitForConfirmation of [true, false]) {
+  test(`影像删除在换号后丢弃旧${waitForConfirmation ? '确认' : '请求结果'}`, async context => {
+    const state = globalThis.__authExpiryTest
+    const pending = Promise.withResolvers()
+    state.confirm = async () => {
+      if (waitForConfirmation) await pending.promise
+    }
+    const paths = []
+    const root = await mountCatalog(context, async config => {
+      paths.push(config.url)
+      if (config.method === 'delete') await pending.promise
+      return {
+        status: 200, headers: {}, config,
+        data: { data: config.method === 'delete' ? { id: 7 } : { items: [], total: 0 } },
+      }
+    })
+
+    findNode(root, 'el-button', node => node.type === 'danger').onClick()
+    await setImmediate()
+    state.store.sessionVersion++
+    state.store.token = 'next-token'
+    pending.resolve()
+    await setImmediate()
+
+    assert.deepEqual(paths, waitForConfirmation ? ['/images'] : ['/images', '/images/delete/7'])
+    assert.deepEqual(state.messages, [])
+  })
 }
 
 test.after(async () => {

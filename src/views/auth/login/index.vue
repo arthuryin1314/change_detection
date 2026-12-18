@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/auth/authentication'
 import { useUsersStore } from '@/stores/users'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import type { RouteLocationRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/auth/authentication'
@@ -29,14 +30,28 @@ const rules: FormRules<LoginPayload> = {
   password: loginPasswordRules,
 }
 let loginAttempt = 0
+let navigatingAway = false
 onBeforeRouteLeave(() => { loginAttempt++ })
+onScopeDispose(() => { loginAttempt++ })
+
+async function leaveLogin(to: RouteLocationRaw) {
+  if (navigatingAway) return
+  navigatingAway = true
+  loginAttempt++
+  try {
+    await router.push(to)
+  } finally {
+    navigatingAway = false
+  }
+}
 
 function forgotPassword() {
   prefillRecoveryPhone(form.value.telNum)
-  return router.push({ name: 'ForgotPassword' })
+  return leaveLogin({ name: 'ForgotPassword' })
 }
 //登录按钮功能
 async function btnOk() {
+  if (navigatingAway) return
   const attempt = ++loginAttempt
   const sessionVersion = usersStore.sessionVersion
   const isCurrentAttempt = () => attempt === loginAttempt
@@ -127,7 +142,7 @@ async function btnOk() {
             </el-button>
             <el-button
               class="action-btn"
-              @click="$router.push('/signup')"
+              @click="leaveLogin('/signup')"
             >
               注册
             </el-button>

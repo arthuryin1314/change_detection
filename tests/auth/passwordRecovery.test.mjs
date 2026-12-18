@@ -501,7 +501,7 @@ test('重置后用新密码登录，旧会话迟到的 401 保留新的登录状
     }
   }, previousSession)
 
-  const pendingProfileRead = assert.rejects(request.get('/users/info'), { message: '登录已过期' })
+  const pendingProfileRead = assert.rejects(request.get('/users/info'), { code: 'ERR_CANCELED' })
   assert.equal(await oldRequestStarted.promise, 'Bearer old-session')
   await verifyRecovery(root, account.telNum)
   await fillResetPassword(root, password)

@@ -97,3 +97,51 @@ test('T04-01 找回密码导航尚未完成时也丢弃旧登录成功响应', a
   await setImmediate()
   assert.equal(router.currentRoute.value.name, 'ForgotPassword')
 })
+
+test('T04-01 找回页面加载期间再次提交，卸载后仍不能建立会话', async context => {
+  const telNum = '13800000002'
+  const pending = Promise.withResolvers()
+  const navigation = Promise.withResolvers()
+  let requests = 0
+  const { root, router, store } = await mountPage(context, Login, '/login', () => {
+    requests++
+    return pending.promise
+  })
+  router.beforeResolve(to => {
+    if (to.name === 'ForgotPassword') return navigation.promise
+  })
+
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '登录')
+  await clickButton(root, '忘记密码？')
+  assert.equal(router.currentRoute.value.name, 'Login')
+  await clickButton(root, '登录')
+  assert.equal(requests, 1)
+
+  navigation.resolve()
+  await setImmediate()
+  assert.equal(router.currentRoute.value.name, 'ForgotPassword')
+  pending.resolve({
+    token: 'late-login',
+    userInfo: { id: 8, username: '旧用户', telNum, is_admin: false, phone_verified: true },
+  })
+  await setImmediate()
+  assert.equal(store.token, null)
+  assert.equal(router.currentRoute.value.name, 'ForgotPassword')
+})
+
+test('T04-01 找回密码导航被拦截时可以留在登录页重新提交', async context => {
+  const telNum = '13800000002'
+  const userInfo = { id: 8, username: '管理员', telNum, is_admin: true, phone_verified: true }
+  const { root, router, store } = await mountPage(context, Login, '/login', () => ({ token: 'current-token', userInfo }))
+  router.beforeResolve(to => to.name !== 'ForgotPassword')
+
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '忘记密码？')
+  assert.equal(router.currentRoute.value.name, 'Login')
+  await clickButton(root, '登录')
+  assert.equal(router.currentRoute.value.path, '/')
+  assert.equal(store.token, 'current-token')
+})

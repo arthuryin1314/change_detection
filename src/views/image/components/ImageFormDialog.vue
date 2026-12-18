@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { isCancel } from 'axios'
 import { ElMessage } from 'element-plus'
 import type {
   FormInstance,
@@ -8,6 +9,7 @@ import type {
   UploadUserFile,
 } from 'element-plus'
 import { getImageDetails } from '@/api/image/catalog'
+import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import {
   createImage,
@@ -44,6 +46,11 @@ const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
 const form = ref<ImageMetadata>(emptyMetadata())
 let formLoadSequence = 0
+const users = useUsersStore()
+const dialogLifetime = new AbortController()
+const signal = dialogLifetime.signal
+watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' })
+onScopeDispose(() => dialogLifetime.abort())
 
 const uploadProgress = computed(() => progress.value?.percentage ?? 0)
 const uploadProgressText = computed(() => {
@@ -124,11 +131,13 @@ async function prepareForm(image: ImageRecord | null): Promise<void> {
   try {
     const detail = await getImageDetails(image.id)
     if (
-      sequence === formLoadSequence
+      !signal.aborted
+      && sequence === formLoadSequence
       && props.modelValue
       && props.image?.id === image.id
     ) fillForm({ ...image, ...detail })
   } catch (error) {
+    if (signal.aborted || isCancel(error)) return
     console.error(error)
     if (
       sequence === formLoadSequence
@@ -221,7 +230,7 @@ function updateProgress(value: ImageUploadProgress): void {
 }
 
 async function submit(): Promise<void> {
-  if (isPreparing.value || isSubmitting.value || !validateForm()) return
+  if (signal.aborted || isPreparing.value || isSubmitting.value || !validateForm()) return
   const boundaryFiles = collectBoundaryFiles()
   const imageFile = imageFileList.value[0]?.raw
   isSubmitting.value = true
@@ -238,7 +247,8 @@ async function submit(): Promise<void> {
           ? { boundaryFiles: boundaryFiles as [File, File, File] }
           : {}),
       }
-      await editImage(props.image.id, input, updateProgress)
+      await editImage(props.image.id, input, updateProgress, signal)
+      if (signal.aborted) return
       ElMessage.success('影像编辑成功')
     } else {
       if (!imageFile) {
@@ -250,12 +260,14 @@ async function submit(): Promise<void> {
         imageFile,
         boundaryFiles: boundaryFiles as [File, File, File],
       }
-      await createImage(input, updateProgress)
+      await createImage(input, updateProgress, signal)
+      if (signal.aborted) return
       ElMessage.success('影像上传成功')
     }
     emit('saved')
     visible.value = false
   } catch (error) {
+    if (signal.aborted || isCancel(error)) return
     console.error(error)
     ElMessage.error(error instanceof Error ? error.message : '操作失败，请稍后重试')
   } finally {

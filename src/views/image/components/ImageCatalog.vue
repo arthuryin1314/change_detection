@@ -2,7 +2,9 @@
 import { Search, UploadFilled } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { isCancel } from 'axios'
 import { deleteImage, queryImages } from '@/api/image/catalog'
+import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 
 const emit = defineEmits<{
@@ -19,8 +21,13 @@ const searchQuery = ref('')
 const activeSearchKeyword = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let refreshSequence = 0
+const users = useUsersStore()
+const sessionVersion = users.sessionVersion
+let active = true
+const isCurrent = () => active && users.sessionVersion === sessionVersion
 
 async function refresh(): Promise<void> {
+  if (!isCurrent()) return
   const sequence = ++refreshSequence
   try {
     const page = await queryImages({
@@ -28,11 +35,11 @@ async function refresh(): Promise<void> {
       pageSize: pageForm.value.pageSize,
       ...(activeSearchKeyword.value ? { keyword: activeSearchKeyword.value } : {})
     })
-    if (sequence !== refreshSequence) return
+    if (!isCurrent() || sequence !== refreshSequence) return
     tableData.value = page.items
     totalCount.value = page.total
   } catch (error) {
-    if (sequence !== refreshSequence) return
+    if (!isCurrent() || sequence !== refreshSequence || isCancel(error)) return
     console.error(error)
   }
 }
@@ -63,11 +70,14 @@ function deleteCatalogImage(image: ImageRecord): void {
     confirmButtonText: '确认删除',
     cancelButtonText: '取消操作',
   }).then(async () => {
+    if (!isCurrent()) return
     try {
       await deleteImage(image.id)
+      if (!isCurrent()) return
       await refresh()
-      ElMessage.success('影像删除成功')
+      if (isCurrent()) ElMessage.success('影像删除成功')
     } catch (error) {
+      if (!isCurrent() || isCancel(error)) return
       console.error(error)
       ElMessage.error('影像删除失败，请稍后重试')
     }
@@ -76,6 +86,7 @@ function deleteCatalogImage(image: ImageRecord): void {
 
 onMounted(refresh)
 onBeforeUnmount(() => {
+  active = false
   if (searchTimer) clearTimeout(searchTimer)
 })
 
