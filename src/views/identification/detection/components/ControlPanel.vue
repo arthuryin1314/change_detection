@@ -5,6 +5,7 @@ import type { ImageRecord } from '@/types/image/catalog'
 
 const props = defineProps<{
   images: ImageRecord[]
+  imagesReady: boolean
   models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
@@ -46,6 +47,7 @@ function identify() {
       <div class="select-list">
         <el-select
           :model-value="props.selectedImageId"
+          :disabled="!props.imagesReady"
           clearable
           :value-on-clear="null"
           placeholder="请选择影像"

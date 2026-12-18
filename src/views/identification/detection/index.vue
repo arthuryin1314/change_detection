@@ -7,7 +7,7 @@ import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
-import { queryImages } from '@/api/image/catalog'
+import { getImageDetails, queryImages } from '@/api/image/catalog'
 import {
   createIdentificationResult,
   exportIdentificationVector,
@@ -16,7 +16,7 @@ import {
 } from '@/api/identification/results'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
-import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
+import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
@@ -64,9 +64,9 @@ function handleMapDestroyed() {
 }
 
 function handleImageSelected(imageId: number | null) {
+  if (!imagesReady.value) return
   try {
     session.selectImage(imageId)
-    acceptSelection()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '选择影像失败')
   }
@@ -81,6 +81,7 @@ function handleModelSelected(modelId: number | null) {
 }
 
 function identify() {
+  if (!imagesReady.value) return
   if (map.value === null) {
     ElMessage.warning('地图尚未初始化完成')
     return
@@ -96,8 +97,22 @@ function identify() {
   })
 }
 
-useImageCatalogRefresh(() => session.loadImages().catch(() => false))
-const acceptSelection = useImageCatalogSelection(() => sessionView.value.selectedImageId, session.updateSelectedImage)
+const imageCatalog = useImageCatalogStore()
+const imagesReady = useImageCatalogRefresh(async () => {
+  const id = sessionView.value.selectedImageId
+  const notice = id === null ? undefined : imageCatalog.changes.get(id)
+  if (notice?.kind === 'deleted') session.updateSelectedImage(null)
+  if (!await session.loadImages().catch(() => false)) return false
+  if (id !== null && notice?.kind === 'updated') {
+    // 新上传的记录可能把当前选择挤出下拉框的前 100 条。
+    const updated = sessionView.value.images.find(image => image.id === id)
+      ?? await getImageDetails(id).catch(() => null)
+    if (!updated || notice !== imageCatalog.changes.get(id)
+      || id !== sessionView.value.selectedImageId) return false
+    session.updateSelectedImage(updated)
+  }
+  return true
+})
 
 onBeforeUnmount(() => {
   session.destroy()
@@ -131,10 +146,11 @@ onBeforeUnmount(() => {
     />
     <ControlPanel
       :images="sessionView.images"
+      :images-ready="imagesReady"
       :models="sessionView.models"
       :selected-image-id="sessionView.selectedImageId"
       :selected-model-id="sessionView.selectedModelId"
-      :can-identify="sessionView.canIdentify"
+      :can-identify="imagesReady && sessionView.canIdentify"
       :model-unavailable="sessionView.modelUnavailable"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"

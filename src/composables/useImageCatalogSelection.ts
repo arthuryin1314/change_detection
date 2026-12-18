@@ -1,60 +1,60 @@
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, watch } from 'vue'
+import {
+  onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, watchEffect,
+} from 'vue'
 import { getImageDetails } from '@/api/image/catalog'
 import { useImageCatalogStore, type ImageCatalogNotice } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 
-export function useImageCatalogSelection(
-  selectedId: () => number | null,
-  replace: (image: ImageRecord | null) => void,
-): () => void {
+export function useImageCatalogSelection<Side extends string>(
+  sides: readonly Side[],
+  selected: (side: Side) => ImageRecord | null,
+  replace: (side: Side, image: ImageRecord | null) => void,
+) {
   const catalog = useImageCatalogStore()
   const users = useUsersStore()
   const session = users.sessionVersion
-  const selection = computed(() => {
-    const id = selectedId()
-    return id === null ? undefined : catalog.changes.get(id)
-  })
-  let active = false
-  let handled: ImageCatalogNotice | undefined
-  let pending: ImageCatalogNotice | undefined
+  const active = shallowRef(false)
+  const handled = new WeakMap<ImageRecord, ImageCatalogNotice>()
+  const pending = new Set<ImageCatalogNotice>()
 
-  async function synchronize(): Promise<void> {
-    const id = selectedId()
-    const notice = selection.value
-    const isCurrent = () => active && session === users.sessionVersion && selectedId() === id && selection.value === notice
-    if (id === null || notice === undefined || !isCurrent()) return
+  function acceptSelection(image: ImageRecord): void {
+    const notice = catalog.changes.get(image.id)
+    if (notice?.kind === 'updated') handled.set(image, notice)
+  }
 
-    if (notice.kind === 'deleted') {
-      replace(null)
-    } else if (notice.kind === 'updated' && notice !== handled && notice !== pending) {
-      pending = notice
-      const image = await getImageDetails(id).catch(() => null).finally(() => {
-        if (pending === notice) pending = undefined
-      })
-      if (image === null || !isCurrent()) return
-      handled = notice
-      replace(image)
+  async function refreshImage(id: number, notice: ImageCatalogNotice): Promise<void> {
+    pending.add(notice)
+    const image = await getImageDetails(id).catch(() => null)
+    pending.delete(notice)
+    if (!image || !active.value || users.sessionVersion !== session
+      || catalog.changes.get(id) !== notice) return
+
+    // 请求期间可能交换了左右图，按回包时的位置更新。
+    handled.set(image, notice)
+    for (const side of sides) {
+      const current = selected(side)
+      if (current?.id === id && handled.get(current) !== notice) replace(side, image)
     }
   }
 
-  function activate(): void {
-    active = true
-    void synchronize()
-  }
+  onMounted(() => { active.value = true })
+  onActivated(() => { active.value = true })
+  onDeactivated(() => { active.value = false })
+  onBeforeUnmount(() => { active.value = false })
 
-  function deactivate(): void {
-    active = false
-  }
+  watchEffect(() => {
+    if (!active.value || users.sessionVersion !== session) return
+    for (const side of sides) {
+      const image = selected(side)
+      if (image === null) continue
+      const notice = catalog.changes.get(image.id)
+      if (notice?.kind === 'deleted') replace(side, null)
+      if (notice?.kind === 'updated' && handled.get(image) !== notice && !pending.has(notice)) {
+        void refreshImage(image.id, notice)
+      }
+    }
+  })
 
-  onMounted(activate)
-  onActivated(activate)
-  onDeactivated(deactivate)
-  onBeforeUnmount(deactivate)
-  watch(selection, synchronize)
-
-  return function acceptCurrentSelection(): void {
-    const notice = selection.value
-    if (notice?.kind === 'updated') handled = notice
-  }
+  return acceptSelection
 }

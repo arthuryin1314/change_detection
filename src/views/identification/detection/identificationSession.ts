@@ -312,7 +312,14 @@ export function createIdentificationSession(
   }
 
   function setSelection(image: ImageRecord | null, model: ModelRecord | null): void {
+    const replacePreview = sourceReplaced.value
+      || image?.id !== catalogSelection.value?.id
+      || image?.layer_name !== catalogSelection.value?.layer_name
     catalogSelection.value = image
+    if (replacePreview) {
+      removeSelectedImageLayer()
+      if (image !== null) addImagePreviewLayer(image)
+    }
     if (image === null) {
       state.value = model === null
         ? { kind: 'empty' }
@@ -416,9 +423,9 @@ export function createIdentificationSession(
     }
     currentMap = map
 
-    const image = selectedImage()
-    if (image !== null) addImagePreviewLayer(image)
     const current = state.value
+    const image = selectedImage()
+    if (image !== null && !sourceReplaced.value) addImagePreviewLayer(image)
     if (current.kind === 'result' && current.imageUrl !== null) {
       addResultLayer(current.imageUrl, current.renderGrid)
     }
@@ -439,25 +446,25 @@ export function createIdentificationSession(
     const model = selectedModel()
     invalidate()
     releaseResultImage()
-    removeSelectedImageLayer()
-
-    if (image === null) {
-      setSelection(null, model)
-      return
-    }
-
     setSelection(image, model)
-    addImagePreviewLayer(image)
   }
+
+  // 已提交任务的结果属于提交时的影像，不能叠在替换后的底图上。
+  const sourceReplaced = computed(() => {
+    const current = state.value
+    return (current.kind === 'identifying' || current.kind === 'result')
+      && current.image.layer_name !== catalogSelection.value?.layer_name
+  })
 
   function updateSelectedImage(image: ImageRecord | null): void {
     ensureActive()
     const kind = state.value.kind
-    if (kind === 'identifying' || kind === 'result') catalogSelection.value = image
-    else setSelection(image, selectedModel())
-
-    removeSelectedImageLayer()
-    if (image !== null) addImagePreviewLayer(image)
+    if (kind === 'identifying' || kind === 'result') {
+      catalogSelection.value = image
+      if (sourceReplaced.value) removeSelectedImageLayer()
+    } else {
+      setSelection(image, selectedModel())
+    }
   }
 
   function selectModel(modelId: number | null): void {
@@ -528,6 +535,7 @@ export function createIdentificationSession(
     invalidate()
     const currentRequestSeq = requestSeq
     releaseResultImage()
+    if (sourceReplaced.value) addImagePreviewLayer(image)
     const startedAt = currentTime()
     const setWaitingStage = (stage: IdentificationStage): void => {
       state.value = {

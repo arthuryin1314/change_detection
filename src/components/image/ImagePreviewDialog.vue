@@ -99,12 +99,15 @@ function handleOpened(): void {
   if (props.image !== null) fitPreview(props.image)
 }
 
+function clearPreview(): void {
+  fitRevision += 1
+  mapInstance.value?.getView().cancelAnimations()
+  removePreviewLayer()
+}
+
 function handleClose(): void {
   dialogOpened = false
-  fitRevision += 1
-  const map = mapInstance.value
-  if (map !== null) map.getView().cancelAnimations()
-  removePreviewLayer()
+  clearPreview()
 }
 
 function handleMapReady(map: Map): void {
@@ -119,9 +122,7 @@ function handleMapDestroyed(): void {
 
 watch([() => props.modelValue, () => props.image], ([visible, image]) => {
   if (!visible || image === null) {
-    fitRevision += 1
-    mapInstance.value?.getView().cancelAnimations()
-    removePreviewLayer()
+    clearPreview()
   } else if (mapInstance.value) {
     loadPreviewLayer(image)
   }

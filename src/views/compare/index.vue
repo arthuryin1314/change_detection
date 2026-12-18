@@ -70,10 +70,7 @@ function handleMapDestroyed(side: CompareSide): void {
 }
 
 function selectedImageId(side: CompareSide): number | null {
-  const image = side === 'left'
-    ? sessionView.value.left.selectedImage
-    : sessionView.value.right.selectedImage
-  return image === null ? null : image.id
+  return sessionView.value[side].selectedImage?.id ?? null
 }
 
 function imageTitle(image: ImageRecord | null): string {
@@ -88,14 +85,15 @@ function handleImageSelected(side: CompareSide, image: ImageRecord | null): void
   }
 }
 
-const acceptSelection = {
-  left: useImageCatalogSelection(() => selectedImageId('left'), image => handleImageSelected('left', image)),
-  right: useImageCatalogSelection(() => selectedImageId('right'), image => handleImageSelected('right', image)),
-}
+const acceptSelection = useImageCatalogSelection(
+  ['left', 'right'],
+  side => sessionView.value[side].selectedImage,
+  handleImageSelected,
+)
 
 function selectImage(side: CompareSide, image: ImageRecord): void {
   handleImageSelected(side, image)
-  if (selectedImageId(side) === image.id) acceptSelection[side]()
+  acceptSelection(image)
 }
 
 function updateWipeRatio(event: PointerEvent): void {

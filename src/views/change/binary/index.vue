@@ -19,10 +19,12 @@ const modelError = computed(() => catalog.value.status === 'error'
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
 
-const acceptSelection = {
-  before: useImageCatalogSelection(() => before.value?.id ?? null, image => { before.value = image }),
-  after: useImageCatalogSelection(() => after.value?.id ?? null, image => { after.value = image }),
-}
+const selections = { before, after }
+const acceptSelection = useImageCatalogSelection(
+  ['before', 'after'],
+  period => selections[period].value,
+  (period, image) => { selections[period].value = image },
+)
 
 const formLocked = computed(() => submitting.value || pending.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
@@ -54,10 +56,10 @@ const taskFailure = computed(() => {
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
   if (formLocked.value) return
-  const selection = period === 'before' ? before : after
+  const selection = selections[period]
   if (selection.value !== null && selection.value.id === image.id) return
   selection.value = image
-  acceptSelection[period]()
+  acceptSelection(image)
   reset()
 }
 

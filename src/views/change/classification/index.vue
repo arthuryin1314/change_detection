@@ -73,7 +73,7 @@ const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
 
 function selectImage(period: ChangePeriod, image: ImageRecord): void {
   void session.value.selectImage(period, image)
-  acceptSelection[period]()
+  acceptSelection(image)
 }
 
 function refresh(period: ChangePeriod): void {
@@ -118,10 +118,11 @@ onBeforeUnmount(() => {
   session.value.destroy()
 })
 
-const acceptSelection = {
-  before: useImageCatalogSelection(() => sessionView.value.beforeImage?.id ?? null, image => session.value.updateSelectedImage('before', image)),
-  after: useImageCatalogSelection(() => sessionView.value.afterImage?.id ?? null, image => session.value.updateSelectedImage('after', image)),
-}
+const acceptSelection = useImageCatalogSelection(
+  ['before', 'after'],
+  period => period === 'before' ? sessionView.value.beforeImage : sessionView.value.afterImage,
+  (period, image) => session.value.updateSelectedImage(period, image),
+)
 </script>
 
 <template>

@@ -219,6 +219,20 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
   assert.equal(context.map.layers.length, 2)
 })
 
+test('替换源文件后旧结果不会叠在新影像上，清除结果后显示新影像', async () => {
+  const { session, map } = await readySession()
+  await session.identify()
+  const resultLayer = map.layers[1]
+  session.updateSelectedImage({ ...image, layer_name: 'replacement', bbox: [101, 31, 102, 32] })
+  assert.equal(session.view.value.selectedImageId, image.id)
+  assert.deepEqual(map.layers, [resultLayer])
+  session.clearResult()
+  assert.equal(map.layers.length, 1)
+  assert.equal(map.layers[0].getSource().getParams().LAYERS, 'change-detection:replacement')
+  await session.identify()
+  assert.deepEqual(session.state.value.renderGrid.bounds, [101, 31, 102, 32])
+})
+
 test('即时识别的 PNG 内部控制点在 Web Mercator 底图上正确定位，重挂地图后仍一致', async () => {
   const context = await readySession({ ...image, bbox: [100, 30, 120, 50] })
   const { session, map, renderCalls } = context

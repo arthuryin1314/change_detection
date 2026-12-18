@@ -38,6 +38,7 @@ async function fetchImageList(params: ImageQuery): Promise<boolean> {
     return true
   } catch {
     // request 层已展示 API 错误。
+    if (currentRequestSeq === requestSeq) tableData.value = []
     return false
   } finally {
     if (currentRequestSeq === requestSeq) isLoading.value = false

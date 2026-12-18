@@ -32,7 +32,8 @@ export function uploadImageChunk(
 }
 
 export function createImage(data: FormData): Promise<ImageRecord> {
-  return notifyAfterWrite('created', () => request.post<ImageRecord>('/images', data, { timeout: 300000 }))
+  return notifyAfterWrite('created', () =>
+    request.post<ImageRecord>('/images', data, { timeout: 300000 }))
 }
 
 export function getImageDetails(
@@ -49,11 +50,13 @@ export function getImageDetails(
 }
 
 export function updateImage(imageId: number, data: FormData): Promise<ImageRecord> {
-  return notifyAfterWrite('updated', () => request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 }))
+  return notifyAfterWrite('updated', () =>
+    request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 }))
 }
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {
-  return notifyAfterWrite('deleted', () => request.delete<{ id: number }>(`/images/delete/${imageId}`))
+  return notifyAfterWrite('deleted', () =>
+    request.delete<{ id: number }>(`/images/delete/${imageId}`))
 }
 
 async function notifyAfterWrite<T extends { id: number }>(
@@ -64,6 +67,8 @@ async function notifyAfterWrite<T extends { id: number }>(
   const session = users.sessionVersion
   const authenticated = Boolean(users.token)
   const result = await write()
-  if (authenticated && session === users.sessionVersion) useImageCatalogStore().notify(result.id, change)
+  if (authenticated && session === users.sessionVersion) {
+    useImageCatalogStore().notify(result.id, change)
+  }
   return result
 }

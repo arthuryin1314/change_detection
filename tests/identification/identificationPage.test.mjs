@@ -39,7 +39,9 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/identification/detection/index.vue')
 const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
-const sourceImage = { id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null }
+const sourceImage = {
+  id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
+}
 const availableModel = {
   id: 10, model_name: '新登记的地物模型', model_type: 'land-cover', description: null,
   tags: [], production_version_id: 20, business_capabilities: ['land-cover'], updated_at: '2026-10-26',
@@ -68,7 +70,9 @@ async function mount(models = [availableModel]) {
       runtime.queries.push(config.params)
       return { items: models, total: models.length, page: 1, pageSize: 100, can_manage: false }
     }
-    if (url === '/images') return { items: [sourceImage], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    if (url === '/images') {
+      return { items: [sourceImage], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    }
     if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
     if (url.endsWith('/render')) return runtime.render()
     if (url.startsWith('/identification-results/')) return runtime.result()
@@ -108,8 +112,9 @@ test('识别页刷新候选影像，保留已完成的结果且阻止再提交�
   runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
   let items = [{ ...sourceImage, image_name: '修改后的影像' }]
   runtime.get = async (url, config) => {
-    if (url === '/images/1') return items[0]
-    if (url === '/images') return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1 }
+    if (url === '/images') {
+      return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1 }
+    }
     return get(url, config)
   }
   try {
@@ -121,7 +126,8 @@ test('识别页刷新候选影像，保留已完成的结果且阻止再提交�
     await flush()
     let imageSelector = selectFor(root, '请选择影像')
     assert.equal(imageSelector['model-value'], 1)
-    assert.deepEqual(nodes(imageSelector).filter(node => node.tag === 'el-option').map(node => node.label), ['修改后的影像'])
+    const options = nodes(imageSelector).filter(node => node.tag === 'el-option')
+    assert.deepEqual(options.map(node => node.label), ['修改后的影像'])
 
     items = []
     catalog.notify(1, 'deleted')
@@ -131,6 +137,37 @@ test('识别页刷新候选影像，保留已完成的结果且阻止再提交�
     assert.equal(selectFor(root, '请选择模型')['model-value'], 10)
     assert.equal(identifyButton(root).disabled, true)
     assert.ok(button(root, '清除结果'))
+  } finally { app.unmount() }
+})
+
+test('目录更新后的列表未返回时不能选择旧影像或提交识别', async () => {
+  const { app, root, pinia } = await mount()
+  const catalog = useImageCatalogStore(pinia)
+  const pending = Promise.withResolvers()
+  const get = runtime.get
+  runtime.get = (url, config) => url === '/images' ? pending.promise : get(url, config)
+  try {
+    selectFor(root, '请选择模型').onChange(10)
+    catalog.notify(sourceImage.id, 'updated')
+    await flush()
+
+    const selector = selectFor(root, '请选择影像')
+    assert.equal(selector.disabled, true)
+    selector.onChange(sourceImage.id)
+    await flush()
+    assert.equal(selectFor(root, '请选择影像')['model-value'], null)
+    assert.equal(identifyButton(root).disabled, true)
+
+    const updated = { ...sourceImage, image_name: '新影像详情', bbox: [110, 20, 111, 21] }
+    pending.resolve({ items: [updated], total: 1, page: 1, pageSize: 100, totalPages: 1 })
+    await flush()
+    const refreshed = selectFor(root, '请选择影像')
+    assert.equal(refreshed.disabled, false)
+    const options = nodes(refreshed).filter(node => node.tag === 'el-option')
+    assert.deepEqual(options.map(node => node.label), [updated.image_name])
+    refreshed.onChange(updated.id)
+    await flush()
+    assert.equal(identifyButton(root).disabled, false)
   } finally { app.unmount() }
 })
 

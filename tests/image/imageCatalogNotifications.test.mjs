@@ -14,7 +14,9 @@ const server = await createTestServer({
     name: 'image-catalog-notification-test',
     enforce: 'pre',
     resolveId(id) {
-      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) return '\0catalog-test-router'
+      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) {
+        return '\0catalog-test-router'
+      }
     },
     load(id) {
       if (id === '\0catalog-test-router') return 'export default { replace: async () => {} }'
@@ -27,8 +29,12 @@ let respond
 axios.defaults.adapter = config => respond(config)
 const api = await server.ssrLoadModule('/src/api/image/catalog.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
-const { default: Table } = await server.ssrLoadModule('/src/components/image/ImageSelectionTable.vue')
-const { default: Management } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
+const { default: Table } = await server.ssrLoadModule(
+  '/src/components/image/ImageSelectionTable.vue',
+)
+const { default: Management } = await server.ssrLoadModule(
+  '/src/views/image/components/ImageCatalog.vue',
+)
 
 after(async () => {
   axios.defaults.adapter = originalAdapter
@@ -52,11 +58,14 @@ function descendants(node, tag) {
 function mount({ management = false } = {}) {
   const showCached = shallowRef(true)
   const selected = shallowRef(42)
-  const cachePage = defineComponent({ setup: () => () => h(Table, { selectedImageId: selected.value }) })
+  const cachePage = defineComponent({
+    setup: () => () => h(Table, { selectedImageId: selected.value }),
+  })
   const otherPage = defineComponent({ setup: () => () => h('div') })
   const pinia = createPinia()
   const users = useUsersStore(pinia)
-  users.startSession({ token: 'first', userInfo: { id: 1, username: 'first' } }, users.sessionVersion)
+  const firstUser = { id: 1, username: 'first' }
+  users.startSession({ token: 'first', userInfo: firstUser }, users.sessionVersion)
   const root = { children: [] }
   const content = defineComponent({
     setup: () => () => [h(Table, { selectedImageId: null }), h(KeepAlive, null, {
@@ -67,7 +76,8 @@ function mount({ management = false } = {}) {
     setup: () => () => users.token ? h(content, { key: users.sessionVersion }) : null,
   }))
   app.use(pinia)
-  for (const name of ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard']) {
+  const ui = ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard']
+  for (const name of ui) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots }) => () => h(name, attrs,
       name === 'ElCard' || name === 'ElTable' ? slots.default?.() : [],
     ) }))
@@ -161,8 +171,9 @@ test('切换账号后旧读取和旧写入回包不能覆盖新列表或触发�
   const newRecord = { id: 58, image_name: '账号二的影像' }
   respond = async config => {
     if (config.headers.Authorization === 'Bearer first') {
-      return config.method === 'get' ? await oldRead.promise.then(data => reply(config, page(config.params, data)))
-        : await oldWrite.promise.then(data => reply(config, data))
+      return config.method === 'get'
+        ? reply(config, page(config.params, await oldRead.promise))
+        : reply(config, await oldWrite.promise)
     }
     assert.equal(config.headers.Authorization, 'Bearer next')
     nextReads++
@@ -171,7 +182,8 @@ test('切换账号后旧读取和旧写入回包不能覆盖新列表或触发�
   const { app, root, users } = mount()
   try {
     const staleWrite = assert.rejects(api.updateImage(7, new FormData()), axios.isCancel)
-    users.startSession({ token: 'next', userInfo: { id: 2, username: 'next' } }, users.sessionVersion)
+    const nextUser = { id: 2, username: 'next' }
+    users.startSession({ token: 'next', userInfo: nextUser }, users.sessionVersion)
     await settle()
     assert.equal(nextReads, 2)
     oldRead.resolve([{ id: 7, image_name: '账号一的旧影像' }])
@@ -179,7 +191,8 @@ test('切换账号后旧读取和旧写入回包不能覆盖新列表或触发�
     await staleWrite
     await settle()
     assert.equal(nextReads, 2)
-    assert.deepEqual(descendants(root, 'ElTable').map(table => table.data), [[newRecord], [newRecord]])
+    const rows = descendants(root, 'ElTable').map(table => table.data)
+    assert.deepEqual(rows, [[newRecord], [newRecord]])
   } finally {
     app.unmount()
   }

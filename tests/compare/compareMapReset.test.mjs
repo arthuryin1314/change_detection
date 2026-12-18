@@ -10,7 +10,8 @@ globalThis.window = { location: { origin: 'http://localhost' } }
 const maps = []
 const selectors = []
 const editedImages = new Map()
-globalThis.__compareResetTest = { maps, selectors, editedImages }
+const detailRequests = []
+globalThis.__compareResetTest = { maps, selectors, editedImages, detailRequests }
 const server = await createTestServer({
   server: { hmr: false },
   plugins: [{
@@ -19,7 +20,10 @@ const server = await createTestServer({
     load(id) {
       if (id === '\0reset-message') return 'export const ElMessage = { error(message) { throw new Error(message) } }'
       if (id.endsWith('/utils/http/request.ts')) return `export default {
-        get: async url => globalThis.__compareResetTest.editedImages.get(url),
+        get: async url => {
+          globalThis.__compareResetTest.detailRequests.push(url)
+          return globalThis.__compareResetTest.editedImages.get(url)
+        },
       }`
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready', 'destroyed'], setup(_, { emit }) {
@@ -55,8 +59,12 @@ const renderer = createRenderer({
 function mapFixture() {
   const view = new View({ center: [0, 0], zoom: 4 })
   const fits = []
+  const layers = new Set()
   view.fit = (extent, options) => fits.push(options.callback)
-  return { view, fits, getView: () => view, addLayer() {}, removeLayer() {}, updateSize() {} }
+  return {
+    view, fits, layers, getView: () => view, updateSize() {},
+    addLayer: layer => layers.add(layer), removeLayer: layer => layers.delete(layer),
+  }
 }
 function descendants(node, predicate, seen = new Set()) {
   if (seen.has(node)) throw new Error("cyclic host tree")
@@ -69,6 +77,7 @@ async function mount() {
   const left = mapFixture(), right = mapFixture()
   maps.push(left, right)
   selectors.length = 0
+  detailRequests.length = 0
   const root = { children: [] }
   const app = renderer.createApp(Page)
   const pinia = createPinia()
@@ -81,7 +90,10 @@ async function mount() {
   app.mount(root)
   await nextTick()
   const tools = descendants(root, node => node.class === 'tool-button')
-  return { app, root, left, right, pinia, resetLeft: () => tools[2].onClick(), resetRight: () => tools[5].onClick() }
+  return {
+    app, root, left, right, pinia,
+    resetLeft: () => tools[2].onClick(), resetRight: () => tools[5].onClick(),
+  }
 }
 const image = { id: 1, image_name: '影像一', bbox: [100, 30, 102, 31], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
 function finishFit(map, center, zoom) {
@@ -180,6 +192,66 @@ test('交换左右时复位目标随影像交换', async () => {
     assert.deepEqual(context.right.view.getCenter(), [100, 200])
     assert.equal(context.right.view.getZoom(), 8)
   } finally { context.app.unmount() }
+})
+
+test('已刷新目录编辑的影像交换到另一侧时复用图层和定位', async () => {
+  const context = await mount()
+  const catalog = useImageCatalogStore(context.pinia)
+  try {
+    selectors[0](image)
+    selectors[1]({ ...image, id: 2 })
+    finishFit(context.right, [500, 600], 9)
+    editedImages.set('/images/1', { ...image, image_name: '编辑后左图' })
+    catalog.notify(1, 'updated')
+    await setImmediate()
+    assert.deepEqual(detailRequests, ['/images/1'])
+    finishFit(context.left, [100, 200], 8)
+    const [layer] = context.left.layers
+    const fitCount = context.right.fits.length
+
+    clickNamedButton(context.root, '交换左右')
+    await setImmediate()
+
+    assert.deepEqual(detailRequests, ['/images/1'])
+    assert.equal(context.right.layers.size, 1)
+    assert.equal([...context.right.layers][0], layer)
+    assert.equal(context.right.fits.length, fitCount)
+    context.resetRight()
+    assert.deepEqual(context.right.view.getCenter(), [100, 200])
+    assert.equal(context.right.view.getZoom(), 8)
+  } finally {
+    editedImages.clear()
+    context.app.unmount()
+  }
+})
+
+test('目录编辑的详情未返回时交换，更新跟随影像且只读取一次', async () => {
+  const context = await mount()
+  const catalog = useImageCatalogStore(context.pinia)
+  const pending = Promise.withResolvers()
+  const title = () => descendants(context.root, node => node.tag === 'h1')[0].text
+  try {
+    selectors[0](image)
+    selectors[1]({ ...image, id: 2, image_name: '右图' })
+    editedImages.set('/images/1', pending.promise)
+    catalog.notify(1, 'updated')
+    await setImmediate()
+    assert.deepEqual(detailRequests, ['/images/1'])
+
+    clickNamedButton(context.root, '交换左右')
+    await nextTick()
+    assert.match(title(), /右图 vs 影像一/)
+    pending.resolve({ ...image, image_name: '编辑后左图' })
+    await setImmediate()
+
+    assert.match(title(), /右图 vs 编辑后左图/)
+    assert.deepEqual(detailRequests, ['/images/1'])
+    assert.equal(context.left.fits.length, 1)
+    assert.equal(context.right.fits.length, 2)
+  } finally {
+    editedImages.clear()
+    context.app.unmount()
+  }
 })
 
 test('换图后使用新定位目标并忽略旧定位回调', async () => {
