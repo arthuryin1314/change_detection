@@ -26,6 +26,16 @@ function deletionTimeout(config) {
   return new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, config)
 }
 
+function gatewayError(config, status) {
+  return new AxiosError(
+    `Request failed with status code ${status}`,
+    AxiosError.ERR_BAD_RESPONSE,
+    config,
+    undefined,
+    { status, data: '<h1>Gateway error</h1>', headers: {}, config },
+  )
+}
+
 function findRetry(root) {
   return find(root, node => node.tag === 'button' && textContent(node).trim() === '重新核实')
 }
@@ -47,13 +57,7 @@ async function mountAccount(context, respond, initialProfile = account) {
 
 for (const [failure, timeout] of [
   ['超时', deletionTimeout],
-  ['收到网关 504 响应', config => new AxiosError(
-    'Request failed with status code 504',
-    AxiosError.ERR_BAD_RESPONSE,
-    config,
-    undefined,
-    { status: 504, data: '<h1>Gateway Timeout</h1>', headers: {}, config },
-  )],
+  ['收到网关 504 响应', config => gatewayError(config, 504)],
 ]) {
   test(`注销${failure}后立即提示，并发起一次新的用户资料请求，资料有效仍保持登录`, async context => {
     const verification = Promise.withResolvers()
@@ -108,6 +112,30 @@ test('自动核实遇网络错误可手动核实，连续点击只发送一次�
   assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.deepEqual(warnings, ['注销结果未确认'])
   assert.deepEqual(errors, [])
+})
+
+test('再注销时发生网络错误仍可手动核实先前未确认的注销结果', async context => {
+  let deletionAttempts = 0
+  let verificationAttempts = 0
+  const { choose, requests, root, router, storage } = await mountAccount(context, config => {
+    if (config.method === 'delete' && ++deletionAttempts === 1) throw deletionTimeout(config)
+    if (config.method === 'get' && ++verificationAttempts === 2) return account
+    throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+  })
+
+  await choose('deleteUser')
+  await choose('deleteUser')
+  await nextTick()
+
+  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath])
+  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(errors, ['注销失败，请检查网络后重试'])
+  await findRetry(root).onClick()
+  await nextTick()
+  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath, profilePath])
+  assert.match(textContent(root), /当前登录仍有效/)
+  assert.deepEqual(JSON.parse(storage.get('users')), session)
+  assert.equal(router.currentRoute.value.path, '/')
 })
 
 test('主动再次注销等待期间禁止重复操作，收到 409 后只显示公开原因', async context => {
@@ -190,6 +218,20 @@ for (const [command, path, label] of [
     assert.deepEqual(errors, [`${label}失败，请检查网络后重试`])
     assert.deepEqual(infos, [])
     assert.deepEqual(successes, [])
+    assert.deepEqual(JSON.parse(storage.get('users')), session)
+    assert.equal(router.currentRoute.value.path, '/')
+  })
+
+  test(`${label}遇无公开原因的网关错误，显示中文失败反馈`, async context => {
+    const { choose, requests, router, storage } = await mountAccount(context, config => {
+      throw gatewayError(config, command === 'logout' ? 503 : 500)
+    })
+
+    await choose(command)
+
+    assert.deepEqual(requests, [profilePath, path])
+    assert.deepEqual(errors, [`${label}失败，请稍后重试`])
+    assert.deepEqual([...infos, ...warnings, ...successes], [])
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
   })

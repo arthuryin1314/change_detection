@@ -5,7 +5,7 @@ export interface ApiErrorPayload {
   detail?: string | Array<{ msg?: string }>
 }
 
-export function getApiErrorMessage(error: unknown, fallback: string): string {
+export function getApiErrorResponseMessage(error: unknown): string | undefined {
   if (isAxiosError<ApiErrorPayload>(error)) {
     const data = error.response?.data
     if (typeof data?.message === 'string') return data.message
@@ -14,5 +14,10 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
       return data.detail[0].msg
     }
   }
+}
+
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  const message = getApiErrorResponseMessage(error)
+  if (message !== undefined) return message
   return error instanceof Error && error.message ? error.message : fallback
 }

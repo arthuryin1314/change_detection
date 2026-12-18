@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { logout } from '@/api/auth/authentication'
 import { deleteUser, verifyCurrentSession } from '@/api/user/accounts'
 import { useUsersStore } from '@/stores/users'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorResponseMessage } from '@/utils/http/apiError'
 import { redirectToLogin } from '@/utils/http/request'
 
 type Verification = 'checking' | 'valid' | 'unavailable'
@@ -66,26 +66,27 @@ export function accountActions() {
     try {
       if (!await confirmEndSession(deleting, sessionVersion) ||
           users.sessionVersion !== sessionVersion) return
-      if (deleting) verification.value = undefined
       try {
         await (deleting ? deleteUser() : logout())
       } catch (error) {
         if (!isAxiosError(error)) throw error
         if (users.sessionVersion !== sessionVersion) return
+        const status = error.response?.status
         const timedOut = error.code === AxiosError.ECONNABORTED ||
           error.code === AxiosError.ETIMEDOUT ||
-          error.response?.status === 504
+          status === 504
         if (deleting && timedOut) {
           ElMessage.warning('注销结果未确认')
           await verifySession(sessionVersion)
         } else {
+          if (deleting && (status === 403 || status === 409)) verification.value = undefined
           const action = deleting ? '注销' : '退出登录'
           const advice = error.code === AxiosError.ERR_NETWORK ? '请检查网络后重试' : '请稍后重试'
           const fallback = `${action}失败，${advice}`
-          const message = error.response || error.code === AxiosError.ERR_BAD_RESPONSE
-            ? getApiErrorMessage(error, fallback)
-            : fallback
-          ElMessage.error(message)
+          const message = !error.response && error.code === AxiosError.ERR_BAD_RESPONSE
+            ? error.message
+            : getApiErrorResponseMessage(error)
+          ElMessage.error(message || fallback)
         }
         return
       }
