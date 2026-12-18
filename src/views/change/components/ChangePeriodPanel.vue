@@ -25,9 +25,10 @@ const isBusy = computed(() => (
   (!props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing'))
   || props.state.kind === 'calculating'
 ))
-const canRefresh = computed(() => (
-  props.selectedImage !== null && props.modelSelected && !props.queryPaused && !isBusy.value && props.state.kind !== 'failed'
-))
+const canRefresh = computed(() => {
+  const { kind } = props.state
+  return kind === 'ready' || kind === 'area-failed' || (kind === 'prepared' && !props.queryPaused)
+})
 const selectedImageId = computed(() => (
   props.selectedImage === null ? null : props.selectedImage.id
 ))

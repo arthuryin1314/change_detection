@@ -339,6 +339,16 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
     assert.equal(context.detectButton().disabled, false)
     assert.match(text(context.detectButton()), /重新提交/)
     assert.deepEqual(runtime.messages, [])
+
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    modelSelect['onUpdate:modelValue'](10)
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    assert.match(text(context.detectButton()), /重新提交/)
+
     t.mock.timers.tick(60_000)
     await flush()
     assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
@@ -380,6 +390,8 @@ test('换图后忽略旧请求的迟到失败，不弹出过期提示', async ()
     runtime.selectors[1]({ id: 3, image_name: '新的变化后' })
     await flush()
     assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
+    const periodPanels = nodes(context.root).filter(node => node.class === 'period-panel')
+    assert.deepEqual(periodPanels.map(panel => nodes(panel).find(node => node.tag === 'el-button').disabled), [true, true])
     pending.reject(unavailable())
     await flush()
     assert.deepEqual(runtime.messages, [])
@@ -429,6 +441,8 @@ test('202 重放失败任务显示服务端逐期错误，重试使用原任务�
     await flush()
     assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
 
+    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    await flush()
     await context.detect()
     assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
       ['POST', '/change-results'], ['POST', `/change-results/${submitted.request_id}/retry`],

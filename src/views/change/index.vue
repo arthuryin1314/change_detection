@@ -210,6 +210,13 @@ onBeforeUnmount(() => {
     >
       两期影像不能选择同一条记录，请重新选择。
     </p>
+    <p
+      v-if="sessionView.modelUnavailable"
+      class="model-unavailable"
+      role="status"
+    >
+      当前无法选用原模型。提交新任务前，请选择可用模型。
+    </p>
 
     <ChangeMatrixPanel
       :state="sessionView.change"
@@ -332,7 +339,8 @@ h1 {
   gap: 20px;
 }
 
-.image-selection-error {
+.image-selection-error,
+.model-unavailable {
   max-width: 1500px;
   margin: 16px auto 0;
   color: #b42318;

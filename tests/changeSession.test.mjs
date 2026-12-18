@@ -771,6 +771,43 @@ test('处理中任务按用户写入 sessionStorage，重新创建同用户会�
   otherUser.session.destroy()
 })
 
+for (const paused of [false, true]) {
+  test(`恢复${paused ? '暂停' : '运行中'}任务时，目录缺少原模型仍可查询原编号`, async () => {
+    const first = setup({ getImpl: async () => { throw queryHttpError(404) } })
+    await selectInputs(first.session)
+    await first.session.detectChange()
+    const requestId = first.calls.create[0].request_id
+    if (paused) await first.scheduler.runNext()
+    first.session.destroy()
+
+    const restored = setup({ storage: first.storage })
+    restored.api.getModelList = async params => ({
+      items: [modelB], total: 1, page: params.page, pageSize: params.pageSize,
+    })
+    await restored.session.loadModels()
+    const view = restored.session.view.value
+    assert.deepEqual(view.models.map(model => model.id), [11])
+    assert.equal(view.selectedModelId, 10)
+    assert.equal(view.beforeImage.id, 1)
+    assert.equal(view.afterImage.id, 2)
+    assert.equal(view.change.requestId, requestId)
+    assert.equal(view.canDetectChange, false)
+    await restored.session.detectChange()
+    assert.deepEqual(restored.calls.create, [])
+    assert.deepEqual(restored.calls.retry, [])
+    assert.deepEqual(restored.calls.get, [])
+
+    if (paused) {
+      assert.equal(restored.scheduler.tasks.size, 0)
+      await restored.session.refreshChange()
+    } else {
+      await restored.scheduler.runNext()
+    }
+    assert.deepEqual(restored.calls.get, [requestId])
+    assert.equal(restored.session.view.value.change.kind, 'ready')
+  })
+}
+
 test('切换输入会取消旧轮询、清除恢复记录并忽略迟到结果', async () => {
   const pending = Promise.withResolvers()
   const context = setup({
@@ -787,6 +824,35 @@ test('切换输入会取消旧轮询、清除恢复记录并忽略迟到结果',
   assert.equal(context.session.view.value.change.kind, 'idle')
   assert.equal(context.session.view.value.after.kind, 'empty')
   assert.equal(context.storage.values.has('change-analysis:7'), false)
+  assert.equal(context.scheduler.tasks.size, 0)
+})
+
+test('切换模型后，旧模型迟到的结果不会覆盖新模型的成功结果', async () => {
+  const pending = Promise.withResolvers()
+  const context = setup({
+    createImpl: async payload => payload.model_id === 10
+      ? processingChange(payload.request_id)
+      : { ...succeededChange(payload.request_id), inputs: payload, result_id: 151 },
+    getImpl: async () => pending.promise,
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const originalRequestId = context.calls.create[0].request_id
+  const polling = context.scheduler.runNext()
+
+  await context.session.selectModel(11)
+  await context.session.detectChange()
+  const newRequestId = context.calls.create[1].request_id
+  assert.notEqual(newRequestId, originalRequestId)
+  pending.resolve(succeededChange(originalRequestId))
+  await polling
+
+  const view = context.session.view.value
+  assert.equal(view.selectedModelId, 11)
+  assert.equal(view.change.kind, 'ready')
+  assert.equal(view.change.requestId, newRequestId)
+  assert.equal(view.lastSuccessfulReport.changeResultId, 151)
+  assert.deepEqual(context.calls.get, [originalRequestId])
   assert.equal(context.scheduler.tasks.size, 0)
 })
 

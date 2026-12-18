@@ -105,6 +105,7 @@ export interface ChangeSessionView {
   afterImage: ImageRecord | null
   unit: AreaUnit
   isLoadingModels: boolean
+  modelUnavailable: boolean
   before: ChangePeriodState
   after: ChangePeriodState
   change: ChangeMatrixState
@@ -241,6 +242,8 @@ function parseFailure(error: unknown, fallback: string): {
   taskFailed: boolean
   requestId: string | undefined
   timedOut: boolean
+  queryRetryable: boolean
+  submissionUnconfirmed: boolean
 } {
   if (!isAxiosError(error)) {
     return {
@@ -252,33 +255,33 @@ function parseFailure(error: unknown, fallback: string): {
       taskFailed: false,
       requestId: undefined,
       timedOut: false,
+      queryRetryable: false,
+      submissionUnconfirmed: false,
     }
   }
   const envelope = error.response?.data as {
     message?: string
     data?: ChangeResultErrorData
   } | undefined
+  const errorCode = envelope?.data?.error_code || null
+  const status = error.response?.status ?? null
+  const taskFailed = envelope?.data?.status === 'FAILED'
+  const timedOut = error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || status === 504
+  const rejected = taskFailed || errorCode === 'CHANGE_DETECTION_DISABLED' || errorCode === 'INFERENCE_UNAVAILABLE'
   return {
     reason: envelope?.message || getApiErrorMessage(error, fallback),
-    errorCode: envelope?.data?.error_code || null,
+    errorCode,
     retryable: envelope?.data?.retryable === true,
     periods: envelope?.data?.periods,
-    status: error.response?.status || null,
-    taskFailed: envelope?.data?.status === 'FAILED',
+    status,
+    taskFailed,
     requestId: envelope?.data?.request_id,
-    timedOut: error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || error.response?.status === 504,
+    timedOut,
+    queryRetryable: status === null
+      ? timedOut || error.code === 'ERR_NETWORK' || error.code === 'ECONNRESET'
+      : [500, 502, 503, 504].includes(status),
+    submissionUnconfirmed: !rejected && (status === null || status >= 500),
   }
-}
-
-function isRetryableQueryError(error: unknown): boolean {
-  if (!isAxiosError(error)) return false
-  if (error.response !== undefined) {
-    return [500, 502, 503, 504].includes(error.response.status)
-  }
-  return error.code === 'ERR_NETWORK'
-    || error.code === 'ECONNABORTED'
-    || error.code === 'ETIMEDOUT'
-    || error.code === 'ECONNRESET'
 }
 
 function isStoredJob(value: unknown): value is StoredJob {
@@ -324,6 +327,7 @@ export function createChangeSession(
     const after = slots.after.image.value
     return before !== null && after !== null && before.id === after.id
   })
+  const selectedModelAvailable = computed(() => models.value.some(model => model.id === selectedModelId.value))
 
   const view = computed<ChangeSessionView>(() => ({
     models: models.value,
@@ -332,10 +336,11 @@ export function createChangeSession(
     afterImage: slots.after.image.value,
     unit: unit.value,
     isLoadingModels: isLoadingModels.value,
+    modelUnavailable: !isLoadingModels.value && selectedModelId.value !== null && !selectedModelAvailable.value,
     before: slots.before.state.value,
     after: slots.after.state.value,
     change: change.value,
-    canDetectChange: currentInputs() !== null && !sameImageSelected.value
+    canDetectChange: selectedModelAvailable.value && currentInputs() !== null && !sameImageSelected.value
       && change.value.kind !== 'calculating' && change.value.kind !== 'confirming',
     sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
@@ -631,7 +636,7 @@ export function createChangeSession(
         return
       }
       job.queryFailures += 1
-      if (!confirmSubmission && isRetryableQueryError(error) && job.queryFailures <= MAX_QUERY_RETRIES) {
+      if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
         change.value = {
           kind: 'confirming',
@@ -658,8 +663,7 @@ export function createChangeSession(
       if (destroyed) return
       models.value = modelItems
       if (
-        selectedModelId.value !== null
-        && !models.value.some(model => model.id === selectedModelId.value)
+        activeJob === null && selectedModelId.value !== null && !selectedModelAvailable.value
       ) {
         selectedModelId.value = null
         slots.before.image.value = null
@@ -672,6 +676,7 @@ export function createChangeSession(
   }
 
   async function selectModel(modelId: number | null): Promise<void> {
+    if (modelId === selectedModelId.value) return
     if (modelId !== null && !models.value.some(model => model.id === modelId)) {
       throw new Error('所选模型不在当前目录中')
     }
@@ -683,6 +688,7 @@ export function createChangeSession(
     period: ChangePeriod,
     image: ImageRecord | null,
   ): Promise<void> {
+    if (image?.id === slots[period].image.value?.id) return
     clearForSelectionChange()
     slots[period].image.value = image
   }
@@ -768,10 +774,7 @@ export function createChangeSession(
         pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
-      const rejected = failure.taskFailed
-        || failure.errorCode === 'CHANGE_DETECTION_DISABLED'
-        || failure.errorCode === 'INFERENCE_UNAVAILABLE'
-      if (isAxiosError(error) && !rejected && (failure.status === null || failure.status >= 500)) {
+      if (failure.submissionUnconfirmed) {
         const reason = failure.timedOut ? '提交超时，任务受理状态未确认' : '任务受理状态未确认'
         change.value = {
           kind: 'confirming',
