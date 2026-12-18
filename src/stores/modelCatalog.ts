@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowReactive } from 'vue'
+import { shallowReactive } from 'vue'
 import { getProductionModels } from '@/api/model/productionCatalog'
 import type { ModelBusiness } from '@/types/model/catalog'
 import type { ProductionCatalog } from '@/types/model/productionCatalog'
+
+const businesses = ['land-cover', 'binary-change'] as const
 
 export const useModelCatalogStore = defineStore('modelCatalog', () => {
   const catalogs = shallowReactive<Record<ModelBusiness, ProductionCatalog>>({
@@ -40,8 +42,14 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
   }
 
   function reset(): void {
-    invalidate('land-cover')
-    invalidate('binary-change')
+    for (const business of businesses) invalidate(business)
+  }
+
+  function refreshAfterProductionChange(): void {
+    reset()
+    for (const business of businesses) {
+      if (readers[business] > 0) void refresh(business)
+    }
   }
 
   function subscribe(business: ModelBusiness): () => void {
@@ -52,29 +60,5 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     }
   }
 
-  return { catalogs, refresh, reset, subscribe }
+  return { catalogs, refresh, refreshAfterProductionChange, reset, subscribe }
 })
-
-export function useProductionCatalog(business: ModelBusiness) {
-  const store = useModelCatalogStore()
-  const catalog = computed(() => store.catalogs[business])
-  const refresh = () => store.refresh(business)
-  let unsubscribe: (() => void) | undefined
-
-  function enter(): void {
-    if (unsubscribe !== undefined) return
-    unsubscribe = store.subscribe(business)
-    void refresh()
-  }
-
-  function leave(): void {
-    unsubscribe?.()
-    unsubscribe = undefined
-  }
-
-  onMounted(enter)
-  onActivated(enter)
-  onDeactivated(leave)
-  onBeforeUnmount(leave)
-  return { catalog, refresh }
-}

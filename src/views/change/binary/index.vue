@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { useProductionCatalog } from '@/stores/modelCatalog'
+import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'

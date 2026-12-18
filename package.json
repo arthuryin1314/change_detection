@@ -15,7 +15,7 @@
     "test:identification-session": "node --test tests/identification/identificationSession.test.mjs",
     "test:vite-proxy": "node --test tests/config/viteProxy.test.mjs",
     "test:compare-session": "node --test tests/compare/compareSession.test.mjs",
-    "test:model-catalog": "node --test --test-concurrency=1 tests/model/modelCatalogPage.test.mjs tests/model/modelUpload.test.mjs tests/model/modelVersions.test.mjs",
+    "test:model-catalog": "node --test --test-concurrency=1 tests/model/modelCatalogPage.test.mjs tests/model/modelUpload.test.mjs tests/model/modelVersions.test.mjs tests/model/productionCatalog.test.mjs",
     "test:map": "node --import jiti/register --test tests/map/openlayers.test.mjs",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview",

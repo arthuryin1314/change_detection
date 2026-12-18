@@ -9,7 +9,7 @@ import {
   getChangeResult,
   retryChangeResult,
 } from '@/api/change/classification'
-import { useProductionCatalog } from '@/stores/modelCatalog'
+import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'

@@ -14,7 +14,7 @@ import {
   getIdentificationResult,
   renderIdentificationResult,
 } from '@/api/identification/results'
-import { useProductionCatalog } from '@/stores/modelCatalog'
+import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'

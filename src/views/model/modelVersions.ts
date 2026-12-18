@@ -86,7 +86,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
     try {
       if (action === 'production') await setProductionVersion(modelId, version.id)
       else await offlineModelVersion(modelId, version.id)
-      modelCatalog.reset()
+      modelCatalog.refreshAfterProductionChange()
       if (!stopped) {
         changed()
         await refresh()

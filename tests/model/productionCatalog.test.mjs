@@ -237,12 +237,16 @@ test('T04-07 管理员上架、切换和下架后，业务页返回时读取对�
   const active = shallowRef(true)
   const versions = [version, { ...version, id: 21, version: 'v2' }]
   const mutations = []
+  const reads = []
   let production = null
-  respond = ({ url, method }) => {
+  respond = ({ url, method, params }) => {
     if (url === '/images') return emptyImages
-    if (url === '/models/list') return catalog(production === null ? [] : [{
-      ...landModel, version: versions.find(record => record.id === production), production_version_id: production,
-    }])
+    if (url === '/models/list') {
+      reads.push(params.business)
+      return catalog(production === null ? [] : [{
+        ...landModel, version: versions.find(record => record.id === production), production_version_id: production,
+      }])
+    }
     if (url === '/models/10/versions') return { production_version_id: production, items: structuredClone(versions) }
     if (url.endsWith('/diagnostics')) return {
       version_id: 20, version: 'v1', status: 'AVAILABLE', image_digest: 'test-image', identity: {}, attempts: [],
@@ -262,23 +266,69 @@ test('T04-07 管理员上架、切换和下架后，业务页返回时读取对�
   assert.deepEqual(models(root), [])
 
   async function change(versionLabel, action, currentOptions) {
+    const priorReads = reads.length
     const actions = nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === action)
     const target = versionLabel === 'v1' ? actions[0] : actions.at(-1)
     assert.equal(target.disabled, false)
     target.onClick()
     await flush()
-    assert.deepEqual(models(root), [])
-    active.value = false
-    await flush()
-    active.value = true
-    await flush()
+    if (!active.value) {
+      assert.equal(reads.length, priorReads)
+      active.value = true
+      await flush()
+    }
+    assert.deepEqual(reads.slice(priorReads), ['land-cover'])
     assert.deepEqual(models(root), currentOptions)
   }
 
+  active.value = false
+  await flush()
   await change('v1', '设为生产版本', [[10, '地物模型 · v1']])
   await change('v2', '设为生产版本', [[10, '地物模型 · v2']])
   await change('v2', '下线版本', [])
   assert.deepEqual(mutations, [[20, 'production'], [21, 'production'], [21, 'offline']])
+})
+
+test('T04-07 返回业务页时管理操作仍在途，成功回包后重读活跃目录并拒绝写入旧响应', async t => {
+  const managing = shallowRef(false)
+  const change = Promise.withResolvers()
+  const oldRead = Promise.withResolvers()
+  const nextVersion = { ...version, id: 21, version: 'v2' }
+  let production = version
+  let reads = 0
+  respond = ({ url, method }) => {
+    if (url === '/images') return emptyImages
+    if (url === '/models/list') {
+      reads++
+      if (reads === 2) return oldRead.promise
+      return catalog([{ ...landModel, version: production, production_version_id: production.id }])
+    }
+    if (url === '/models/10/versions') return { production_version_id: production.id, items: [version, nextVersion] }
+    if (url.endsWith('/diagnostics')) return { version_id: 20, version: 'v1', status: 'AVAILABLE', identity: {}, attempts: [] }
+    assert.equal(method, 'post')
+    assert.equal(url, '/models/10/versions/21/production')
+    return change.promise
+  }
+  const { root } = mount(t, () => managing.value
+    ? h(ModelVersions, { modelId: 10, modelName: '地物模型', canManage: true }) : h(Identification))
+  await flush()
+  assert.deepEqual(models(root), [[10, '地物模型 · v1']])
+
+  managing.value = true
+  await flush()
+  button(root, '设为生产版本').onClick()
+  await flush()
+  managing.value = false
+  await flush()
+  assert.equal(reads, 2)
+
+  production = nextVersion
+  change.resolve({ production_version_id: nextVersion.id })
+  await flush()
+  oldRead.resolve(catalog([landModel]))
+  await flush()
+  assert.equal(reads, 3)
+  assert.deepEqual(models(root), [[10, '地物模型 · v2']])
 })
 
 test('T04-07 二值页卸载并重新打开后，不复用离开前仍在途的目录', async t => {
