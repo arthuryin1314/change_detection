@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
@@ -80,6 +81,7 @@ async function mount(models = [availableModel]) {
   }
   const root = { children: [] }
   const app = renderer.createApp(Page)
+  app.use(createPinia())
   for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])

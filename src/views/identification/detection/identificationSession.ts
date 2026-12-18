@@ -5,8 +5,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
-import { getProductionModels } from '@/api/model/productionCatalog'
-import type { ProductionModel } from '@/types/model/productionCatalog'
+import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import {
   buildClassificationRenderParams,
   createClassificationImageSource,
@@ -20,7 +19,7 @@ import type {
   IdentificationResultReference,
   RenderIdentificationResultParams,
 } from '@/types/identification/results'
-import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model/catalog'
+import type { ModelRecord } from '@/types/model/catalog'
 
 export type LegendName =
   | 'buildingStructure'
@@ -38,7 +37,7 @@ export interface InferenceSize {
 
 export interface IdentificationSessionApi {
   queryImages: (query: ImageQuery) => Promise<ImagePage>
-  getModelList: (params: ModelListParams) => Promise<ModelListData>
+  modelCatalog: () => ProductionCatalog
   createIdentificationResult: (
     payload: CreateIdentificationResultPayload,
   ) => Promise<IdentificationResultReference>
@@ -99,6 +98,8 @@ export interface IdentificationSessionView {
   models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
+  canIdentify: boolean
+  modelUnavailable: boolean
   checkedLegends: LegendName[]
   resultOpacity: number
   imageCenter: Coordinate
@@ -112,7 +113,7 @@ export interface IdentificationSessionView {
 export interface IdentificationSession {
   readonly state: Readonly<Ref<IdentificationSessionState>>
   readonly view: ComputedRef<IdentificationSessionView>
-  loadCatalogs(): Promise<void>
+  loadImages(): Promise<void>
   attachMap(map: Map): void
   selectImage(imageId: number | null): void
   selectModel(modelId: number | null): void
@@ -245,7 +246,6 @@ export function createIdentificationSession(
 ): IdentificationSession {
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
-  const models = ref<ProductionModel[]>([])
   const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
   const resultOpacity = shallowRef(0.7)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
@@ -267,6 +267,8 @@ export function createIdentificationSession(
     const model = selectedModel()
     return model === null ? null : model.id
   })
+  const selectedProductionModel = computed(() => api.modelCatalog().status === 'ready'
+    ? api.modelCatalog().models.find(model => model.id === selectedModelId.value) : undefined)
   const hasResult = computed(() => state.value.kind === 'result')
   const isIdentifying = computed(() => state.value.kind === 'identifying')
   const identificationStatus = computed(() => {
@@ -276,9 +278,11 @@ export function createIdentificationSession(
   })
   const view = computed<IdentificationSessionView>(() => ({
     images: images.value,
-    models: models.value,
+    models: api.modelCatalog().models,
     selectedImageId: selectedImageId.value,
     selectedModelId: selectedModelId.value,
+    canIdentify: selectedImageId.value !== null && selectedProductionModel.value !== undefined && !isIdentifying.value,
+    modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && selectedProductionModel.value === undefined,
     checkedLegends: checkedLegendState.value,
     resultOpacity: resultOpacity.value,
     imageCenter: imageCenter.value,
@@ -417,17 +421,11 @@ export function createIdentificationSession(
     }
   }
 
-  async function loadCatalogs(): Promise<void> {
+  async function loadImages(): Promise<void> {
     ensureActive()
-    const catalogRequestSeq = requestSeq
-    const isCurrent = () => catalogRequestSeq === requestSeq && state.value.kind !== 'destroyed'
-    const [imagePage, modelItems] = await Promise.all([
-      api.queryImages({ page: 1, pageSize: 100 }),
-      getProductionModels('land-cover', api.getModelList, isCurrent),
-    ])
-    if (!isCurrent()) return
+    const imagePage = await api.queryImages({ page: 1, pageSize: 100 })
+    if (state.value.kind === 'destroyed') return
     images.value = imagePage.items
-    models.value = modelItems
   }
 
   function selectImage(imageId: number | null): void {
@@ -449,7 +447,7 @@ export function createIdentificationSession(
 
   function selectModel(modelId: number | null): void {
     ensureActive()
-    const model = modelId === null ? null : findModel(models.value, modelId)
+    const model = modelId === null ? null : findModel(api.modelCatalog().models, modelId)
     const image = selectedImage()
     invalidate()
     releaseResultImage()
@@ -504,7 +502,9 @@ export function createIdentificationSession(
     }
 
     const image = current.image
-    const model = current.model
+    const productionModel = selectedProductionModel.value
+    if (productionModel === undefined) throw new IdentificationSessionError('所选模型已不可调用或目录正在更新，请重新选择模型')
+    const model = productionModel
     const imageBbox = current.bbox
     const size = current.inferenceSize
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
@@ -618,13 +618,12 @@ export function createIdentificationSession(
     currentMap = null
     state.value = { kind: 'destroyed' }
     images.value = []
-    models.value = []
   }
 
   return {
     state,
     view,
-    loadCatalogs,
+    loadImages,
     attachMap,
     selectImage,
     selectModel,

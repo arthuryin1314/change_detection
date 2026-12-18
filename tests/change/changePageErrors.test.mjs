@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import axios from 'axios'
+import { createPinia } from 'pinia'
 import { defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
@@ -95,6 +96,7 @@ async function mount(create, { query, retry, cached = false } = {}) {
   const app = renderer.createApp(cached ? {
     render: () => h(KeepAlive, null, { default: () => active.value ? h(CachedParent) : null }),
   } : Page)
+  app.use(createPinia())
   for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])

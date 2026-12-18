@@ -1,10 +1,12 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { isAxiosError } from 'axios'
 import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
+import { useModelCatalogStore } from '@/stores/modelCatalog'
 import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model/catalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 
 export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
+  const modelCatalog = useModelCatalogStore()
   const productionVersionId = shallowRef<number | null>(null)
   const changing = shallowRef(false)
   const versions = shallowRef<ModelVersionSummary[]>([])
@@ -84,6 +86,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
     try {
       if (action === 'production') await setProductionVersion(modelId, version.id)
       else await offlineModelVersion(modelId, version.id)
+      modelCatalog.reset()
       if (!stopped) {
         changed()
         await refresh()

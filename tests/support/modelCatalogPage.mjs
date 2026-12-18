@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import { transformWithEsbuild } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
+import { createPinia } from 'pinia'
 import { defineComponent, h, inject, nextTick, provide } from 'vue'
 import { createTestServer } from './vite.mjs'
 import { renderer } from './vueRenderer.mjs'
@@ -90,6 +91,7 @@ async function mount(admin = false) {
   }
   const root = { children: [] }
   const app = renderer.createApp(Page)
+  app.use(createPinia())
   for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])

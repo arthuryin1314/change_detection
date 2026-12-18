@@ -196,6 +196,7 @@ function setup({
   scheduler = new ManualScheduler(),
   storage = new MemoryStorage(),
   userId = 7,
+  models = [modelA, modelB],
 } = {}) {
   const calls = {
     create: [],
@@ -204,12 +205,7 @@ function setup({
     area: [],
   }
   const api = {
-    getModelList: async params => ({
-      items: [modelA, modelB],
-      total: 2,
-      page: params.page,
-      pageSize: params.pageSize,
-    }),
+    modelCatalog: () => ({ models, status: 'ready' }),
     createChangeResult: async payload => {
       calls.create.push(payload)
       return createImpl === undefined
@@ -243,11 +239,10 @@ function setup({
     },
   }
   const session = createChangeSession(api, { userId, scheduler, storage })
-  return { session, scheduler, storage, calls, api }
+  return { session, scheduler, storage, calls }
 }
 
 async function selectInputs(session) {
-  await session.loadModels()
   await session.selectModel(10)
   await session.selectImage('before', beforeImage)
   await session.selectImage('after', afterImage)
@@ -285,53 +280,6 @@ test('选定共用模型和两期影像后即可一键检测，无需预先解�
   assert.equal(context.session.view.value.before.kind, 'empty')
   assert.equal(context.session.view.value.after.kind, 'empty')
   assert.equal(context.session.view.value.canDetectChange, true)
-})
-
-test('两期分别识别的变化入口排除技术可用的 LCD-Net，并保留可调用地物模型', async () => {
-  const context = setup()
-  const queries = []
-  context.api.getModelList = async query => {
-    queries.push(query)
-    return {
-      items: [
-        modelA,
-        { ...modelB, id: 63, model_name: 'LCD-Net', model_type: 'change-detection',
-          business_capabilities: [], version: { status: 'AVAILABLE' } },
-        { ...modelB, id: 64, model_type: 'change-detection', business_capabilities: ['land-cover'] },
-        { ...modelB, id: 65, business_capabilities: [] },
-      ],
-      total: 4, page: query.page, pageSize: query.pageSize, can_manage: false,
-    }
-  }
-  await context.session.loadModels()
-  assert.deepEqual(queries, [{ page: 1, pageSize: 100, modelType: 'land-cover', business: 'land-cover' }])
-  assert.deepEqual(context.session.view.value.models.map(model => model.id), [10])
-  context.session.destroy()
-})
-
-test('分类对比可选择第二页的生产模型，并在重载目录后保留选择', async () => {
-  const { session, api } = setup()
-  const catalog = Array.from({ length: 101 }, (_, index) => ({ ...modelA, id: index + 100 }))
-  catalog.push({ ...modelA, id: 201, business_capabilities: [] })
-  const pages = []
-  api.getModelList = async ({ page, pageSize }) => {
-    pages.push(page)
-    return {
-      items: catalog.slice((page - 1) * pageSize, page * pageSize),
-      total: catalog.length, page, pageSize, can_manage: false,
-    }
-  }
-
-  try {
-    await session.loadModels()
-    assert.equal(session.view.value.models.length, 101)
-    assert.deepEqual(pages, [1, 2])
-    await session.selectModel(200)
-    await session.loadModels()
-    assert.equal(session.view.value.selectedModelId, 200)
-  } finally {
-    session.destroy()
-  }
 })
 
 test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵和面积就绪', async () => {
@@ -478,7 +426,6 @@ test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查
   first.session.destroy()
 
   const restored = setup({ storage: first.storage })
-  await restored.session.loadModels()
   assert.equal(restored.session.view.value.selectedModelId, 10)
   assert.equal(restored.session.view.value.beforeImage.id, 1)
   assert.equal(restored.session.view.value.afterImage.id, 2)
@@ -776,11 +723,7 @@ for (const paused of [false, true]) {
     if (paused) await first.scheduler.runNext()
     first.session.destroy()
 
-    const restored = setup({ storage: first.storage })
-    restored.api.getModelList = async params => ({
-      items: [modelB], total: 1, page: params.page, pageSize: params.pageSize,
-    })
-    await restored.session.loadModels()
+    const restored = setup({ storage: first.storage, models: [modelB] })
     const view = restored.session.view.value
     assert.deepEqual(view.models.map(model => model.id), [11])
     assert.equal(view.selectedModelId, 10)

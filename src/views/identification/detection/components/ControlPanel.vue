@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import type { ProductionModel } from '@/types/model/productionCatalog'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -9,6 +8,8 @@ const props = defineProps<{
   models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
+  canIdentify: boolean
+  modelUnavailable: boolean
   isIdentifying: boolean
   identificationStatus: string
   identificationFailure: string | null
@@ -21,12 +22,6 @@ const emit = defineEmits<{
   identify: []
   clearResult: []
 }>()
-
-const canIdentify = computed(() => (
-  props.selectedImageId !== null
-  && props.selectedModelId !== null
-  && !props.isIdentifying
-))
 
 function handleImageChange(imageId: number | null) {
   emit('selectImage', imageId)
@@ -65,7 +60,7 @@ function identify() {
           />
         </el-select>
         <el-select
-          :model-value="props.selectedModelId"
+          :model-value="props.modelUnavailable ? null : props.selectedModelId"
           clearable
           :value-on-clear="null"
           placeholder="请选择模型"
@@ -80,6 +75,13 @@ function identify() {
           />
         </el-select>
       </div>
+      <p
+        v-if="props.modelUnavailable"
+        role="alert"
+        class="identification-failure"
+      >
+        所选模型已不可调用，请重新选择。
+      </p>
       <p
         v-if="props.isIdentifying"
         class="identification-status"
@@ -98,7 +100,7 @@ function identify() {
           type="primary"
           :icon="Pointer"
           :loading="props.isIdentifying"
-          :disabled="!canIdentify"
+          :disabled="!props.canIdentify"
           @click="identify"
         >
           地物识别

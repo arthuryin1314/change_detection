@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { getModelList } from '@/api/model/catalog'
-import { getProductionModels } from '@/api/model/productionCatalog'
+import { useProductionCatalog } from '@/stores/modelCatalog'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -11,19 +10,21 @@ import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDeta
 import { useBinaryChangeTask } from './binaryChangeTask'
 
 const router = useRouter()
+const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
 const { task, pending, submitting, requestError, submit, refresh, reset } = useBinaryChangeTask()
-const modelOptions = shallowRef<Array<{ id: number; label: string }>>([])
 const modelId = shallowRef<number | null>(null)
-const loadingModels = shallowRef(true)
-const modelError = shallowRef<string | null>(null)
+const modelError = computed(() => catalog.value.status === 'error'
+  ? getApiErrorMessage(catalog.value.error, '未能加载二值检测生产模型') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
-let mounted = true
 
 const formLocked = computed(() => submitting.value || pending.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
+const modelUnavailable = computed(() => catalog.value.status === 'ready' && modelId.value !== null
+  && !catalog.value.models.some(model => model.id === modelId.value))
 const input = computed<BinaryChangeInput | null>(() => {
-  if (before.value === null || after.value === null || modelId.value === null || isSameRecord.value) return null
+  if (before.value === null || after.value === null || modelId.value === null || isSameRecord.value
+    || catalog.value.status !== 'ready' || modelUnavailable.value) return null
   return { before_image_id: before.value.id, after_image_id: after.value.id, model_id: modelId.value }
 })
 
@@ -45,23 +46,6 @@ const taskFailure = computed(() => {
   return task.value.failure.message
 })
 
-async function loadModels(): Promise<void> {
-  loadingModels.value = true
-  modelError.value = null
-  try {
-    const models = await getProductionModels('binary-change', getModelList, () => mounted)
-    if (!mounted) return
-    modelOptions.value = models.map(model => ({
-      id: model.id,
-      label: `${model.model_name} · ${model.version.version}`,
-    }))
-  } catch (error) {
-    if (mounted) modelError.value = getApiErrorMessage(error, '未能加载二值检测生产模型')
-  } finally {
-    if (mounted) loadingModels.value = false
-  }
-}
-
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
   if (formLocked.value) return
   const selection = period === 'before' ? before : after
@@ -80,8 +64,6 @@ function start(): Promise<void> | void {
   if (input.value !== null) return submit(input.value)
 }
 
-onMounted(() => { void loadModels() })
-onBeforeUnmount(() => { mounted = false })
 </script>
 
 <template>
@@ -127,17 +109,17 @@ onBeforeUnmount(() => { mounted = false })
         <label class="model-control">
           <span>检测模型与生产版本</span>
           <el-select
-            :model-value="modelId"
+            :model-value="modelUnavailable ? null : modelId"
             :disabled="formLocked"
-            :loading="loadingModels"
+            :loading="catalog.status === 'loading'"
             placeholder="请选择检测模型"
             no-data-text="暂无可用生产模型"
             @update:model-value="selectModel"
           >
             <el-option
-              v-for="model in modelOptions"
+              v-for="model in catalog.models"
               :key="model.id"
-              :label="model.label"
+              :label="`${model.model_name} · ${model.version.version}`"
               :value="model.id"
             />
           </el-select>
@@ -160,6 +142,12 @@ onBeforeUnmount(() => { mounted = false })
           重新加载模型
         </el-button>
       </div>
+      <p
+        v-if="modelUnavailable"
+        role="alert"
+      >
+        所选模型已不可调用，请重新选择。
+      </p>
       <p
         v-if="isSameRecord"
         role="alert"

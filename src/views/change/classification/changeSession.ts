@@ -1,7 +1,6 @@
 import { isAxiosError } from 'axios'
-import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
-import { getProductionModels } from '@/api/model/productionCatalog'
-import type { ProductionModel } from '@/types/model/productionCatalog'
+import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
+import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import type {
   ChangeResultDetail,
   ChangeResultErrorData,
@@ -15,7 +14,6 @@ import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
 } from '@/types/identification/results'
-import type { ModelListData, ModelListParams } from '@/types/model/catalog'
 import type { AreaUnit } from '@/types/common'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 
@@ -58,7 +56,7 @@ export type ChangeMatrixState =
   | { kind: 'ready'; requestId: string; result: ChangeResultDetail }
 
 export interface ChangeSessionApi {
-  getModelList(params: ModelListParams): Promise<ModelListData>
+  modelCatalog(): ProductionCatalog
   calculateIdentificationResultAreas(
     resultId: string,
     identitySha256: string,
@@ -117,7 +115,6 @@ export interface ChangeSessionView {
 
 export interface ChangeSession {
   readonly view: ComputedRef<ChangeSessionView>
-  loadModels(): Promise<void>
   selectModel(modelId: number | null): Promise<void>
   selectImage(period: ChangePeriod, image: ImageRecord | null): Promise<void>
   refresh(period: ChangePeriod): Promise<void>
@@ -303,10 +300,8 @@ export function createChangeSession(
   api: ChangeSessionApi,
   options: ChangeSessionOptions = {},
 ): ChangeSession {
-  const models = ref<ProductionModel[]>([])
   const selectedModelId = shallowRef<number | null>(null)
   const unit = shallowRef<AreaUnit>('ha')
-  const isLoadingModels = shallowRef(false)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
   const slots: Record<ChangePeriod, PeriodSlot> = {
@@ -328,20 +323,21 @@ export function createChangeSession(
     const after = slots.after.image.value
     return before !== null && after !== null && before.id === after.id
   })
-  const selectedModelAvailable = computed(() => models.value.some(model => model.id === selectedModelId.value))
+  const selectedModelAvailable = computed(() => api.modelCatalog().models.some(model => model.id === selectedModelId.value))
 
   const view = computed<ChangeSessionView>(() => ({
-    models: models.value,
+    models: api.modelCatalog().models,
     selectedModelId: selectedModelId.value,
     beforeImage: slots.before.image.value,
     afterImage: slots.after.image.value,
     unit: unit.value,
-    isLoadingModels: isLoadingModels.value,
-    modelUnavailable: !isLoadingModels.value && selectedModelId.value !== null && !selectedModelAvailable.value,
+    isLoadingModels: api.modelCatalog().status === 'loading',
+    modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && !selectedModelAvailable.value,
     before: slots.before.state.value,
     after: slots.after.state.value,
     change: change.value,
-    canDetectChange: selectedModelAvailable.value && currentInputs() !== null && !sameImageSelected.value
+    canDetectChange: api.modelCatalog().status === 'ready' && selectedModelAvailable.value
+      && currentInputs() !== null && !sameImageSelected.value
       && change.value.kind !== 'calculating' && change.value.kind !== 'confirming',
     sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
@@ -657,28 +653,9 @@ export function createChangeSession(
     }
   }
 
-  async function loadModels(): Promise<void> {
-    isLoadingModels.value = true
-    try {
-      const modelItems = await getProductionModels('land-cover', api.getModelList, () => !destroyed)
-      if (destroyed) return
-      models.value = modelItems
-      if (
-        activeJob === null && selectedModelId.value !== null && !selectedModelAvailable.value
-      ) {
-        selectedModelId.value = null
-        slots.before.image.value = null
-        slots.after.image.value = null
-        clearForSelectionChange()
-      }
-    } finally {
-      if (!destroyed) isLoadingModels.value = false
-    }
-  }
-
   async function selectModel(modelId: number | null): Promise<void> {
     if (modelId === selectedModelId.value) return
-    if (modelId !== null && !models.value.some(model => model.id === modelId)) {
+    if (modelId !== null && !api.modelCatalog().models.some(model => model.id === modelId)) {
       throw new Error('所选模型不在当前目录中')
     }
     clearForSelectionChange()
@@ -869,7 +846,6 @@ export function createChangeSession(
 
   return {
     view,
-    loadModels,
     selectModel,
     selectImage,
     refresh,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identification/results'
@@ -9,7 +9,7 @@ import {
   getChangeResult,
   retryChangeResult,
 } from '@/api/change/classification'
-import { getModelList } from '@/api/model/catalog'
+import { useProductionCatalog } from '@/stores/modelCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
@@ -21,9 +21,10 @@ import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const usersStore = useUsersStore()
+const { catalog } = useProductionCatalog('land-cover')
 const router = useRouter()
 const sessionApi = {
-  getModelList,
+  modelCatalog: () => catalog.value,
   calculateIdentificationResultAreas,
   createChangeResult,
   retryChangeResult,
@@ -36,20 +37,9 @@ const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 let pageActive = true
 let needsSessionReset = false
 
-function loadModels(): void {
-  if (userId.value === undefined) return
-  const currentSession = session.value
-  currentSession.loadModels().catch(error => {
-    if (pageActive && currentSession === session.value) {
-      ElMessage.error(error instanceof Error ? error.message : '加载识别模型失败')
-    }
-  })
-}
-
 function resetSession(): void {
   session.value.destroy()
   session.value = createChangeSession(sessionApi, { userId: userId.value })
-  loadModels()
 }
 
 watch(userId, () => {
@@ -67,7 +57,7 @@ watch(() => sessionView.value.change, state => {
 })
 
 const selectedModelId = computed<number | null>({
-  get: () => sessionView.value.selectedModelId,
+  get: () => sessionView.value.modelUnavailable ? null : sessionView.value.selectedModelId,
   set: modelId => {
     session.value.selectModel(modelId).catch(error => {
       ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
@@ -106,7 +96,6 @@ function openReport(): void {
   }
 }
 
-onMounted(loadModels)
 onActivated(() => {
   pageActive = true
   if (needsSessionReset) {

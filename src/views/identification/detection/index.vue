@@ -14,7 +14,7 @@ import {
   getIdentificationResult,
   renderIdentificationResult,
 } from '@/api/identification/results'
-import { getModelList } from '@/api/model/catalog'
+import { useProductionCatalog } from '@/stores/modelCatalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
@@ -29,9 +29,10 @@ defineOptions({
 
 const map = shallowRef<Map | null>(null)
 const router = useRouter()
+const { catalog } = useProductionCatalog('land-cover')
 const session = createIdentificationSession({
   queryImages,
-  getModelList,
+  modelCatalog: () => catalog.value,
   createIdentificationResult,
   getIdentificationResult,
   renderIdentificationResult,
@@ -92,11 +93,9 @@ function identify() {
   })
 }
 
-function loadCatalogs() {
-  session.loadCatalogs().catch(() => undefined)
-}
-
-onMounted(loadCatalogs)
+onMounted(() => {
+  session.loadImages().catch(() => undefined)
+})
 
 onBeforeUnmount(() => {
   session.destroy()
@@ -133,6 +132,8 @@ onBeforeUnmount(() => {
       :models="sessionView.models"
       :selected-image-id="sessionView.selectedImageId"
       :selected-model-id="sessionView.selectedModelId"
+      :can-identify="sessionView.canIdentify"
+      :model-unavailable="sessionView.modelUnavailable"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"
       :identification-failure="sessionView.identificationFailure"

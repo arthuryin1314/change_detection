@@ -103,7 +103,6 @@ function setup(imageRecord = image) {
   const statusCalls = []
   const renderCalls = []
   const revokedUrls = []
-  let modelParams
   let createImpl = async () => ({ result_id: 'result-1', status: statuses[0] })
   let statuses = ['SUCCEEDED']
   let objectUrlSequence = 0
@@ -118,43 +117,7 @@ function setup(imageRecord = image) {
       pageSize: 100,
       totalPages: 1,
     }),
-    getModelList: async params => {
-      modelParams = params
-      return {
-        items: [
-          ...models,
-          {
-            id: 12,
-            model_name: '变化模型',
-            model_type: 'change-detection',
-            business_capabilities: [],
-            production_version_id: null,
-            version: { id: 3, status: 'AVAILABLE', version: 'v1' },
-            framework: 'PyTorch',
-            weight: 'change.pth',
-            model_file: 'change.py',
-            description: null,
-            update_date: null,
-          },
-          {
-            id: 13,
-            model_name: '仅技术可用的地物模型',
-            model_type: 'land-cover',
-            business_capabilities: [],
-            production_version_id: null,
-            version: { id: 4, status: 'AVAILABLE', version: 'v1' },
-            framework: 'PyTorch',
-            weight: 'land.onnx',
-            model_file: 'land.py',
-            description: null,
-            update_date: null,
-          },
-        ],
-        total: models.length + 2,
-        page: 1,
-        pageSize: 100,
-      }
-    },
+    modelCatalog: () => ({ models, status: 'ready' }),
     createIdentificationResult: payload => {
       createCalls.push(payload)
       return createImpl(payload)
@@ -185,9 +148,6 @@ function setup(imageRecord = image) {
     statusCalls,
     renderCalls,
     revokedUrls,
-    getModelParams() {
-      return modelParams
-    },
     getPollCount() {
       return pollCount
     },
@@ -205,7 +165,7 @@ function setup(imageRecord = image) {
 
 async function readySession(imageRecord = image) {
   const context = setup(imageRecord)
-  await context.session.loadCatalogs()
+  await context.session.loadImages()
   const map = fakeMap()
   context.session.attachMap(map)
   context.session.selectImage(1)
@@ -217,7 +177,7 @@ async function readySession(imageRecord = image) {
 test('识别会话要求先选择影像和模型', async () => {
   const context = setup()
   const { session } = context
-  await session.loadCatalogs()
+  await session.loadImages()
 
   assert.equal(session.view.value.selectedImageId, null)
   assert.equal(session.view.value.selectedModelId, null)
@@ -229,12 +189,6 @@ test('识别会话要求先选择影像和模型', async () => {
     'road',
   ])
   assert.deepEqual(session.view.value.models.map(model => model.id), [10, 11])
-  assert.deepEqual(context.getModelParams(), {
-    page: 1,
-    pageSize: 100,
-    modelType: 'land-cover',
-    business: 'land-cover',
-  })
   await assert.rejects(session.identify(), /影像/)
   session.selectImage(1)
   await assert.rejects(session.identify(), /模型/)
@@ -304,31 +258,6 @@ test('无 WMS 的影像仍按合法范围定位，且可识别并显示分类结
   assert.equal(context.map.layers.length, 1)
   assert.deepEqual(context.map.layers[0].getSource().getImageExtent(), image.bbox)
   context.session.destroy()
-})
-
-test('动态模型目录超过一页时仍可选择后续登记的生产模型', async () => {
-  const catalog = Array.from({ length: 101 }, (_, index) => ({ ...models[0], id: index + 100 }))
-  const pages = []
-  const unexpected = async () => { throw new Error('Unexpected inference request') }
-  const session = createIdentificationSession({
-    queryImages: async () => ({ items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }),
-    getModelList: async params => {
-      pages.push(params.page)
-      return {
-        items: catalog.slice((params.page - 1) * 100, params.page * 100),
-        total: 101, page: params.page, pageSize: 100, can_manage: false,
-      }
-    },
-    createIdentificationResult: unexpected,
-    getIdentificationResult: unexpected,
-    renderIdentificationResult: unexpected,
-  })
-  await session.loadCatalogs()
-  assert.equal(session.view.value.models.length, 101)
-  assert.deepEqual(pages, [1, 2])
-  session.selectModel(200)
-  assert.equal(session.view.value.selectedModelId, 200)
-  session.destroy()
 })
 
 test('识别结果生成中时持续轮询直到成功', async () => {

@@ -4,6 +4,7 @@ import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
@@ -42,6 +43,7 @@ const server = await createTestServer({
 function mount(Component, props) {
   const root = { children: [] }
   const app = renderer.createApp(Component, props)
+  app.use(createPinia())
   for (const name of ['el-button', 'el-select', 'el-option', 'el-alert']) {
     app.component(name, defineComponent({
       setup(_, { attrs, slots }) {

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { getUserInfo } from '@/api/user/accounts'
 import { useMapViewStore } from '@/stores/mapView'
+import { useModelCatalogStore } from '@/stores/modelCatalog'
 import { isUserIdentity } from '@/utils/auth/sessionResponse'
 import type { AuthResult } from '@/types/auth/authentication'
 import type { User } from '@/types/user/accounts'
@@ -30,6 +31,7 @@ function deserializeSession(raw: string): { token: string | null, userInfo: Stor
 
 export const useUsersStore = defineStore('users', () => {
   const mapViews = useMapViewStore()
+  const modelCatalog = useModelCatalogStore()
   const token = ref<string | null>(null)
   const userInfo = ref<StoredUser | null>(null)
   const sessionVersion = ref(0)
@@ -39,6 +41,7 @@ export const useUsersStore = defineStore('users', () => {
 
   function resetSessionWork(clearViews: boolean) {
     if (clearViews) mapViews.resetViews()
+    modelCatalog.reset()
     profileRequest = undefined
     profileLoaded.value = false
     profileLoading.value = false
