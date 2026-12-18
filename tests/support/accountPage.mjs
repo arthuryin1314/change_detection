@@ -21,8 +21,9 @@ test.after(() => {
 const boundaryModules = {
   '\0account-role-messages': `
     export const errors = []
+    export const warnings = []
     export const ElMessage = Object.assign(() => {}, {
-      success() {}, error(message) { errors.push(message) }, warning() {},
+      success() {}, error(message) { errors.push(message) }, warning(message) { warnings.push(message) },
     })
     export const ElMessageBox = {}
   `,
@@ -63,7 +64,7 @@ const { ElInput } = await server.ssrLoadModule('element-plus/es/components/input
 const { ElRadio, ElRadioGroup } = await server.ssrLoadModule('element-plus/es/components/radio/index.mjs')
 const { ID_INJECTION_KEY } = await server.ssrLoadModule('element-plus/es/hooks/use-id/index.mjs')
 
-const { errors, ElMessageBox } = await server.ssrLoadModule('\0account-role-messages')
+const { errors, warnings, ElMessageBox } = await server.ssrLoadModule('\0account-role-messages')
 const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router')
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
@@ -157,6 +158,7 @@ async function clickButton(root, label) {
 
 async function mountPage(context, page, path, adapter, storedSession, additionalLayoutRoutes = []) {
   errors.length = 0
+  warnings.length = 0
   const root = { children: [] }
   const storage = new Map(storedSession ? [['users', JSON.stringify(storedSession)]] : [])
   const pinia = createPinia().use(createPersistedState({
@@ -252,6 +254,7 @@ export {
   Layout,
   ForgotPassword,
   errors,
+  warnings,
   ElMessageBox,
   request,
   bindRouter,

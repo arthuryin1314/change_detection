@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RouterView } from 'vue-router'
-import { descendants, mountPage, textContent } from '../support/accountPage.mjs'
+import { descendants, mountPage, textContent, warnings } from '../support/accountPage.mjs'
 
 const member = { id: 9, username: 'Member', telNum: '13800000003', is_admin: false, phone_verified: false }
 const memberSession = { token: 'member-token', userInfo: member }
@@ -54,4 +54,25 @@ test('T04-11 仅配置管理员权限的新增路由在普通账号的侧栏隐�
 
   assert.equal(router.currentRoute.value.path, '/database')
   assert.doesNotMatch(textContent(root), /新增管理页/)
+  assert.deepEqual([...warnings], ['仅管理员可访问新增管理页'])
+})
+
+test('T04-11 用户管理保留原提示，缺少页面标题的管理子路由使用通用提示', async context => {
+  const { router } = await mountPage(context, RouterView, '/userManagement', config => {
+    assert.equal(config.url, '/users/info')
+    return member
+  }, memberSession, [{
+    path: '/fixture-section',
+    meta: { title: '管理业务' },
+    children: [{
+      path: 'untitled',
+      component: { render: () => null },
+      meta: { requiresAdmin: true },
+    }],
+  }])
+
+  assert.deepEqual([...warnings], ['仅管理员可访问用户管理'])
+  await router.push('/fixture-section/untitled')
+  assert.equal(router.currentRoute.value.path, '/database')
+  assert.deepEqual([...warnings], ['仅管理员可访问用户管理', '仅管理员可访问该页面'])
 })

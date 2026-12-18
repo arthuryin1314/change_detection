@@ -28,7 +28,8 @@ export function registerNavigationGuards(router: Router) {
     }
     if (users.sessionVersion !== sessionVersion) return false
     if (hasAdminAccess(users)) return
-    ElMessage.warning('仅管理员可访问用户管理')
+    const title = to.matched.at(-1)?.meta.title ?? '该页面'
+    ElMessage.warning(`仅管理员可访问${title}`)
     return '/database'
   })
 }
