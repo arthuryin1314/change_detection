@@ -44,30 +44,37 @@ async function mountAccount(context, respond, initialProfile = account) {
   return { ...page, requests, choose: command => menu.onCommand(command) }
 }
 
-test('注销超时立即提示，并发起一次新的用户资料请求，资料有效仍保持登录', async context => {
-  const verification = Promise.withResolvers()
-  const { choose, requests, root, router, storage } = await mountAccount(context, config => {
-    if (config.method === 'delete') throw deletionTimeout(config)
+for (const [failure, timeout] of [
+  ['超时', deletionTimeout],
+  ['收到网关 504 响应', config => new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+    status: 504, data: '<h1>Gateway Timeout</h1>', headers: {}, config,
+  })],
+]) {
+  test(`注销${failure}后立即提示，并发起一次新的用户资料请求，资料有效仍保持登录`, async context => {
+    const verification = Promise.withResolvers()
+    const { choose, requests, root, router, storage } = await mountAccount(context, config => {
+      if (config.method === 'delete') throw timeout(config)
+      assert.deepEqual(warnings, ['注销结果未确认'])
+      return verification.promise
+    })
+
+    const operation = choose('deleteUser')
+    await setImmediate()
     assert.deepEqual(warnings, ['注销结果未确认'])
-    return verification.promise
+    assert.deepEqual(errors, [])
+    assert.deepEqual(requests, [profilePath, deletePath, profilePath])
+    verification.resolve(account)
+    await operation
+    await nextTick()
+
+    assert.match(textContent(root), /当前登录仍有效/)
+    assert.doesNotMatch(textContent(root), /重新核实/)
+    assert.deepEqual(JSON.parse(storage.get('users')), session)
+    assert.equal(router.currentRoute.value.path, '/')
+    assert.deepEqual(requests, [profilePath, deletePath, profilePath])
+    assert.deepEqual(warnings, ['注销结果未确认'])
   })
-
-  const operation = choose('deleteUser')
-  await setImmediate()
-  assert.deepEqual(warnings, ['注销结果未确认'])
-  assert.deepEqual(errors, [])
-  assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-  verification.resolve(account)
-  await operation
-  await nextTick()
-
-  assert.match(textContent(root), /当前登录仍有效/)
-  assert.doesNotMatch(textContent(root), /重新核实/)
-  assert.deepEqual(JSON.parse(storage.get('users')), session)
-  assert.equal(router.currentRoute.value.path, '/')
-  assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-  assert.deepEqual(warnings, ['注销结果未确认'])
-})
+}
 
 test('自动核实遇网络错误可手动核实，连续点击只发送一次资料请求', async context => {
   const verification = Promise.withResolvers()
@@ -147,7 +154,10 @@ for (const [command, path, label] of [
 
   test(`确认${label}并收到成功回执时清理会话，返回登录页`, async context => {
     const receipt = command === 'logout' ? null : { id: 7, deleted_images: 2 }
-    const { choose, requests, root, router, storage } = await mountAccount(context, () => receipt)
+    const { choose, requests, root, router, storage } = await mountAccount(context, config => {
+      if (command === 'deleteUser') assert.equal(config.timeout, 60_000)
+      return receipt
+    })
     const menuItem = find(root, node => node.tag === 'el-dropdown-item' && node.command === command)
     assert.equal(textContent(menuItem).trim(), command === 'logout' ? '退出登录' : '注销账号')
 

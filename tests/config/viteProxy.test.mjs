@@ -107,6 +107,18 @@ test('模型包上传使用独立十分钟预算，匹配上传客户端而不�
   assert.ok(Object.keys(proxy).indexOf('/api/models/upload') < Object.keys(proxy).indexOf('/api'))
 })
 
+test('注销代理先于普通 API 匹配，且允许客户端先报告超时', () => {
+  const keys = Object.keys(proxy)
+  const match = path => keys.find(key =>
+    key.startsWith('^') ? new RegExp(key).test(path) : path.startsWith(key))
+  const deletion = match('/api/users/deleteUser')
+  assert.notEqual(deletion, '/api')
+  assert.equal(match('/api/users/deleteUser?test=1'), deletion)
+  assert.equal(match('/api/users/info'), '/api')
+  assert.ok(proxy[deletion].timeout >= 65_000)
+  assert.ok(proxy[deletion].proxyTimeout >= 65_000)
+})
+
 test('长时间推理和普通 API 代理各自设置连接超时', () => {
   assert.equal(proxy['/api/segment'].timeout, 600_000)
   assert.equal(proxy['/api/segment'].proxyTimeout, 600_000)

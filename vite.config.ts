@@ -8,9 +8,11 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/result/vectorExportTimeout'
+import { ACCOUNT_DELETION_TIMEOUT_MS } from './src/api/user/accountDeletionTimeout'
 
 const backendAgent = new Agent({ keepAlive: true })
 const identificationAgent = new Agent({ keepAlive: false })
+const accountDeletionProxyTimeout = ACCOUNT_DELETION_TIMEOUT_MS + 5_000
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -67,6 +69,14 @@ export default defineConfig({
         changeOrigin: true,
         timeout: 120000,
         proxyTimeout: 120000,
+        agent: backendAgent,
+      },
+      // 保留客户端先报告注销超时并核实登录状态的机会。
+      '^/api/users/deleteUser(?:\\?|$)': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: accountDeletionProxyTimeout,
+        proxyTimeout: accountDeletionProxyTimeout,
         agent: backendAgent,
       },
       // 把 /api 开头的请求转发到后端

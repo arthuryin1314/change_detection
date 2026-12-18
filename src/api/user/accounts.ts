@@ -2,6 +2,7 @@ import { AxiosError, isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/http/request'
 import { parseUser } from '@/utils/auth/sessionResponse'
+import { ACCOUNT_DELETION_TIMEOUT_MS } from './accountDeletionTimeout'
 import type {
   ChangePhonePayload,
   ManagedUser,
@@ -49,7 +50,10 @@ export function updateUserInfo({ username }: UpdateUserInfoPayload): Promise<Use
 }
 
 export async function deleteUser(): Promise<{ id: number; deleted_images: number }> {
-  const result = await request.delete<unknown>('/users/deleteUser', { silentError: true })
+  const result = await request.delete<unknown>('/users/deleteUser', {
+    timeout: ACCOUNT_DELETION_TIMEOUT_MS,
+    silentError: true,
+  })
   if (!result || typeof result !== 'object' ||
       !('id' in result) || typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id <= 0 ||
       !('deleted_images' in result) || typeof result.deleted_images !== 'number' ||

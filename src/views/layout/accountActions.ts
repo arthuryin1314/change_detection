@@ -69,7 +69,9 @@ export function accountActions() {
       } catch (error) {
         if (!isAxiosError(error)) throw error
         if (users.sessionVersion !== sessionVersion) return
-        if (deleting && (error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT)) {
+        const timedOut = error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT ||
+          error.response?.status === 504
+        if (deleting && timedOut) {
           ElMessage.warning('注销结果未确认')
           await verifySession(sessionVersion)
         } else {
