@@ -4,7 +4,8 @@ import { setImmediate } from 'node:timers/promises'
 import { AxiosError } from 'axios'
 import { nextTick } from 'vue'
 import {
-  ElMessageBox, errors, find, infos, Layout, mountPage, registrationError, successes, textContent, warnings,
+  ElMessageBox, errors, find, infos, Layout, mountPage,
+  registrationError, successes, textContent, warnings,
 } from '../support/accountPage.mjs'
 
 const account = {
@@ -46,9 +47,13 @@ async function mountAccount(context, respond, initialProfile = account) {
 
 for (const [failure, timeout] of [
   ['超时', deletionTimeout],
-  ['收到网关 504 响应', config => new AxiosError('Request failed with status code 504', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
-    status: 504, data: '<h1>Gateway Timeout</h1>', headers: {}, config,
-  })],
+  ['收到网关 504 响应', config => new AxiosError(
+    'Request failed with status code 504',
+    AxiosError.ERR_BAD_RESPONSE,
+    config,
+    undefined,
+    { status: 504, data: '<h1>Gateway Timeout</h1>', headers: {}, config },
+  )],
 ]) {
   test(`注销${failure}后立即提示，并发起一次新的用户资料请求，资料有效仍保持登录`, async context => {
     const verification = Promise.withResolvers()
@@ -110,7 +115,9 @@ test('主动再次注销等待期间禁止重复操作，收到 409 后只显示
   const reason = '二值变化检测任务仍在处理或等待清理，请稍后再注销'
   let attempts = 0
   const { choose, requests, root, router, storage } = await mountAccount(context, async config => {
-    if (config.method === 'get') throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+    if (config.method === 'get') {
+      throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+    }
     if (++attempts === 1) throw deletionTimeout(config)
     await response.promise
     throw registrationError(config, 409, reason, null)
@@ -140,7 +147,9 @@ for (const [command, path, label] of [
   ['deleteUser', deletePath, '注销'],
 ]) {
   test(`主动取消${label}只给出取消反馈，不请求接口`, async context => {
-    const { choose, requests, router, storage } = await mountAccount(context, () => assert.fail('取消后不发送请求'))
+    const { choose, requests, router, storage } = await mountAccount(context, () => {
+      assert.fail('取消后不发送请求')
+    })
     ElMessageBox.confirm = async () => { throw command === 'logout' ? 'cancel' : 'close' }
 
     await choose(command)
@@ -265,11 +274,12 @@ test('换号后旧注销请求迟到超时，不发起核实或修改新会话',
 
 test('换号后旧核实的迟到 401 不提示、不清理新会话或跳转', async context => {
   const verification = Promise.withResolvers()
-  const { choose, requests, root, router, store, storage } = await mountAccount(context, async config => {
+  const page = await mountAccount(context, async config => {
     if (config.method === 'delete') throw deletionTimeout(config)
     await verification.promise
     throw registrationError(config, 401, '登录已过期', null)
   })
+  const { choose, requests, root, router, store, storage } = page
 
   const deletion = choose('deleteUser')
   await setImmediate()

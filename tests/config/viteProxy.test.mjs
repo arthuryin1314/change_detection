@@ -13,6 +13,11 @@ const loaded = await loadConfigFromFile(
 )
 const proxy = loaded.config.server.proxy
 
+function firstMatchingProxyKey(path) {
+  return Object.keys(proxy).find(key =>
+    key.startsWith('^') ? new RegExp(key).test(path) : path.startsWith(key))
+}
+
 for (const scenario of [
   { name: 'PDF 报告生成超过普通 API 的 30 秒超时后仍可下载', path: '/api/change-results/history/180/report.pdf?unit=ha', contentType: 'application/pdf', response: '%PDF-1.4\n%%EOF', upload: false },
   { name: '二值 PDF 报告生成超过 30 秒后仍可下载', path: '/api/binary-change-tasks/0123456789abcdef0123456789abcdef/result/report.pdf', contentType: 'application/pdf', response: '%PDF-1.4\n%%EOF', upload: false },
@@ -84,8 +89,7 @@ test('三种矢量下载均优先匹配三十分钟超时的代理', () => {
     '/api/change-results/history/192/vector?format=shp',
     '/api/binary-change-tasks/0123456789abcdef0123456789abcdef/result/vector?format=shp',
   ]) {
-    const key = Object.keys(proxy).find(prefix =>
-      prefix.startsWith('^') ? new RegExp(prefix).test(path) : path.startsWith(prefix))
+    const key = firstMatchingProxyKey(path)
     assert.equal(proxy[key].timeout, 1_800_000)
     assert.equal(proxy[key].proxyTimeout, 1_800_000)
   }
@@ -108,13 +112,10 @@ test('模型包上传使用独立十分钟预算，匹配上传客户端而不�
 })
 
 test('注销代理先于普通 API 匹配，且允许客户端先报告超时', () => {
-  const keys = Object.keys(proxy)
-  const match = path => keys.find(key =>
-    key.startsWith('^') ? new RegExp(key).test(path) : path.startsWith(key))
-  const deletion = match('/api/users/deleteUser')
+  const deletion = firstMatchingProxyKey('/api/users/deleteUser')
   assert.notEqual(deletion, '/api')
-  assert.equal(match('/api/users/deleteUser?test=1'), deletion)
-  assert.equal(match('/api/users/info'), '/api')
+  assert.equal(firstMatchingProxyKey('/api/users/deleteUser?test=1'), deletion)
+  assert.equal(firstMatchingProxyKey('/api/users/info'), '/api')
   assert.ok(proxy[deletion].timeout >= 65_000)
   assert.ok(proxy[deletion].proxyTimeout >= 65_000)
 })

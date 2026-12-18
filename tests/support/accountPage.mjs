@@ -69,7 +69,8 @@ const { ElInput } = await server.ssrLoadModule('element-plus/es/components/input
 const { ElRadio, ElRadioGroup } = await server.ssrLoadModule('element-plus/es/components/radio/index.mjs')
 const { ID_INJECTION_KEY } = await server.ssrLoadModule('element-plus/es/hooks/use-id/index.mjs')
 
-const { errors, warnings, infos, successes, ElMessageBox } = await server.ssrLoadModule('\0account-role-messages')
+const { errors, warnings, infos, successes, ElMessageBox } =
+  await server.ssrLoadModule('\0account-role-messages')
 const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router')
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
@@ -225,7 +226,10 @@ async function mountPage(context, page, path, adapter, storedSession, additional
     },
   }))
   request.defaults.adapter = async config => ({
-    status: 200, data: { code: 200, message: 'success', data: await adapter(config) }, headers: {}, config,
+    status: 200,
+    data: { code: 200, message: 'success', data: await adapter(config) },
+    headers: {},
+    config,
   })
   await router.push(path)
   context.after(() => app.unmount())
@@ -238,7 +242,8 @@ const password = 'test!pass9+#'
 const legacyPassword = ' ' + 'legacy!'.repeat(4) + ' '
 
 function registrationError(config, status, message, data) {
-  return new AxiosError(message, undefined, config, undefined, { status, data: { code: status, message, data }, config })
+  const response = { status, data: { code: status, message, data }, config }
+  return new AxiosError(message, undefined, config, undefined, response)
 }
 
 const newPasswordHint = '6～20 位，须包含英文字母和数字，字母大小写均可。'

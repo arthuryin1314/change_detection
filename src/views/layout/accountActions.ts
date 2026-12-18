@@ -33,7 +33,9 @@ export function accountActions() {
   }
 
   async function retryVerification() {
-    if (verification.value === 'unavailable' && !endingSession.value) await verifySession(users.sessionVersion)
+    if (verification.value === 'unavailable' && !endingSession.value) {
+      await verifySession(users.sessionVersion)
+    }
   }
 
   async function confirmEndSession(deleting: boolean, sessionVersion: number) {
@@ -62,14 +64,16 @@ export function accountActions() {
     endingSession.value = true
 
     try {
-      if (!await confirmEndSession(deleting, sessionVersion) || users.sessionVersion !== sessionVersion) return
+      if (!await confirmEndSession(deleting, sessionVersion) ||
+          users.sessionVersion !== sessionVersion) return
       if (deleting) verification.value = undefined
       try {
         await (deleting ? deleteUser() : logout())
       } catch (error) {
         if (!isAxiosError(error)) throw error
         if (users.sessionVersion !== sessionVersion) return
-        const timedOut = error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT ||
+        const timedOut = error.code === AxiosError.ECONNABORTED ||
+          error.code === AxiosError.ETIMEDOUT ||
           error.response?.status === 504
         if (deleting && timedOut) {
           ElMessage.warning('注销结果未确认')

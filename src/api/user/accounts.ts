@@ -55,7 +55,8 @@ export async function deleteUser(): Promise<{ id: number; deleted_images: number
     silentError: true,
   })
   if (!result || typeof result !== 'object' ||
-      !('id' in result) || typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id <= 0 ||
+      !('id' in result) || typeof result.id !== 'number' ||
+      !Number.isSafeInteger(result.id) || result.id <= 0 ||
       !('deleted_images' in result) || typeof result.deleted_images !== 'number' ||
       !Number.isSafeInteger(result.deleted_images) || result.deleted_images < 0) {
     throw new AxiosError('注销回执无效', AxiosError.ERR_BAD_RESPONSE)
