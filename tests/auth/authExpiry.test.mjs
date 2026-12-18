@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { setImmediate } from 'node:timers/promises'
 import { AxiosError } from 'axios'
-import { parse, compileScript } from '@vue/compiler-sfc'
-import { createServer, transformWithEsbuild } from 'vite'
-import { createRenderer, h, nextTick } from 'vue'
+import { h, nextTick } from 'vue'
+import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
+import { renderer } from '../support/vueRenderer.mjs'
 
 globalThis.__authExpiryTest = {
   messages: [],
@@ -37,23 +36,15 @@ const virtualModules = new Map([
   `],
 ])
 
-const server = await createServer({
-  configFile: false,
-  optimizeDeps: { noDiscovery: true },
+const server = await createTestServer({
   plugins: [{
     name: 'auth-expiry-test-mocks',
     resolveId(id) {
       if (virtualModules.has(id)) return `\0${id}`
     },
-    async load(id) {
+    load(id) {
       if (virtualModules.has(id.slice(1))) return virtualModules.get(id.slice(1))
-      if (id.endsWith('.vue')) {
-        const { descriptor } = parse(await readFile(id, 'utf8'))
-        return (await transformWithEsbuild(
-          compileScript(descriptor, { id: 'auth-expiry-test', inlineTemplate: true }).content,
-          id + '.ts', { loader: 'ts' },
-        )).code
-      }
+      if (id.endsWith('.vue')) return compileTestComponent(id, 'auth-expiry-test')
     },
   }],
   resolve: {
@@ -61,28 +52,13 @@ const server = await createServer({
       { find: 'element-plus', replacement: 'virtual:auth-expiry:element-plus' },
       { find: '@/stores/users', replacement: 'virtual:auth-expiry:users-store' },
       { find: '@/router', replacement: 'virtual:auth-expiry:router' },
-      { find: '@', replacement: fileURLToPath(new URL('../../src', import.meta.url)) },
+      { find: '@', replacement: sourceRoot },
     ],
   },
-  server: { middlewareMode: true, ws: false },
 })
 
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
-const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/database/components/ImageCatalog.vue')
-const renderer = createRenderer({
-  createElement: tag => ({ tag, children: [] }),
-  createText: text => ({ text }), createComment: text => ({ text }),
-  setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
-  parentNode: node => node.parent,
-  nextSibling: node => node.parent.children[node.parent.children.indexOf(node) + 1] || null,
-  patchProp: (node, key, previous, value) => { node[key] = value },
-  insert(node, parent, anchor = null) {
-    if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
-    node.parent = parent
-    parent.children.splice(anchor === null ? parent.children.length : parent.children.indexOf(anchor), 0, node)
-  },
-  remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1) },
-})
+const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
 
 function findNode(node, tag) {
   return node.tag === tag ? node : node.children?.map(child => findNode(child, tag)).find(Boolean)
@@ -172,7 +148,7 @@ for (const [status, message] of [[403, '没有影像访问权限'], [500, '服�
 
 test('识别页不再为请求错误追加目录加载失败提示', async () => {
   const source = await readFile(
-    new URL('../../src/views/identification/index.vue', import.meta.url),
+    new URL('../../src/views/identification/detection/index.vue', import.meta.url),
     'utf8',
   )
 

@@ -1,0 +1,122 @@
+/* eslint vue/one-component-per-file: "off" -- UI adapter stubs; feature components remain real. */
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { setImmediate } from 'node:timers/promises'
+import { transformWithEsbuild } from 'vite'
+import { parse, compileScript } from '@vue/compiler-sfc'
+import { defineComponent, h, inject, nextTick, provide } from 'vue'
+import { createTestServer } from './vite.mjs'
+import { renderer } from './vueRenderer.mjs'
+
+const runtime = { queries: [], updates: [], uploads: [], messages: [], admin: false, list: null, save: null, upload: null }
+globalThis.__modelCatalogTest = runtime
+const server = await createTestServer({
+  ssr: { noExternal: ['element-plus'] },
+  server: { hmr: false },
+  plugins: [{
+    name: 'model-catalog-test', enforce: 'pre',
+    resolveId(id) { if (id === 'element-plus') return '\0catalog-ui' },
+    async load(id) {
+      if (id === '\0catalog-ui') return `export const ElMessage = {
+        success(message) { globalThis.__modelCatalogTest.messages.push(message) },
+        warning(message) { globalThis.__modelCatalogTest.messages.push(message) }
+      }; export const ElMessageBox = { confirm(...args) { return globalThis.__modelCatalogTest.confirm(...args) } }`
+      if (id.endsWith('/utils/http/request.ts')) return `
+        export default {
+          get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
+            : globalThis.__modelCatalogTest.versions(url),
+          put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
+          delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
+          post: (url, data, config) => url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
+            : (url.endsWith('/production') || url.endsWith('/offline')) ? globalThis.__modelCatalogTest.manage(url)
+            : globalThis.__modelCatalogTest.upload(url, data, config),
+        }
+      `
+      if (id.endsWith('.vue')) {
+        const { descriptor } = parse(await readFile(id, 'utf8'))
+        return (await transformWithEsbuild(
+          compileScript(descriptor, {
+            id: 'catalog-test',
+            inlineTemplate: true,
+            // The in-memory renderer uses individual nodes for static content as well.
+            templateOptions: { compilerOptions: { hoistStatic: false } },
+          }).content,
+          id + '.ts', { loader: 'ts' },
+        )).code
+      }
+    },
+  }],
+})
+const { default: Page } = await server.ssrLoadModule('/src/views/model/index.vue')
+const catalogRows = [
+  { id: 15, model_name: '土地 A', model_type: 'land-cover', description: '土地分类', tags: ['RGB'],
+    production_version_id: 20, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [],
+    version: { id: 20, version: 'v1', status: 'AVAILABLE', framework: 'PyTorch', input_description: '单幅 RGB GeoTIFF',
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
+  { id: 16, model_name: '变化 B', model_type: 'change-detection', description: null, tags: [],
+    production_version_id: 22, updated_at: '2026-10-24T10:00:00Z', business_capabilities: ['binary-change'],
+    version: { id: 22, version: 'v2', status: 'AVAILABLE', framework: 'PyTorch', input_description: '双时相 RGB GeoTIFF',
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
+]
+function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
+function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
+async function flush() { await setImmediate(); await nextTick() }
+function button(root, label) {
+  return nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
+}
+
+async function mount(admin = false) {
+  runtime.queries = []; runtime.updates = []; runtime.uploads = []; runtime.messages = []; runtime.admin = admin
+  runtime.list = async params => {
+    runtime.queries.push(params)
+    const items = catalogRows.filter(row => (!params.modelType || row.model_type === params.modelType)
+      && (!params.keyword || row.model_name.includes(params.keyword)))
+    return { items: structuredClone(items), total: items.length, page: params.page, pageSize: params.pageSize, can_manage: runtime.admin }
+  }
+  runtime.save = async (id, payload) => { runtime.updates.push({ id, payload }) }
+  runtime.deletes = []; runtime.confirmations = []
+  runtime.confirm = async (...args) => { runtime.confirmations.push(args) }
+  runtime.remove = async id => { runtime.deletes.push(id); return { cleanup_pending: false } }
+  runtime.versions = async url => url.endsWith('/diagnostics') ? {
+    version_id: 20, version: 'v1', status: 'VALIDATION_FAILED', image_digest: null,
+    identity: { package_sha256: 'private-hash' },
+    attempts: [{ id: 1, stage: 'FAILED', image_digest: 'private-image', logs: 'private stack',
+      failure: { code: 'TIMEOUT', message: '验证超时' }, result: null, started_at: '2026-10-25', finished_at: '2026-10-25' }],
+  } : { production_version_id: 20, items: [{ ...catalogRows[0].version, status: 'VALIDATION_FAILED' }] }
+  runtime.retry = async () => ({ status: 'UPLOADING' })
+  runtime.upload = async (url, payload, config) => {
+    runtime.uploads.push({ url, payload, config })
+    return { model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
+  }
+  const root = { children: [] }
+  const app = renderer.createApp(Page)
+  for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
+    app.component(name, defineComponent({ setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
+    } }))
+  }
+  app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { attrs, emit, slots }) {
+    return () => props.modelValue ? h('el-dialog', {
+      ...attrs,
+      'onUpdate:modelValue': value => emit('update:modelValue', value),
+    }, [slots.default(), slots.footer ? slots.footer() : []]) : null
+  } }))
+  app.component('ElTable', defineComponent({ props: { data: { type: Array, required: true } }, setup(props, { slots }) {
+    provide('catalogRows', () => props.data)
+    return () => h('el-table', slots.default())
+  } }))
+  app.component('ElTableColumn', defineComponent({ props: { prop: { type: String, default: undefined }, label: { type: String, required: true } }, setup(props, { slots }) {
+    const rows = inject('catalogRows')
+    return () => h('el-table-column', rows().map(row => h('cell', slots.default ? slots.default({ row }) : String(row[props.prop]))))
+  } }))
+  app.directive('loading', {
+    mounted(node, binding) { node.loading = binding.value },
+    updated(node, binding) { node.loading = binding.value },
+  })
+  app.mount(root)
+  await flush()
+  return { app, root }
+}
+test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
+
+export { mount, runtime, catalogRows, nodes, textOf, flush, button }

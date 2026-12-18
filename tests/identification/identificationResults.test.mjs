@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import axios from 'axios'
-import { createServer } from 'vite'
+import { createTestServer } from '../support/vite.mjs'
 
 const requests = []
 let responseData
@@ -21,11 +20,7 @@ axios.defaults.adapter = async config => {
   }
 }
 
-const server = await createServer({
-  configFile: false,
-  optimizeDeps: { noDiscovery: true },
-  resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
-  server: { middlewareMode: true },
+const server = await createTestServer({
   plugins: [{
     name: 'request-dependencies',
     enforce: 'pre',

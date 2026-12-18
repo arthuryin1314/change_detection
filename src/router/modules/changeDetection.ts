@@ -15,7 +15,7 @@ const changeDetectionRouter = {
     componentName: 'ChangeDetectionPage',
   },
   redirect:'compare',
-  component:()=>import('@/views/changeDetection/index.vue'),
+  component:()=>import('@/views/change/index.vue'),
   children:[
     compareRouter,
     identifyRouter,

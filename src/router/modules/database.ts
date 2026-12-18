@@ -8,7 +8,7 @@ const databaseRouter = {
     keepAlive: true,
     componentName: 'DatabasePage',
   },
-  component:()=>import('@/views/database/index.vue')
+  component:()=>import('@/views/image/index.vue')
 } satisfies RouteRecordRaw
 
 export default databaseRouter

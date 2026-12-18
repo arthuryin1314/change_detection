@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+
+test('删除需确认；取消不发请求，成功删除后刷新目录', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.confirm = async () => { throw 'cancel' }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [])
+    assert.equal(button(root, '删除模型').disabled, false)
+    runtime.confirm = async message => { runtime.confirmations.push(message) }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.match(runtime.confirmations[0], /土地 A/)
+    assert.match(runtime.confirmations[0], /全部版本.*永久删除/)
+    assert.deepEqual(runtime.deletes, [15])
+    assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重试', async () => {
+  const { app, root } = await mount(true)
+  try {
+    let rejectDelete
+    runtime.remove = id => {
+      runtime.deletes.push(id)
+      return new Promise((_, reject) => { rejectDelete = reject })
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.equal(button(root, '删除模型').disabled, true)
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [15])
+    rejectDelete({ isAxiosError: true, response: { status: 409, data: { detail: '模型仍在构建中' } } })
+    await flush()
+    assert.ok(textOf(root).includes('模型仍在构建中'))
+    assert.equal(button(root, '删除模型').loading, false)
+    assert.equal(button(root, '删除模型').disabled, false)
+    assert.equal(runtime.queries.length, 1)
+    runtime.remove = async () => ({ cleanup_pending: true })
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.match(runtime.messages[0], /部分文件清理失败/)
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('删除受引用模型时按版本显示匿名分组、记录数与任务状态，关闭后清除明细', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '模型仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [
+              { version_id: 20, version: 'v1', accounts: [
+                { scope: 'self', records: [
+                  { record_type: 'identification_history', count: 3 },
+                ] },
+                { scope: 'ordinary_users', records: [
+                  { record_type: 'classification_comparison_history', count: 2 },
+                  { record_type: 'classification_comparison_task', count: 1, status: 'PROCESSING' },
+                  { record_type: 'identification_task', count: 2, status: 'QUEUED' },
+                  { record_type: 'identification_task', count: 1, status: 'RUNNING' },
+                ] },
+              ], system_records: [] },
+              { version_id: 21, version: 'v2', accounts: [
+                { scope: 'other_admins', records: [
+                  { record_type: 'identification_cleanup_pending', count: 1 },
+                ] },
+              ], system_records: [
+                { record_type: 'version_processing', count: 1 },
+              ] },
+            ],
+          },
+        } },
+      }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.ok(dialog, '引用详情应在删除受阻弹窗中显示')
+    assert.match(dialog.title, /土地 A/)
+    assert.match(textOf(dialog), /模型仍被历史结果引用/)
+    const versions = nodes(dialog).filter(node => node.tag === 'section').map(textOf)
+    assert.equal(versions.length, 2)
+    assert.match(versions[0], /版本 v1.*你.*地物识别历史[：\s]*3 条/)
+    assert.match(versions[0], /普通用户合计.*地物分类对比历史[：\s]*2 条/)
+    assert.match(versions[0], /地物分类对比任务（处理中）：1 条/)
+    assert.match(versions[0], /地物识别任务（排队中）：2 条.*地物识别任务（运行中）：1 条/)
+    assert.doesNotMatch(versions[0], /其他管理员合计/)
+    assert.match(versions[1], /版本 v2.*其他管理员合计.*地物识别任务待收尾（尚未完成清理）[：\s]*1 条/)
+    assert.match(versions[1], /版本处理中[：\s]*1 条/)
+    assert.doesNotMatch(versions.join(' '), /undefined/)
+    assert.deepEqual(runtime.deletes, [15])
+    assert.deepEqual(runtime.messages, [])
+
+    button(dialog, '关闭').onClick()
+    await flush()
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      return { cleanup_pending: false }
+    }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.deepEqual(runtime.deletes, [15, 15])
+    assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+
+    runtime.remove = async id => {
+      runtime.deletes.push(id)
+      throw {
+        isAxiosError: true,
+        response: { status: 409, data: {
+          code: 409, message: '变化 B 仍被历史结果引用', data: {
+            error_code: 'MODEL_DELETE_REFERENCED',
+            versions: [{ version_id: 22, version: 'v2', accounts: [
+              { scope: 'self', records: [{ record_type: 'binary_change_history', count: 1 }] },
+            ], system_records: [] }],
+          },
+        } },
+      }
+    }
+    const otherModel = nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '删除模型')[1]
+    otherModel.onClick()
+    await flush()
+    const binaryDialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(binaryDialog.title, /变化 B/)
+    assert.match(textOf(binaryDialog), /版本 v2.*你.*二值变化检测历史：1 条/)
+    assert.doesNotMatch(textOf(binaryDialog), /普通用户合计|其他管理员合计|待收尾/)
+    assert.deepEqual(runtime.deletes, [15, 15, 16])
+  } finally { app.unmount() }
+})
+
+test('删除时管理员权限撤销会隐藏管理入口并保留错误原因', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.admin = false
+    runtime.remove = async () => { throw { isAxiosError: true, response: { status: 403, data: { detail: '管理员权限已撤销' } } } }
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('管理员权限已撤销'))
+    assert.equal(button(root, '删除模型'), undefined)
+    assert.equal(button(root, '编辑'), undefined)
+  } finally { app.unmount() }
+})
+
+test('删除当前页最后一个模型后退回上一页', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.list = async params => {
+      runtime.queries.push(params)
+      return { items: [catalogRows[1]], total: 11, can_manage: true }
+    }
+    nodes(root).find(node => node.tag === 'el-pagination').onCurrentChange(2)
+    await flush()
+    button(root, '删除模型').onClick()
+    await flush()
+    assert.equal(runtime.queries.at(-1).page, 1)
+  } finally { app.unmount() }
+})
+
+test('普通用户看到动态系统目录，不显示编辑、删除或上传入口', async () => {
+  const { app, root } = await mount()
+  try {
+    assert.ok(textOf(root).includes('土地 A'))
+    assert.ok(textOf(root).includes('变化 B'))
+    assert.equal(button(root, '上传模型') === undefined, true)
+    assert.equal(button(root, '追加版本') === undefined, true)
+    assert.equal(button(root, '编辑') === undefined, true)
+    assert.equal(button(root, '删除模型') === undefined, true)
+  } finally { app.unmount() }
+})
+
+test('可用的二值模型在模型目录显示可用于二值变化检测', async () => {
+  const { app, root } = await mount()
+  try {
+    const capabilities = nodes(root).filter(node => node.tag === 'cell').map(node => textOf(node).trim())
+    assert.ok(capabilities.includes('可用于二值变化检测'))
+    assert.equal(capabilities.filter(value => value === '暂不可调用').length, 1)
+  } finally { app.unmount() }
+})
+
+test('管理员仅编辑名称、描述和标签，保存成功后刷新目录', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '编辑').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.equal(dialog !== undefined, true)
+    const inputs = nodes(dialog).filter(node => node.tag === 'el-input')
+    assert.equal(inputs.length, 3)
+    inputs[0]['onUpdate:modelValue']('新模型名称')
+    inputs[1]['onUpdate:modelValue']('新的描述')
+    inputs[2]['onUpdate:modelValue']('生产, RGB')
+    button(root, '保存').onClick()
+    await flush()
+    assert.deepEqual(runtime.updates, [{ id: 15, payload: { model_name: '新模型名称', description: '新的描述', tags: ['生产', 'RGB'] } }])
+    assert.equal(runtime.queries.length, 2)
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+    assert.deepEqual(runtime.messages, ['目录信息已更新'])
+  } finally { app.unmount() }
+})
+
+test('切换类型和搜索会请求服务端筛选，并将分页重置为第一页', async () => {
+  const { app, root } = await mount()
+  try {
+    nodes(root).find(node => node.tag === 'el-pagination').onCurrentChange(3)
+    await flush()
+    const filter = nodes(root).find(node => node.tag === 'el-select')
+    filter['onUpdate:modelValue']('change-detection')
+    await flush()
+    assert.deepEqual(runtime.queries.at(-1), { page: 1, pageSize: 10, keyword: '', modelType: 'change-detection' })
+    assert.ok(!textOf(root).includes('土地 A'))
+    assert.ok(textOf(root).includes('变化 B'))
+    filter['onUpdate:modelValue']('')
+    await flush()
+    const search = nodes(root).find(node => node.tag === 'el-input')
+    search['onUpdate:modelValue']('土地')
+    button(root, '搜索').onClick()
+    await flush()
+    assert.deepEqual(runtime.queries.at(-1), { page: 1, pageSize: 10, keyword: '土地' })
+    assert.ok(textOf(root).includes('土地 A'))
+    assert.ok(!textOf(root).includes('变化 B'))
+  } finally { app.unmount() }
+})
+
+test('保存失败保留表单并恢复按钮，可以修改后再次保存', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '编辑').onClick()
+    await flush()
+    runtime.save = async () => { throw new Error('权限已被撤销') }
+    button(root, '保存').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('权限已被撤销'))
+    assert.equal(button(root, '保存').disabled, false)
+    assert.equal(button(root, '保存').loading, false)
+    assert.equal(runtime.queries.length, 1)
+    runtime.save = async () => {}
+    button(root, '保存').onClick()
+    await flush()
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('筛选失败不保留旧目录，重试成功后恢复展示', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const list = runtime.list
+    runtime.list = async () => { throw new Error('目录查询失败') }
+    button(root, '搜索').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('目录查询失败'))
+    assert.ok(!textOf(root).includes('土地 A'))
+    assert.equal(nodes(root).some(node => node.loading === true), false)
+    runtime.list = list
+    button(root, '重试').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('土地 A'))
+  } finally { app.unmount() }
+})

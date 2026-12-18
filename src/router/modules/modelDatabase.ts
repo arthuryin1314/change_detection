@@ -8,7 +8,7 @@ const modelDatabaseRouter = {
     keepAlive: true,
     componentName: 'ModelDatabasePage',
   },
-  component:()=>import('@/views/modelDatabase/index.vue')
+  component:()=>import('@/views/model/index.vue')
 } satisfies RouteRecordRaw
 
 export default modelDatabaseRouter

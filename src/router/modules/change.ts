@@ -6,7 +6,7 @@ const changeRouter = {
   meta: {
     title: '地物分类对比'
   },
-  component:()=>import('@/views/change/index.vue'),
+  component:()=>import('@/views/change/classification/index.vue'),
 } satisfies RouteRecordRaw
 
 export default changeRouter

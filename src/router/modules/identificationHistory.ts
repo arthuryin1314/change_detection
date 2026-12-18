@@ -6,7 +6,7 @@ const identificationHistoryRouter = {
   meta: {
     title: '地物识别历史',
   },
-  component: () => import('@/views/identificationHistory/index.vue'),
+  component: () => import('@/views/identification/history/index.vue'),
 } satisfies RouteRecordRaw
 
 export default identificationHistoryRouter

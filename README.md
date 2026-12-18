@@ -53,17 +53,23 @@ npm run check
 | `npm run lint:fix` | 显式运行 Oxlint 和 ESLint 的自动修复，可以修改源文件。 |
 | `npm run build` | 单独运行 Vite 生产构建。 |
 
-请从前端仓库根目录执行命令。Node 会递归发现符合默认规则的测试，包括 `tests/` 各业务子目录中的 `*.test.mjs`。既有定向命令可以照常使用。`npm run test:map` 使用 `jiti/register`，`npm run test:change-session` 串行运行两份测试。[Node.js 测试发现规则](https://nodejs.org/download/release/v20.19.0/docs/api/test.html#test-runner-execution-model)
+请从前端仓库根目录执行命令。Node 会递归发现 `tests/` 各业务子目录中的 `*.test.mjs`。`tests/support/` 提供共用的 Vite 加载、Vue 渲染、内存路由和数据样例。`npm run test:map` 使用 `jiti/register`，`npm run test:change-session` 和 `npm run test:model-catalog` 串行执行各自的测试文件。[Node.js 测试发现规则](https://nodejs.org/download/release/v20.19.0/docs/api/test.html#test-runner-execution-model)
 
 | 单项命令 | 测试文件 |
 | --- | --- |
 | `npm run test:password-rules` | `tests/auth/passwordRules.test.mjs` |
 | `node --test tests/auth/authExpiry.test.mjs` | `tests/auth/authExpiry.test.mjs` |
 | `npm run test:image-catalog` | `tests/image/imageCatalog.test.mjs` |
+| `npm run test:image-workflow` | `tests/image/imageWorkflow.test.mjs` |
 | `npm run test:identification-results` | `tests/identification/identificationResults.test.mjs` |
+| `npm run test:identification-session` | `tests/identification/identificationSession.test.mjs` |
+| `npm run test:compare-session` | `tests/compare/compareSession.test.mjs` |
+| `npm run test:change-session` | `tests/change/changeSession.test.mjs`、`tests/change/changePageErrors.test.mjs` |
+| `npm run test:change-report` | `tests/change/changeReport.test.mjs` |
 | `node --test tests/change/changeResultArtifacts.test.mjs` | `tests/change/changeResultArtifacts.test.mjs` |
+| `npm run test:model-catalog` | `tests/model/` 下的目录、上传和版本测试 |
 | `npm run test:map` | `tests/map/openlayers.test.mjs` |
 | `npm run test:area-units` | `tests/utils/areaUnits.test.mjs` |
 | `npm run test:vite-proxy` | `tests/config/viteProxy.test.mjs` |
 
-统一检查的基准与失败样例见 [#19 验收记录](docs/issue-19-checks.md)。迁移前后的路径和验证结果见 [#21 资源归位验收](docs/issue-21-resource-migration.md)。
+统一检查的基准与失败样例见 [#19 验收记录](docs/issue-19-checks.md)。各阶段的迁移路径与验证结果见 [#21 资源归位验收](docs/issue-21-resource-migration.md) 和 [#22 页面、组件与组合函数归位验收](docs/issue-22-page-organization.md)。

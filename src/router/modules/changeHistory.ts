@@ -6,7 +6,7 @@ const changeHistoryRouter = {
   meta: {
     title: '变化检测历史',
   },
-  component: () => import('@/views/changeHistory/index.vue'),
+  component: () => import('@/views/change/history/index.vue'),
 } satisfies RouteRecordRaw
 
 export default changeHistoryRouter

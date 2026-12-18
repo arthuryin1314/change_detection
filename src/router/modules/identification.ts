@@ -8,7 +8,7 @@ const identifyRouter = {
     keepAlive: true,
     componentName: 'IdentificationIndexView',
   },
-  component:()=>import('@/views/identification/index.vue'),
+  component:()=>import('@/views/identification/detection/index.vue'),
 } satisfies RouteRecordRaw
 
 export default identifyRouter

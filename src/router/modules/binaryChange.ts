@@ -6,7 +6,7 @@ const binaryChangeRouter = {
   meta: {
     title: '二值变化检测',
   },
-  component: () => import('@/views/binaryChange/index.vue'),
+  component: () => import('@/views/change/binary/index.vue'),
 } satisfies RouteRecordRaw
 
 export default binaryChangeRouter

@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import { shallowRef } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { isAxiosError } from 'axios'
+import { deleteModel } from '@/api/model/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelRecord, ModelUploadResult } from '@/types/model/catalog'
+import { useModelCatalog } from '../modelCatalog'
+import ModelCatalogFilters from './ModelCatalogFilters.vue'
+import ModelCatalogTable from './ModelCatalogTable.vue'
+import ModelDeletionReferencesDialog from './ModelDeletionReferencesDialog.vue'
+import ModelMetadataDialog from './ModelMetadataDialog.vue'
+import ModelUploadDialog from './ModelUploadDialog.vue'
+import ModelVersionsDialog from './ModelVersionsDialog.vue'
+
+const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
+const editingModel = shallowRef<ModelRecord | null>(null)
+const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
+const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
+const deletingId = shallowRef<number | null>(null)
+const deleteError = shallowRef<string | null>(null)
+const deleteConflict = shallowRef<{
+  modelName: string
+  message: string
+  versions: ModelDeletionVersionReferences[]
+} | null>(null)
+
+async function remove(model: ModelRecord): Promise<void> {
+  if (!canManage.value || deletingId.value !== null) return
+  deletingId.value = model.id
+  deleteError.value = null
+  deleteConflict.value = null
+  try {
+    try {
+      await ElMessageBox.confirm(
+        `确定彻底删除“${model.model_name}”吗？该模型的全部版本、构建记录及上传文件将永久删除，无法恢复。正在处理或被历史结果引用时不能删除。`,
+        '删除模型',
+        { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+      )
+    } catch (action) {
+      if (action === 'cancel' || action === 'close') return
+      throw action
+    }
+    const result = await deleteModel(model.id)
+    if (result.cleanup_pending) {
+      ElMessage.warning('模型已删除，部分文件清理失败，请联系管理员查看服务端日志')
+    } else {
+      ElMessage.success('模型及全部版本已删除')
+    }
+    if (items.value.length === 1 && page.value > 1) page.value -= 1
+    await refresh()
+  } catch (cause) {
+    const message = getApiErrorMessage(cause, '删除模型失败')
+    const response = isAxiosError<{ data?: ModelDeletionConflict } | null>(cause) ? cause.response : undefined
+    const conflict = response?.data?.data
+    if (response?.status === 409 && conflict?.error_code === 'MODEL_DELETE_REFERENCED' && canManage.value) {
+      deleteConflict.value = { modelName: model.model_name, message, versions: conflict.versions }
+      return
+    }
+    deleteError.value = message
+    if (response?.status === 403) {
+      await syncPermission()
+    }
+  } finally {
+    deletingId.value = null
+  }
+}
+
+function showVersions(model: ModelRecord): void {
+  versionsSession.value = { id: model.id, name: model.model_name }
+}
+
+function showUploadStatus(result: ModelUploadResult): void {
+  uploadSession.value = null
+  versionsSession.value = { id: result.model_id, name: '已上传模型' }
+}
+
+function startUpload(model: ModelRecord | null): void {
+  if (canManage.value) uploadSession.value = { model }
+}
+
+async function syncPermission(): Promise<void> {
+  canManage.value = false
+  editingModel.value = null
+  deleteConflict.value = null
+  await refresh()
+}
+
+function edit(model: ModelRecord): void {
+  if (canManage.value) editingModel.value = model
+}
+
+async function saved(): Promise<void> {
+  editingModel.value = null
+  await refresh()
+}
+</script>
+
+<template>
+  <el-card
+    shadow="never"
+    class="catalog-panel"
+  >
+    <template #header>
+      <div class="catalog-heading">
+        <h2>系统模型库</h2><el-tag type="info">
+          共 {{ total }} 个模型
+        </el-tag>
+      </div>
+      <p class="catalog-description">
+        查看地物识别和变化检测模型的版本、输入要求与运行状态。
+      </p>
+      <p
+        v-if="canManage"
+        class="catalog-description"
+      >
+        管理员可上传模型包、追加版本、编辑目录信息、切换生产版本、下线版本和删除模型。
+      </p>
+    </template>
+    <ModelCatalogFilters
+      :model-type="modelType"
+      @search="search"
+      @filter="filter"
+    />
+    <el-button
+      v-if="canManage"
+      type="primary"
+      class="upload-button"
+      @click="startUpload(null)"
+    >
+      上传模型
+    </el-button>
+    <p
+      v-if="deleteError !== null"
+      role="alert"
+      class="catalog-error"
+    >
+      {{ deleteError }}
+    </p>
+    <div
+      v-if="error !== null"
+      role="alert"
+      class="catalog-error"
+    >
+      {{ error }} <el-button @click="refresh">
+        重试
+      </el-button>
+    </div>
+    <div
+      v-else
+      v-loading="loading"
+      class="catalog-list"
+    >
+      <ModelCatalogTable
+        :items="items"
+        :can-manage="canManage"
+        :deleting-id="deletingId"
+        @edit="edit"
+        @upload="startUpload"
+        @versions="showVersions"
+        @delete="remove"
+      />
+    </div>
+    <el-pagination
+      class="catalog-pagination"
+      background
+      layout="prev, pager, next"
+      :current-page="page"
+      :page-size="pageSize"
+      :total="total"
+      @current-change="changePage"
+    />
+  </el-card>
+  <ModelDeletionReferencesDialog
+    v-if="canManage && deleteConflict !== null"
+    :model-name="deleteConflict.modelName"
+    :message="deleteConflict.message"
+    :versions="deleteConflict.versions"
+    @close="deleteConflict = null"
+  />
+  <ModelMetadataDialog
+    v-if="editingModel !== null"
+    :model="editingModel"
+    @close="editingModel = null"
+    @saved="saved"
+  />
+  <ModelUploadDialog
+    v-if="uploadSession !== null"
+    :model="uploadSession.model"
+    :can-manage="canManage"
+    @close="uploadSession = null"
+    @uploaded="refresh"
+    @forbidden="syncPermission"
+    @status="showUploadStatus"
+  />
+  <ModelVersionsDialog
+    v-if="versionsSession !== null"
+    :model-id="versionsSession.id"
+    :model-name="versionsSession.name"
+    :can-manage="canManage"
+    @close="versionsSession = null; refresh()"
+    @forbidden="syncPermission"
+    @changed="refresh"
+  />
+</template>
+
+<style scoped>
+.catalog-panel { border-radius: 10px; }
+.catalog-heading { display: flex; justify-content: space-between; align-items: center; }
+.catalog-heading h2 { margin: 0; color: #1f2f46; }
+.catalog-description { color: #667085; margin-bottom: 0; }
+.catalog-list, .catalog-error { margin-top: 20px; }
+.catalog-error { color: #b42318; }
+.catalog-pagination { justify-content: flex-end; margin-top: 16px; }
+.upload-button { margin-top: 16px; }
+</style>

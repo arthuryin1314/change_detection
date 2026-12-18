@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createTestServer } from '../support/vite.mjs'
 
-const server = await createServer({
-  configFile: false,
-  optimizeDeps: { noDiscovery: true },
-  resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
-  server: { middlewareMode: true },
-})
+const server = await createTestServer()
 
 const { convertAreaFromM2, formatAreaFromM2 } = await server.ssrLoadModule(
   '/src/utils/result/areaUnits.ts',

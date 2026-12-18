@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createTestServer } from '../support/vite.mjs'
 
-const server = await createServer({
-  configFile: false, optimizeDeps: { noDiscovery: true },
-  resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
-  server: { middlewareMode: true },
-})
+const server = await createTestServer()
 const visualization = await server.ssrLoadModule('/src/utils/change/changeResultVisualization.ts')
 
 after(async () => { await server.close() })

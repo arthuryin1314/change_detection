@@ -4,8 +4,8 @@ import { computed, onMounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { updatePassword, logout } from '@/api/auth/authentication'
 import { getUserInfo, updateUserInfo, deleteUser } from '@/api/user/accounts'
-import PasswordHint from '@/components/PasswordHint.vue'
-import ChangePhoneDialog from './ChangePhoneDialog.vue'
+import PasswordHint from '@/components/auth/PasswordHint.vue'
+import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PieChart,

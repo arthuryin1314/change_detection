@@ -6,7 +6,7 @@ const statisticRouter = {
   meta: {
     title: '检测结果分析'
   },
-  component:()=>import('@/views/statistic/index.vue'),
+  component:()=>import('@/views/statistics/index.vue'),
 } satisfies RouteRecordRaw
 
 export default statisticRouter
