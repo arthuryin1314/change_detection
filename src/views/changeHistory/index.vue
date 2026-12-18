@@ -6,10 +6,10 @@ import {
   getChangeHistory,
   listChangeHistory,
   previewChangeHistoryDeletion,
-} from '@/api/changeResults'
-import { isBinaryChangeTaskId } from '@/types/binaryChange'
-import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/changeResult'
-import { getApiErrorMessage } from '@/utils/apiError'
+} from '@/api/change/classification'
+import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
+import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/change/classification'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/views/history/components/HistoryListPanel.vue'
 import ResultHistoryPage from '@/views/history/components/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/views/history/useResultHistoryPage'

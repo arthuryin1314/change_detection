@@ -53,6 +53,17 @@ npm run check
 | `npm run lint:fix` | 显式运行 Oxlint 和 ESLint 的自动修复，可以修改源文件。 |
 | `npm run build` | 单独运行 Vite 生产构建。 |
 
-新增测试按 `tests/**/*.test.mjs` 命名即可，包括新子目录里的文件。Node 从前端仓库根目录递归发现符合默认规则的文件，其他目录中匹配的文件也会执行。现有的定向命令可继续使用，例如 `npm run test:map` 和 `npm run test:change-session`。[Node.js 测试发现规则](https://nodejs.org/download/release/v20.19.0/docs/api/test.html#test-runner-execution-model)
+请从前端仓库根目录执行命令。Node 会递归发现符合默认规则的测试，包括 `tests/` 各业务子目录中的 `*.test.mjs`。既有定向命令可以照常使用。`npm run test:map` 使用 `jiti/register`，`npm run test:change-session` 串行运行两份测试。[Node.js 测试发现规则](https://nodejs.org/download/release/v20.19.0/docs/api/test.html#test-runner-execution-model)
 
-逐文件执行结果和失败样例见 [#19 验收记录](docs/issue-19-checks.md)。
+| 单项命令 | 测试文件 |
+| --- | --- |
+| `npm run test:password-rules` | `tests/auth/passwordRules.test.mjs` |
+| `node --test tests/auth/authExpiry.test.mjs` | `tests/auth/authExpiry.test.mjs` |
+| `npm run test:image-catalog` | `tests/image/imageCatalog.test.mjs` |
+| `npm run test:identification-results` | `tests/identification/identificationResults.test.mjs` |
+| `node --test tests/change/changeResultArtifacts.test.mjs` | `tests/change/changeResultArtifacts.test.mjs` |
+| `npm run test:map` | `tests/map/openlayers.test.mjs` |
+| `npm run test:area-units` | `tests/utils/areaUnits.test.mjs` |
+| `npm run test:vite-proxy` | `tests/config/viteProxy.test.mjs` |
+
+统一检查的基准与失败样例见 [#19 验收记录](docs/issue-19-checks.md)。迁移前后的路径和验证结果见 [#21 资源归位验收](docs/issue-21-resource-migration.md)。

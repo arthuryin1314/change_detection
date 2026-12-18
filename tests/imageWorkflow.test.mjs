@@ -24,9 +24,9 @@ const server = await createServer({
     resolveId(id) {
       const normalized = id.replaceAll('\\', '/')
       if (
-        id === '@/api/images'
-        || normalized.endsWith('/src/api/images')
-        || normalized.endsWith('/src/api/images.ts')
+        id === '@/api/image/catalog'
+        || normalized.endsWith('/src/api/image/catalog')
+        || normalized.endsWith('/src/api/image/catalog.ts')
       ) {
         return '\0image-workflow-api'
       }

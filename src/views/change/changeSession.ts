@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios'
 import { computed, ref, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
-import { getProductionModels, type ProductionModel } from '@/api/productionModelCatalog'
+import { getProductionModels } from '@/api/model/productionCatalog'
+import type { ProductionModel } from '@/types/model/productionCatalog'
 import type {
   ChangeResultDetail,
   ChangeResultErrorData,
@@ -8,15 +9,15 @@ import type {
   ChangeResultSnapshot,
   CreateChangeResultPayload,
   RetryChangeResultPayload,
-} from '@/types/changeResult'
-import type { ImageRecord } from '@/types/image'
+} from '@/types/change/classification'
+import type { ImageRecord } from '@/types/image/catalog'
 import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
-} from '@/types/identificationResult'
-import type { ModelListData, ModelListParams } from '@/types/model'
-import type { AreaUnit } from '@/utils/areaUnits'
-import { getApiErrorMessage } from '@/utils/apiError'
+} from '@/types/identification/results'
+import type { ModelListData, ModelListParams } from '@/types/model/catalog'
+import type { AreaUnit } from '@/types/common'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 export type ChangePeriod = 'before' | 'after'
 

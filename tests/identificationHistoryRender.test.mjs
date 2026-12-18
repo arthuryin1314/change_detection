@@ -9,7 +9,7 @@ import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { get as getProjection } from 'ol/proj.js'
 
 const componentPath = fileURLToPath(new URL('../src/views/identificationHistory/IdentificationHistoryDetail.vue', import.meta.url))
-const classificationRenderPath = fileURLToPath(new URL('../src/components/map/classificationRender.ts', import.meta.url))
+const classificationRenderPath = fileURLToPath(new URL('../src/utils/map/classificationRender.ts', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../src/views/history/components/ResultSourceSummary.vue', import.meta.url))
 const exportPath = fileURLToPath(new URL('../src/components/ResultVectorExport.vue', import.meta.url))
 const calls = []
@@ -30,7 +30,7 @@ const server = await createServer({
     name: 'history-render-component-test',
     enforce: 'pre',
     resolveId(id) {
-      if (id === '@/components/map/classificationRender') return classificationRenderPath
+      if (id === '@/utils/map/classificationRender') return classificationRenderPath
       if (id === '@/views/history/components/ResultSourceSummary.vue') return summaryPath
       if (id === '@/components/ResultVectorExport.vue') return exportPath
       if (id.startsWith('@/')) return '\0history-test:' + id
@@ -43,10 +43,10 @@ const server = await createServer({
       if (!id.startsWith('\0history-test:')) return
       if (id.endsWith('BaseOlMap.vue')) return 'import { defineComponent, onMounted, h } from "vue"; export default defineComponent({ emits: ["ready", "destroyed"], setup(_, { emit }) { onMounted(() => emit("ready", globalThis.__historyRenderTest.map)); return () => h("div") } })'
       if (id.endsWith('.vue')) return stub
-      if (id.endsWith('api/identificationResults')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
+      if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
         export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
-      if (id.endsWith('api/images')) return 'export const getImageDetails = () => {}'
-      if (id.endsWith('utils/apiError')) return 'export const getApiErrorMessage = e => e.message'
+      if (id.endsWith('api/image/catalog')) return 'export const getImageDetails = () => {}'
+      if (id.endsWith('utils/http/apiError')) return 'export const getApiErrorMessage = e => e.message'
       if (id.endsWith('historyImagePreview')) return 'export const createHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {

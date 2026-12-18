@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, watch, type ComputedRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AreaUnit } from '@/utils/areaUnits'
+import type { AreaUnit } from '@/types/common'
 import {
   createResultHistorySession,
   type ResultHistoryApi,

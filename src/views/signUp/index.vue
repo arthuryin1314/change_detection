@@ -2,14 +2,14 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-import { register, sendRegistrationSms } from '@/api/users'
+import { register, sendRegistrationSms } from '@/api/auth/authentication'
 import PasswordHint from '@/components/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import type { RegisterPayload } from '@/types/user'
-import { newPasswordRules } from '@/utils/passwordRules'
-import { phoneFormatRule } from '@/utils/phoneRules'
+import type { RegisterPayload } from '@/types/auth/authentication'
+import { newPasswordRules } from '@/utils/auth/passwordRules'
+import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { usePhoneSms } from '@/composables/usePhoneSms'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
@@ -278,7 +278,7 @@ async function btnOk() {
 
 .logo-panel {
   flex: 3;
-  background: rgba(38, 72, 176, 0.92) url('@/assets/地球图.jpeg') no-repeat center / cover;
+  background: rgba(38, 72, 176, 0.92) url('@/assets/images/地球图.jpeg') no-repeat center / cover;
   border-top-right-radius: 60px;
   border-bottom-right-radius: 60px;
 }

@@ -1,7 +1,7 @@
 import { computed, getCurrentInstance, onBeforeUnmount, shallowRef, readonly } from 'vue'
 import { isAxiosError } from 'axios'
-import { getApiErrorMessage } from '@/utils/apiError'
-import type { ChangeReportUnit } from '@/api/changeResults'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { AreaUnit as ChangeReportUnit } from '@/types/common'
 
 export type ChangeReportStatus = 'idle' | 'loading' | 'ready' | 'error'
 

@@ -2,8 +2,8 @@
 import { Search, UploadFilled } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteImage, queryImages } from '@/api/images'
-import type { ImageRecord } from '@/types/image'
+import { deleteImage, queryImages } from '@/api/image/catalog'
+import type { ImageRecord } from '@/types/image/catalog'
 
 const emit = defineEmits<{
   create: []

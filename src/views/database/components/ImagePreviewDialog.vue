@@ -11,8 +11,8 @@ import {
   DEFAULT_ZOOM,
   fitMapToBbox,
   parseWmsConfig,
-} from '@/components/map/openlayers'
-import type { ImageRecord } from '@/types/image'
+} from '@/utils/map/openlayers'
+import type { ImageRecord } from '@/types/image/catalog'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean

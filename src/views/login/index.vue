@@ -2,14 +2,14 @@
 import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
-import { login } from '@/api/users'
+import { login } from '@/api/auth/authentication'
 import { useUsersStore } from '@/stores/users'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import type { LoginPayload } from '@/types/user'
-import { loginPasswordRules } from '@/utils/passwordRules'
-import { phoneFormatRule } from '@/utils/phoneRules'
+import type { LoginPayload } from '@/types/auth/authentication'
+import { loginPasswordRules } from '@/utils/auth/passwordRules'
+import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/views/forgotPassword/phonePrefill'
 
 //登录必备参数
@@ -141,7 +141,7 @@ async function btnOk() {
 
 .logo-panel {
   flex: 3;
-  background: rgba(38, 72, 176, 0.92) url('@/assets/地球图.jpeg') no-repeat center / cover;
+  background: rgba(38, 72, 176, 0.92) url('@/assets/images/地球图.jpeg') no-repeat center / cover;
   border-top-right-radius: 60px;
   border-bottom-right-radius: 60px;
 }

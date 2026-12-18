@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { newPasswordHint } from '@/utils/passwordRules'
+import { newPasswordHint } from '@/utils/auth/passwordRules'
 </script>
 
 <template>

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { newPasswordRules, oldPasswordRules } from '@/utils/passwordRules'
+import { newPasswordRules, oldPasswordRules } from '@/utils/auth/passwordRules'
 import { computed, onMounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
-import { getUserInfo, updateUserInfo, updatePassword, logout, deleteUser } from '@/api/users'
+import { updatePassword, logout } from '@/api/auth/authentication'
+import { getUserInfo, updateUserInfo, deleteUser } from '@/api/user/accounts'
 import PasswordHint from '@/components/PasswordHint.vue'
 import ChangePhoneDialog from './ChangePhoneDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -18,8 +19,9 @@ import {
 import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { redirectToLogin } from '@/utils/request'
-import type { UpdatePasswordPayload, UpdateUserInfoPayload, User } from '@/types/user'
+import { redirectToLogin } from '@/utils/http/request'
+import type { UpdatePasswordPayload } from '@/types/auth/authentication'
+import type { UpdateUserInfoPayload, User } from '@/types/user/accounts'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string

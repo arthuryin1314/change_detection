@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import ChangeMatrixSummary from '@/views/history/components/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from './ChangeResultVisualization.vue'
-import type { AreaUnit } from '@/utils/areaUnits'
+import type { AreaUnit } from '@/types/common'
 import type { ChangeMatrixState } from '../changeSession'
 
 const props = defineProps<{

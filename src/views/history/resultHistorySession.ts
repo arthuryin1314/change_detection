@@ -1,5 +1,5 @@
 import { computed, shallowRef, type ComputedRef } from 'vue'
-import type { AreaUnit } from '@/utils/areaUnits'
+import type { AreaUnit } from '@/types/common'
 
 export interface HistoryPage<Item> {
   items: Item[]

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
-import { updateModel } from '@/api/model'
-import type { ModelRecord } from '@/types/model'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { updateModel } from '@/api/model/catalog'
+import type { ModelRecord } from '@/types/model/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
 
 const props = defineProps<{ model: ModelRecord }>()

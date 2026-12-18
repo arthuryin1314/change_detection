@@ -7,7 +7,7 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
-import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/vectorExportTimeout'
+import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/result/vectorExportTimeout'
 
 const backendAgent = new Agent({ keepAlive: true })
 const identificationAgent = new Agent({ keepAlive: false })

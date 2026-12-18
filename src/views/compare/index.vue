@@ -13,8 +13,8 @@ import MapTools from '@/components/map/MapTools.vue'
 import {
   DEFAULT_CENTER,
   DEFAULT_ZOOM,
-} from '@/components/map/openlayers'
-import type { ImageRecord } from '@/types/image'
+} from '@/utils/map/openlayers'
+import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 

@@ -1,6 +1,6 @@
 import { ElMessage } from 'element-plus'
 import type { RouteRecordRaw } from 'vue-router'
-import { getUserInfo } from '@/api/users'
+import { getUserInfo } from '@/api/user/accounts'
 import { useUsersStore } from '@/stores/users'
 
 const userManagementRouter = {

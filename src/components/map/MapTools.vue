@@ -2,7 +2,7 @@
 import { Minus, Plus, RefreshRight } from '@element-plus/icons-vue'
 import type Map from 'ol/Map.js'
 import type { Coordinate } from 'ol/coordinate.js'
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from './openlayers'
+import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 
 const props = withDefaults(defineProps<{
   mapInstance?: Map | null

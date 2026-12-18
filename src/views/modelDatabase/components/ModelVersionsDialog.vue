@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelVersionStatus } from '@/types/model'
+import type { ModelVersionStatus } from '@/types/model/catalog'
 import { useModelVersions } from '../useModelVersions'
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean }>()

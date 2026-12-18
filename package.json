@@ -6,17 +6,17 @@
   "scripts": {
     "check": "run-s --continue-on-error test type-check lint build",
     "test": "node --import jiti/register --test --test-concurrency=1",
-    "test:password-rules": "node --test tests/passwordRules.test.mjs",
+    "test:password-rules": "node --test tests/auth/passwordRules.test.mjs",
     "dev": "vite",
     "build": "vite build",
-    "test:image-catalog": "node --test tests/imageCatalog.test.mjs",
+    "test:image-catalog": "node --test tests/image/imageCatalog.test.mjs",
     "test:image-workflow": "node --test tests/imageWorkflow.test.mjs",
-    "test:identification-results": "node --test tests/identificationResults.test.mjs",
+    "test:identification-results": "node --test tests/identification/identificationResults.test.mjs",
     "test:identification-session": "node --test tests/identificationSession.test.mjs",
-    "test:vite-proxy": "node --test tests/viteProxy.test.mjs",
+    "test:vite-proxy": "node --test tests/config/viteProxy.test.mjs",
     "test:compare-session": "node --test tests/compareSession.test.mjs",
     "test:model-catalog": "node --test tests/modelCatalogPage.test.mjs",
-    "test:map": "node --import jiti/register --test tests/openlayers.test.mjs",
+    "test:map": "node --import jiti/register --test tests/map/openlayers.test.mjs",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview",
     "lint": "run-s --continue-on-error lint:oxlint lint:eslint",
@@ -27,7 +27,7 @@
     "lint:fix:eslint": "eslint . --fix --cache",
     "test:change-session": "node --test --test-concurrency=1 tests/changeSession.test.mjs tests/changePageErrors.test.mjs",
     "test:change-report": "node --test tests/changeReport.test.mjs",
-    "test:area-units": "node --test tests/areaUnits.test.mjs"
+    "test:area-units": "node --test tests/utils/areaUnits.test.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import type { ImageRecord } from '@/types/image'
+import type { ImageRecord } from '@/types/image/catalog'
 import ImageCatalog from './components/ImageCatalog.vue'
 import ImageFormDialog from './components/ImageFormDialog.vue'
 import ImagePreviewDialog from './components/ImagePreviewDialog.vue'

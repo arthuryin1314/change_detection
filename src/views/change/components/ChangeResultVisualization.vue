@@ -9,7 +9,7 @@ import {
   buildClassificationRenderParams,
   createClassificationImageSource,
   type ClassificationRenderGrid,
-} from '@/components/map/classificationRender'
+} from '@/utils/map/classificationRender'
 import type { MapScene } from '@/stores/mapView'
 import {
   getChangeHistoryArtifact,
@@ -17,14 +17,15 @@ import {
   getChangeResultArtifact,
   getChangeResultArtifacts,
   getChangeResultDownloadZip,
-} from '@/api/changeResults'
-import { renderIdentificationResult } from '@/api/identificationResults'
-import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+} from '@/api/change/classification'
+import { renderIdentificationResult } from '@/api/identification/results'
+import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
+import type { AreaUnit } from '@/types/common'
 import type {
   ChangeArtifactDescriptor,
   ChangeResultArtifacts,
   ChangeResultDetail,
-} from '@/types/changeResult'
+} from '@/types/change/classification'
 import {
   buildTransitionEntries,
   hasTransitionSnapshot,
@@ -32,7 +33,7 @@ import {
   transitionTotals,
   type TransitionEntry,
   type TransitionLegendItem,
-} from './changeResultVisualization'
+} from '@/utils/change/changeResultVisualization'
 
 type VisualizationMode = 'transition' | 'before' | 'after' | 'overlay'
 type ClassificationPeriod = 'before' | 'after'

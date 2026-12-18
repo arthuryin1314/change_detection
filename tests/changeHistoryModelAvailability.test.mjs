@@ -25,7 +25,7 @@ const server = await createServer({
     },
     async load(id) {
       if (id === '\0history-test:message') return 'export const ElMessage = options => globalThis.__changeHistoryTest.messages.push(options)'
-      if (id.endsWith('/utils/request.ts')) return `
+      if (id.endsWith('/utils/http/request.ts')) return `
         export default { get(url, options = {}) {
           const api = globalThis.__changeHistoryTest
           const { params } = options
@@ -46,7 +46,7 @@ const server = await createServer({
           throw new Error('Unexpected history request: ' + url)
         } }
       `
-      if (id.endsWith('/api/images.ts')) return 'export const getImageDetails = () => { throw new Error("unexpected image request") }'
+      if (id.endsWith('/api/image/catalog.ts')) return 'export const getImageDetails = () => { throw new Error("unexpected image request") }'
       if (id.endsWith('/IdentificationHistoryDetail.vue')) return `
         import { h } from 'vue'
         export default { props: ['detail'], render() { return h('p', this.detail.source.image.name + '详情') } }

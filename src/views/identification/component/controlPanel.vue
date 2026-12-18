@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
-import type { ProductionModel } from '@/api/productionModelCatalog'
-import type { ImageRecord } from '@/types/image'
+import type { ProductionModel } from '@/types/model/productionCatalog'
+import type { ImageRecord } from '@/types/image/catalog'
 
 const props = defineProps<{
   images: ImageRecord[]

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
-import type { ImageRecord } from '@/types/image'
+import type { ImageRecord } from '@/types/image/catalog'
 import ClassAreaSummary from '@/views/history/components/ClassAreaSummary.vue'
-import type { AreaUnit } from '@/utils/areaUnits'
+import type { AreaUnit } from '@/types/common'
 import type { ChangePeriodState } from '../changeSession'
 
 const props = defineProps<{

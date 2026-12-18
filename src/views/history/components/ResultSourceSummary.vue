@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ResultSourceSnapshot } from '@/types/identificationResult'
+import type { ResultSourceSnapshot } from '@/types/identification/results'
 
 const props = defineProps<{
   title: string

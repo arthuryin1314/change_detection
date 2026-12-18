@@ -10,7 +10,7 @@ import {
   createOpenLayersMap,
   DEFAULT_CENTER,
   DEFAULT_ZOOM,
-} from './openlayers'
+} from '@/utils/map/openlayers'
 
 const props = withDefaults(defineProps<{
   scene: MapScene

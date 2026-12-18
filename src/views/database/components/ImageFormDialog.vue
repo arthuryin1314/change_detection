@@ -7,8 +7,8 @@ import type {
   UploadRawFile,
   UploadUserFile,
 } from 'element-plus'
-import { getImageDetails } from '@/api/images'
-import type { ImageRecord } from '@/types/image'
+import { getImageDetails } from '@/api/image/catalog'
+import type { ImageRecord } from '@/types/image/catalog'
 import {
   createImage,
   editImage,

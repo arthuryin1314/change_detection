@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelBusiness, ModelRecord, ModelVersionStatus } from '@/types/model'
+import type { ModelBusiness, ModelRecord, ModelVersionStatus } from '@/types/model/catalog'
 
 defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null }>()
 const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord]; delete: [model: ModelRecord] }>()

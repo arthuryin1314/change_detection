@@ -74,7 +74,7 @@ const { ID_INJECTION_KEY } = await server.ssrLoadModule('element-plus/es/hooks/u
 
 const { errors, ElMessageBox } = await server.ssrLoadModule('\0account-role-messages')
 const { bindRouter } = await server.ssrLoadModule('\0account-role-request-router')
-const { default: request } = await server.ssrLoadModule('/src/utils/request.ts')
+const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const { default: SignUp } = await server.ssrLoadModule('/src/views/signUp/index.vue')
 const { default: Login } = await server.ssrLoadModule('/src/views/login/index.vue')

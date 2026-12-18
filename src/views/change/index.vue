@@ -2,17 +2,18 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { calculateIdentificationResultAreas } from '@/api/identificationResults'
+import { calculateIdentificationResultAreas } from '@/api/identification/results'
 import {
   createChangeResult,
   exportClassificationChangeVector,
   getChangeResult,
   retryChangeResult,
-} from '@/api/changeResults'
-import { getModelList } from '@/api/model'
+} from '@/api/change/classification'
+import { getModelList } from '@/api/model/catalog'
 import { useUsersStore } from '@/stores/users'
-import type { ImageRecord } from '@/types/image'
-import { AREA_UNIT_LABELS, type AreaUnit } from '@/utils/areaUnits'
+import type { ImageRecord } from '@/types/image/catalog'
+import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
+import type { AreaUnit } from '@/types/common'
 import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listManagedUsers, promoteUser } from '@/api/users'
-import type { ManagedUser, UserRoleFilter } from '@/types/user'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { listManagedUsers, promoteUser } from '@/api/user/accounts'
+import type { ManagedUser, UserRoleFilter } from '@/types/user/accounts'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 const roleFilter = shallowRef<UserRoleFilter>('all')
 const users = shallowRef<ManagedUser[]>([])

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type {
   ModelDeletionAccountScope, ModelDeletionRecordType, ModelDeletionTaskStatus, ModelDeletionVersionReferences,
-} from '@/types/model'
+} from '@/types/model/catalog'
 
 defineProps<{
   modelName: string

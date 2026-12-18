@@ -6,9 +6,9 @@ import {
   getIdentificationHistory,
   listIdentificationHistory,
   previewIdentificationHistoryDeletion,
-} from '@/api/identificationResults'
-import type { IdentificationHistoryItem } from '@/types/identificationResult'
-import { getApiErrorMessage } from '@/utils/apiError'
+} from '@/api/identification/results'
+import type { IdentificationHistoryItem } from '@/types/identification/results'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/views/history/components/HistoryListPanel.vue'
 import ResultHistoryPage from '@/views/history/components/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/views/history/useResultHistoryPage'

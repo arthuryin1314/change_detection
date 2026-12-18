@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
-import { queryImages } from '@/api/images'
-import type { ImageQuery, ImageRecord } from '@/types/image'
+import { queryImages } from '@/api/image/catalog'
+import type { ImageQuery, ImageRecord } from '@/types/image/catalog'
 
 defineOptions({
   name: 'ImageSelectionTable',

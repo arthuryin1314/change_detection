@@ -25,7 +25,7 @@ const server = await createServer({
     },
     async load(id) {
       if (id === '\0binary-change:router') return 'export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })'
-      if (id.endsWith('/utils/request.ts')) {
+      if (id.endsWith('/utils/http/request.ts')) {
         return `export default {
           get: (...args) => globalThis.__binaryChangePageTest.get(...args),
           post: (...args) => globalThis.__binaryChangePageTest.post(...args)
@@ -371,7 +371,7 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
 })
 
 test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任务 ID', async () => {
-  const api = await server.ssrLoadModule('/src/api/binaryChangeTasks.ts')
+  const api = await server.ssrLoadModule('/src/api/change/binary.ts')
   const requests = []
   runtime.get = async path => { requests.push(path) }
   const { signal } = new AbortController()

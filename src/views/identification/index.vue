@@ -6,16 +6,16 @@ import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import ResultVectorExport from '@/components/ResultVectorExport.vue'
 import MapTools from '@/components/map/MapTools.vue'
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
-import { queryImages } from '@/api/images'
+import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import { queryImages } from '@/api/image/catalog'
 import {
   createIdentificationResult,
   exportIdentificationVector,
   getIdentificationResult,
   renderIdentificationResult,
-} from '@/api/identificationResults'
-import { getModelList } from '@/api/model'
-import { getApiErrorMessage } from '@/utils/apiError'
+} from '@/api/identification/results'
+import { getModelList } from '@/api/model/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './component/controlPanel.vue'
 import LegendPanel from './component/legendPanel.vue'
 import {

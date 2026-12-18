@@ -5,11 +5,11 @@ import {
   getBinaryChangePreview,
   getBinaryChangeRaster,
   getBinaryChangeResult,
-} from '@/api/binaryChangeTasks'
+} from '@/api/change/binary'
 import ResultVectorExport from '@/components/ResultVectorExport.vue'
-import type { BinaryChangeResult } from '@/types/binaryChange'
-import { getApiErrorMessage } from '@/utils/apiError'
-import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/areaUnits'
+import type { BinaryChangeResult } from '@/types/change/binary'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/views/changeHistory/ChangeReportPreview.vue'
 
 const { taskId } = defineProps<{ taskId: string }>()

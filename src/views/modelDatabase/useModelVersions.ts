@@ -1,8 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { isAxiosError } from 'axios'
-import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, retryModelValidation, setProductionVersion } from '@/api/model'
-import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
+import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
   const productionVersionId = shallowRef<number | null>(null)

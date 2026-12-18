@@ -3,8 +3,9 @@ import { computed } from 'vue'
 import type {
   IdentificationAreaStatus,
   IdentificationClassDefinition,
-} from '@/types/identificationResult'
-import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+} from '@/types/identification/results'
+import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
+import type { AreaUnit } from '@/types/common'
 
 const props = withDefaults(defineProps<{
   classes: IdentificationClassDefinition[]

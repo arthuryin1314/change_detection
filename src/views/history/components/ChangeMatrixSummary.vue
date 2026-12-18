@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ChangeResultDetail } from '@/types/changeResult'
-import { AREA_UNIT_LABELS, formatAreaFromM2, type AreaUnit } from '@/utils/areaUnits'
+import type { ChangeResultDetail } from '@/types/change/classification'
+import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
+import type { AreaUnit } from '@/types/common'
 
 const props = defineProps<{
   result: ChangeResultDetail

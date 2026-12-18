@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
-import type { ModelType } from '@/types/model'
+import type { ModelType } from '@/types/model/catalog'
 
 defineProps<{ modelType: ModelType | null }>()
 const emit = defineEmits<{ search: [keyword: string]; filter: [type: ModelType | null] }>()

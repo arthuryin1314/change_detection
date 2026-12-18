@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import { getModelList } from '@/api/model'
-import type { ModelRecord, ModelType } from '@/types/model'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { getModelList } from '@/api/model/catalog'
+import type { ModelRecord, ModelType } from '@/types/model/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 export function useModelCatalog() {
   const items = shallowRef<ModelRecord[]>([])

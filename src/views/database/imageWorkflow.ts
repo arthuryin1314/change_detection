@@ -4,7 +4,7 @@ import {
   createImage as createImageRequest,
   updateImage as updateImageRequest,
   uploadImageChunk,
-} from '@/api/images'
+} from '@/api/image/catalog'
 import type {
   CreateImageInput,
   EditImageInput,
@@ -12,14 +12,14 @@ import type {
   ImageRecord,
   ImageUploadProgress,
   ImageUploadSession,
-} from '@/types/image'
+} from '@/types/image/catalog'
 
 export type {
   CreateImageInput,
   EditImageInput,
   ImageMetadata,
   ImageUploadProgress,
-} from '@/types/image'
+} from '@/types/image/catalog'
 
 const CHUNK_SIZE = 10 * 1024 * 1024
 const CHUNK_CONCURRENCY = 3

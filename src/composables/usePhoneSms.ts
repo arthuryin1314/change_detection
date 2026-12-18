@@ -1,8 +1,9 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import type { SmsProof, SmsRequestResult } from '@/types/user'
-import { getApiErrorMessage } from '@/utils/apiError'
-import type { ApiErrorPayload } from '@/utils/apiError'
+import type { SmsRequestResult } from '@/types/auth/authentication'
+import type { SmsProof } from '@/types/common'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { ApiErrorPayload } from '@/utils/http/apiError'
 
 interface SmsErrorPayload extends ApiErrorPayload {
   data?: { error_code?: string; retry_after?: number }

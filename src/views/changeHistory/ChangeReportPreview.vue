@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
-import { getBinaryChangeReport } from '@/api/binaryChangeTasks'
-import { getChangeReport, type ChangeReportUnit } from '@/api/changeResults'
+import { getBinaryChangeReport } from '@/api/change/binary'
+import { getChangeReport } from '@/api/change/classification'
+import type { AreaUnit } from '@/types/common'
 import { useChangeReport } from '@/views/change/useChangeReport'
 
-const props = defineProps<{ resultId: number | string; unit: ChangeReportUnit }>()
+const props = defineProps<{ resultId: number | string; unit: AreaUnit }>()
 const visible = shallowRef(false)
 const report = useChangeReport<number | string>({
   api: {

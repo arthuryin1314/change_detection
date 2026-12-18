@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="DeleteId extends string | number">
-import type { HistoryDeletionExclusion } from '@/types/historyDeletion'
+import type { HistoryDeletionExclusion } from '@/types/result/historyDeletion'
 
 defineProps<{
   entries: HistoryDeletionExclusion<DeleteId>[]

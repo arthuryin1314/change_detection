@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="ResultId extends string | number">
 import { onBeforeUnmount, shallowRef } from 'vue'
-import type { VectorExportFormat } from '@/api/vectorExport'
-import { getApiErrorMessage } from '@/utils/apiError'
+import type { VectorExportFormat } from '@/types/result/vectorExport'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 const props = defineProps<{
   resultId: ResultId

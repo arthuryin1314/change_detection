@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { getModelList } from '@/api/model'
-import { getProductionModels } from '@/api/productionModelCatalog'
+import { getModelList } from '@/api/model/catalog'
+import { getProductionModels } from '@/api/model/productionCatalog'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
-import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/binaryChange'
-import type { ImageRecord } from '@/types/image'
-import { getApiErrorMessage } from '@/utils/apiError'
+import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
+import type { ImageRecord } from '@/types/image/catalog'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 import BinaryChangeResultDetail from './BinaryChangeResultDetail.vue'
 import { useBinaryChangeTask } from './useBinaryChangeTask'
 

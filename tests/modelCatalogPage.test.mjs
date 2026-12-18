@@ -24,7 +24,7 @@ const server = await createServer({
         success(message) { globalThis.__modelCatalogTest.messages.push(message) },
         warning(message) { globalThis.__modelCatalogTest.messages.push(message) }
       }; export const ElMessageBox = { confirm(...args) { return globalThis.__modelCatalogTest.confirm(...args) } }`
-      if (id.endsWith('/utils/request.ts')) return `
+      if (id.endsWith('/utils/http/request.ts')) return `
         export default {
           get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
             : globalThis.__modelCatalogTest.versions(url),

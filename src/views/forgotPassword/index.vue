@@ -3,9 +3,9 @@ import { onScopeDispose, reactive, shallowRef, useTemplateRef, watch } from 'vue
 import { useRouter } from 'vue-router'
 import { CircleCheckFilled } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
-import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/users'
+import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/auth/authentication'
 import { usePhoneSms } from '@/composables/usePhoneSms'
-import { phoneFormatRule } from '@/utils/phoneRules'
+import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import ResetPasswordForm from './ResetPasswordForm.vue'
 import { takeRecoveryPhone } from './phonePrefill'
 

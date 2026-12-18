@@ -1,10 +1,10 @@
 <script setup lang="ts" generic="DeleteId extends string | number">
 import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/historyDeletion'
-import { getApiErrorMessage } from '@/utils/apiError'
-import type { AreaUnit } from '@/utils/areaUnits'
-import { AREA_UNIT_LABELS } from '@/utils/areaUnits'
+import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { AreaUnit } from '@/types/common'
+import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
 import type {
   HistoryDetailStatus,
   HistoryListStatus,

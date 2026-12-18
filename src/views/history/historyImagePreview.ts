@@ -1,5 +1,5 @@
 import { computed, shallowRef, type ComputedRef } from 'vue'
-import type { ImageRecord } from '@/types/image'
+import type { ImageRecord } from '@/types/image/catalog'
 
 export type ImagePreviewStatus = 'idle' | 'loading' | 'ready' | 'error'
 

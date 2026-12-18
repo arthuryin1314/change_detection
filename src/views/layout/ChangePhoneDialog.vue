@@ -2,12 +2,13 @@
 import { onScopeDispose, reactive, shallowRef, useTemplateRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { changePhone, sendChangePhoneSms } from '@/api/users'
+import { sendChangePhoneSms } from '@/api/auth/authentication'
+import { changePhone } from '@/api/user/accounts'
 import { usePhoneSms } from '@/composables/usePhoneSms'
 import { useUsersStore } from '@/stores/users'
-import type { User } from '@/types/user'
-import { oldPasswordRules } from '@/utils/passwordRules'
-import { phoneFormatRule } from '@/utils/phoneRules'
+import type { User } from '@/types/user/accounts'
+import { oldPasswordRules } from '@/utils/auth/passwordRules'
+import { phoneFormatRule } from '@/utils/auth/phoneRules'
 
 const emit = defineEmits<{
   close: []

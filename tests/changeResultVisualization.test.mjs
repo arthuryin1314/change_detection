@@ -38,11 +38,11 @@ const server = await createServer({
     enforce: 'pre',
     resolveId(id) {
       const normalized = id.replaceAll('\\', '/')
-      if (id === '@/api/changeResults' || normalized.endsWith('/src/api/changeResults')) return '\0change-test:change-results'
-      if (id === '@/api/identificationResults' || normalized.endsWith('/src/api/identificationResults')) return '\0change-test:identification-results'
+      if (id === '@/api/change/classification' || normalized.endsWith('/src/api/change/classification')) return '\0change-test:change-results'
+      if (id === '@/api/identification/results' || normalized.endsWith('/src/api/identification/results')) return '\0change-test:identification-results'
       if (id === '@/components/map/BaseOlMap.vue' || normalized.endsWith('/src/components/map/BaseOlMap.vue')) return '\0change-test:base-map'
-      if (id === '@/utils/areaUnits' || normalized.endsWith('/src/utils/areaUnits')) return '\0change-test:area-units'
-      if (id === './changeResultVisualization') return '\0change-test:visual-utils'
+      if (id === '@/utils/result/areaUnits' || normalized.endsWith('/src/utils/result/areaUnits')) return '\0change-test:area-units'
+      if (id === '@/utils/change/changeResultVisualization' || normalized.endsWith('/src/utils/change/changeResultVisualization')) return '\0change-test:visual-utils'
     },
     load(id) {
       if (id === componentPath || id.replaceAll('\\', '/') === componentPath.replaceAll('\\', '/')) {

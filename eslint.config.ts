@@ -9,7 +9,7 @@ export default defineConfig([
     ignores: [
       "dist/**",
       "node_modules/**",
-      "src/icons/**",
+      "src/assets/icons/**",
       "auto-imports.d.ts",
       "components.d.ts",
     ],

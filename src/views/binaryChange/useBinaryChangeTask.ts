@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, shallowRef } from 'vue'
-import { createBinaryChangeTask, getBinaryChangeTask } from '@/api/binaryChangeTasks'
-import type { BinaryChangeInput, BinaryChangeTask } from '@/types/binaryChange'
-import { getApiErrorMessage } from '@/utils/apiError'
+import { createBinaryChangeTask, getBinaryChangeTask } from '@/api/change/binary'
+import type { BinaryChangeInput, BinaryChangeTask } from '@/types/change/binary'
+import { getApiErrorMessage } from '@/utils/http/apiError'
 
 const POLL_INTERVAL_MS = 2000
 

@@ -5,21 +5,22 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
-import { getProductionModels, type ProductionModel } from '@/api/productionModelCatalog'
+import { getProductionModels } from '@/api/model/productionCatalog'
+import type { ProductionModel } from '@/types/model/productionCatalog'
 import {
   buildClassificationRenderParams,
   createClassificationImageSource,
   type ClassificationRenderGrid,
-} from '@/components/map/classificationRender'
-import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/components/map/openlayers'
-import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image'
+} from '@/utils/map/classificationRender'
+import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image/catalog'
 import type {
   CreateIdentificationResultPayload,
   IdentificationResultDetail,
   IdentificationResultReference,
   RenderIdentificationResultParams,
-} from '@/types/identificationResult'
-import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model'
+} from '@/types/identification/results'
+import type { ModelListData, ModelListParams, ModelRecord } from '@/types/model/catalog'
 
 export type LegendName =
   | 'buildingStructure'

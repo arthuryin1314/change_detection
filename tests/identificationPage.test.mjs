@@ -27,7 +27,7 @@ const server = await createServer({
         warning(message) { globalThis.__identificationPage.messages.push(message) }
       }`
       if (id === '\0identification-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
-      if (id.endsWith('/utils/request.ts')) return `export default {
+      if (id.endsWith('/utils/http/request.ts')) return `export default {
         get: (url, config) => globalThis.__identificationPage.get(url, config),
         post: (url, data) => globalThis.__identificationPage.post(url, data),
       }`

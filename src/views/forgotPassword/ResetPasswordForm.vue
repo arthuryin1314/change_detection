@@ -2,11 +2,11 @@
 import { onScopeDispose, reactive, shallowRef, useTemplateRef } from 'vue'
 import { isAxiosError } from 'axios'
 import type { FormInstance, FormRules } from 'element-plus'
-import { resetPassword } from '@/api/users'
+import { resetPassword } from '@/api/auth/authentication'
 import PasswordHint from '@/components/PasswordHint.vue'
-import { getApiErrorMessage } from '@/utils/apiError'
-import type { ApiErrorPayload } from '@/utils/apiError'
-import { newPasswordRules } from '@/utils/passwordRules'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { ApiErrorPayload } from '@/utils/http/apiError'
+import { newPasswordRules } from '@/utils/auth/passwordRules'
 
 const { telNum, token, expiresAt } = defineProps<{ telNum: string; token: string; expiresAt: number }>()
 const emit = defineEmits<{ reverify: [message?: string]; saved: [] }>()
