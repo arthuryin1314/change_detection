@@ -11,6 +11,7 @@ const props = defineProps<{
   state: ChangePeriodState
   selectedImage: ImageRecord | null
   modelSelected: boolean
+  queryPaused: boolean
   unit: AreaUnit
 }>()
 
@@ -21,12 +22,11 @@ const emit = defineEmits<{
 }>()
 
 const isBusy = computed(() => (
-  props.state.kind === 'queued'
-  || props.state.kind === 'processing'
+  (!props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing'))
   || props.state.kind === 'calculating'
 ))
 const canRefresh = computed(() => (
-  props.selectedImage !== null && props.modelSelected && !isBusy.value && props.state.kind !== 'failed'
+  props.selectedImage !== null && props.modelSelected && !props.queryPaused && !isBusy.value && props.state.kind !== 'failed'
 ))
 const selectedImageId = computed(() => (
   props.selectedImage === null ? null : props.selectedImage.id
@@ -38,6 +38,9 @@ const selectedImageName = computed(() => (
 const statusMessage = computed(() => {
   if (props.selectedImage === null) return '请选择本期影像。'
   if (!props.modelSelected) return '请选择两期共用的识别模型。'
+  if (props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing')) {
+    return '已暂停查询本期分类结果。'
+  }
   switch (props.state.kind) {
   case 'empty':
     return '选择两期影像后开始检测，系统会自动复用或生成分类结果。'

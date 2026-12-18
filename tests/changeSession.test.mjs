@@ -166,6 +166,7 @@ function succeededChange(requestId) {
 }
 
 function backendFailure({
+  requestId,
   errorCode = 'IDENTIFICATION_EXECUTION_FAILED',
   retryable = true,
 } = {}) {
@@ -177,6 +178,7 @@ function backendFailure({
       data: {
         message: '识别执行失败',
         data: {
+          request_id: requestId,
           status: 'FAILED',
           phase: 'FAILED',
           error_code: errorCode,
@@ -412,29 +414,125 @@ test('复用结果已有面积时直接展示，仅对缺失面积的一期调�
   ])
 })
 
-test('POST 网络超时后保留同一 request_id 并自动 GET 确认', async () => {
-  const context = setup({
-    createImpl: async () => {
-      throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
-    },
-  })
-  await selectInputs(context.session)
-
-  await context.session.detectChange()
-  const requestId = context.calls.create[0].request_id
-
-  assert.equal(context.session.view.value.change.kind, 'confirming')
-  await context.scheduler.runNext()
-  assert.deepEqual(context.calls.get, [requestId])
-  assert.equal(context.session.view.value.change.kind, 'ready')
-})
-
 function queryHttpError(status) {
   return new AxiosError(`Request failed with status code ${status}`, 'ERR_BAD_RESPONSE', undefined, undefined, {
     status,
     data: '',
   })
 }
+
+for (const error of [new AxiosError('timeout', 'ECONNABORTED'), new AxiosError('Network Error', 'ERR_NETWORK'), queryHttpError(504)]) {
+  test(`提交遇到 ${error.message} 时立即用原编号查询一次，不重发提交`, async () => {
+    const confirmation = Promise.withResolvers()
+    const querying = Promise.withResolvers()
+    const context = setup({
+      createImpl: async () => { throw error },
+      getImpl: async requestId => {
+        querying.resolve()
+        return confirmation.promise.then(() => succeededChange(requestId))
+      },
+    })
+    await selectInputs(context.session)
+    const submission = context.session.detectChange()
+    await Promise.race([submission, querying.promise])
+    const requestId = context.calls.create[0].request_id
+
+    assert.deepEqual(context.calls.get, [requestId])
+    assert.equal(context.session.view.value.change.kind, 'confirming')
+    assert.match(context.session.view.value.change.reason, /受理状态未确认/)
+    assert.deepEqual(context.scheduler.delays, [])
+    confirmation.resolve()
+    await submission
+    assert.equal(context.session.view.value.change.kind, 'ready')
+    assert.equal(context.calls.create.length, 1)
+    assert.deepEqual(context.calls.retry, [])
+    assert.equal(context.scheduler.tasks.size, 0)
+  })
+}
+
+for (const error of [queryHttpError(404), new AxiosError('timeout', 'ETIMEDOUT'), queryHttpError(503)]) {
+  test(`提交确认遇到 ${error.message} 立即暂停且不安排自动重试`, async () => {
+    const context = setup({
+      createImpl: async () => { throw queryHttpError(504) },
+      getImpl: async () => { throw error },
+    })
+    await selectInputs(context.session)
+    await context.session.detectChange()
+
+    const requestId = context.calls.create[0].request_id
+    assert.deepEqual(context.calls.get, [requestId])
+    assert.equal(context.session.view.value.change.kind, 'query-paused')
+    assert.equal(/暂未查到任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
+    assert.deepEqual(context.scheduler.delays, [])
+    assert.deepEqual(context.calls.retry, [])
+  })
+}
+
+test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查原任务', async () => {
+  const first = setup({ getImpl: async () => { throw queryHttpError(404) } })
+  await selectInputs(first.session)
+  await first.session.detectChange()
+  const requestId = first.calls.create[0].request_id
+  await first.scheduler.runNext()
+  const paused = first.session.view.value.change
+  assert.equal(paused.kind, 'query-paused')
+  assert.match(paused.reason, /暂未查到任务.*仍未确认/)
+  assert.deepEqual(first.calls.get, [requestId])
+  assert.equal(first.scheduler.tasks.size, 0)
+  first.session.destroy()
+
+  const restored = setup({ storage: first.storage })
+  await restored.session.loadModels()
+  assert.equal(restored.session.view.value.selectedModelId, 10)
+  assert.equal(restored.session.view.value.beforeImage.id, 1)
+  assert.equal(restored.session.view.value.afterImage.id, 2)
+  assert.deepEqual(restored.session.view.value.change, paused)
+  assert.deepEqual(restored.calls.get, [])
+  assert.equal(restored.scheduler.tasks.size, 0)
+
+  await restored.session.refreshChange()
+  assert.deepEqual(restored.calls.get, [requestId])
+  assert.equal(restored.session.view.value.change.kind, 'ready')
+  assert.deepEqual(restored.calls.create, [])
+})
+
+test('单次确认查到处理中后才按两秒间隔跟进原任务', async () => {
+  let confirming = true
+  const context = setup({
+    createImpl: async () => { throw queryHttpError(504) },
+    getImpl: async requestId => confirming ? processingChange(requestId) : succeededChange(requestId),
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  const requestId = context.calls.create[0].request_id
+  assert.deepEqual(context.calls.get, [requestId])
+  assert.deepEqual(context.scheduler.delays, [2000])
+  confirming = false
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.get, [requestId, requestId])
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.equal(context.calls.create.length, 1)
+})
+
+test('服务端明确返回 409 输入冲突时显示原原因，不查询或重复提交', async () => {
+  const message = 'request_id 已用于另一组变化分析输入'
+  const context = setup({ createImpl: async payload => {
+    const error = queryHttpError(409)
+    error.response.data = { message, data: { request_id: payload.request_id, error_code: 'REQUEST_ID_CONFLICT' } }
+    throw error
+  } })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.change.kind, 'failed')
+  assert.equal(context.session.view.value.change.reason, message)
+  assert.equal(context.session.view.value.change.errorCode, 'REQUEST_ID_CONFLICT')
+  assert.equal(context.session.view.value.change.retryable, false)
+  assert.equal(context.calls.create.length, 1)
+  assert.deepEqual(context.calls.get, [])
+  assert.deepEqual(context.scheduler.delays, [])
+})
 
 for (const error of [
   queryHttpError(500), queryHttpError(502), queryHttpError(503), queryHttpError(504),
@@ -487,9 +585,6 @@ test('持续查询失败按退避重试三次后暂停，继续查询使用原�
   assert.deepEqual(context.scheduler.delays, [2000, 2000, 4000, 8000])
   assert.equal(context.scheduler.tasks.size, 0)
   assert.equal(JSON.parse(context.storage.getItem('change-analysis:7')).requestId, requestId)
-  await context.session.detectChange()
-  assert.equal(context.calls.create.length, 1)
-
   await context.session.refreshChange()
   assert.equal(context.session.view.value.change.kind, 'confirming')
   assert.equal(context.scheduler.delays.at(-1), 2000)
@@ -497,6 +592,7 @@ test('持续查询失败按退避重试三次后暂停，继续查询使用原�
   await context.scheduler.runNext()
   assert.equal(context.session.view.value.change.kind, 'ready')
   assert.deepEqual(context.calls.get, Array(6).fill(requestId))
+  assert.equal(context.calls.create.length, 1)
   assert.equal(context.calls.retry.length, 0)
 })
 
@@ -626,6 +722,28 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
   await context.scheduler.runNext()
   assert.equal(context.session.view.value.change.kind, 'ready')
 })
+
+for (const [name, getImpl] of [
+  ['任务编号不符', async () => succeededChange('old-request')],
+  ['输入不符', async requestId => ({ ...succeededChange(requestId), inputs: { before_image_id: 1, after_image_id: 3, model_id: 10 } })],
+  ['失败信息属于另一个任务', async () => { throw backendFailure({ requestId: 'old-request' }) }],
+]) {
+  test(`确认查询发现${name}时暂停，保留原任务供继续查询`, async () => {
+    const context = setup({
+      createImpl: async () => { throw queryHttpError(504) },
+      getImpl,
+    })
+    await selectInputs(context.session)
+    await context.session.detectChange()
+
+    const requestId = context.calls.create[0].request_id
+    assert.deepEqual(context.calls.get, [requestId])
+    assert.equal(context.session.view.value.change.kind, 'query-paused')
+    assert.equal(context.session.view.value.change.requestId, requestId)
+    assert.equal(context.session.view.value.lastSuccessfulReport, null)
+    assert.deepEqual(context.scheduler.delays, [])
+  })
+}
 
 test('处理中任务按用户写入 sessionStorage，重新创建同用户会话后继续轮询', async () => {
   const storage = new MemoryStorage()

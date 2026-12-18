@@ -144,15 +144,14 @@ type ActiveJob = ChangeInputs & {
   polling: boolean
 }
 
-type StoredJob = {
+type StoredJob = ChangeInputs & {
   requestId: string
-  modelId: number
-  beforeImage: ImageRecord
-  afterImage: ImageRecord
+  pauseReason?: string
 }
 
 const POLL_INTERVAL_MS = 2000
 const MAX_QUERY_RETRIES = 3
+const MISMATCHED_RESPONSE = '返回的结果与当前任务编号或输入不一致。可点击“继续查询”。'
 
 const defaultScheduler: ChangeSessionScheduler = {
   setTimeout(callback, delay) {
@@ -239,8 +238,9 @@ function parseFailure(error: unknown, fallback: string): {
   retryable: boolean
   periods: ChangeResultErrorData['periods']
   status: number | null
-  hasResponse: boolean
   taskFailed: boolean
+  requestId: string | undefined
+  timedOut: boolean
 } {
   if (!isAxiosError(error)) {
     return {
@@ -249,8 +249,9 @@ function parseFailure(error: unknown, fallback: string): {
       retryable: false,
       periods: undefined,
       status: null,
-      hasResponse: false,
       taskFailed: false,
+      requestId: undefined,
+      timedOut: false,
     }
   }
   const envelope = error.response?.data as {
@@ -263,8 +264,9 @@ function parseFailure(error: unknown, fallback: string): {
     retryable: envelope?.data?.retryable === true,
     periods: envelope?.data?.periods,
     status: error.response?.status || null,
-    hasResponse: error.response !== undefined,
     taskFailed: envelope?.data?.status === 'FAILED',
+    requestId: envelope?.data?.request_id,
+    timedOut: error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || error.response?.status === 504,
   }
 }
 
@@ -283,6 +285,7 @@ function isStoredJob(value: unknown): value is StoredJob {
   if (typeof value !== 'object' || value === null) return false
   const job = value as Partial<StoredJob>
   return typeof job.requestId === 'string'
+    && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
     && typeof job.modelId === 'number'
     && typeof job.beforeImage === 'object'
     && job.beforeImage !== null
@@ -332,7 +335,8 @@ export function createChangeSession(
     before: slots.before.state.value,
     after: slots.after.state.value,
     change: change.value,
-    canDetectChange: currentInputs() !== null && !sameImageSelected.value,
+    canDetectChange: currentInputs() !== null && !sameImageSelected.value
+      && change.value.kind !== 'calculating' && change.value.kind !== 'confirming',
     sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
   }))
@@ -366,13 +370,14 @@ export function createChangeSession(
     }
   }
 
-  function persist(job: ActiveJob): void {
+  function persist(job: ActiveJob, pauseReason?: string): void {
     if (storage === undefined || storageKey === undefined) return
     const stored: StoredJob = {
       requestId: job.requestId,
       modelId: job.modelId,
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
+      pauseReason,
     }
     storage.setItem(storageKey, JSON.stringify(stored))
   }
@@ -382,7 +387,15 @@ export function createChangeSession(
     activeJob = null
     cancelPoll()
     removeStoredJob()
+    slots.before.state.value = { kind: 'empty' }
+    slots.after.state.value = { kind: 'empty' }
     change.value = { kind: 'idle' }
+  }
+
+  function pauseQuery(job: ActiveJob, reason: string): void {
+    cancelPoll()
+    change.value = { kind: 'query-paused', requestId: job.requestId, reason }
+    persist(job, reason)
   }
 
   function schedulePoll(job: ActiveJob, delay = POLL_INTERVAL_MS): void {
@@ -536,12 +549,7 @@ export function createChangeSession(
   ): Promise<void> {
     if (!current(job)) return
     if (response.request_id !== job.requestId || !responseMatchesInputs(response, job)) {
-      failJob(job, {
-        reason: '变化分析响应与当前输入不一致',
-        errorCode: null,
-        retryable: false,
-        periods: undefined,
-      })
+      pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
     updatePeriodProgress('before', response, job)
@@ -560,7 +568,7 @@ export function createChangeSession(
     if (response.status === 'FAILED') {
       failJob(job, {
         reason: response.error_message || '变化分析未完成',
-        errorCode: response.error_code || null,
+        errorCode: response.error_code || response.error_data?.error_code || null,
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
       })
@@ -606,7 +614,7 @@ export function createChangeSession(
     ])
   }
 
-  async function poll(job: ActiveJob): Promise<void> {
+  async function poll(job: ActiveJob, confirmSubmission = false): Promise<void> {
     if (!current(job) || job.polling) return
     job.polling = true
     try {
@@ -618,21 +626,12 @@ export function createChangeSession(
       if (!current(job)) return
       const failure = parseFailure(error, '查询变化分析结果失败')
       if (failure.taskFailed) {
-        failJob(job, failure)
-        return
-      }
-      if (failure.status === 404) {
-        change.value = {
-          kind: 'confirming',
-          requestId: job.requestId,
-          phase: 'CONFIRMING_SUBMISSION',
-          reason: '正在确认任务是否已被服务端接收…',
-        }
-        schedulePoll(job)
+        if (failure.requestId === undefined || failure.requestId === job.requestId) failJob(job, failure)
+        else pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
       job.queryFailures += 1
-      if (isRetryableQueryError(error) && job.queryFailures <= MAX_QUERY_RETRIES) {
+      if (!confirmSubmission && isRetryableQueryError(error) && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
         change.value = {
           kind: 'confirming',
@@ -643,12 +642,10 @@ export function createChangeSession(
         schedulePoll(job, delay)
         return
       }
-      cancelPoll()
-      change.value = {
-        kind: 'query-paused',
-        requestId: job.requestId,
-        reason: `${failure.reason}。尚未确认任务执行结果，可点击“继续查询”。`,
-      }
+      const reason = failure.status === 404
+        ? '暂未查到任务，受理和执行情况仍未确认。'
+        : failure.timedOut ? '查询超时，暂时无法确认任务状态。' : '暂时无法确认任务状态。'
+      pauseQuery(job, `${reason}可点击“继续查询”。`)
     } finally {
       job.polling = false
     }
@@ -667,8 +664,6 @@ export function createChangeSession(
         selectedModelId.value = null
         slots.before.image.value = null
         slots.after.image.value = null
-        slots.before.state.value = { kind: 'empty' }
-        slots.after.state.value = { kind: 'empty' }
         clearForSelectionChange()
       }
     } finally {
@@ -682,8 +677,6 @@ export function createChangeSession(
     }
     clearForSelectionChange()
     selectedModelId.value = modelId
-    slots.before.state.value = { kind: 'empty' }
-    slots.after.state.value = { kind: 'empty' }
   }
 
   async function selectImage(
@@ -692,7 +685,6 @@ export function createChangeSession(
   ): Promise<void> {
     clearForSelectionChange()
     slots[period].image.value = image
-    slots[period].state.value = { kind: 'empty' }
   }
 
   async function refresh(period: ChangePeriod): Promise<void> {
@@ -743,17 +735,12 @@ export function createChangeSession(
       modelId: inputs.modelId,
     }
     change.value = { kind: 'calculating', requestId: job.requestId }
-    persist(job)
+    persist(job, '上次提交的受理状态未确认。可点击“继续查询”。')
     return job
   }
 
   async function detectChange(): Promise<void> {
-    if (
-      sameImageSelected.value
-      || change.value.kind === 'calculating'
-      || change.value.kind === 'confirming'
-      || change.value.kind === 'query-paused'
-    ) return
+    if (destroyed || !view.value.canDetectChange) return
     const inputs = currentInputs()
     if (inputs === null) return
     const failed = change.value.kind === 'failed' && change.value.retryable
@@ -777,14 +764,22 @@ export function createChangeSession(
     } catch (error) {
       if (!current(job)) return
       const failure = parseFailure(error, '提交变化分析任务失败')
-      if (!failure.hasResponse) {
+      if (failure.taskFailed && failure.requestId !== undefined && failure.requestId !== job.requestId) {
+        pauseQuery(job, MISMATCHED_RESPONSE)
+        return
+      }
+      const rejected = failure.taskFailed
+        || failure.errorCode === 'CHANGE_DETECTION_DISABLED'
+        || failure.errorCode === 'INFERENCE_UNAVAILABLE'
+      if (isAxiosError(error) && !rejected && (failure.status === null || failure.status >= 500)) {
+        const reason = failure.timedOut ? '提交超时，任务受理状态未确认' : '任务受理状态未确认'
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
           phase: 'CONFIRMING_SUBMISSION',
-          reason: '提交响应未返回，正在按同一请求标识确认…',
+          reason: `${reason}，正在按原请求编号查询一次…`,
         }
-        schedulePoll(job)
+        await poll(job, true)
         return
       }
       failJob(job, failure)
@@ -792,12 +787,12 @@ export function createChangeSession(
   }
 
   async function refreshChange(): Promise<void> {
-    if (change.value.kind === 'failed') return
+    if (change.value.kind !== 'confirming' && change.value.kind !== 'query-paused') return
     const job = activeJob
     if (job === null || !current(job) || job.polling) return
     cancelPoll()
-    job.queryFailures = 0
     if (change.value.kind === 'query-paused') {
+      job.queryFailures = 0
       change.value = {
         kind: 'confirming',
         requestId: job.requestId,
@@ -853,6 +848,10 @@ export function createChangeSession(
       polling: false,
     }
     activeJob = job
+    if (value.pauseReason !== undefined) {
+      change.value = { kind: 'query-paused', requestId: job.requestId, reason: value.pauseReason }
+      return
+    }
     change.value = {
       kind: 'confirming',
       requestId: value.requestId,

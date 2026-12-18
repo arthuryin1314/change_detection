@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { calculateIdentificationResultAreas } from '@/api/identificationResults'
@@ -21,17 +21,43 @@ import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const usersStore = useUsersStore()
 const router = useRouter()
-const session = createChangeSession({
+const sessionApi = {
   getModelList,
   calculateIdentificationResultAreas,
   createChangeResult,
   retryChangeResult,
   getChangeResult,
-}, {
-  userId: usersStore.userInfo?.id,
-})
-const sessionView = session.view
+}
+const userId = computed(() => usersStore.userInfo?.id)
+const session = shallowRef(createChangeSession(sessionApi, { userId: userId.value }))
+const sessionView = computed(() => session.value.view.value)
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
+let pageActive = true
+let needsSessionReset = false
+
+function loadModels(): void {
+  if (userId.value === undefined) return
+  const currentSession = session.value
+  currentSession.loadModels().catch(error => {
+    if (pageActive && currentSession === session.value) {
+      ElMessage.error(error instanceof Error ? error.message : '加载识别模型失败')
+    }
+  })
+}
+
+function resetSession(): void {
+  session.value.destroy()
+  session.value = createChangeSession(sessionApi, { userId: userId.value })
+  loadModels()
+}
+
+watch(userId, () => {
+  if (pageActive) resetSession()
+  else {
+    session.value.destroy()
+    needsSessionReset = true
+  }
+}, { flush: 'sync' })
 
 watch(() => sessionView.value.change, state => {
   if (state.kind === 'failed') {
@@ -42,35 +68,35 @@ watch(() => sessionView.value.change, state => {
 const selectedModelId = computed<number | null>({
   get: () => sessionView.value.selectedModelId,
   set: modelId => {
-    session.selectModel(modelId).catch(error => {
+    session.value.selectModel(modelId).catch(error => {
       ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
     })
   },
 })
 const selectedUnit = computed<AreaUnit>({
   get: () => sessionView.value.unit,
-  set: session.setUnit,
+  set: unit => session.value.setUnit(unit),
 })
 const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
 
 function selectImage(period: ChangePeriod, image: ImageRecord): void {
-  void session.selectImage(period, image)
+  void session.value.selectImage(period, image)
 }
 
 function refresh(period: ChangePeriod): void {
-  void session.refresh(period)
+  void session.value.refresh(period)
 }
 
 function retryAreas(period: ChangePeriod): void {
-  void session.retryAreas(period)
+  void session.value.retryAreas(period)
 }
 
 function detectChange(): void {
-  void session.detectChange()
+  void session.value.detectChange()
 }
 
 function refreshChange(): void {
-  void session.refreshChange()
+  void session.value.refreshChange()
 }
 
 function openReport(): void {
@@ -79,13 +105,26 @@ function openReport(): void {
   }
 }
 
-onMounted(() => {
-  session.loadModels().catch(error => {
-    ElMessage.error(error instanceof Error ? error.message : '加载识别模型失败')
-  })
+onMounted(loadModels)
+onActivated(() => {
+  pageActive = true
+  if (needsSessionReset) {
+    needsSessionReset = false
+    resetSession()
+  }
 })
-
-onBeforeUnmount(session.destroy)
+onDeactivated(() => {
+  pageActive = false
+  const { kind } = sessionView.value.change
+  if (kind === 'calculating' || kind === 'confirming') {
+    session.value.destroy()
+    needsSessionReset = true
+  }
+})
+onBeforeUnmount(() => {
+  pageActive = false
+  session.value.destroy()
+})
 </script>
 
 <template>
@@ -145,6 +184,7 @@ onBeforeUnmount(session.destroy)
         :state="sessionView.before"
         :selected-image="sessionView.beforeImage"
         :model-selected="sessionView.selectedModelId !== null"
+        :query-paused="sessionView.change.kind === 'query-paused'"
         :unit="sessionView.unit"
         @select="selectImage('before', $event)"
         @refresh="refresh('before')"
@@ -155,6 +195,7 @@ onBeforeUnmount(session.destroy)
         :state="sessionView.after"
         :selected-image="sessionView.afterImage"
         :model-selected="sessionView.selectedModelId !== null"
+        :query-paused="sessionView.change.kind === 'query-paused'"
         :unit="sessionView.unit"
         @select="selectImage('after', $event)"
         @refresh="refresh('after')"

@@ -4,12 +4,42 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { setImmediate } from 'node:timers/promises'
+import axios from 'axios'
 import { createServer, transformWithEsbuild } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { createRenderer, defineComponent, h, nextTick } from 'vue'
+import { createRenderer, defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
 
-const runtime = { messages: [], selectors: [], create: null }
+const runtime = { messages: [], selectors: [], requests: [], user: reactive({ userInfo: { id: 7 } }) }
 globalThis.__changePageErrors = runtime
+const originalAdapter = axios.defaults.adapter
+axios.defaults.adapter = async config => {
+  const { method, url } = config
+  const payload = config.data === undefined ? undefined : JSON.parse(config.data)
+  let data
+  let status = 200
+  try {
+    if (url === '/change-results/history/181/vector' && method === 'get') {
+      data = await runtime.vector(config)
+    } else {
+      runtime.requests.push({ method: method.toUpperCase(), url, payload, config })
+      if (method === 'post' && url === '/change-results') {
+        status = 202
+        data = await runtime.create(payload)
+      } else if (method === 'post' && /^\/change-results\/[0-9a-f-]+\/retry$/.test(url)) {
+        status = 202
+        data = await runtime.retry(url, payload)
+      } else if (method === 'get' && /^\/change-results\/[0-9a-f-]+$/.test(url)) {
+        data = await runtime.query(url)
+      } else {
+        throw new Error(`Unexpected ${method}: ${url}`)
+      }
+    }
+  } catch (error) {
+    if (axios.isAxiosError(error)) error.config = config
+    throw error
+  }
+  return { data: config.responseType === 'blob' ? data : { code: status, message: '请求成功', data }, status, headers: {}, config }
+}
 const server = await createServer({
   configFile: false,
   optimizeDeps: { noDiscovery: true },
@@ -20,31 +50,21 @@ const server = await createServer({
     name: 'change-page-errors', enforce: 'pre',
     resolveId(id) {
       if (id === 'element-plus' || id === 'vue-router') return `\0change-test:${id}`
+      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) return '\0change-test:router'
     },
     async load(id) {
       if (id === '\0change-test:element-plus') return `export const ElMessage = {
         error(message) { globalThis.__changePageErrors.messages.push(message) }
       }`
       if (id === '\0change-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
-      if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => ({ userInfo: { id: 7 } })'
+      if (id === '\0change-test:router') return 'export default { replace: async () => {} }'
+      if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => globalThis.__changePageErrors.user'
       if (id.endsWith('/api/model.ts')) return `export const getModelList = async ({ page, pageSize }) => ({
         items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'],
           production_version_id: 1, version: { id: 1, status: 'AVAILABLE', version: 'v1' } }],
         total: 1, page, pageSize, can_manage: false
       })`
       if (id.endsWith('/api/identificationResults.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'
-      if (id.endsWith('/utils/request.ts')) return `
-        export default {
-          post(url, payload) {
-            if (url === '/change-results') return globalThis.__changePageErrors.create(payload)
-            throw new Error('Unexpected POST: ' + url)
-          },
-          get(url, config) {
-            if (url === '/change-results/history/181/vector') return globalThis.__changePageErrors.vector(config)
-            throw new Error('Unexpected GET: ' + url)
-          },
-        }
-      `
       if (id.endsWith('/ImageSelectionTable.vue')) return `import { defineComponent, h } from 'vue';
         export default defineComponent({ emits: ['select'], setup(_, { emit }) {
           globalThis.__changePageErrors.selectors.push(image => emit('select', image))
@@ -87,12 +107,21 @@ async function flush() {
   await setImmediate()
   await nextTick()
 }
-async function mount(create) {
+async function mount(create, { query, retry, cached = false } = {}) {
   runtime.messages.length = 0
   runtime.selectors.length = 0
+  runtime.requests.length = 0
+  runtime.user.userInfo = { id: 7 }
+  runtime.user.token = 'test-token'
   runtime.create = create
+  runtime.query = query
+  runtime.retry = retry
   const root = { children: [] }
-  const app = renderer.createApp(Page)
+  const active = shallowRef(true)
+  const CachedParent = { render: () => h(Page) }
+  const app = renderer.createApp(cached ? {
+    render: () => h(KeepAlive, null, { default: () => active.value ? h(CachedParent) : null }),
+  } : Page)
   for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -116,6 +145,10 @@ async function mount(create) {
   }
   return {
     app, root, detectButton,
+    async setActive(value) {
+      active.value = value
+      await flush()
+    },
     async detect() {
       const button = detectButton()
       assert.equal(button.disabled, false)
@@ -138,6 +171,7 @@ function unavailable() {
 }
 test.after(async () => {
   delete globalThis.__changePageErrors
+  axios.defaults.adapter = originalAdapter
   await server.close()
 })
 
@@ -275,17 +309,66 @@ test('开始检测收到 503 后弹出服务端原因，同时保留面板中的
   } finally { context.app.unmount() }
 })
 
-test('提交超时进入结果确认阶段，不误报任务失败', async () => {
-  const context = await mount(async () => {
+test('提交超时立即按原编号确认，404 后用户可以继续查询同一个任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const confirmation = Promise.withResolvers()
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
     throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
-  })
+  }, { query: () => confirmation.promise })
   try {
     await context.detect()
-    assert.ok(nodes(context.root).some(node => node.text === '正在确认服务端执行结果'))
+    const requestUrl = `/change-results/${submitted.request_id}`
+    const requests = () => runtime.requests.map(({ method, url }) => [method, url])
+    const status = () => nodes(context.root).find(node => node.class === 'matrix-status')
+    const text = root => nodes(root).map(node => node.text || '').join(' ')
+    assert.equal(runtime.requests[0].config.timeout, 15_000)
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
+    assert.match(text(status()), /提交超时.*受理状态未确认/)
+    assert.equal(status().loading, false, '查询提示须可见')
+    assert.equal(context.detectButton().disabled, true)
+
+    confirmation.reject({ isAxiosError: true, response: { status: 404 } })
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    assert.match(text(status()), /旧任务可能仍在运行/)
+    assert.equal(status().loading, false)
+    const periods = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(periods.map(card => card.loading), [false, false])
+    assert.equal(context.detectButton().disabled, false)
+    assert.match(text(context.detectButton()), /重新提交/)
     assert.deepEqual(runtime.messages, [])
-    const cards = nodes(context.root).filter(node => node.class === 'status-card')
-    assert.equal(cards.length, 2)
-    assert.ok(cards.every(card => card.loading === true), '结果未确定时仍保留等待状态')
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
+
+    runtime.query = async () => completedChange(submitted, 5000)
+    const continueButton = nodes(context.root).find(node => node.tag === 'el-button' && text(node).trim() === '继续查询')
+    continueButton.onClick()
+    await flush()
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl], ['GET', requestUrl]])
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('暂停后用户可主动重新提交，使用新编号和原输入', async () => {
+  const context = await mount(async () => {
+    throw { isAxiosError: true, response: { status: 504 } }
+  }, { query: async () => { throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' } } })
+  try {
+    await context.detect()
+    const [{ payload: first }, confirmation] = runtime.requests
+    assert.equal(confirmation.url, `/change-results/${first.request_id}`)
+    assert.match(nodes(context.root).map(node => node.text || '').join(' '), /查询超时/)
+    runtime.create = async payload => completedChange(payload, 5000)
+    await context.detect()
+    const { request_id: secondId, ...secondInputs } = runtime.requests[2].payload
+    assert.notEqual(secondId, first.request_id)
+    assert.equal(runtime.requests.length, 3)
+    assert.deepEqual(secondInputs, { before_image_id: 1, after_image_id: 2, model_id: 10 })
+    assert.equal(runtime.requests[2].url, '/change-results')
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
   } finally { context.app.unmount() }
 })
 
@@ -296,9 +379,100 @@ test('换图后忽略旧请求的迟到失败，不弹出过期提示', async ()
     await context.detect()
     runtime.selectors[1]({ id: 3, image_name: '新的变化后' })
     await flush()
+    assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
     pending.reject(unavailable())
     await flush()
     assert.deepEqual(runtime.messages, [])
     assert.equal(nodes(context.root).some(node => node.text === reason), false)
   } finally { context.app.unmount() }
+})
+
+test('换账号立即清空原选择，丢弃旧账号迟到的成功结果', async () => {
+  const pending = Promise.withResolvers()
+  const context = await mount(payload => pending.promise.then(() => completedChange(payload, 5000)))
+  try {
+    await context.detect()
+    runtime.user.userInfo = { id: 8 }
+    await flush()
+    assert.equal(context.detectButton().disabled, true)
+    assert.equal(nodes(context.root).filter(node => node.text === '尚未选择影像').length, 2)
+    pending.resolve()
+    await flush()
+    assert.equal(nodes(context.root).some(node => node.class === 'report-card'), false)
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    assert.deepEqual(runtime.messages, [])
+  } finally { context.app.unmount() }
+})
+
+test('202 重放失败任务显示服务端逐期错误，重试使用原任务端点和新编号', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return {
+      ...completedChange(payload, 5000),
+      status: 'FAILED', phase: 'FAILED',
+      error_message: '识别执行失败',
+      error_code: 'IDENTIFICATION_EXECUTION_FAILED',
+      error_data: { retryable: true, periods: { after: { status: 'FAILED', reason: '模型推理失败' } } },
+    }
+  }, {
+    retry: async (_url, payload) => completedChange({ ...submitted, ...payload }, 5000),
+  })
+  try {
+    await context.detect()
+    assert.deepEqual(runtime.messages, ['识别执行失败'])
+    const pageText = nodes(context.root).map(node => node.text || '').join(' ')
+    assert.match(pageText, /变化后：模型推理失败/)
+    assert.match(pageText, /重试任务/)
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+
+    await context.detect()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['POST', `/change-results/${submitted.request_id}/retry`],
+    ])
+    assert.deepEqual(Object.keys(runtime.requests[1].payload), ['request_id'])
+    assert.notEqual(runtime.requests[1].payload.request_id, submitted.request_id)
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('离开缓存页面时停止查询，返回后恢复运行中的原任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const storage = new Map()
+  globalThis.sessionStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => { storage.set(key, value) },
+    removeItem: key => { storage.delete(key) },
+  }
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return { ...completedChange(payload, 5000), status: 'PROCESSING', phase: 'PREPARING' }
+  }, { cached: true, query: async () => completedChange(submitted, 5000) })
+  try {
+    await context.detect()
+    await context.setActive(false)
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    await context.setActive(true)
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    assert.ok(nodes(context.root).some(node => node.class === 'report-card'))
+
+    await context.setActive(false)
+    await context.setActive(true)
+    assert.ok(nodes(context.root).some(node => node.class === 'report-card'))
+    assert.equal(runtime.requests.length, 2)
+  } finally {
+    context.app.unmount()
+    delete globalThis.sessionStorage
+  }
 })

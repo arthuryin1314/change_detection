@@ -16,9 +16,19 @@ const emit = defineEmits<{
   refresh: []
 }>()
 
-const isBusy = computed(() => (
-  props.state.kind === 'calculating' || props.state.kind === 'confirming'
+const isConfirmingSubmission = computed(() => (
+  props.state.kind === 'confirming' && props.state.phase === 'CONFIRMING_SUBMISSION'
 ))
+const canQuery = computed(() => (
+  props.state.kind === 'query-paused'
+  || (props.state.kind === 'confirming' && !isConfirmingSubmission.value && props.state.phase !== 'QUERYING')
+))
+const detectLabel = computed(() => {
+  if (props.state.kind === 'query-paused') return '重新提交'
+  if (props.state.kind === 'failed' && props.state.retryable) return '重试任务'
+  if (props.state.kind === 'ready' || props.state.kind === 'failed') return '重新检测'
+  return '开始检测'
+})
 
 const periodFailures = computed(() => {
   if (props.state.kind !== 'failed' || props.state.periods === undefined) return []
@@ -41,7 +51,7 @@ const periodFailures = computed(() => {
       </div>
       <div class="matrix-actions">
         <el-button
-          v-if="state.kind === 'confirming' || state.kind === 'query-paused'"
+          v-if="canQuery"
           plain
           @click="emit('refresh')"
         >
@@ -50,10 +60,10 @@ const periodFailures = computed(() => {
         <el-button
           type="primary"
           :loading="state.kind === 'calculating'"
-          :disabled="!canDetect || isBusy || state.kind === 'query-paused'"
+          :disabled="!canDetect"
           @click="emit('detect')"
         >
-          {{ state.kind === 'failed' && state.retryable ? '重试任务' : state.kind === 'ready' || state.kind === 'failed' ? '重新检测' : '开始检测' }}
+          {{ detectLabel }}
         </el-button>
       </div>
     </div>
@@ -73,7 +83,7 @@ const periodFailures = computed(() => {
 
     <div
       v-else
-      v-loading="isBusy"
+      v-loading="state.kind === 'calculating'"
       class="matrix-status"
     >
       <template v-if="state.kind === 'idle'">
@@ -86,11 +96,16 @@ const periodFailures = computed(() => {
       </template>
       <template v-else-if="state.kind === 'confirming'">
         <strong>正在确认服务端执行结果</strong>
-        <p>{{ state.reason }}</p>
+        <p role="status">
+          {{ state.reason }}
+        </p>
       </template>
       <template v-else-if="state.kind === 'query-paused'">
-        <strong>暂时无法获取结果</strong>
-        <p>{{ state.reason }}</p>
+        <strong>已暂停自动查询</strong>
+        <p role="status">
+          {{ state.reason }}
+        </p>
+        <p>旧任务可能仍在运行。重新提交会使用新的请求编号。</p>
       </template>
       <template v-else>
         <strong>变化分析未完成</strong>
