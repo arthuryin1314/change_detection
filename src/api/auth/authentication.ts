@@ -71,6 +71,10 @@ export function updatePassword(data: UpdatePasswordPayload): Promise<null> {
   return request.put<null>('/users/updatePassword', data)
 }
 
-export function logout(): Promise<null> {
-  return request.post<null>('/users/logout')
+export async function logout(): Promise<null> {
+  const result = await request.post<unknown>('/users/logout', undefined, { silentError: true })
+  if (result !== null) {
+    throw new AxiosError('退出登录回执无效', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return result
 }

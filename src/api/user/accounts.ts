@@ -1,4 +1,4 @@
-import { isAxiosError } from 'axios'
+import { AxiosError, isAxiosError } from 'axios'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/http/request'
 import { parseUser } from '@/utils/auth/sessionResponse'
@@ -9,6 +9,8 @@ import type {
   User,
   UserRoleFilter,
 } from '@/types/user/accounts'
+
+const userInfoPath = '/users/info'
 
 function parseProfileResponse(value: unknown): User {
   try {
@@ -24,7 +26,14 @@ export function changePhone(data: ChangePhonePayload): Promise<User> {
 }
 
 export function getUserInfo(): Promise<User> {
-  return request.get<unknown>('/users/info').then(parseProfileResponse)
+  return request.get<unknown>(userInfoPath).then(parseProfileResponse)
+}
+
+export function verifyCurrentSession(): Promise<User> {
+  return request.get<unknown>(userInfoPath, {
+    headers: { 'Cache-Control': 'no-cache' },
+    silentError: true,
+  }).then(parseUser)
 }
 
 export function listManagedUsers(role: UserRoleFilter, signal: AbortSignal): Promise<ManagedUser[]> {
@@ -39,6 +48,13 @@ export function updateUserInfo({ username }: UpdateUserInfoPayload): Promise<Use
   return request.put<unknown>('/users/updateInfo', { username }).then(parseProfileResponse)
 }
 
-export function deleteUser(): Promise<{ id: number; deleted_images: number }> {
-  return request.delete<{ id: number; deleted_images: number }>('/users/deleteUser')
+export async function deleteUser(): Promise<{ id: number; deleted_images: number }> {
+  const result = await request.delete<unknown>('/users/deleteUser', { silentError: true })
+  if (!result || typeof result !== 'object' ||
+      !('id' in result) || typeof result.id !== 'number' || !Number.isSafeInteger(result.id) || result.id <= 0 ||
+      !('deleted_images' in result) || typeof result.deleted_images !== 'number' ||
+      !Number.isSafeInteger(result.deleted_images) || result.deleted_images < 0) {
+    throw new AxiosError('注销回执无效', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return { id: result.id, deleted_images: result.deleted_images }
 }

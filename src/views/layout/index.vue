@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
-import { logout } from '@/api/auth/authentication'
-import { deleteUser } from '@/api/user/accounts'
+import { accountActions } from './accountActions'
 import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
@@ -13,8 +12,6 @@ import { QuestionFilled, Setting } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
 import { useCurrentRouteAccess } from '@/router/guards'
 import { storeToRefs } from 'pinia'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { redirectToLogin } from '@/utils/http/request'
 
 type UserCommand = 'revise' | 'logout' | 'password' | 'deleteUser'
 
@@ -27,6 +24,7 @@ const route = useRoute()
 const router = useRouter()
 const { profileLoaded } = storeToRefs(userStore)
 const { canAccessAdmin, canRenderRoute } = useCurrentRouteAccess()
+const { actionPending, verification, retryVerification, endAccountSession } = accountActions()
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -66,33 +64,7 @@ async function handleUserCommand(command: UserCommand) {
   } else if (command === 'password') {
     passwordOpen.value = true
   } else {
-    const sessionVersion = userStore.sessionVersion
-    const deleting = command === 'deleteUser'
-    try {
-      await ElMessageBox.confirm(
-        deleting ? '确认删除用户么？此操作不可恢复' : '确定退出登录么',
-        deleting ? '警告' : '提醒',
-        {
-          confirmButtonText: deleting ? '确认删除' : '确认退出登录',
-          cancelButtonText: '取消',
-          type: 'warning',
-        },
-      )
-    } catch (action) {
-      if (action !== 'cancel' && action !== 'close') throw action
-      if (userStore.sessionVersion === sessionVersion) ElMessage.info(deleting ? '已取消删除' : '已取消')
-      return
-    }
-    if (userStore.sessionVersion !== sessionVersion) return
-    try {
-      await (deleting ? deleteUser() : logout())
-    } catch (error) {
-      if (!isAxiosError(error)) throw error
-      return
-    }
-    if (userStore.sessionVersion !== sessionVersion) return
-    ElMessage.success(deleting ? '用户删除成功' : '退出登录')
-    await redirectToLogin(sessionVersion)
+    await endAccountSession(command)
   }
 }
 </script>
@@ -157,11 +129,17 @@ async function handleUserCommand(command: UserCommand) {
                 <el-dropdown-item command="password">
                   修改密码
                 </el-dropdown-item>
-                <el-dropdown-item command="logout">
+                <el-dropdown-item
+                  command="logout"
+                  :disabled="actionPending"
+                >
                   退出登录
                 </el-dropdown-item>
-                <el-dropdown-item command="deleteUser">
-                  删除用户
+                <el-dropdown-item
+                  command="deleteUser"
+                  :disabled="actionPending"
+                >
+                  注销账号
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -173,6 +151,25 @@ async function handleUserCommand(command: UserCommand) {
         class="layout-content"
         :class="{ 'no-padding': isNoPaddingContent }"
       >
+        <section
+          v-if="verification"
+          class="account-verification"
+          role="status"
+        >
+          <span v-if="verification === 'checking'">正在核实当前登录状态…</span>
+          <span v-else-if="verification === 'valid'">当前登录仍有效，注销状态仍待确认。</span>
+          <template v-else>
+            <span>暂时无法核实登录状态，请检查网络后重试。</span>
+            <button
+              type="button"
+              class="account-verification-retry"
+              :disabled="actionPending"
+              @click="retryVerification"
+            >
+              重新核实
+            </button>
+          </template>
+        </section>
         <router-view v-slot="{ Component }">
           <keep-alive :include="keepAliveNames">
             <component
@@ -328,6 +325,24 @@ async function handleUserCommand(command: UserCommand) {
 
 .layout-content.no-padding {
   padding: 0;
+}
+
+.account-verification {
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-text-color-primary);
+}
+
+.account-verification-retry {
+  margin-inline-start: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-bg-color);
+  color: var(--el-color-primary);
+  cursor: pointer;
 }
 
 @media (max-width: 600px) {
