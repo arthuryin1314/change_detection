@@ -48,7 +48,7 @@ const server = await createTestServer({
     alias: [
       { find: /^element-plus$/, replacement: '\0account-role-messages' },
       { find: /^async-validator$/, replacement: 'async-validator/dist-web/index.js' },
-      { find: '@/router', replacement: '\0account-role-request-router' },
+      { find: /^@\/router$/, replacement: '\0account-role-request-router' },
       { find: '@', replacement: sourceRoot },
     ],
   },
@@ -72,7 +72,8 @@ const { default: SignUp } = await server.ssrLoadModule('/src/views/auth/signUp/i
 const { default: Login } = await server.ssrLoadModule('/src/views/auth/login/index.vue')
 const { default: Layout } = await server.ssrLoadModule('/src/views/layout/index.vue')
 const { default: layoutRoute } = await server.ssrLoadModule('/src/router/modules/layout.ts')
-const { default: loginRoute, forgotPasswordRouter } = await server.ssrLoadModule('/src/router/modules/login.ts')
+const { default: authRoutes } = await server.ssrLoadModule('/src/router/modules/auth.ts')
+const { registerNavigationGuards } = await server.ssrLoadModule('/src/router/guards.ts')
 const { default: ForgotPassword } = await server.ssrLoadModule('/src/views/auth/forgotPassword/index.vue')
 const { default: App } = await server.ssrLoadModule('/src/App.vue')
 
@@ -154,7 +155,7 @@ async function clickButton(root, label) {
   await nextTick()
 }
 
-async function mountPage(context, page, path, adapter, storedSession) {
+async function mountPage(context, page, path, adapter, storedSession, additionalLayoutRoutes = []) {
   errors.length = 0
   const root = { children: [] }
   const storage = new Map(storedSession ? [['users', JSON.stringify(storedSession)]] : [])
@@ -169,19 +170,21 @@ async function mountPage(context, page, path, adapter, storedSession) {
     ? [
       {
         ...layoutRoute,
-        children: layoutRoute.children.map(route => route.path === '/database'
-          ? { ...route, component: emptyPage }
-          : route),
+        children: [
+          ...layoutRoute.children.map(route => route.path === '/database'
+            ? { ...route, component: emptyPage }
+            : route),
+          ...additionalLayoutRoutes,
+        ],
       },
-      { ...loginRoute, component: Login },
+      ...authRoutes,
     ]
     : [
-      { path: '/', component: emptyPage },
-      { ...loginRoute, component: Login },
-      { path: '/signup', component: SignUp },
-      { ...forgotPasswordRouter, component: ForgotPassword },
+      { path: '/', component: emptyPage, children: page === Layout ? layoutRoute.children : [] },
+      ...authRoutes,
     ],
   )
+  if (page === RouterView) registerNavigationGuards(router)
   const app = renderer.createApp(page === Layout ? Layout : App)
   app.use(pinia).use(router)
   bindRouter(router)

@@ -6,17 +6,12 @@ import { deleteUser } from '@/api/user/accounts'
 import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
+import SidebarMenu from './components/SidebarMenu.vue'
+import Breadcrumb from './components/Breadcrumb.vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  PieChart,
-  View,
-  QuestionFilled,
-  HomeFilled,
-  DataAnalysis,
-  UserFilled,
-  Setting
-} from '@element-plus/icons-vue'
+import { QuestionFilled, Setting } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
+import { useCurrentRouteAccess } from '@/router/guards'
 import { storeToRefs } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { redirectToLogin } from '@/utils/http/request'
@@ -31,6 +26,7 @@ const userStore = useUsersStore()
 const route = useRoute()
 const router = useRouter()
 const { profileLoaded } = storeToRefs(userStore)
+const { canAccessAdmin, canRenderRoute } = useCurrentRouteAccess()
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -38,16 +34,6 @@ const keepAliveNames = computed(() =>
     .filter((name): name is string => Boolean(name))
 )
 const isNoPaddingContent = computed(() => ['/changeDetection/identification', '/changeDetection/compare'].includes(route.path))
-const breadcrumbs = computed(() => {
-  const matchedItems = route.matched
-    .filter(item => item.name !== 'Layout' && item.meta?.title)
-    .map(item => ({
-      title: item.meta.title!,
-      path: item.path,
-    }))
-
-  return [{ title: '首页', path: '/database' }, ...matchedItems]
-})
 async function getInfo() {
   try {
     await userStore.loadProfile()
@@ -60,10 +46,6 @@ onMounted(() => {
 })
 const avatarText = computed(() => userStore.userInfo?.username.charAt(0).toUpperCase() ?? '')
 const isAdmin = computed(() => userStore.userInfo?.is_admin)
-const showingUserManagement = computed(() => route.name === 'userManagement')
-watch(() => showingUserManagement.value && profileLoaded.value && !isAdmin.value, accessDenied => {
-  if (accessDenied) void router.replace('/database')
-})
 const profileOpen = shallowRef(false)
 const changePhoneOpen = shallowRef(false)
 const passwordOpen = shallowRef(false)
@@ -117,88 +99,12 @@ async function handleUserCommand(command: UserCommand) {
 
 <template>
   <div class="layout-page">
-    <aside class="layout-aside">
-      <div class="brand">
-        <i class="iconfont icon-weixing brand-icon" />
-        南通市检测系统
-      </div>
-      <div class="menu-title">
-        核心业务
-      </div>
-      <el-menu
-        class="layout-menu"
-        router
-      >
-        <el-menu-item index="/database">
-          <el-icon>
-            <DataAnalysis />
-          </el-icon>
-          <span>遥感影像数据管理</span>
-        </el-menu-item>
-        <el-menu-item index="/modelDatabase">
-          <el-icon>
-            <View />
-          </el-icon>
-          <span>模型仓库</span>
-        </el-menu-item>
-        <el-sub-menu index="/changeDetection">
-          <template #title>
-            <el-icon>
-              <View />
-            </el-icon>
-            <span>遥感影像分析模块</span>
-          </template>
-          <el-menu-item index="/changeDetection/compare">
-            影像比对
-          </el-menu-item>
-          <el-menu-item index="/changeDetection/identification">
-            地物识别
-          </el-menu-item>
-          <el-sub-menu index="/changeDetection/change-modes">
-            <template #title>
-              变化检测
-            </template>
-            <el-menu-item index="/changeDetection/change">
-              地物分类对比
-            </el-menu-item>
-            <el-menu-item index="/changeDetection/binary-change">
-              二值变化检测
-            </el-menu-item>
-          </el-sub-menu>
-        </el-sub-menu>
-        <el-menu-item index="/statistic">
-          <el-icon>
-            <PieChart />
-          </el-icon>
-          <span>变化检测结果统计分析</span>
-        </el-menu-item>
-        <el-menu-item
-          v-if="profileLoaded && isAdmin"
-          index="/userManagement"
-        >
-          <el-icon>
-            <UserFilled />
-          </el-icon>
-          <span>用户管理</span>
-        </el-menu-item>
-      </el-menu>
-    </aside>
+    <SidebarMenu :can-access-admin="canAccessAdmin" />
 
     <section class="layout-main">
       <header class="layout-header">
         <div class="header-left">
-          <el-breadcrumb separator=">">
-            <el-breadcrumb-item
-              v-for="(item, index) in breadcrumbs"
-              :key="item.path"
-              :to="index === breadcrumbs.length - 1 ? undefined : { path: item.path }"
-            >
-              <el-icon v-if="index === 0">
-                <HomeFilled />
-              </el-icon>
-              <span class="crumb-text">{{ item.title }}</span>
-            </el-breadcrumb-item>
-          </el-breadcrumb>
+          <Breadcrumb />
         </div>
 
         <div class="header-right">
@@ -271,7 +177,7 @@ async function handleUserCommand(command: UserCommand) {
           <keep-alive :include="keepAliveNames">
             <component
               :is="Component"
-              v-if="!showingUserManagement || (profileLoaded && isAdmin)"
+              v-if="canRenderRoute"
               :key="route.matched[1]?.name || route.name"
             />
           </keep-alive>
@@ -301,57 +207,6 @@ async function handleUserCommand(command: UserCommand) {
   min-height: 100vh;
   display: flex;
   background: #f4f6fa;
-}
-
-.layout-aside {
-  width: 230px;
-  border-right: 1px solid #e8edf2;
-  background: #fff;
-}
-
-.brand {
-  height: 74px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 16px;
-  border-bottom: 1px solid #eef2f6;
-}
-
-.brand-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: #409eff;
-  color: #fff;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 1;
-}
-
-.brand-title {
-  font-size: 18px;
-  font-weight: 600;
-  color: #25324b;
-}
-
-.brand-sub {
-  font-size: 12px;
-  color: #a0afc5;
-}
-
-.menu-title {
-  padding: 16px 18px 6px;
-  font-size: 12px;
-  color: #8a98ad;
-  letter-spacing: 1px;
-}
-
-.layout-menu {
-  border-right: none;
 }
 
 .layout-main {
@@ -465,10 +320,6 @@ async function handleUserCommand(command: UserCommand) {
 :deep(.user-dropdown-menu .el-dropdown-menu__item) {
   border-radius: 6px;
   min-width: 120px;
-}
-
-.crumb-text {
-  margin-left: 4px;
 }
 
 .layout-content {
