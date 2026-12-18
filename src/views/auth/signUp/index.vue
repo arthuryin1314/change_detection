@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { register, sendRegistrationSms } from '@/api/auth/authentication'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
@@ -11,7 +10,7 @@ import type { RegisterPayload } from '@/types/auth/authentication'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
-import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
+import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
   confirmPassword: string
@@ -30,11 +29,11 @@ const signForm = ref<FormInstance>()
 const phone = () => form.value.telNum
 const session = () => usersStore.sessionVersion
 const { submitting, run, invalidate } = useAuthSubmit(phone, session)
-const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError, reset } =
+const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError, cancelSend } =
   usePhoneSms(phone, sendRegistrationSms, session)
-onBeforeRouteLeave(() => {
+const { leaving, leave } = useAuthPageNavigation(() => {
   invalidate()
-  reset()
+  cancelSend()
 })
 const rules: FormRules<SignUpForm> = {
   name: [
@@ -57,20 +56,13 @@ const rules: FormRules<SignUpForm> = {
     }, trigger: 'blur' }
   ]
 }
-//返回按钮功能
-const router = useRouter()
-let navigatingHome = false
-function backToLogin() {
-  signForm.value?.resetFields()
-  router.push('/login')
-}
 async function sendCode() {
-  if (submitting.value || navigatingHome) return
+  if (submitting.value || leaving.value) return
   await send(() => signForm.value?.validateField('telNum', () => {}))
 }
 //注册按钮功能
 async function btnOk() {
-  if (sending.value || navigatingHome) return
+  if (sending.value || leaving.value) return
   await run(async isCurrent => {
     const sessionVersion = usersStore.sessionVersion
     const valid = await signForm.value?.validate(() => {})
@@ -96,12 +88,7 @@ async function btnOk() {
     })
     if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
     ElMessage.success('注册成功')
-    navigatingHome = true
-    try {
-      await router.push('/')
-    } finally {
-      navigatingHome = false
-    }
+    await leave('/')
   })
 }
 </script>
@@ -117,9 +104,9 @@ async function btnOk() {
       >
         <el-button
           :icon="Back"
-          :disabled="submitting"
+          :disabled="submitting || leaving"
           class="back-btn"
-          @click="backToLogin"
+          @click="leave('/login')"
         >
           返回
         </el-button>
@@ -131,7 +118,7 @@ async function btnOk() {
           class="login-form"
           :model="form"
           :rules="rules"
-          :disabled="submitting"
+          :disabled="submitting || leaving"
         >
           <el-form-item
             class="form-item-wrap"

@@ -81,6 +81,30 @@ test('登录成功后首页仍在加载时，不能再次发起登录请求', as
   assert.equal(router.currentRoute.value.path, '/')
 })
 
+test('登录过程中改填手机号，旧手机号的成功响应不会覆盖新账号', async context => {
+  const previous = Promise.withResolvers()
+  const firstPhone = '13800000001'
+  const nextPhone = '13800000002'
+  const currentUser = { id: 8, username: '当前账号', telNum: nextPhone, is_admin: false, phone_verified: true }
+  const phones = []
+  const { root, router, store } = await mountPage(context, Login, '/login', config => {
+    const { telNum } = JSON.parse(config.data)
+    phones.push(telNum)
+    if (telNum === firstPhone) return previous.promise
+    return { token: 'current-token', userInfo: currentUser }
+  })
+  await fillInput(root, node => node.placeholder === '请输入手机号', firstPhone)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '登录')
+  await fillInput(root, node => node.placeholder === '请输入手机号', nextPhone)
+  await clickButton(root, '登录')
+  previous.resolve({ token: 'stale-token', userInfo: { ...currentUser, id: 7, telNum: firstPhone } })
+  await setImmediate()
+  assert.deepEqual(phones, [firstPhone, nextPhone])
+  assert.equal(store.token, 'current-token')
+  assert.equal(router.currentRoute.value.path, '/')
+})
+
 test('登录接口返回无效身份时不保存会话', async context => {
   const telNum = '13800000002'
   const { root, router, storage, store } = await mountPage(context, Login, '/login', () => ({
@@ -197,4 +221,31 @@ test('T04-01 找回密码导航被拦截时可以留在登录页重新提交', a
   await clickButton(root, '登录')
   assert.equal(router.currentRoute.value.path, '/')
   assert.equal(store.token, 'current-token')
+})
+
+test('外部离开登录页的导航进行中不能提交，被拦截后可继续登录', async context => {
+  const telNum = '13800000002'
+  const navigation = Promise.withResolvers()
+  const userInfo = { id: 8, username: '管理员', telNum, is_admin: true, phone_verified: true }
+  let requests = 0
+  const { root, router, store } = await mountPage(context, Login, '/login', () => {
+    requests++
+    return { token: 'current-token', userInfo }
+  })
+  router.beforeResolve(to => {
+    if (to.name === 'ForgotPassword') return navigation.promise
+  })
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  const leaving = router.push('/forgot-password')
+  await setImmediate()
+  await clickButton(root, '登录')
+  assert.equal(requests, 0)
+
+  navigation.resolve(false)
+  await leaving
+  await clickButton(root, '登录')
+  assert.equal(requests, 1)
+  assert.equal(store.token, 'current-token')
+  assert.equal(router.currentRoute.value.path, '/')
 })

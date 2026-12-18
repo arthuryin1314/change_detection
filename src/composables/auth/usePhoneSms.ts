@@ -17,7 +17,7 @@ export function usePhoneSms(
 ) {
   const code = shallowRef('')
   const receipt = shallowRef<SmsRequestResult>()
-  const { submitting: sending, run, invalidate } = useAuthSubmit()
+  const { submitting: sending, run, invalidate: cancelSend } = useAuthSubmit()
   const remainingSeconds = shallowRef(0)
   const requestError = shallowRef<{ message: string; onlyWhileWaiting: boolean }>()
   const error = computed(() => {
@@ -52,7 +52,7 @@ export function usePhoneSms(
   }
 
   function reset() {
-    invalidate()
+    cancelSend()
     clearReceipt()
     requestError.value = undefined
     hasRequestedCode.value = false
@@ -122,5 +122,5 @@ export function usePhoneSms(
     return { request_id: receipt.value.request_id, code: code.value }
   }
 
-  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt, reset }
+  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt, cancelSend }
 }

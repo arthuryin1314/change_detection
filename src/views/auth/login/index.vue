@@ -3,10 +3,8 @@ import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/auth/authentication'
-import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
+import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import type { RouteLocationRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/auth/authentication'
@@ -18,7 +16,6 @@ import { getApiErrorMessage } from '@/utils/http/apiError'
 //登录必备参数
 const loginForm = ref<FormInstance>()
 const usersStore = useUsersStore()
-const router = useRouter()
 const form = ref<LoginPayload>({
   telNum: '',
   password: '',
@@ -30,28 +27,17 @@ const rules: FormRules<LoginPayload> = {
   ],
   password: loginPasswordRules,
 }
-const { submitting, run, invalidate } = useAuthSubmit(() => usersStore.sessionVersion)
-let navigatingAway = false
-onBeforeRouteLeave(invalidate)
-
-async function leaveLogin(to: RouteLocationRaw) {
-  if (navigatingAway) return
-  navigatingAway = true
-  invalidate()
-  try {
-    await router.push(to)
-  } finally {
-    navigatingAway = false
-  }
-}
+const { submitting, run, invalidate } = useAuthSubmit(() => form.value.telNum, () => usersStore.sessionVersion)
+const { leaving, leave } = useAuthPageNavigation(invalidate)
 
 function forgotPassword() {
+  if (leaving.value) return
   prefillRecoveryPhone(form.value.telNum)
-  return leaveLogin({ name: 'ForgotPassword' })
+  return leave({ name: 'ForgotPassword' })
 }
 //登录按钮功能
 async function btnOk() {
-  if (navigatingAway) return
+  if (leaving.value) return
   await run(async isCurrent => {
     const sessionVersion = usersStore.sessionVersion
     const valid = await loginForm.value?.validate(() => {})
@@ -65,7 +51,7 @@ async function btnOk() {
     if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
 
     ElMessage.success('登录成功')
-    await leaveLogin('/')
+    await leave('/')
   })
 }
 </script>
@@ -136,13 +122,14 @@ async function btnOk() {
               type="primary"
               class="action-btn"
               :loading="submitting"
+              :disabled="leaving"
               @click="btnOk"
             >
               登录
             </el-button>
             <el-button
               class="action-btn"
-              @click="leaveLogin('/signup')"
+              @click="leave('/signup')"
             >
               注册
             </el-button>

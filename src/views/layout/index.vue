@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { logout } from '@/api/auth/authentication'
 import { deleteUser } from '@/api/user/accounts'
@@ -64,9 +64,9 @@ const showingUserManagement = computed(() => route.name === 'userManagement')
 watch(() => showingUserManagement.value && profileLoaded.value && !isAdmin.value, accessDenied => {
   if (accessDenied) void router.replace('/database')
 })
-const profileOpen = ref(false)
-const changePhoneOpen = ref(false)
-const passwordOpen = ref(false)
+const profileOpen = shallowRef(false)
+const changePhoneOpen = shallowRef(false)
+const passwordOpen = shallowRef(false)
 
 function closeProfile() {
   changePhoneOpen.value = false

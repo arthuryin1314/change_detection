@@ -460,10 +460,12 @@ test('返回登录的导航尚未结束时，迟到的找回核验结果不会�
 test('离开改密步骤的导航尚未结束时，迟到的保存结果不会更新找回页面', async context => {
   const saving = Promise.withResolvers()
   const navigation = Promise.withResolvers()
+  let saves = 0
   const { root, router } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
     if (config.url === '/users/resetPassword/sms') return recoverySmsReceipt
     if (config.url === '/users/resetPassword/verify') return recoveryAuthorization
     assert.equal(config.url, '/users/resetPassword')
+    saves++
     return saving.promise
   })
   router.beforeResolve(to => {
@@ -475,6 +477,8 @@ test('离开改密步骤的导航尚未结束时，迟到的保存结果不会�
   await clickButton(root, '确认修改')
   const leaving = router.push('/login')
   await setImmediate()
+  await clickButton(root, '确认修改')
+  assert.equal(saves, 1)
   saving.resolve(null)
   await setImmediate()
   assert.equal(router.currentRoute.value.name, 'ForgotPassword')
@@ -483,6 +487,34 @@ test('离开改密步骤的导航尚未结束时，迟到的保存结果不会�
   navigation.resolve()
   await leaving
   assert.equal(router.currentRoute.value.name, 'Login')
+})
+
+test('返回登录未完成时不能重新发送短信，导航被拦截时继续原倒计时', async context => {
+  context.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  const navigation = Promise.withResolvers()
+  let sends = 0
+  const { root, router } = await mountPage(context, ForgotPassword, '/forgot-password', config => {
+    assert.equal(config.url, '/users/resetPassword/sms')
+    sends++
+    return { ...recoverySmsReceipt, retry_after: 1 }
+  })
+  router.beforeResolve(to => {
+    if (to.name === 'Login') return navigation.promise
+  })
+  await fillInput(root, node => node.placeholder === '请输入手机号', '13800000021')
+  await clickButton(root, '获取验证码')
+  await clickButton(root, '返回登录')
+  assert.match(textContent(root), /1 秒后重发/)
+  context.mock.timers.tick(1000)
+  await nextTick()
+  await clickButton(root, '重新获取')
+  assert.equal(sends, 1)
+
+  navigation.resolve(false)
+  await setImmediate()
+  assert.equal(router.currentRoute.value.name, 'ForgotPassword')
+  await clickButton(root, '重新获取')
+  assert.equal(sends, 2)
 })
 
 test('重置成功后两份旧登录会话各自访问受保护资源时清理并返回登录', async context => {

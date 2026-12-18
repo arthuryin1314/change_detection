@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { reactive, shallowRef, useTemplateRef, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { CircleCheckFilled } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/auth/authentication'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
-import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
+import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import ResetPasswordForm from './components/ResetPasswordForm.vue'
 import { takeRecoveryPhone } from '@/utils/auth/phonePrefill'
 
-const router = useRouter()
 const phone = reactive({ telNum: takeRecoveryPhone() })
 const verifyForm = useTemplateRef<FormInstance>('verifyForm')
 const { submitting: verifying, run, invalidate } = useAuthSubmit(() => phone.telNum)
@@ -22,22 +20,22 @@ const phoneRules: FormRules<typeof phone> = {
 }
 const {
   code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send,
-  validateCode, showError, clearReceipt, reset,
+  validateCode, showError, clearReceipt, cancelSend,
 } = usePhoneSms(() => phone.telNum, sendPasswordResetSms)
 watch(() => phone.telNum, () => { reverifyMessage.value = '' })
-onBeforeRouteLeave(() => {
+const { leaving, leave } = useAuthPageNavigation(() => {
   invalidate()
-  reset()
+  cancelSend()
 })
 
 async function sendCode() {
-  if (verifying.value) return
+  if (verifying.value || leaving.value) return
   reverifyMessage.value = ''
   await send(() => verifyForm.value?.validateField('telNum', () => {}))
 }
 
 async function verifyCode() {
-  if (sending.value) return
+  if (sending.value || leaving.value) return
   await run(async isCurrent => {
     const valid = await verifyForm.value?.validate(() => {})
     if (!valid || !isCurrent()) return
@@ -85,7 +83,7 @@ function showSuccess() {
         <el-button
           class="step-action"
           type="primary"
-          @click="router.push('/login')"
+          @click="leave('/login')"
         >
           返回登录
         </el-button>
@@ -95,7 +93,7 @@ function showSuccess() {
           v-if="!authorization"
           link
           type="primary"
-          @click="router.push('/login')"
+          @click="leave('/login')"
         >
           返回登录
         </el-button>
@@ -119,7 +117,7 @@ function showSuccess() {
         ref="verifyForm"
         :model="phone"
         :rules="phoneRules"
-        :disabled="verifying"
+        :disabled="verifying || leaving"
         label-position="top"
         @submit.prevent="verifyCode"
       >
@@ -194,6 +192,7 @@ function showSuccess() {
         :tel-num="phone.telNum"
         :token="authorization.token"
         :expires-at="authorization.expiresAt"
+        :leaving="leaving"
         @reverify="reverify"
         @saved="showSuccess"
       />

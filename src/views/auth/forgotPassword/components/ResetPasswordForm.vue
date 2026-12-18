@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onScopeDispose, reactive, shallowRef, useTemplateRef } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
 import { isAxiosError } from 'axios'
 import type { FormInstance, FormRules } from 'element-plus'
 import { resetPassword } from '@/api/auth/authentication'
@@ -10,7 +9,7 @@ import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { ApiErrorPayload } from '@/utils/http/apiError'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
 
-const { telNum, token, expiresAt } = defineProps<{ telNum: string; token: string; expiresAt: number }>()
+const { telNum, token, expiresAt, leaving } = defineProps<{ telNum: string; token: string; expiresAt: number; leaving: boolean }>()
 const emit = defineEmits<{ reverify: [message?: string]; saved: [] }>()
 
 const form = reactive({ password: '', confirmation: '' })
@@ -22,10 +21,9 @@ const rules: FormRules<typeof form> = {
     { validator: (_rule, value) => value === form.password || new Error('两次输入的密码不一致'), trigger: 'blur' },
   ],
 }
-const { submitting: saving, run, invalidate } = useAuthSubmit()
+const { submitting: saving, run } = useAuthSubmit(() => leaving)
 const saveError = shallowRef('')
 const expiredMessage = '重置授权已过期，请重新获取验证码并验证。'
-onBeforeRouteLeave(invalidate)
 
 const expiration = setTimeout(() => {
   if (!saving.value) emit('reverify', expiredMessage)
@@ -37,6 +35,7 @@ onScopeDispose(() => {
 })
 
 async function savePassword() {
+  if (leaving) return
   await run(async isCurrent => {
     saveError.value = ''
     const valid = await resetForm.value?.validate(() => {})
@@ -75,7 +74,7 @@ async function savePassword() {
     ref="resetForm"
     :model="form"
     :rules="rules"
-    :disabled="saving"
+    :disabled="saving || leaving"
     label-position="top"
     @submit.prevent="savePassword"
   >
