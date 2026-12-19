@@ -55,7 +55,7 @@ const server = await createTestServer({
         return compileTestComponent(id, 'change-visualization-test')
       }
       if ([
-        'ChangeMatrixSummary.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
+        'ChangeAnalysisProgress.vue', 'ChangeMatrixSummary.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
         'ResultSourceSummary.vue', 'ResultVectorExport.vue',
       ].some(name => id.endsWith('/' + name))) {
         return `export default { render() { return null } }`

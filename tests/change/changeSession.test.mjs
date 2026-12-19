@@ -651,7 +651,9 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
   assert.equal(context.session.view.value.change.kind, 'failed')
   assert.equal(context.session.view.value.change.retryable, true)
   assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
-  assert.equal(context.session.view.value.before.kind, 'failed')
+  assert.equal(context.session.view.value.before.kind, 'prepared')
+  assert.equal(context.session.view.value.before.resultId, 'before-result')
+  assert.equal(context.session.view.value.before.identitySha256, 'before-identity')
   assert.equal(context.session.view.value.after.kind, 'failed')
 
   shouldFail = false

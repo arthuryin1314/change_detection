@@ -81,7 +81,7 @@ async function flush() {
   await setImmediate()
   await nextTick()
 }
-async function mount(create, { query, retry, cached = false } = {}) {
+async function mount(create, { query, retry, cached = false, selectInputs = true } = {}) {
   runtime.messages.length = 0
   runtime.selectors.length = 0
   runtime.requests.length = 0
@@ -97,6 +97,12 @@ async function mount(create, { query, retry, cached = false } = {}) {
     render: () => h(KeepAlive, null, { default: () => active.value ? h(CachedParent) : null }),
   } : Page)
   app.use(createPinia())
+  app.component('ElSteps', defineComponent({ setup(_, { attrs, slots }) {
+    return () => h('ol', attrs, slots.default())
+  } }))
+  app.component('ElStep', defineComponent({ setup(_, { attrs }) {
+    return () => h('li', attrs, attrs.title)
+  } }))
   for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -109,11 +115,13 @@ async function mount(create, { query, retry, cached = false } = {}) {
   app.mount(root)
   await flush()
   const selects = nodes(root).filter(node => node.tag === 'el-select')
-  selects[0]['onUpdate:modelValue'](10)
-  await flush()
-  runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
-  runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
-  await flush()
+  if (selectInputs) {
+    selects[0]['onUpdate:modelValue'](10)
+    await flush()
+    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+  }
   const detectButton = () => {
     const matrix = nodes(root).find(node => node.class === 'matrix-panel')
     return nodes(matrix).find(node => node.tag === 'el-button' && node.type === 'primary')
@@ -197,6 +205,236 @@ function completedChange(payload, swappedArea) {
     ],
   }
 }
+
+function processingChange(payload, phase, periods) {
+  return {
+    status: 'PROCESSING', phase, request_id: payload.request_id, result_id: 181,
+    inputs: payload, periods,
+  }
+}
+
+function matrixProgress(root) {
+  const progress = nodes(root).find(node => node['aria-label'] === '变化分析进度')
+  assert.ok(progress, '转移矩阵中应显示变化分析进度')
+  return nodes(progress).map(node => node.text?.trim()).filter(text => text && text !== 'v-if').join(' ')
+}
+
+test('仅用旧响应可确认的事实分别显示两期进度', async () => {
+  const context = await mount(async payload => processingChange(payload, 'ENSURING_AFTER', {
+    before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'before-identity' },
+    after: { status: 'PROCESSING' },
+  }))
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /变化前\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+正在处理分类结果/)
+    assert.doesNotMatch(progress, /复用已有结果|已排队|推理中|\d+%/)
+  } finally { context.app.unmount() }
+})
+
+// #49 尚未交付。以下扩展样例用于验证前端展示，对应字段需与真实响应核对。
+test('分别展示复用、排队和作业执行，只在明确上报后显示推理中', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const before = {
+    status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity',
+  }
+  const stages = [
+    { task_status: 'RUNNING' },
+    { task_status: 'RUNNING', execution_stage: 'PREPARING' },
+    { task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+  ]
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before,
+      after: { status: 'PROCESSING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  }, {
+    query: async () => processingChange(submitted, 'ENSURING_AFTER', {
+      before,
+      after: { status: 'PROCESSING', source: 'CREATED', ...stages.shift() },
+    }),
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(matrixProgress(context.root), /变化后\s+本次新建作业\s+作业排队中/)
+
+    for (const expected of [/作业运行中/, /准备推理资源/, /推理中/]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      const progress = matrixProgress(context.root)
+      assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+      assert.match(progress, expected)
+      if (stages.length > 0) assert.doesNotMatch(progress, /推理中|\d+%/)
+    }
+  } finally { context.app.unmount() }
+})
+
+test('按服务端阶段推进到计算矩阵、生成结果文件和完成，并保留矩阵', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const submission = Promise.withResolvers()
+  const phases = ['COMPUTING_MATRIX', 'GENERATING_ARTIFACTS']
+  let submitted
+  const context = await mount(payload => {
+    submitted = payload
+    return submission.promise
+  }, {
+    query: async () => {
+      const result = completedChange(submitted, 5000)
+      return phases.length === 0 ? result : processingChange(submitted, phases.shift(), result.periods)
+    },
+  })
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /检查输入.*准备任务.*两期分类.*计算转移矩阵.*生成结果文件.*完成/)
+    assert.match(progress, /正在提交变化分析任务/)
+
+    submission.resolve(processingChange(submitted, 'PREPARING', {
+      before: { status: 'PENDING' }, after: { status: 'PENDING' },
+    }))
+    await flush()
+    assert.match(matrixProgress(context.root), /正在冻结并核对提交时的输入版本/)
+
+    for (const [step, expected] of [[3, /正在计算变化矩阵/], [4, /正在生成结果文件/], [6, /变化分析已完成/]]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      assert.match(matrixProgress(context.root), expected)
+      assert.equal(nodes(context.root).find(node => node.tag === 'ol').active, step)
+    }
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('超时后保留成功期次，只显示失败期次及其公开原因', async () => {
+  const context = await mount(async payload => ({
+    ...processingChange(payload, 'FAILED', {
+      before: { status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity' },
+      after: {
+        status: 'PENDING', source: 'CREATED', task_status: 'TIMEOUT',
+        failure: { code: 'TIMEOUT', message: '推理容器超过运行时限', internal_detail: 'worker-internal-detail' },
+      },
+    }),
+    status: 'FAILED', error_message: '识别执行失败', error_data: { retryable: true },
+  }))
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /失败\s+识别执行失败/)
+    assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+本次新建作业\s+分类超时\s+推理容器超过运行时限/)
+    assert.doesNotMatch(progress, /worker-internal-detail/)
+    const cards = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.match(cards[0].children[0].text, /本期分类结果已就绪/)
+    assert.match(cards[1].children[0].text, /推理容器超过运行时限/)
+  } finally { context.app.unmount() }
+})
+
+test('真实旧契约的查询超时保留前期结果就绪和后期公开原因', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let requestId
+  const context = await mount(async payload => {
+    requestId = payload.request_id
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'b'.repeat(64) },
+      after: { status: 'PROCESSING' },
+    })
+  }, {
+    query: async () => {
+      throw new AxiosError('Request failed with status code 422', undefined, undefined, undefined, {
+        status: 422, headers: {}, data: {
+          code: 422, message: '识别执行失败', data: {
+            request_id: requestId, status: 'FAILED', phase: 'FAILED', retryable: true,
+            periods: { after: { status: 'FAILED', reason: 'TIMEOUT: 推理容器超过运行时限' } },
+          },
+        },
+      })
+    },
+  })
+  try {
+    await context.detect()
+    t.mock.timers.tick(2000)
+    await flush()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /变化前\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+分类超时\s+推理容器超过运行时限/)
+    const cards = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.match(cards[0].children[0].text, /本期分类结果已就绪/)
+    assert.match(cards[1].children[0].text, /推理容器超过运行时限/)
+    const areaButtons = nodes(context.root).filter(node => node.class === 'period-panel')
+      .map(panel => nodes(panel).find(node => node.tag === 'el-button'))
+    assert.deepEqual(areaButtons.map(button => button.disabled), [true, true])
+  } finally { context.app.unmount() }
+})
+
+test('刷新后按原编号恢复，两期可独立展示不同的作业执行阶段', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const storage = new Map()
+  globalThis.sessionStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => { storage.set(key, value) },
+    removeItem: key => { storage.delete(key) },
+  }
+  t.after(() => { delete globalThis.sessionStorage })
+  let submitted
+  const first = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_BEFORE', {
+      before: { status: 'PROCESSING', source: 'WAITING', task_status: 'QUEUED' },
+      after: { status: 'PENDING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  })
+  try {
+    await first.detect()
+    assert.match(matrixProgress(first.root), /变化前\s+等待已有作业\s+作业排队中/)
+  } finally { first.app.unmount() }
+
+  const restored = await mount(async () => { throw new Error('恢复任务时不应重新提交') }, {
+    selectInputs: false,
+    query: async () => processingChange(submitted, 'ENSURING_BEFORE', {
+      before: { status: 'PROCESSING', source: 'WAITING', task_status: 'RUNNING', execution_stage: 'PREPARING' },
+      after: { status: 'PENDING', source: 'CREATED', task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+    }),
+  })
+  try {
+    assert.match(matrixProgress(restored.root), /正在恢复上次未完成的变化分析/)
+    assert.doesNotMatch(matrixProgress(restored.root), /作业排队中|推理中/)
+    t.mock.timers.tick(1999)
+    await flush()
+    assert.equal(runtime.requests.length, 0)
+    t.mock.timers.tick(1)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    const progress = matrixProgress(restored.root)
+    assert.match(progress, /变化前\s+等待已有作业\s+作业运行中，正在准备推理资源/)
+    assert.match(progress, /变化后\s+本次新建作业\s+作业运行中，推理中/)
+  } finally { restored.app.unmount() }
+})
+
+test('同一份分类结果在不同请求中显示各自的来源', async () => {
+  const sources = ['CREATED', 'REUSED']
+  const context = await mount(async payload => {
+    const result = completedChange(payload, 5000)
+    result.periods.before.source = sources.shift()
+    return result
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+本次新建作业\s+分类结果已就绪/)
+
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.doesNotMatch(matrixProgress(context.root), /本次新建作业/)
+    assert.notEqual(runtime.requests[0].payload.request_id, runtime.requests[1].payload.request_id)
+  } finally { context.app.unmount() }
+})
 
 test('分类矩阵全为对角项时提示零变化并展示成功结果，等面积空间互换时没有零变化提示', async () => {
   const message = '检测完成，未发现变化（0 个图斑）'
@@ -358,14 +596,14 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
     assert.equal(runtime.requests[0].config.timeout, 15_000)
     assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
     assert.match(text(status()), /提交超时.*受理状态未确认/)
-    assert.equal(status().loading, false, '查询提示须可见')
+    assert.notEqual(status().loading, true, '查询提示须可见')
     assert.equal(context.detectButton().disabled, true)
 
     confirmation.reject({ isAxiosError: true, response: { status: 404 } })
     await flush()
     assert.match(text(status()), /暂未查到任务.*仍未确认/)
     assert.match(text(status()), /旧任务可能仍在运行/)
-    assert.equal(status().loading, false)
+    assert.notEqual(status().loading, true)
     const periods = nodes(context.root).filter(node => node.class === 'status-card')
     assert.deepEqual(periods.map(card => card.loading), [false, false])
     assert.equal(context.detectButton().disabled, false)
@@ -467,7 +705,7 @@ test('202 重放失败任务显示服务端逐期错误，重试使用原任务�
     await context.detect()
     assert.deepEqual(runtime.messages, ['识别执行失败'])
     const pageText = nodes(context.root).map(node => node.text || '').join(' ')
-    assert.match(pageText, /变化后：模型推理失败/)
+    assert.match(matrixProgress(context.root), /变化后\s+分类失败\s+模型推理失败/)
     assert.match(pageText, /重试任务/)
     t.mock.timers.tick(60_000)
     await flush()

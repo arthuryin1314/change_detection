@@ -4,6 +4,7 @@ import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangeMatrixState } from '../changeSession'
+import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
 const props = defineProps<{
   state: ChangeMatrixState
@@ -30,12 +31,21 @@ const detectLabel = computed(() => {
   return '开始检测'
 })
 
-const periodFailures = computed(() => {
-  if (props.state.kind !== 'failed' || props.state.periods === undefined) return []
-  return Object.entries(props.state.periods).map(([period, detail]) => ({
-    period: period === 'before' ? '变化前' : '变化后',
-    reason: detail.reason,
-  }))
+const progress = computed(() => {
+  const state = props.state
+  if (state.kind === 'calculating') {
+    return { phase: 'SUBMITTING', message: '正在提交变化分析任务…' }
+  }
+  if (state.kind === 'confirming' && (state.periods !== undefined || state.phase === 'RESTORING')) {
+    return { phase: state.phase, message: state.reason, periods: state.periods }
+  }
+  if (state.kind === 'ready') {
+    return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
+  }
+  if (state.kind === 'failed') {
+    return { phase: 'FAILED', message: state.reason, periods: state.periodProgress, retryable: state.retryable }
+  }
+  return null
 })
 </script>
 
@@ -68,6 +78,11 @@ const periodFailures = computed(() => {
       </div>
     </div>
 
+    <ChangeAnalysisProgress
+      v-if="progress !== null"
+      v-bind="progress"
+    />
+
     <ChangeMatrixSummary
       v-if="state.kind === 'ready'"
       class="matrix-result"
@@ -83,17 +98,12 @@ const periodFailures = computed(() => {
     />
 
     <div
-      v-else
-      v-loading="state.kind === 'calculating'"
+      v-else-if="progress === null"
       class="matrix-status"
     >
       <template v-if="state.kind === 'idle'">
         <strong>等待选择两期输入</strong>
         <p>选择两期影像和共用模型后，系统会在一个任务中完成识别复用、缺失补算与变化矩阵。</p>
-      </template>
-      <template v-else-if="state.kind === 'calculating'">
-        <strong>正在提交变化分析任务…</strong>
-        <p>页面会保存本次请求标识，并在后台继续执行。</p>
       </template>
       <template v-else-if="state.kind === 'confirming'">
         <strong>正在确认服务端执行结果</strong>
@@ -107,20 +117,6 @@ const periodFailures = computed(() => {
           {{ state.reason }}
         </p>
         <p>旧任务可能仍在运行。重新提交会使用新的请求编号。</p>
-      </template>
-      <template v-else>
-        <strong>变化分析未完成</strong>
-        <p>{{ state.reason }}</p>
-        <p v-if="state.retryable">
-          此任务可以重试，重试会使用新的请求标识并保留原任务记录。
-        </p>
-        <p
-          v-for="item in periodFailures"
-          :key="item.period"
-          class="period-failure"
-        >
-          {{ item.period }}：{{ item.reason }}
-        </p>
       </template>
     </div>
 
@@ -205,10 +201,6 @@ const periodFailures = computed(() => {
 
 .matrix-status p {
   margin: 0;
-}
-
-.period-failure {
-  color: #b42318;
 }
 
 .registration-notice {

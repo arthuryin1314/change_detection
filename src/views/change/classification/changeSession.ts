@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios'
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import type {
+  ChangePeriodProgress,
   ChangeResultDetail,
   ChangeResultErrorData,
   ChangeResultReference,
@@ -16,6 +17,7 @@ import type {
 } from '@/types/identification/results'
 import type { AreaUnit } from '@/types/common'
 import { getApiErrorMessage } from '@/utils/http/apiError'
+import { changeProcessingPhases, describeChangePeriods, type ChangePeriodFeedback } from './changeProgress'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -43,7 +45,13 @@ export type ChangePeriodState =
 export type ChangeMatrixState =
   | { kind: 'idle' }
   | { kind: 'calculating'; requestId: string }
-  | { kind: 'confirming'; requestId: string; phase: string; reason: string }
+  | {
+    kind: 'confirming'
+    requestId: string
+    phase: string
+    reason: string
+    periods?: ChangePeriodFeedback
+  }
   | { kind: 'query-paused'; requestId: string; reason: string }
   | {
     kind: 'failed'
@@ -52,8 +60,9 @@ export type ChangeMatrixState =
     errorCode: string | null
     retryable: boolean
     periods: ChangeResultErrorData['periods']
+    periodProgress: ChangePeriodFeedback
   }
-  | { kind: 'ready'; requestId: string; result: ChangeResultDetail }
+  | { kind: 'ready'; requestId: string; result: ChangeResultDetail; periods: ChangePeriodFeedback }
 
 export interface ChangeSessionApi {
   modelCatalog(): ProductionCatalog
@@ -219,17 +228,6 @@ function validChangeResult(
     ))
     && Number.isFinite(result.common_valid_area_m2)
     && result.common_valid_area_m2 > 0
-}
-
-function phaseMessage(phase: string): string {
-  const messages: Record<string, string> = {
-    PREPARING: '正在冻结并核对提交时的输入版本…',
-    WAITING_BEFORE: '正在准备变化前识别结果…',
-    ENSURING_BEFORE: '正在生成或复用变化前识别结果…',
-    ENSURING_AFTER: '正在生成或复用变化后识别结果…',
-    COMPUTING_MATRIX: '两期识别结果已就绪，正在计算变化矩阵…',
-  }
-  return messages[phase] || '变化分析正在后台处理…'
 }
 
 function parseFailure(error: unknown, fallback: string): {
@@ -407,13 +405,17 @@ export function createChangeSession(
 
   function updatePeriodProgress(
     period: ChangePeriod,
-    response: ChangeResultReference,
+    progress: ChangePeriodProgress,
     job: ActiveJob,
+    feedback: ChangePeriodFeedback[ChangePeriod],
   ): void {
-    const progress = response.periods[period]
     const selection: Selection = {
       image: period === 'before' ? job.beforeImage : job.afterImage,
       modelId: job.modelId,
+    }
+    if (feedback.failed) {
+      slots[period].state.value = { kind: 'failed', ...selection, reason: feedback.reason ?? feedback.status }
+      return
     }
     if (progress.status === 'PROCESSING') {
       slots[period].state.value = { kind: 'processing', ...selection }
@@ -442,19 +444,33 @@ export function createChangeSession(
       errorCode: string | null
       retryable: boolean
       periods: ChangeResultErrorData['periods']
+      progress?: ChangeResultReference['periods']
     },
   ): void {
     if (!current(job)) return
     cancelPoll()
     removeStoredJob()
+    const knownProgress: Partial<ChangeResultReference['periods']> = failure.progress ?? {
+      before: slots.before.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
+      after: slots.after.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
+    }
+    const periodProgress = describeChangePeriods(knownProgress, failure.periods)
+    const hasPeriodFailure = periodProgress.before.failed || periodProgress.after.failed
     for (const period of ['before', 'after'] as const) {
+      const feedback = periodProgress[period]
+      if (failure.progress !== undefined) updatePeriodProgress(period, failure.progress[period], job, feedback)
       const state = slots[period].state.value
-      if (state.kind === 'queued' || state.kind === 'processing' || state.kind === 'prepared') {
+      if (state.kind === 'prepared' && !feedback.failed) continue
+      if (state.kind === 'queued' || state.kind === 'processing' || state.kind === 'prepared' || state.kind === 'failed') {
+        let reason = failure.reason
+        if (feedback.failed) reason = feedback.reason ?? feedback.status
+        else if (knownProgress[period]?.status === 'SUCCEEDED') reason = '本期分类结果已就绪，变化分析未完成。'
+        else if (hasPeriodFailure) reason = '变化分析未完成，本期面积暂不可用。'
         slots[period].state.value = {
           kind: 'failed',
           image: state.image,
           modelId: state.modelId,
-          reason: failure.reason,
+          reason,
         }
       }
     }
@@ -465,6 +481,7 @@ export function createChangeSession(
       errorCode: failure.errorCode,
       retryable: failure.retryable,
       periods: failure.periods,
+      periodProgress,
     }
   }
 
@@ -550,14 +567,16 @@ export function createChangeSession(
       pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
-    updatePeriodProgress('before', response, job)
-    updatePeriodProgress('after', response, job)
     if (response.status === 'PROCESSING') {
+      const periods = describeChangePeriods(response.periods)
+      updatePeriodProgress('before', response.periods.before, job, periods.before)
+      updatePeriodProgress('after', response.periods.after, job, periods.after)
       change.value = {
         kind: 'confirming',
         requestId: job.requestId,
         phase: response.phase,
-        reason: phaseMessage(response.phase),
+        reason: changeProcessingPhases.get(response.phase)?.message ?? '变化分析正在后台处理…',
+        periods,
       }
       persist(job)
       schedulePoll(job)
@@ -569,6 +588,7 @@ export function createChangeSession(
         errorCode: response.error_code || response.error_data?.error_code || null,
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
+        progress: response.periods,
       })
       return
     }
@@ -585,7 +605,7 @@ export function createChangeSession(
     cancelPoll()
     removeStoredJob()
     const result = response as ChangeResultDetail
-    change.value = { kind: 'ready', requestId: job.requestId, result }
+    change.value = { kind: 'ready', requestId: job.requestId, result, periods: describeChangePeriods(result.periods) }
     lastSuccessfulReport.value = {
       changeResultId: result.result_id,
       beforeImageName: job.beforeImage.image_name,

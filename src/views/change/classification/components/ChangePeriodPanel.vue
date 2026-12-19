@@ -12,6 +12,7 @@ const props = defineProps<{
   selectedImage: ImageRecord | null
   modelSelected: boolean
   queryPaused: boolean
+  canQueryResult: boolean
   unit: AreaUnit
 }>()
 
@@ -27,7 +28,7 @@ const isBusy = computed(() => (
 ))
 const canRefresh = computed(() => {
   const { kind } = props.state
-  return kind === 'ready' || kind === 'area-failed' || (kind === 'prepared' && !props.queryPaused)
+  return kind === 'ready' || kind === 'area-failed' || (kind === 'prepared' && props.canQueryResult)
 })
 const selectedImageId = computed(() => (
   props.selectedImage === null ? null : props.selectedImage.id
@@ -46,11 +47,11 @@ const statusMessage = computed(() => {
   case 'empty':
     return '选择两期影像后开始检测，系统会自动复用或生成分类结果。'
   case 'queued':
-    return '已加入变化分析任务，等待本期分类结果。'
+    return '等待本期分类结果。'
   case 'processing':
-    return '正在生成本期分类结果…'
+    return '正在处理本期分类结果…'
   case 'prepared':
-    return '本期分类结果已就绪，正在等待变化矩阵。'
+    return '本期分类结果已就绪。'
   case 'calculating':
     return '正在从已保存的分类栅格统计面积…'
   case 'failed':

@@ -2,6 +2,7 @@ export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 
 import type {
   IdentificationAreaStatus,
+  IdentificationResultReference,
   ResultSourceSnapshot,
 } from '@/types/identification/results'
 
@@ -22,10 +23,13 @@ export interface ChangeResultInputs {
   model_id: number
 }
 
-export interface ChangePeriodProgress {
+export interface ChangePeriodProgress extends Pick<IdentificationResultReference, 'task_status' | 'failure'> {
   status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED'
   result_id?: string
   identity_sha256?: string
+  // #49 待联调：请求来源和可确认的执行阶段为候选扩展字段。
+  source?: 'REUSED' | 'CREATED' | 'WAITING'
+  execution_stage?: 'PREPARING' | 'INFERENCING'
 }
 
 export interface ChangeResultReference {
@@ -167,5 +171,5 @@ export interface ChangeResultErrorData {
   phase?: string
   error_code?: string
   retryable?: boolean
-  periods?: Record<string, { reason: string; status: string }>
+  periods?: Partial<Record<keyof ChangeResultReference['periods'], { reason?: string; status?: string }>>
 }
