@@ -565,6 +565,7 @@ test('任务明确失败即使使用 HTTP 500 也不作为临时查询错误重�
   await context.scheduler.runNext()
 
   assert.equal(context.session.view.value.change.kind, 'failed')
+  assert.equal(context.session.view.value.change.periods.after.failed, true)
   assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
   assert.equal(context.scheduler.tasks.size, 0)
   assert.equal(context.storage.getItem('change-analysis:7'), null)
@@ -650,6 +651,7 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
   await context.scheduler.runNext()
   assert.equal(context.session.view.value.change.kind, 'failed')
   assert.equal(context.session.view.value.change.retryable, true)
+  assert.equal(context.session.view.value.change.periods.after.failed, true)
   assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
   assert.equal(context.session.view.value.before.kind, 'prepared')
   assert.equal(context.session.view.value.before.resultId, 'before-result')

@@ -372,6 +372,48 @@ test('真实旧契约的查询超时保留前期结果就绪和后期公开原�
   } finally { context.app.unmount() }
 })
 
+test('稀疏失败响应保留本请求确认的两期来源，重试时按新请求重新显示', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  let queries = 0
+  const context = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before: { status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity' },
+      after: { status: 'PROCESSING', source: 'CREATED', task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+    })
+  }, {
+    query: async () => {
+      if (queries++ === 0) throw new AxiosError('Network Error', AxiosError.ERR_NETWORK)
+      throw { isAxiosError: true, response: { status: 422, data: {
+        message: '识别执行失败', data: {
+          request_id: submitted.request_id, status: 'FAILED', retryable: true,
+          periods: { after: { status: 'FAILED', reason: '推理未产生完整分类掩膜' } },
+        },
+      } } }
+    },
+    retry: async (_url, payload) => processingChange({ ...submitted, ...payload }, 'PREPARING', {
+      before: { status: 'PENDING' }, after: { status: 'PENDING' },
+    }),
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化后\s+本次新建作业\s+作业运行中，推理中/)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      t.mock.timers.tick(2000)
+      await flush()
+    }
+    const failed = matrixProgress(context.root)
+    assert.match(failed, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(failed, /变化后\s+本次新建作业\s+分类失败\s+推理未产生完整分类掩膜/)
+    assert.doesNotMatch(failed, /作业排队中|推理中/)
+
+    await context.detect()
+    assert.doesNotMatch(matrixProgress(context.root), /复用已有结果|本次新建作业|推理未产生/)
+    assert.notEqual(runtime.requests.at(-1).payload.request_id, submitted.request_id)
+  } finally { context.app.unmount() }
+})
+
 test('刷新后按原编号恢复，两期可独立展示不同的作业执行阶段', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const storage = new Map()
@@ -418,21 +460,43 @@ test('刷新后按原编号恢复，两期可独立展示不同的作业执行�
   } finally { restored.app.unmount() }
 })
 
-test('同一份分类结果在不同请求中显示各自的来源', async () => {
-  const sources = ['CREATED', 'REUSED']
+test('暂缺来源时沿用本请求确认的来源，同一份分类结果在新请求中可显示不同来源', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  let queries = 0
   const context = await mount(async payload => {
     const result = completedChange(payload, 5000)
-    result.periods.before.source = sources.shift()
-    return result
+    if (submitted !== undefined) {
+      result.periods.before.source = 'REUSED'
+      return result
+    }
+    submitted = payload
+    result.periods.before.source = 'CREATED'
+    return processingChange(payload, 'COMPUTING_MATRIX', result.periods)
+  }, {
+    query: async () => {
+      const result = completedChange(submitted, 5000)
+      return queries++ === 0
+        ? processingChange(submitted, 'GENERATING_ARTIFACTS', result.periods)
+        : result
+    },
   })
   try {
     await context.detect()
     assert.match(matrixProgress(context.root), /变化前\s+本次新建作业\s+分类结果已就绪/)
 
+    for (const phase of [/正在生成结果文件/, /变化分析已完成/]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      const progress = matrixProgress(context.root)
+      assert.match(progress, phase)
+      assert.match(progress, /变化前\s+本次新建作业\s+分类结果已就绪/)
+    }
+
     await context.detect()
     assert.match(matrixProgress(context.root), /变化前\s+复用已有结果\s+分类结果已就绪/)
     assert.doesNotMatch(matrixProgress(context.root), /本次新建作业/)
-    assert.notEqual(runtime.requests[0].payload.request_id, runtime.requests[1].payload.request_id)
+    assert.notEqual(runtime.requests[0].payload.request_id, runtime.requests.at(-1).payload.request_id)
   } finally { context.app.unmount() }
 })
 

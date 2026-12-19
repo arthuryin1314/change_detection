@@ -59,8 +59,7 @@ export type ChangeMatrixState =
     reason: string
     errorCode: string | null
     retryable: boolean
-    periods: ChangeResultErrorData['periods']
-    periodProgress: ChangePeriodFeedback
+    periods: ChangePeriodFeedback
   }
   | { kind: 'ready'; requestId: string; result: ChangeResultDetail; periods: ChangePeriodFeedback }
 
@@ -151,6 +150,7 @@ type ActiveJob = ChangeInputs & {
   revision: number
   queryFailures: number
   polling: boolean
+  periodSources: Partial<Record<ChangePeriod, string>>
 }
 
 type StoredJob = ChangeInputs & {
@@ -403,6 +403,20 @@ export function createChangeSession(
     }, delay)
   }
 
+  function acceptPeriodFeedback(
+    job: ActiveJob,
+    progress: Partial<ChangeResultReference['periods']>,
+    errors?: ChangeResultErrorData['periods'],
+  ): ChangePeriodFeedback {
+    const periods = describeChangePeriods(progress, errors)
+    for (const period of ['before', 'after'] as const) {
+      const feedback = periods[period]
+      if (feedback.source === undefined) feedback.source = job.periodSources[period]
+      else job.periodSources[period] = feedback.source
+    }
+    return periods
+  }
+
   function updatePeriodProgress(
     period: ChangePeriod,
     progress: ChangePeriodProgress,
@@ -454,10 +468,10 @@ export function createChangeSession(
       before: slots.before.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
       after: slots.after.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
     }
-    const periodProgress = describeChangePeriods(knownProgress, failure.periods)
-    const hasPeriodFailure = periodProgress.before.failed || periodProgress.after.failed
+    const periods = acceptPeriodFeedback(job, knownProgress, failure.periods)
+    const hasPeriodFailure = periods.before.failed || periods.after.failed
     for (const period of ['before', 'after'] as const) {
-      const feedback = periodProgress[period]
+      const feedback = periods[period]
       if (failure.progress !== undefined) updatePeriodProgress(period, failure.progress[period], job, feedback)
       const state = slots[period].state.value
       if (state.kind === 'prepared' && !feedback.failed) continue
@@ -480,8 +494,7 @@ export function createChangeSession(
       reason: failure.reason,
       errorCode: failure.errorCode,
       retryable: failure.retryable,
-      periods: failure.periods,
-      periodProgress,
+      periods,
     }
   }
 
@@ -568,7 +581,7 @@ export function createChangeSession(
       return
     }
     if (response.status === 'PROCESSING') {
-      const periods = describeChangePeriods(response.periods)
+      const periods = acceptPeriodFeedback(job, response.periods)
       updatePeriodProgress('before', response.periods.before, job, periods.before)
       updatePeriodProgress('after', response.periods.after, job, periods.after)
       change.value = {
@@ -605,7 +618,7 @@ export function createChangeSession(
     cancelPoll()
     removeStoredJob()
     const result = response as ChangeResultDetail
-    change.value = { kind: 'ready', requestId: job.requestId, result, periods: describeChangePeriods(result.periods) }
+    change.value = { kind: 'ready', requestId: job.requestId, result, periods: acceptPeriodFeedback(job, result.periods) }
     lastSuccessfulReport.value = {
       changeResultId: result.result_id,
       beforeImageName: job.beforeImage.image_name,
@@ -726,6 +739,7 @@ export function createChangeSession(
       revision,
       queryFailures: 0,
       polling: false,
+      periodSources: {},
     }
     activeJob = job
     slots.before.state.value = {
@@ -847,6 +861,7 @@ export function createChangeSession(
       revision,
       queryFailures: 0,
       polling: false,
+      periodSources: {},
     }
     activeJob = job
     if (value.pauseReason !== undefined) {

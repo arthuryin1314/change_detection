@@ -43,7 +43,7 @@ const progress = computed(() => {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
   }
   if (state.kind === 'failed') {
-    return { phase: 'FAILED', message: state.reason, periods: state.periodProgress, retryable: state.retryable }
+    return { phase: 'FAILED', message: state.reason, periods: state.periods, retryable: state.retryable }
   }
   return null
 })
