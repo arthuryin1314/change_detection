@@ -47,6 +47,7 @@ function parseResultId(value: string | null): string | null {
   if (value.startsWith(binaryIdPrefix)) {
     return isBinaryChangeTaskId(value.slice(binaryIdPrefix.length)) ? value : null
   }
+  if (!/^\d+$/.test(value)) return null
   const parsed = Number(value)
   return Number.isSafeInteger(parsed) && parsed > 0 ? String(parsed) : null
 }
@@ -82,16 +83,20 @@ const isBinaryView = computed(() => {
 
 const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
-  const modelUnavailable = item.mode === 'classification' && !item.model_available
-  const deleteId: ChangeHistoryDeletionId = item.mode === 'binary' ? `${binaryIdPrefix}${item.result_id}` : item.result_id
+  const binary = item.mode === 'binary'
+  const modelUnavailable = !binary && !item.model_available
+  const deleteId: ChangeHistoryDeletionId = binary
+    ? `${binaryIdPrefix}${item.result_id}`
+    : item.result_id
+  const statusLabel = binary ? '已完成' : (item.result_status === 'AVAILABLE' ? '可查看' : '结果数据不完整')
   return {
     id: String(deleteId),
     deleteId,
     title: `${before.name ?? '历史名称未记录'} → ${after.name ?? '历史名称未记录'}`,
     subtitle: `${modeLabels[item.mode]} · ${model.name ?? '历史模型未记录'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
     completedAt: item.completed_at,
-    statusLabel: item.result_status === 'AVAILABLE' ? '可查看' : '结果数据不完整',
-    statusType: item.result_status === 'AVAILABLE' ? 'success' : 'warning',
+    statusLabel,
+    statusType: binary || item.result_status === 'AVAILABLE' ? 'success' : 'warning',
   }
 }))
 </script>
@@ -155,13 +160,28 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       v-else-if="sessionView.detail !== null"
       class="binary-detail"
     >
-      <el-button @click="backToList">
-        返回列表
-      </el-button>
+      <div class="binary-detail-actions">
+        <el-button @click="backToList">
+          返回列表
+        </el-button>
+        <el-button @click="session.refreshDetail">
+          刷新
+        </el-button>
+      </div>
       <BinaryChangeResultDetail
         :key="sessionView.detail.taskId"
         :task-id="sessionView.detail.taskId"
-      />
+      >
+        <template #unavailable-actions>
+          <el-button
+            type="primary"
+            plain
+            @click="router.push({ name: 'BinaryChange' })"
+          >
+            重新分析
+          </el-button>
+        </template>
+      </BinaryChangeResultDetail>
     </div>
   </ResultHistoryPage>
 </template>
@@ -184,7 +204,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
   gap: 14px;
 }
 
-.binary-detail > .el-button {
+.binary-detail-actions {
   justify-self: end;
 }
 </style>

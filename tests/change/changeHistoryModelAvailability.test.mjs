@@ -8,7 +8,7 @@ import { createTestRouter } from '../support/router.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
-const api = { list: null, detail: null, messages: [] }
+const api = { list: null, detail: null, messages: [], binarySubmissions: [] }
 globalThis.__changeHistoryTest = api
 const server = await createTestServer({
   ssr: { noExternal: ['element-plus'] },
@@ -27,13 +27,16 @@ const server = await createTestServer({
           if (url === '/identification-results/history') return api.identificationList(params)
           if (url.startsWith('/identification-results/history/')) return api.identificationDetail(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
-          if (url === '/change-results/history/178') return api.detail(178)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
           if (url === '/change-results/history/178/vector') return api.classificationVector(options)
+          if (url.startsWith('/change-results/history/')) {
+            return api.detail(Number(url.split('/').at(-1)))
+          }
           if (url.startsWith('/binary-change-tasks/')) return api.binary(url, options)
           throw new Error('Unexpected history request: ' + url)
         }, post(url, body) {
           const api = globalThis.__changeHistoryTest
+          if (url === '/binary-change-tasks') api.binarySubmissions.push(body)
           if (url === '/identification-results/history/delete-preview') return api.identificationDeletePreview(body)
           if (url === '/identification-results/history/delete-confirm') return api.identificationDeleteConfirm(body)
           if (url === '/change-results/history/delete-preview') return api.deletePreview(body)
@@ -42,11 +45,8 @@ const server = await createTestServer({
         } }
       `
       if (id.endsWith('/api/image/catalog.ts')) return 'export const getImageDetails = () => { throw new Error("unexpected image request") }'
-      if (id.endsWith('/IdentificationHistoryDetail.vue')) return `
-        import { h } from 'vue'
-        export default { props: ['detail'], render() { return h('p', this.detail.source.image.name + '详情') } }
-      `
-      if (['ChangeResultVisualization.vue', 'ImagePreviewDialog.vue'].some(name => id.endsWith(name))) {
+      if (id.endsWith('/BaseOlMap.vue') || id.endsWith('/ChangeResultVisualization.vue')
+        || id.endsWith('/ImagePreviewDialog.vue')) {
         return 'export default { render() { return null } }'
       }
       if (id.endsWith('.vue')) return compileTestComponent(id, 'history-test')
@@ -75,7 +75,11 @@ async function flush() {
 
 async function mountPage({ name, path, page, url }) {
   api.messages.length = 0
-  const router = createTestRouter([{ name, path, component: page }])
+  api.binarySubmissions.length = 0
+  const router = createTestRouter([
+    { name, path, component: page },
+    { name: 'BinaryChange', path: '/binary-change', component: { render: () => null } },
+  ])
   await router.push(url)
   const root = { children: [] }
   const app = renderer.createApp(page)
@@ -131,7 +135,15 @@ function mountIdentification(url = '/identification-history') {
 function identificationRow(index) {
   return {
     result_id: `result-${index}`, model_available: true, completed_at: null, area_status: 'SUCCEEDED',
-    source: { image: { name: `识别影像 ${index}` }, model: { name: '识别模型' } },
+    source: { image: { id: index, name: `识别影像 ${index}` }, model: { id: 145, name: '识别模型' } },
+  }
+}
+
+function identificationDetail(row) {
+  return {
+    ...row, source_image_id: row.source.image.id, image_content_sha256: 'image-hash',
+    render_status: 'UNAVAILABLE', render_grid: null,
+    classes: [{ id: 0, name: '耕地' }], class_area_m2: [12_000],
   }
 }
 
@@ -145,9 +157,11 @@ function referenced(resultId, referenceId) {
 async function mount({
   url = '/change-history',
   modelAvailable = true,
+  classificationCount = 1,
   binaryStatistics = { changed_area_m2: 80_000, valid_area_m2: 1_000_000, change_ratio: 0.08 },
   binaryChangedPixels = 2,
   binaryResultError = null,
+  binaryPreviewError = null,
 } = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
@@ -170,6 +184,14 @@ async function mount({
       model: { name: '历史模型' },
     },
   }
+  const earlierRows = Array.from({ length: classificationCount - 1 }, (_, index) => ({
+    ...classification, result_id: index + 1,
+    source: {
+      ...classification.source,
+      before: { name: `历史列表影像 ${index + 1}`, capture_date: null },
+    },
+  }))
+  const classifications = [...earlierRows, classification]
   const binary = {
     mode: 'binary', result_id: binaryTaskId, result_status: 'AVAILABLE', completed_at: completedAt,
     source: {
@@ -183,10 +205,12 @@ async function mount({
   const classificationReportRequests = []
   api.list = async (page, pageSize, mode) => {
     listRequests.push({ page, mode })
-    const items = mode === 'classification'
-      ? [classification]
-      : mode === 'binary' ? [binary] : [classification, binary]
-    return { items, total: items.length, page, page_size: pageSize }
+    const rows = mode === 'classification'
+      ? classifications
+      : mode === 'binary' ? [binary] : [...classifications, binary]
+    const offset = (page - 1) * pageSize
+    const items = rows.slice(offset, offset + pageSize)
+    return { items, total: rows.length, page, page_size: pageSize }
   }
   api.detail = async id => {
     detailRequests.push(id)
@@ -206,7 +230,10 @@ async function mount({
     }
     assert.equal(options.responseType, 'blob')
     if (url === binaryResultPath + '/vector') return api.binaryVector(options)
-    if (url === binaryResultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    if (url === binaryResultPath + '/preview') {
+      if (binaryPreviewError !== null) throw binaryPreviewError
+      return new Blob(['preview'], { type: 'image/png' })
+    }
     if (url === binaryResultPath + '/raster') return new Blob(['raster'], { type: 'image/tiff' })
     assert.equal(url, binaryResultPath + '/report.pdf')
     return new Blob(['saved-binary-report'], { type: 'application/pdf' })
@@ -245,7 +272,7 @@ async function mount({
 }
 
 test('统一历史保留筛选模式，二值详情使用已保存结果预览和下载 PDF', async () => {
-  const context = await mount({ url: '/change-history?page=2' })
+  const context = await mount({ url: '/change-history?page=2', classificationCount: 21 })
   try {
     assert.match(textOf(context.root), /历史影像/)
     await context.selectMode('binary')
@@ -286,6 +313,8 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
     assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
     assert.equal(resolveObjectURL(frame.src), undefined)
     await context.selectMode('all')
+    nodes(context.root).find(node => node.tag === 'ElPagination').onCurrentChange(2)
+    await flush()
     await context.openRow('历史影像')
     assert.deepEqual(context.detailRequests, [178])
     assert.match(textOf(context.root), /地物变化转移矩阵/)
@@ -293,23 +322,74 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
   } finally { context.close() }
 })
 
-test('混合变化历史全选本页时，预览并删除两种结果后关闭已删二值详情', async () => {
+test('分类对比旧链接可在第二页直达详情、刷新和返回列表，翻页保留模式', async () => {
+  const context = await mount({
+    url: '/change-history?page=2&mode=classification&resultId=178', classificationCount: 21,
+  })
+  try {
+    assert.match(textOf(context.root), /地物变化转移矩阵/)
+    await clickButton(context.root, '刷新')
+    assert.match(textOf(context.root), /地物变化转移矩阵/)
+    assert.deepEqual(context.detailRequests, [178, 178])
+    assert.deepEqual(context.listRequests, [{ page: 2, mode: 'classification' }])
+
+    await clickButton(context.root, '返回列表')
+    assert.deepEqual(context.router.currentRoute.value.query, { page: '2', mode: 'classification' })
+    assert.doesNotMatch(textOf(context.root), /地物变化转移矩阵/)
+    nodes(context.root).find(node => node.tag === 'ElPagination').onCurrentChange(1)
+    await flush()
+    assert.deepEqual(context.router.currentRoute.value.query, { page: '1', mode: 'classification' })
+    assert.match(textOf(context.root), /历史列表影像 20/)
+    assert.doesNotMatch(textOf(context.root), /历史影像 → 历史影像/)
+    assert.deepEqual(context.listRequests, [
+      { page: 2, mode: 'classification' }, { page: 1, mode: 'classification' },
+    ])
+  } finally { context.close() }
+})
+
+test('全部与仅二值模式均将二值历史标为已完成，打开详情前不检查文件', async () => {
   const context = await mount()
+  try {
+    const assertBinaryCompleted = () => {
+      const row = nodes(context.root).find(node =>
+        node.tag === 'button' && textOf(node).includes('前期影像'))
+      assert.match(textOf(row), /已完成/)
+      assert.doesNotMatch(textOf(row), /可查看/)
+    }
+    assertBinaryCompleted()
+    assert.match(textOf(context.root), /可查看/)
+    await context.selectMode('binary')
+    assertBinaryCompleted()
+    assert.doesNotMatch(textOf(context.root), /历史影像/)
+    assert.deepEqual(context.listRequests, [{ page: 1, mode: null }, { page: 1, mode: 'binary' }])
+    assert.deepEqual(context.binaryRequests, [])
+  } finally { context.close() }
+})
+
+test('混合变化历史仍可预览并删除文件不可用的二值结果与分类对比结果', async () => {
+  const context = await mount({
+    binaryResultError: {
+      isAxiosError: true,
+      response: { status: 409, data: { message: '二值变化检测结果文件缺失或损坏，请重新提交' } },
+    },
+  })
   const selectedIds = [178, `binary:${binaryTaskId}`]
   const requests = []
   const confirmRequests = []
+  const list = api.list
   api.deletePreview = async body => {
     requests.push(body)
     return { deletable_ids: selectedIds, excluded: [], confirmation_token: 'preview-mixed' }
   }
   api.deleteConfirm = async body => {
     confirmRequests.push(body)
-    api.list = async (page, pageSize) => ({ items: [], total: 0, page, page_size: pageSize })
+    api.list = async (...args) => ({ ...await list(...args), items: [], total: 0 })
     return { deleted_ids: selectedIds, skipped: [] }
   }
   try {
     await context.openRow('前期影像')
     assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
+    assert.match(textOf(context.root), /结果文件缺失或损坏/)
     await check(context.root, '全选本页')
     await clickButton(context.root, '预览删除')
     assert.deepEqual(requests, [{ result_ids: selectedIds }])
@@ -320,12 +400,13 @@ test('混合变化历史全选本页时，预览并删除两种结果后关闭�
     await clickButton(context.root, '确认删除 2 条')
     assert.deepEqual(confirmRequests, [{ confirmation_token: 'preview-mixed' }])
     assert.equal(context.router.currentRoute.value.query.resultId, undefined)
-    assert.doesNotMatch(textOf(context.root), /历史影像|前期影像/)
+    assert.doesNotMatch(textOf(context.root), /历史影像|前期影像|缺失或损坏/)
     assert.equal(api.messages.length, 1)
     assert.equal(api.messages[0].type, 'success')
     assert.match(messageText(api.messages[0]), /已删除 2 条，跳过 0 条/)
     assert.doesNotMatch(textOf(context.root), /已删除|跳过/)
-    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    assert.deepEqual(context.listRequests, [{ page: 1, mode: null }, { page: 1, mode: null }])
+    assert.deepEqual(context.binaryRequests, [binaryResultPath])
     assert.deepEqual(context.detailRequests, [])
   } finally { context.close() }
 })
@@ -368,7 +449,7 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
   api.identificationList = async ({ page, page_size }) => ({ items: rows, total: rows.length, page, page_size })
   api.identificationDetail = async id => {
     detailRequests.push(id)
-    return rows.find(row => row.result_id === id)
+    return identificationDetail(rows.find(row => row.result_id === id))
   }
   api.identificationDeletePreview = async body => {
     assert.deepEqual(body, { result_ids: ['result-1', 'result-2', 'result-3', 'result-4', 'result-5'] })
@@ -404,7 +485,7 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
     assert.doesNotMatch(textOf(root), /识别影像 [12]\b/)
     assert.match(textOf(root), /识别影像 4/)
     assert.match(textOf(root), /识别影像 5/)
-    assert.match(textOf(root), /识别影像 3详情/)
+    assert.ok(nodes(root).some(node => node.tag === 'h2' && textOf(node).trim() === '识别影像 3'))
     assert.equal(router.currentRoute.value.query.resultId, 'result-3')
     assert.deepEqual(detailRequests, ['result-3', 'result-3'])
   } finally { close() }
@@ -446,7 +527,7 @@ test('删除最后一页仅有的识别结果后关闭已删详情并回到仍�
   }
   api.identificationDetail = async id => {
     detailRequests.push(id)
-    return lastRow
+    return identificationDetail(lastRow)
   }
   api.identificationDeletePreview = async body => {
     assert.deepEqual(body, { result_ids: ['result-21'] })
@@ -467,6 +548,42 @@ test('删除最后一页仅有的识别结果后关闭已删详情并回到仍�
     assert.deepEqual(router.currentRoute.value.query, { page: '1' })
     assert.deepEqual(listPages, [2, 2, 1])
     assert.deepEqual(detailRequests, ['result-21'])
+  } finally { close() }
+})
+
+test('识别历史可直达第二页详情、刷新并返回同一页，再翻回第一页', async () => {
+  const rows = Array.from({ length: 21 }, (_, index) => identificationRow(index + 1))
+  const listRequests = []
+  const detailRequests = []
+  api.identificationList = async ({ page, page_size }) => {
+    listRequests.push(page)
+    const items = rows.slice((page - 1) * page_size, page * page_size)
+    return { items, total: rows.length, page, page_size }
+  }
+  api.identificationDetail = async id => {
+    detailRequests.push(id)
+    return identificationDetail(rows.find(row => row.result_id === id))
+  }
+  const url = '/identification-history?page=2&resultId=result-21'
+  const { root, close, router } = await mountIdentification(url)
+  try {
+    const hasDetail = () => nodes(root).some(node =>
+      node.tag === 'h2' && textOf(node).trim() === '识别影像 21')
+    assert.ok(hasDetail())
+    await clickButton(root, '刷新')
+    assert.ok(hasDetail())
+    assert.deepEqual(detailRequests, ['result-21', 'result-21'])
+    assert.deepEqual(listRequests, [2])
+
+    await clickButton(root, '返回列表')
+    assert.ok(!hasDetail())
+    assert.deepEqual(router.currentRoute.value.query, { page: '2' })
+    nodes(root).find(node => node.tag === 'ElPagination').onCurrentChange(1)
+    await flush()
+    assert.deepEqual(router.currentRoute.value.query, { page: '1' })
+    assert.match(textOf(root), /识别影像 20/)
+    assert.doesNotMatch(textOf(root), /识别影像 21/)
+    assert.deepEqual(listRequests, [2, 1])
   } finally { close() }
 })
 
@@ -576,7 +693,7 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     listRequests.push(page)
     return { items: [row], total: 1, page, page_size }
   }
-  api.identificationDetail = async () => row
+  api.identificationDetail = async () => identificationDetail(row)
   api.identificationDeletePreview = async () => ({
     confirmation_token: 'checked-one', deletable_ids: ['result-1'], excluded: [],
   })
@@ -603,20 +720,23 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /删除失败，请重试/)
     assert.deepEqual(api.messages, [])
     assert.doesNotMatch(textOf(root), /已删除|跳过/)
-    assert.match(textOf(root), /识别影像 1详情/)
+    assert.ok(nodes(root).some(node => node.tag === 'h2' && textOf(node).trim() === '识别影像 1'))
     assert.equal(router.currentRoute.value.query.resultId, 'result-1')
     assert.deepEqual(listRequests, [1])
   } finally { close() }
 })
 
-test('手写的无效二值直达标识不打开详情，历史列表仍可用', async () => {
-  for (const id of ['..', 'other%2F178']) {
-    const context = await mount({ url: `/change-history?resultId=binary:${id}` })
+test('无效二值标识和非十进制分类标识均不打开详情，历史列表仍可用', async () => {
+  const invalidIds = [
+    'binary:..', 'binary:other/178', 'binary:ABCDEF0123456789ABCDEF0123456789', '1e2', '0x10',
+  ]
+  for (const id of invalidIds) {
+    const context = await mount({ url: `/change-history?resultId=${encodeURIComponent(id)}` })
     try {
       assert.match(textOf(context.root), /前期影像/)
       assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
-      assert.deepEqual(context.detailRequests, [])
-      assert.deepEqual(context.binaryRequests, [])
+      assert.deepEqual(context.detailRequests, [], id)
+      assert.deepEqual(context.binaryRequests, [], id)
     } finally { context.close() }
   }
 })
@@ -669,15 +789,112 @@ test('本人零变化历史仍可下载两种矢量格式，导出失败会显�
   }
 })
 
-test('打开原始栅格已缺失的历史时，详情直接说明无法导出矢量的原因', async () => {
-  const message = '缺少原始结果栅格，无法导出矢量'
+test('打开原始栅格已缺失的历史时，详情显示缺失原因并结束加载', async () => {
   const context = await mount({
     url: `/change-history?mode=binary&resultId=binary:${binaryTaskId}`,
-    binaryResultError: { isAxiosError: true, response: { data: { message } } },
+    binaryResultError: {
+      isAxiosError: true,
+      response: { status: 409, data: { message: '缺少原始结果栅格，无法导出矢量' } },
+    },
   })
   try {
-    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /二值变化检测结果文件缺失/)
+    assert.doesNotMatch(textOf(alert), /损坏|无法导出矢量/)
+    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
+  } finally { context.close() }
+})
+
+test('无法确定缺失或损坏时保留接口原因，返回列表或选择重新分析均不自动提交', async () => {
+  const message = '二值变化检测结果文件缺失或损坏，请重新提交'
+  const context = await mount({
+    url: `/change-history?page=1&mode=binary&resultId=binary:${binaryTaskId}`,
+    binaryResultError: { isAxiosError: true, response: { status: 409, data: { message } } },
+  })
+  try {
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /结果文件缺失或损坏/)
+    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
+    assert.deepEqual(context.binaryRequests, [binaryResultPath])
+    assert.deepEqual(api.binarySubmissions, [])
+
+    await clickButton(context.root, '返回列表')
+    assert.deepEqual(context.router.currentRoute.value.query, { page: '1', mode: 'binary' })
+    assert.doesNotMatch(textOf(context.root), /缺失或损坏/)
+    await context.openRow('前期影像')
+    await clickButton(context.root, '重新分析')
+    assert.equal(context.router.currentRoute.value.fullPath, '/binary-change')
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath])
+    assert.deepEqual(api.binarySubmissions, [])
+  } finally { context.close() }
+})
+
+test('二值详情遇到其他读取失败时可以刷新同一结果并恢复预览', async () => {
+  const url = `/change-history?page=2&mode=binary&resultId=binary:${binaryTaskId}`
+  const context = await mount({ url })
+  const read = api.binary
+  const failedRequests = []
+  api.binary = (path, options) => {
+    if (failedRequests.length > 0) return read(path, options)
+    failedRequests.push(path)
+    return Promise.reject({ isAxiosError: true, code: 'ERR_NETWORK' })
+  }
+  try {
+    assert.match(textOf(context.root), /旧版本 v1.0/)
+    await clickButton(context.root, '刷新')
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /网络连接失败，请检查网络后重试/)
+    assert.doesNotMatch(textOf(context.root), /缺失|损坏|正在读取检测结果|正在加载二值变化图/)
+    assert.deepEqual(failedRequests, [binaryResultPath])
+
+    await clickButton(context.root, '刷新')
+    assert.match(textOf(context.root), /旧版本 v1.0/)
+    assert.doesNotMatch(textOf(context.root), /网络连接失败|重新分析/)
+    assert.equal(context.router.currentRoute.value.fullPath, url)
+    assert.deepEqual(context.listRequests, [{ page: 2, mode: 'binary' }])
+    assert.deepEqual(context.binaryRequests, [
+      binaryResultPath, binaryResultPath + '/preview',
+      binaryResultPath, binaryResultPath + '/preview',
+    ])
+    assert.deepEqual(api.binarySubmissions, [])
+  } finally { context.close() }
+})
+
+test('代理 5xx 返回的非公开错误不出现在二值结果详情', async () => {
+  const context = await mount({
+    url: `/change-history?resultId=binary:${binaryTaskId}`,
+    binaryResultError: {
+      isAxiosError: true,
+      response: { status: 502, data: { message: 'upstream connection refused' } },
+    },
+  })
+  try {
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /服务暂时不可用，请稍后重试/)
+    assert.doesNotMatch(textOf(context.root), /upstream|正在读取检测结果|正在加载二值变化图/)
+    assert.deepEqual(context.binaryRequests, [binaryResultPath])
+  } finally { context.close() }
+})
+
+test('结果信息读出后预览文件不可用时保留已读内容，并按公开原因提示', async () => {
+  const message = '二值变化检测结果文件缺失或损坏，请重新提交'
+  const context = await mount({
+    url: `/change-history?resultId=binary:${binaryTaskId}`,
+    binaryPreviewError: {
+      isAxiosError: true,
+      response: { status: 409, data: new Blob([JSON.stringify({ code: 409, message })]) },
+    },
+  })
+  try {
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /结果文件缺失或损坏/)
+    assert.match(textOf(context.root), /旧版本 v1.0/)
+    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    await clickButton(context.root, '重新分析')
+    assert.equal(context.router.currentRoute.value.fullPath, '/binary-change')
+    assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
 })
 

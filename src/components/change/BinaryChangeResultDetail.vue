@@ -9,7 +9,7 @@ import {
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
 import { downloadBlob } from '@/utils/file/download'
-import { getApiErrorMessage, getDownloadError } from '@/utils/http/apiError'
+import { getDownloadError } from '@/utils/http/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 
@@ -67,7 +67,12 @@ watch(() => taskId, async (id, _previous, onCleanup) => {
     if (signal.aborted) return
     result.value = detail
   } catch (error) {
-    if (!signal.aborted) resultError.value = getApiErrorMessage(error, '读取二值检测结果失败')
+    const failure = await getDownloadError(error, '读取二值变化检测结果失败，请稍后重试')
+    if (!signal.aborted && failure !== null) {
+      resultError.value = failure.message === '缺少原始结果栅格，无法导出矢量'
+        ? '二值变化检测结果文件缺失'
+        : failure.message
+    }
     return
   }
 
@@ -75,7 +80,8 @@ watch(() => taskId, async (id, _previous, onCleanup) => {
     const image = await getBinaryChangePreview(id, signal)
     if (!signal.aborted) preview.value = URL.createObjectURL(image)
   } catch (error) {
-    if (!signal.aborted) previewError.value = getApiErrorMessage(error, '读取二值变化图失败')
+    const failure = await getDownloadError(error, '读取二值变化图失败，请稍后重试')
+    if (!signal.aborted && failure !== null) previewError.value = failure.message
   }
 }, { immediate: true })
 
@@ -103,12 +109,12 @@ async function download(): Promise<void> {
     class="binary-result"
     aria-label="二值变化检测结果"
   >
-    <p
-      v-if="resultError !== null"
-      role="alert"
-    >
-      {{ resultError }}
-    </p>
+    <template v-if="resultError !== null">
+      <p role="alert">
+        {{ resultError }}
+      </p>
+      <slot name="unavailable-actions" />
+    </template>
     <p
       v-else-if="result === null"
       role="status"
@@ -221,12 +227,12 @@ async function download(): Promise<void> {
         <li><span class="swatch changed" />白色：发生变化</li>
         <li><span class="swatch nodata" />蓝色棋盘格：无有效数据</li>
       </ul>
-      <p
-        v-if="previewError !== null"
-        role="alert"
-      >
-        {{ previewError }}
-      </p>
+      <template v-if="previewError !== null">
+        <p role="alert">
+          {{ previewError }}
+        </p>
+        <slot name="unavailable-actions" />
+      </template>
       <p
         v-else-if="preview === null"
         role="status"
