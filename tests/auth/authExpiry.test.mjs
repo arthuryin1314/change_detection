@@ -180,12 +180,14 @@ test('下载收到当前会话的两个 Blob 401 时只提示登录一次，调�
       data: new Blob([JSON.stringify({ message: 'token过期或无效' })], { type: 'application/json' }),
     })
   }
+  const options = { responseType: 'blob', silentError: true }
   const results = await Promise.allSettled([
-    request.get('/change-results/history/9/report.pdf', { responseType: 'blob', silentError: true }),
-    request.get('/change-results/history/9/vector', { responseType: 'blob', silentError: true }),
+    request.get('/change-results/history/9/report.pdf', options),
+    request.get('/change-results/history/9/vector', options),
   ])
   assert.deepEqual(results.map(result => result.status), ['rejected', 'rejected'])
-  assert.deepEqual(await Promise.all(results.map(result => getDownloadError(result.reason, '下载失败'))), [null, null])
+  const failures = await Promise.all(results.map(result => getDownloadError(result.reason, '下载失败')))
+  assert.deepEqual(failures, [null, null])
   assert.deepEqual(state.messages, ['登录已过期，请重新登录'])
   assert.equal(state.redirects, 1)
 })
@@ -202,7 +204,9 @@ test('旧账号的 Blob 401 迟到时不提示、不清除新账号', async () =
       status: 401, headers: {}, config, data: new Blob(),
     })
   }
-  const response = request.get('/change-results/history/9/download.zip', { responseType: 'blob', silentError: true })
+  const response = request.get('/change-results/history/9/download.zip', {
+    responseType: 'blob', silentError: true,
+  })
   state.store.sessionVersion += 1
   state.store.token = 'current-token'
   pending.resolve()

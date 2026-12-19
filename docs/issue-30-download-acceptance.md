@@ -34,3 +34,20 @@ npm.cmd run check
 - 下载后地图的三个图像地址仍可读取。PDF 直接保存预览生成的内容，只请求一次。关闭预览后释放 PDF 预览地址，卸载后检查无残留 Blob 地址。
 - 修复前复现历史 ZIP 403 的英文状态提示，以及缺图例时 ZIP 失败提示不可见。修复后分别显示一次公开原因，403 不触发退出。PDF 409 清楚列明缺第二期原始影像和第一期面积统计，可以重试。
 - 切换组件中止 ZIP 请求时无错误提示。分类 PDF 生成中按 Esc，浏览器中止请求，迟到的模拟 401 无提示且保留会话。矢量 HTML 502、网络断开和 504 显示各自的可读提示，有效会话收到 401 时只出现一次登录失效提示。
+
+## 审查后复核
+
+通过[矢量导出用例](../tests/change/changePageErrors.test.mjs)复现了 JSON 502 代理响应回显内部路径。修复后，HTML 502、缺少 `code` 的 JSON 502、`code` 与 HTTP 状态不一致的 JSON 502 均显示服务暂时不可用。符合后端契约的 JSON 503 继续显示公开消息。原有超时提示和 4xx 业务说明的回归用例也通过。
+
+复跑了六个认证和变化专项文件，以及识别历史、识别页和识别接口三个测试文件。97 项测试通过，0 失败、0 跳过。`npm.cmd run type-check` 和 `npm.cmd run lint` 均退出 0。相对 `ae7899b` 新增的 `.ts`、`.vue` 和 `.mjs` 行均不超过 100 个字符。
+
+```powershell
+node --import jiti/register --test --test-concurrency=1 `
+  tests/auth/authExpiry.test.mjs tests/change/changeReport.test.mjs `
+  tests/change/changeResultVisualization.test.mjs tests/change/changePageErrors.test.mjs `
+  tests/change/binaryChangePage.test.mjs tests/change/changeHistoryModelAvailability.test.mjs `
+  tests/identification/identificationHistoryRender.test.mjs `
+  tests/identification/identificationPage.test.mjs tests/identification/identificationResults.test.mjs
+npm.cmd run type-check
+npm.cmd run lint
+```

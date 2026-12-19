@@ -55,7 +55,10 @@ test('report errors show the specific missing source periods and resource catego
       status: 409,
       data: new Blob([JSON.stringify({
         message: '报告所需资源缺失',
-        data: { missing_items: [{ period: 'before', resource: 'area' }, { period: 'after', resource: 'original' }] },
+        data: { missing_items: [
+          { period: 'before', resource: 'area' },
+          { period: 'after', resource: 'original' },
+        ] },
       })], { type: 'application/json' }),
     },
   }
@@ -81,7 +84,7 @@ test('new request clears old blob before the replacement arrives', async () => {
   assert.equal(await context.report.blob.value.text(), 'new')
 })
 
-test('downloading the current report releases the download URL and preserves the open PDF preview', async () => {
+test('downloading releases the download URL and preserves the open PDF preview', async () => {
   const context = setup()
   const originalDocument = globalThis.document
   const anchors = []
@@ -89,7 +92,9 @@ test('downloading the current report releases the download URL and preserves the
     createElement() {
       const anchor = {
         href: '', download: '',
-        click() { anchors.push({ filename: this.download, href: this.href, response: fetch(this.href) }) },
+        click() {
+          anchors.push({ filename: this.download, href: this.href, response: fetch(this.href) })
+        },
       }
       return anchor
     },

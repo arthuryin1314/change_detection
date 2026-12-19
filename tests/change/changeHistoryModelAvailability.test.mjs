@@ -632,7 +632,8 @@ test('本人零变化历史仍可下载两种矢量格式，导出失败会显�
   api.binaryVector = async options => {
     requests.push(options.params.format)
     if (requests.length === 1) throw {
-      isAxiosError: true, response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) },
+      isAxiosError: true,
+      response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) },
     }
     return new Blob([options.params.format])
   }

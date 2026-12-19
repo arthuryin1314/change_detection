@@ -33,23 +33,38 @@ export async function getDownloadError(
 
   const status = error.response?.status
   if (status === 401 && error.config?.sessionVersion !== undefined) return null
-  if (error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT || status === 504) {
+  if (
+    error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT || status === 504
+  ) {
     return { message: timeoutMessage }
   }
   if (error.code === AxiosError.ERR_NETWORK) return { message: '网络连接失败，请检查网络后重试' }
 
-  const defaultMessage = status === 403 ? '没有权限访问此文件' : fallback
+  const isServerError = status !== undefined && status >= 500
+  let defaultMessage = fallback
+  if (isServerError) defaultMessage = '服务暂时不可用，请稍后重试'
+  if (status === 403) defaultMessage = '没有权限访问此文件'
   let payload: unknown = error.response?.data
   if (payload instanceof Blob) {
     try {
       payload = JSON.parse(await payload.text())
     } catch {
-      return { message: status === 502 || status === 503 ? '服务暂时不可用，请稍后重试' : defaultMessage }
+      return { message: defaultMessage }
     }
   }
   if (typeof payload !== 'object' || payload === null) return { message: defaultMessage }
-  const message = 'message' in payload && typeof payload.message === 'string' ? payload.message.trim() : ''
-  const detail = status !== undefined && status < 500 && 'detail' in payload && typeof payload.detail === 'string'
-    ? payload.detail.trim() : ''
-  return { message: message || detail || defaultMessage, data: 'data' in payload ? payload.data : undefined }
+  if (isServerError && (!('code' in payload) || payload.code !== status)) {
+    return { message: defaultMessage }
+  }
+  const message = 'message' in payload && typeof payload.message === 'string'
+    ? payload.message.trim()
+    : ''
+  const detail = status !== undefined && !isServerError && 'detail' in payload
+    && typeof payload.detail === 'string'
+    ? payload.detail.trim()
+    : ''
+  return {
+    message: message || detail || defaultMessage,
+    data: 'data' in payload ? payload.data : undefined,
+  }
 }

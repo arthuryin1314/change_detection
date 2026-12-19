@@ -63,7 +63,12 @@ const server = await createTestServer({
       if (id === '\0change-test:change-results') {
         return `export async function getChangeResultArtifacts(requestId) { globalThis.__changeVisualizationTest.calls.metadata.push(requestId); return globalThis.__changeVisualizationTest.artifactMetadata }
 function getArtifact(source, id, filename) { globalThis.__changeVisualizationTest.calls.artifact.push({ source, id, filename }); if (filename === 'legend.json') return new Blob([JSON.stringify({ transitions: [{ code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } }] })], { type: 'application/json' }); return new Blob(['image']) }
-function getZip(source, id) { const state = globalThis.__changeVisualizationTest; state.calls.downloads.push({ source, id }); if (state.zipError !== null) throw state.zipError; return new Blob(['zip']) }
+function getZip(source, id) {
+  const state = globalThis.__changeVisualizationTest
+  state.calls.downloads.push({ source, id })
+  if (state.zipError !== null) throw state.zipError
+  return new Blob(['zip'])
+}
 export async function getChangeResultArtifact(id, filename) { return getArtifact('current', id, filename) }
 export async function getChangeHistoryArtifact(id, filename) { return getArtifact('history', id, filename) }
 export async function getChangeResultDownloadZip(id) { return getZip('current', id) }
@@ -225,9 +230,12 @@ for (const [resourceSource, scene, id, render] of [
 
 test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', async t => {
   const state = globalThis.__changeVisualizationTest
-  state.zipError = new AxiosError('Request failed with status code 403', undefined, undefined, undefined, {
-    status: 403, data: new Blob([JSON.stringify({ message: '无权下载此变化结果' })], { type: 'application/json' }),
+  const data = new Blob([JSON.stringify({ message: '无权下载此变化结果' })], {
+    type: 'application/json',
   })
+  state.zipError = new AxiosError(
+    'Request failed with status code 403', undefined, undefined, undefined, { status: 403, data },
+  )
   const { app, root } = mount(baseResult({ artifacts: {
     visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
     legend: { filename: 'legend.json', media_type: 'application/json' },
@@ -250,10 +258,15 @@ test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', asy
 
 test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
   const state = globalThis.__changeVisualizationTest
-  state.zipError = new AxiosError('Request failed with status code 409', undefined, undefined, undefined, {
-    status: 409, data: new Blob([JSON.stringify({ message: '变化结果文件不完整' })], { type: 'application/json' }),
+  const data = new Blob([JSON.stringify({ message: '变化结果文件不完整' })], {
+    type: 'application/json',
   })
-  const { app, root } = mount(baseResult({ artifacts: { visualization_png: { filename: 'visualization.png' } } }))
+  state.zipError = new AxiosError(
+    'Request failed with status code 409', undefined, undefined, undefined, { status: 409, data },
+  )
+  const { app, root } = mount(baseResult({
+    artifacts: { visualization_png: { filename: 'visualization.png' } },
+  }))
   t.after(() => {
     app.unmount()
     state.zipError = null

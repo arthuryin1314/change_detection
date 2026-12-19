@@ -29,7 +29,8 @@ async function download(): Promise<void> {
   try {
     const file = await props.downloadFile(resultId, selected, signal)
     if (signal.aborted) return
-    downloadBlob(file, `${props.filenamePrefix}-${resultId}.${selected === 'gpkg' ? 'gpkg' : 'zip'}`)
+    const extension = selected === 'gpkg' ? 'gpkg' : 'zip'
+    downloadBlob(file, `${props.filenamePrefix}-${resultId}.${extension}`)
   } catch (error) {
     const failure = await getDownloadError(error, '矢量导出失败', '矢量导出超时，大图处理可能仍在进行，请稍后重试。')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message

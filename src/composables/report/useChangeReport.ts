@@ -23,10 +23,12 @@ const reportResources = new Map([
 ])
 
 function describeMissingResources(data: unknown): string[] {
-  if (typeof data !== 'object' || data === null || !('missing_items' in data) || !Array.isArray(data.missing_items)) return []
+  if (typeof data !== 'object' || data === null || !('missing_items' in data)) return []
+  if (!Array.isArray(data.missing_items)) return []
   const details: string[] = []
   for (const item of data.missing_items as unknown[]) {
-    if (typeof item !== 'object' || item === null || !('resource' in item) || typeof item.resource !== 'string') continue
+    if (typeof item !== 'object' || item === null || !('resource' in item)) continue
+    if (typeof item.resource !== 'string') continue
     if (item.resource === 'transition_artifact') {
       details.push('转移结果图或图例')
     } else if ('period' in item && typeof item.period === 'string') {
@@ -95,7 +97,9 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
           return
         }
         const details = describeMissingResources(failure.data)
-        error.value = details.length > 0 ? `${failure.message}（${details.join('、')}）` : failure.message
+        error.value = details.length > 0
+          ? `${failure.message}（${details.join('、')}）`
+          : failure.message
         status.value = 'error'
       })
       .finally(() => {
