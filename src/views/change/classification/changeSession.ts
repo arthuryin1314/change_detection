@@ -15,7 +15,6 @@ import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
 } from '@/types/identification/results'
-import type { AreaUnit } from '@/types/common'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import { changeProcessingPhases, describeChangePeriods, type ChangePeriodFeedback } from './changeProgress'
 
@@ -110,7 +109,6 @@ export interface ChangeSessionView {
   selectedModelId: number | null
   beforeImage: ImageRecord | null
   afterImage: ImageRecord | null
-  unit: AreaUnit
   isLoadingModels: boolean
   modelUnavailable: boolean
   before: ChangePeriodState
@@ -130,7 +128,6 @@ export interface ChangeSession {
   retryAreas(period: ChangePeriod): Promise<void>
   detectChange(): Promise<void>
   refreshChange(): Promise<void>
-  setUnit(unit: AreaUnit): void
   destroy(): void
 }
 
@@ -300,7 +297,6 @@ export function createChangeSession(
   options: ChangeSessionOptions = {},
 ): ChangeSession {
   const selectedModelId = shallowRef<number | null>(null)
-  const unit = shallowRef<AreaUnit>('ha')
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
   const slots: Record<ChangePeriod, PeriodSlot> = {
@@ -329,7 +325,6 @@ export function createChangeSession(
     selectedModelId: selectedModelId.value,
     beforeImage: slots.before.image.value,
     afterImage: slots.after.image.value,
-    unit: unit.value,
     isLoadingModels: api.modelCatalog().status === 'loading',
     modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && !selectedModelAvailable.value,
     before: slots.before.state.value,
@@ -818,10 +813,6 @@ export function createChangeSession(
     await poll(job)
   }
 
-  function setUnit(value: AreaUnit): void {
-    unit.value = value
-  }
-
   function destroy(): void {
     destroyed = true
     revision += 1
@@ -888,7 +879,6 @@ export function createChangeSession(
     retryAreas,
     detectChange,
     refreshChange,
-    setUnit,
     destroy,
   }
 }

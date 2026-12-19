@@ -1,5 +1,4 @@
 import { computed, shallowRef, type ComputedRef } from 'vue'
-import type { AreaUnit } from '@/types/common'
 
 export interface HistoryPage<Item> {
   items: Item[]
@@ -23,7 +22,6 @@ export interface ResultHistoryView<Id, Item, Detail> {
   pageSize: number
   selectedId: Id | null
   detail: Detail | null
-  unit: AreaUnit
   listStatus: HistoryListStatus
   detailStatus: HistoryDetailStatus
   listError: string | null
@@ -37,7 +35,6 @@ export interface ResultHistorySession<Id, Item, Detail> {
   openDetail(resultId: Id): Promise<void>
   refreshDetail(): Promise<void>
   closeDetail(): void
-  setUnit(unit: AreaUnit): void
   destroy(): void
 }
 
@@ -67,7 +64,6 @@ export function createResultHistorySession<Id, Item, Detail>(
   const page = shallowRef(initialPage)
   const selectedId = shallowRef<Id | null>(initialResultId)
   const detail = shallowRef<Detail | null>(null)
-  const unit = shallowRef<AreaUnit>('ha')
   const listStatus = shallowRef<HistoryListStatus>('idle')
   const detailStatus = shallowRef<HistoryDetailStatus>('idle')
   const listError = shallowRef<string | null>(null)
@@ -83,7 +79,6 @@ export function createResultHistorySession<Id, Item, Detail>(
     pageSize,
     selectedId: selectedId.value,
     detail: detail.value,
-    unit: unit.value,
     listStatus: listStatus.value,
     detailStatus: detailStatus.value,
     listError: listError.value,
@@ -147,10 +142,6 @@ export function createResultHistorySession<Id, Item, Detail>(
     detailError.value = null
   }
 
-  function setUnit(value: AreaUnit): void {
-    unit.value = value
-  }
-
   function destroy(): void {
     destroyed = true
     listRevision += 1
@@ -165,7 +156,6 @@ export function createResultHistorySession<Id, Item, Detail>(
     openDetail,
     refreshDetail,
     closeDetail,
-    setUnit,
     destroy,
   }
 }

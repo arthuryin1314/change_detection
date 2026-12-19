@@ -84,16 +84,13 @@ test('翻页保留分页响应，选择变化时忽略迟到详情', async () =>
   assert.equal(session.view.value.detail.result_id, 'new')
 })
 
-test('单位切换只影响展示状态，关闭详情恢复原列表页', async () => {
+test('关闭详情恢复原列表页', async () => {
   const { session, calls } = setup({ initialPage: 4 })
   await session.load()
   await session.openDetail('result-1')
 
-  session.setUnit('m2')
-  session.setUnit('km2')
   session.closeDetail()
 
-  assert.equal(session.view.value.unit, 'km2')
   assert.equal(session.view.value.page, 4)
   assert.equal(session.view.value.selectedId, null)
   assert.equal(session.view.value.detail, null)

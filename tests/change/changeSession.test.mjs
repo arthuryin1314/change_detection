@@ -275,7 +275,6 @@ test('选定共用模型和两期影像后即可一键检测，无需预先解�
   const context = setup()
   await selectInputs(context.session)
 
-  assert.equal(context.session.view.value.unit, 'ha')
   assert.deepEqual(context.session.view.value.models.map(model => model.id), [10, 11])
   assert.equal(context.session.view.value.before.kind, 'empty')
   assert.equal(context.session.view.value.after.kind, 'empty')
@@ -820,7 +819,7 @@ test('切换模型后，旧模型迟到的结果不会覆盖新模型的成功�
   assert.equal(context.scheduler.tasks.size, 0)
 })
 
-test('面积统计失败可单期重试，切换显示单位不会重新请求', async () => {
+test('面积统计失败可单期重试', async () => {
   let failArea = true
   const context = setup({
     createImpl: async payload => succeededChange(payload.request_id),
@@ -845,9 +844,6 @@ test('面积统计失败可单期重试，切换显示单位不会重新请求',
   await context.session.retryAreas('before')
   assert.equal(context.session.view.value.before.kind, 'ready')
 
-  context.session.setUnit('m2')
-  context.session.setUnit('km2')
-  assert.equal(context.session.view.value.unit, 'km2')
   assert.equal(context.calls.area.length, 3)
 })
 

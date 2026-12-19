@@ -12,6 +12,7 @@ import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
+import { usePreferencesStore } from '@/stores/preferences'
 import IdentificationHistoryDetail from './components/IdentificationHistoryDetail.vue'
 
 defineOptions({
@@ -19,11 +20,11 @@ defineOptions({
 })
 
 const router = useRouter()
+const preferences = usePreferencesStore()
 
 const {
   session,
   view: sessionView,
-  selectedUnit,
   openResult,
   changePage,
   backToList,
@@ -72,8 +73,6 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
     :detail-error="sessionView.detailError"
     detail-error-fallback="读取识别历史详情失败"
     empty-description="请从左侧选择一条识别结果"
-    :unit="selectedUnit"
-    @update:unit="session.setUnit"
     @back="router.push({ name: 'Identification' })"
     @open="openResult"
     @page-change="changePage"
@@ -84,7 +83,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
     <IdentificationHistoryDetail
       v-if="sessionView.detail !== null"
       :detail="sessionView.detail"
-      :unit="sessionView.unit"
+      :unit="preferences.areaUnit"
       @back="backToList"
       @refresh="session.refreshDetail"
     />

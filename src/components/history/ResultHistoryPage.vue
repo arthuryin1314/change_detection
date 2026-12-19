@@ -3,8 +3,7 @@ import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
 import { getApiErrorMessage } from '@/utils/http/apiError'
-import type { AreaUnit } from '@/types/common'
-import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
+import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type {
   HistoryDetailStatus,
   HistoryListStatus,
@@ -30,7 +29,6 @@ const props = defineProps<{
   detailError: string | null
   detailErrorFallback: string
   emptyDescription: string
-  hideUnit?: boolean
   filterKey?: string
 }>()
 
@@ -43,8 +41,6 @@ const emit = defineEmits<{
   deletionCompleted: [deletedIds: DeleteId[]]
 }>()
 
-const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
-const selectedUnit = defineModel<AreaUnit>('unit', { required: true })
 const checkedIds = shallowRef<DeleteId[]>([])
 const deletionDialog = shallowRef<
   | { status: 'closed' | 'loading' }
@@ -143,17 +139,7 @@ async function submitDeletion(): Promise<void> {
       </div>
       <div class="header-actions">
         <slot name="header-actions" />
-        <label v-if="!hideUnit">
-          <span>显示单位</span>
-          <el-select v-model="selectedUnit">
-            <el-option
-              v-for="option in unitOptions"
-              :key="option"
-              :label="AREA_UNIT_LABELS[option]"
-              :value="option"
-            />
-          </el-select>
-        </label>
+        <AreaUnitSelect />
         <el-button @click="emit('back')">
           {{ backLabel }}
         </el-button>
@@ -317,18 +303,6 @@ async function submitDeletion(): Promise<void> {
   align-items: flex-end;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.header-actions label {
-  display: grid;
-  gap: 5px;
-  color: #475467;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.header-actions .el-select {
-  width: 130px;
 }
 
 .history-grid {

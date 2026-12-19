@@ -5,10 +5,15 @@ import { setImmediate } from 'node:timers/promises'
 import axios, { AxiosError, CanceledError } from 'axios'
 import { createPinia } from 'pinia'
 import { defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
+import { installTestStorage } from '../support/webStorage.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
 const runtime = { messages: [], selectors: [], requests: [], user: reactive({ userInfo: { id: 7 } }) }
+test.beforeEach(context => {
+  installTestStorage(context)
+  installTestStorage(context, 'sessionStorage')
+})
 globalThis.__changePageErrors = runtime
 const originalAdapter = axios.defaults.adapter
 axios.defaults.adapter = async config => {
@@ -74,6 +79,7 @@ const server = await createTestServer({
   }],
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/change/classification/index.vue')
+const { usePreferencesStore } = await server.ssrLoadModule('/src/stores/preferences.ts')
 function nodes(node) {
   return [node, ...(node.children || []).flatMap(nodes)]
 }
@@ -96,7 +102,8 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
   const app = renderer.createApp(cached ? {
     render: () => h(KeepAlive, null, { default: () => active.value ? h(CachedParent) : null }),
   } : Page)
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
   app.component('ElSteps', defineComponent({ setup(_, { attrs, slots }) {
     return () => h('ol', attrs, slots.default())
   } }))
@@ -127,7 +134,7 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
     return nodes(matrix).find(node => node.tag === 'el-button' && node.type === 'primary')
   }
   return {
-    app, root, detectButton,
+    app, root, detectButton, preferences: usePreferencesStore(pinia),
     async setActive(value) {
       active.value = value
       await flush()
@@ -205,6 +212,33 @@ function completedChange(payload, swappedArea) {
     ],
   }
 }
+
+test('分类对比切换全局面积偏好后即时更新两期面积与转移矩阵，无需重新计算', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  try {
+    await context.detect()
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    const panels = nodes(context.root).filter(node => node.class === 'period-panel')
+    const matrix = nodes(context.root).find(node => node.class === 'matrix-panel')
+    assert.equal(panels.length, 2)
+    const requests = runtime.requests.length
+    for (const [unit, label, periodArea, matrixArea] of [
+      ['m2', '平方米', '10,000', '60,000'],
+      ['km2', '平方公里', '0.01', '0.06'],
+      ['ha', '公顷', '1', '6'],
+    ]) {
+      await context.setUnit(unit)
+      assert.equal(context.preferences.areaUnit, unit)
+      for (const panel of panels) {
+        assert.ok(text(panel).includes(label))
+        assert.ok(nodes(panel).some(node => node.text === periodArea))
+      }
+      assert.ok(text(matrix).includes(label))
+      assert.ok(nodes(matrix).some(node => node.text === matrixArea))
+    }
+    assert.equal(runtime.requests.length, requests)
+  } finally { context.app.unmount() }
+})
 
 function processingChange(payload, phase, periods) {
   return {
@@ -416,13 +450,6 @@ test('稀疏失败响应保留本请求确认的两期来源，重试时按新�
 
 test('刷新后按原编号恢复，两期可独立展示不同的作业执行阶段', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const storage = new Map()
-  globalThis.sessionStorage = {
-    getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => { storage.set(key, value) },
-    removeItem: key => { storage.delete(key) },
-  }
-  t.after(() => { delete globalThis.sessionStorage })
   let submitted
   const first = await mount(async payload => {
     submitted = payload
@@ -789,12 +816,6 @@ test('202 重放失败任务显示服务端逐期错误，重试使用原任务�
 
 test('离开缓存页面时停止查询，返回后恢复运行中的原任务', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const storage = new Map()
-  globalThis.sessionStorage = {
-    getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => { storage.set(key, value) },
-    removeItem: key => { storage.delete(key) },
-  }
   let submitted
   const context = await mount(async payload => {
     submitted = payload
@@ -819,8 +840,5 @@ test('离开缓存页面时停止查询，返回后恢复运行中的原任务',
     await context.setActive(true)
     assert.ok(nodes(context.root).some(node => node.class === 'report-card'))
     assert.equal(runtime.requests.length, 2)
-  } finally {
-    context.app.unmount()
-    delete globalThis.sessionStorage
-  }
+  } finally { context.app.unmount() }
 })

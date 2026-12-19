@@ -12,6 +12,7 @@ import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } 
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
+import { usePreferencesStore } from '@/stores/preferences'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import ClassificationChangeHistoryDetail from './components/ClassificationChangeHistoryDetail.vue'
@@ -31,6 +32,7 @@ const modeLabels: Record<ModeFilter, string> = {
 const binaryIdPrefix = 'binary:'
 const route = useRoute()
 const router = useRouter()
+const preferences = usePreferencesStore()
 const mode = computed<ModeFilter>({
   get() {
     const query = route.query.mode
@@ -60,7 +62,6 @@ async function loadDetail(id: string): Promise<HistoryDetail> {
 const {
   session,
   view: sessionView,
-  selectedUnit,
   openResult,
   changePage,
   backToList,
@@ -121,9 +122,6 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     :detail-error="sessionView.detailError"
     detail-error-fallback="读取变化历史详情失败"
     empty-description="请从左侧选择一条变化结果"
-    :unit="selectedUnit"
-    :hide-unit="isBinaryView"
-    @update:unit="session.setUnit"
     @back="router.push({ name: isBinaryView ? 'BinaryChange' : 'Change' })"
     @open="openResult"
     @page-change="changePage"
@@ -152,7 +150,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       v-if="sessionView.detail !== null && sessionView.detail.mode === 'classification'"
       :key="sessionView.detail.result.result_id"
       :result="sessionView.detail.result"
-      :unit="sessionView.unit"
+      :unit="preferences.areaUnit"
       @close="backToList"
       @refresh="session.refreshDetail"
     />

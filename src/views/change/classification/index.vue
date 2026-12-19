@@ -12,9 +12,9 @@ import {
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 import { useUsersStore } from '@/stores/users'
+import { usePreferencesStore } from '@/stores/preferences'
 import type { ImageRecord } from '@/types/image/catalog'
-import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
-import type { AreaUnit } from '@/types/common'
+import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
@@ -22,6 +22,7 @@ import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
 
 const usersStore = useUsersStore()
+const preferences = usePreferencesStore()
 const { catalog } = useProductionCatalog('land-cover')
 const router = useRouter()
 const sessionApi = {
@@ -65,11 +66,6 @@ const selectedModelId = computed<number | null>({
     })
   },
 })
-const selectedUnit = computed<AreaUnit>({
-  get: () => sessionView.value.unit,
-  set: unit => session.value.setUnit(unit),
-})
-const unitOptions: AreaUnit[] = ['ha', 'm2', 'km2']
 
 function selectImage(period: ChangePeriod, image: ImageRecord): void {
   void session.value.selectImage(period, image)
@@ -162,17 +158,7 @@ const acceptSelection = useImageCatalogSelection(
             />
           </el-select>
         </label>
-        <label>
-          <span>显示单位</span>
-          <el-select v-model="selectedUnit">
-            <el-option
-              v-for="unit in unitOptions"
-              :key="unit"
-              :label="AREA_UNIT_LABELS[unit]"
-              :value="unit"
-            />
-          </el-select>
-        </label>
+        <AreaUnitSelect />
       </div>
     </header>
 
@@ -184,7 +170,7 @@ const acceptSelection = useImageCatalogSelection(
         :model-selected="sessionView.selectedModelId !== null"
         :query-paused="sessionView.change.kind === 'query-paused'"
         :can-query-result="sessionView.change.kind === 'confirming'"
-        :unit="sessionView.unit"
+        :unit="preferences.areaUnit"
         @select="selectImage('before', $event)"
         @refresh="refresh('before')"
         @retry-areas="retryAreas('before')"
@@ -196,7 +182,7 @@ const acceptSelection = useImageCatalogSelection(
         :model-selected="sessionView.selectedModelId !== null"
         :query-paused="sessionView.change.kind === 'query-paused'"
         :can-query-result="sessionView.change.kind === 'confirming'"
-        :unit="sessionView.unit"
+        :unit="preferences.areaUnit"
         @select="selectImage('after', $event)"
         @refresh="refresh('after')"
         @retry-areas="retryAreas('after')"
@@ -220,7 +206,7 @@ const acceptSelection = useImageCatalogSelection(
 
     <ChangeMatrixPanel
       :state="sessionView.change"
-      :unit="sessionView.unit"
+      :unit="preferences.areaUnit"
       :can-detect="sessionView.canDetectChange"
       @detect="detectChange"
       @refresh="refreshChange"
@@ -257,7 +243,7 @@ const acceptSelection = useImageCatalogSelection(
       v-if="sessionView.lastSuccessfulReport !== null"
       ref="reportPreview"
       :result-id="sessionView.lastSuccessfulReport.changeResultId"
-      :unit="sessionView.unit"
+      :unit="preferences.areaUnit"
     />
   </main>
 </template>
@@ -325,10 +311,6 @@ h1 {
 
 .page-controls .model-control :deep(.el-select) {
   width: 300px;
-}
-
-.page-controls label:last-child :deep(.el-select) {
-  width: 130px;
 }
 
 .period-grid {

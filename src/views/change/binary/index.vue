@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
+import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
@@ -79,12 +80,15 @@ function start(): Promise<void> | void {
   <main class="binary-page">
     <header class="page-header">
       <h1>二值变化检测</h1>
-      <el-button
-        plain
-        @click="router.push({ name: 'ChangeHistory', query: { mode: 'binary' } })"
-      >
-        变化历史
-      </el-button>
+      <div class="header-actions">
+        <AreaUnitSelect />
+        <el-button
+          plain
+          @click="router.push({ name: 'ChangeHistory', query: { mode: 'binary' } })"
+        >
+          变化历史
+        </el-button>
+      </div>
     </header>
 
     <div class="image-panels">
@@ -210,6 +214,7 @@ function start(): Promise<void> | void {
 }
 
 .page-header,
+.header-actions,
 .task-controls {
   display: flex;
   align-items: end;

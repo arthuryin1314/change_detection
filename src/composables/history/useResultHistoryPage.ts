@@ -1,6 +1,5 @@
-import { computed, onBeforeUnmount, onMounted, watch, type ComputedRef } from 'vue'
+import { onBeforeUnmount, onMounted, watch, type ComputedRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AreaUnit } from '@/types/common'
 import {
   createResultHistorySession,
   type ResultHistoryApi,
@@ -19,7 +18,6 @@ export interface ResultHistoryPageOptions<Id extends string | number, Item, Deta
 export interface ResultHistoryPage<Id extends string | number, Item, Detail> {
   session: ResultHistorySession<Id, Item, Detail>
   view: ComputedRef<ResultHistoryView<Id, Item, Detail>>
-  selectedUnit: ComputedRef<AreaUnit>
   openResult(id: string | number): void
   changePage(page: number): void
   backToList(): void
@@ -51,10 +49,6 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
     formatError: options.formatError,
   })
   const view = session.view
-  const selectedUnit = computed<AreaUnit>({
-    get: () => view.value.unit,
-    set: session.setUnit,
-  })
 
   function navigate(page: number, resultId: Id | null, replace = false): void {
     const query: Record<string, string> = { page: String(page) }
@@ -116,5 +110,5 @@ export function useResultHistoryPage<Id extends string | number, Item, Detail>(
   })
   onBeforeUnmount(session.destroy)
 
-  return { session, view, selectedUnit, openResult, changePage, backToList, refreshAfterDeletion }
+  return { session, view, openResult, changePage, backToList, refreshAfterDeletion }
 }

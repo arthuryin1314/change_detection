@@ -11,7 +11,7 @@ const report = useChangeReport<number | string>({
   api: {
     getReport(resultId, unit, signal) {
       return typeof resultId === 'string'
-        ? getBinaryChangeReport(resultId, signal)
+        ? getBinaryChangeReport(resultId, unit, signal)
         : getChangeReport(resultId, unit, signal)
     },
   },

@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AreaUnitSelect: typeof import('./src/components/result/AreaUnitSelect.vue')['default']
     BaseOlMap: typeof import('./src/components/map/BaseOlMap.vue')['default']
     BinaryChangeResultDetail: typeof import('./src/components/change/BinaryChangeResultDetail.vue')['default']
     ChangeMatrixSummary: typeof import('./src/components/change/ChangeMatrixSummary.vue')['default']

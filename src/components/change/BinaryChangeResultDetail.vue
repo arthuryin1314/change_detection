@@ -8,6 +8,7 @@ import {
 } from '@/api/change/binary'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
+import { usePreferencesStore } from '@/stores/preferences'
 import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError } from '@/utils/http/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
@@ -23,13 +24,15 @@ const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
 const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
 const formatter = new Intl.NumberFormat('zh-CN')
-const areaUnit = 'ha'
+const preferences = usePreferencesStore()
 const percentFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
 let controller: AbortController
 
 function formatArea(areaM2: number): string {
-  const hectares = convertAreaFromM2(areaM2, areaUnit)
-  const value = hectares > 0 && hectares < 0.0001 ? '<0.0001' : formatAreaFromM2(areaM2, areaUnit)
+  const areaUnit = preferences.areaUnit
+  const area = convertAreaFromM2(areaM2, areaUnit)
+  const minimum = areaUnit === 'm2' ? 0.01 : 0.0001
+  const value = area > 0 && area < minimum ? `<${minimum}` : formatAreaFromM2(areaM2, areaUnit)
   return `${value} ${AREA_UNIT_LABELS[areaUnit]}`
 }
 
@@ -254,7 +257,7 @@ async function download(): Promise<void> {
         :key="result.task_id"
         ref="reportPreview"
         :result-id="result.task_id"
-        :unit="areaUnit"
+        :unit="preferences.areaUnit"
       />
     </template>
   </section>

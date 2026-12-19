@@ -6,10 +6,12 @@ import { setImmediate, setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
+import { installTestStorage } from '../support/webStorage.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
 const runtime = {}
+test.beforeEach(context => { installTestStorage(context) })
 globalThis.__binaryChangePageTest = runtime
 const server = await createTestServer({
   ssr: { noExternal: ['vue-router'] },
@@ -39,11 +41,16 @@ const server = await createTestServer({
   }],
 })
 
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const user = { id: 8, username: '测试账号', telNum: '13800000000', is_admin: false, phone_verified: true }
 
 function mount(Component, props) {
   const root = { children: [] }
   const app = renderer.createApp(Component, props)
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'binary-test-token', userInfo: user }, users.sessionVersion)
   for (const name of ['el-button', 'el-select', 'el-option', 'el-alert']) {
     app.component(name, defineComponent({
       setup(_, { attrs, slots }) {
@@ -165,7 +172,6 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
 test('二值提交可选第二页的生产模型，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
   const reports = []
   const exports = []
-  const pdf = new Blob(['binary-report'], { type: 'application/pdf' })
   const [model] = modelPage.items
   const catalog = [
     ...Array.from({ length: 100 }, (_, index) => ({ ...model, id: index + 100 })),
@@ -186,8 +192,8 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     if (path === resultPath + '/report.pdf') {
       assert.equal(options.responseType, 'blob')
       assert.equal(options.timeout, 120000)
-      reports.push(path)
-      return pdf
+      reports.push({ path, params: options.params })
+      return new Blob([`binary-report-${options.params?.unit}`], { type: 'application/pdf' })
     }
     assert.equal(path, '/models/list')
     const { page, pageSize } = options.params
@@ -209,13 +215,14 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    const modelOptions = nodes(root).filter(node => node.tag === 'el-option')
+    const modelSelect = nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')
+    const modelOptions = nodes(modelSelect).filter(node => node.tag === 'el-option')
     assert.deepEqual(pages, [1, 2])
     assert.equal(modelOptions.length, 101)
     assert.equal(modelOptions.some(option => option.value === 201 || option.value === 202), false)
     const modelOption = modelOptions.find(option => option.value === 12)
     assert.equal(modelOption.label, '外部二值模型 · v1.3.2')
-    nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+    modelSelect['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
     const firstImage = { id: 10, image_name: '甲', capture_date: '2025-01-01' }
     before.onSelect(firstImage)
@@ -238,13 +245,25 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
     assert.match(textOf(root), /变化面积\s+0 公顷/)
     assert.match(textOf(root), /变化占比\s+0%/)
+    const unitSelect = nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] === '显示单位')
+    assert.ok(unitSelect, '二值当前页应提供显示单位选择')
+    assert.deepEqual(nodes(unitSelect).filter(node => node.tag === 'el-option').map(node => node.value), ['ha', 'm2', 'km2'])
+    for (const [unit, area, label] of [
+      ['m2', '1,000,000', '平方米'], ['km2', '1', '平方公里'], ['ha', '100', '公顷'],
+    ]) {
+      unitSelect['onUpdate:modelValue'](unit)
+      await flush()
+      assert.match(textOf(root), new RegExp(`变化面积\\s+0 ${label}`))
+      assert.match(textOf(root), new RegExp(`两期共同有效面积\\s+${area} ${label}`))
+    }
+    assert.equal(submissions.length, 1)
     const previewButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('预览 PDF 报告'))
     assert.ok(previewButton, '完成后应提供 PDF 预览入口')
     previewButton.onClick()
     await flush()
     const frame = nodes(root).find(node => node.tag === 'iframe')
     assert.ok(frame, '报告应在弹窗中预览')
-    assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report')
+    assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report-ha')
     const downloads = []
     const oldDocument = globalThis.document
     globalThis.document = { createElement: () => ({
@@ -254,12 +273,29 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       const downloadButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF'))
       assert.ok(downloadButton, '预览弹窗应提供 PDF 下载入口')
       downloadButton.onClick()
-      assert.equal(await downloads[0].blob.text(), 'binary-report')
+      assert.equal(await downloads[0].blob.text(), 'binary-report-ha')
       assert.equal(downloads[0].filename, `二值变化检测报告-${task.task_id}.pdf`)
       t.mock.timers.tick(1)
       assert.equal(resolveObjectURL(downloads[0].url), undefined)
-      assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report')
-      assert.deepEqual(reports, [resultPath + '/report.pdf'])
+      assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report-ha')
+      assert.deepEqual(reports, [{ path: resultPath + '/report.pdf', params: { unit: 'ha' } }])
+
+      const closeButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '关闭')
+      closeButton.onClick()
+      await flush()
+      assert.equal(resolveObjectURL(frame.src), undefined)
+      unitSelect['onUpdate:modelValue']('km2')
+      await flush()
+      previewButton.onClick()
+      await flush()
+      const newFrame = nodes(root).find(node => node.tag === 'iframe')
+      assert.equal(await resolveObjectURL(newFrame.src).text(), 'binary-report-km2')
+      nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF')).onClick()
+      assert.equal(await downloads[1].blob.text(), 'binary-report-km2')
+      assert.deepEqual(reports, [
+        { path: resultPath + '/report.pdf', params: { unit: 'ha' } },
+        { path: resultPath + '/report.pdf', params: { unit: 'km2' } },
+      ])
 
       const format = nodes(root).find(node => node['aria-label'] === '矢量格式')
       const vectorButton = nodes(root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
@@ -269,11 +305,11 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
         await vectorButton.onClick()
       }
       assert.deepEqual(exports, ['gpkg', 'shp'])
-      assert.deepEqual(downloads.slice(1).map(record => record.filename), [
+      assert.deepEqual(downloads.slice(2).map(record => record.filename), [
         `binary-change-${task.task_id}.gpkg`, `binary-change-${task.task_id}.zip`,
       ])
-      assert.equal(await downloads[1].blob.text(), 'binary-vector')
       assert.equal(await downloads[2].blob.text(), 'binary-vector')
+      assert.equal(await downloads[3].blob.text(), 'binary-vector')
     } finally {
       if (oldDocument === undefined) delete globalThis.document
       else globalThis.document = oldDocument
@@ -303,7 +339,7 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+    nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
     before.onSelect({ id: 10, image_name: '甲' })
     after.onSelect({ id: 11, image_name: '乙' })
@@ -336,7 +372,7 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
   runtime.post = async () => ({ ...task, status: 'RUNNING', finished_at: null })
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  nodes(root).find(node => node.tag === 'el-select')['onUpdate:modelValue'](12)
+  nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
   const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
   before.onSelect({ id: 10, image_name: '甲' })
   after.onSelect({ id: 11, image_name: '乙' })
@@ -357,7 +393,10 @@ test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任
   const requests = []
   runtime.get = async path => { requests.push(path) }
   const { signal } = new AbortController()
-  for (const get of [api.getBinaryChangeTask, api.getBinaryChangeResult, api.getBinaryChangePreview, api.getBinaryChangeRaster, api.getBinaryChangeReport]) {
+  for (const get of [
+    api.getBinaryChangeTask, api.getBinaryChangeResult, api.getBinaryChangePreview, api.getBinaryChangeRaster,
+    (id, signal) => api.getBinaryChangeReport(id, 'ha', signal),
+  ]) {
     for (const invalidId of ['..', '123/456', '123\\456', '%2e%2e', task.task_id + '\n']) {
       await assert.rejects(() => get(invalidId, signal), /任务 ID 无效/)
     }

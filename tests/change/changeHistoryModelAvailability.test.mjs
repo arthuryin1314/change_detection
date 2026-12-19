@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
+import { installTestStorage } from '../support/webStorage.mjs'
 import { createTestRouter } from '../support/router.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
 const api = { list: null, detail: null, messages: [], binarySubmissions: [] }
+test.beforeEach(context => { installTestStorage(context) })
 globalThis.__changeHistoryTest = api
 const server = await createTestServer({
   ssr: { noExternal: ['element-plus'] },
@@ -55,10 +58,12 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/change/history/index.vue')
 const { default: IdentificationPage } = await server.ssrLoadModule('/src/views/identification/history/index.vue')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 test.after(async () => { await server.close(); delete globalThis.__changeHistoryTest })
 
 const binaryTaskId = '00000000000000000000000000000178'
 const binaryResultPath = `/binary-change-tasks/${binaryTaskId}/result`
+const user = { id: 7, username: '历史用户', telNum: '13800000000', is_admin: false, phone_verified: true }
 
 function nodes(node) {
   return [node, ...(node.children || []).flatMap(nodes)]
@@ -73,6 +78,13 @@ async function flush() {
   await nextTick()
 }
 
+async function selectAreaUnit(root, unit) {
+  const select = nodes(root).find(node => node.tag === 'ElSelect' && node['aria-label'] === '显示单位')
+  assert.ok(select, '历史页应有面积单位选择控件')
+  select['onUpdate:modelValue'](unit)
+  await flush()
+}
+
 async function mountPage({ name, path, page, url }) {
   api.messages.length = 0
   api.binarySubmissions.length = 0
@@ -83,7 +95,10 @@ async function mountPage({ name, path, page, url }) {
   await router.push(url)
   const root = { children: [] }
   const app = renderer.createApp(page)
-  app.use(router)
+  const pinia = createPinia()
+  app.use(pinia).use(router)
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'history-test-token', userInfo: user }, users.sessionVersion)
   for (const name of ['ElButton', 'ElSelect', 'ElOption', 'ElTag', 'ElAlert', 'ElEmpty', 'ElPagination']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -146,6 +161,38 @@ function identificationDetail(row) {
     classes: [{ id: 0, name: '耕地' }], class_area_m2: [12_000],
   }
 }
+
+test('同一账号在识别历史选择的面积单位用于分类变化和二值变化历史', async () => {
+  const row = identificationRow(1)
+  const requests = []
+  api.identificationList = async () => ({ items: [row], total: 1, page: 1, page_size: 20 })
+  api.identificationDetail = async id => {
+    requests.push(id)
+    return identificationDetail(row)
+  }
+  const identification = await mountIdentification('/identification-history?resultId=result-1')
+  try {
+    assert.match(textOf(identification.root), /1\.2 公顷/)
+    await selectAreaUnit(identification.root, 'm2')
+    assert.match(textOf(identification.root), /12,000 平方米/)
+    assert.deepEqual(requests, ['result-1'])
+  } finally { identification.close() }
+
+  const changes = await mount({
+    url: '/change-history?resultId=178',
+    binaryStatistics: { changed_area_m2: 0.004, valid_area_m2: 1_000_000, change_ratio: 0.000000004 },
+  })
+  try {
+    assert.match(textOf(changes.root), /共同有效面积 123 平方米/)
+    await changes.openRow('前期影像')
+    assert.match(textOf(changes.root), /变化面积\s+<0\.01 平方米/)
+    await selectAreaUnit(changes.root, 'km2')
+    assert.match(textOf(changes.root), /变化面积\s+<0\.0001 平方公里/)
+    assert.match(textOf(changes.root), /两期共同有效面积\s+1 平方公里/)
+    assert.deepEqual(changes.detailRequests, [178])
+    assert.deepEqual(changes.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+  } finally { changes.close() }
+})
 
 function referenced(resultId, referenceId) {
   return {
@@ -945,6 +992,37 @@ test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，�
     assert.deepEqual(context.classificationReportRequests, [{ unit: 'ha' }])
     assert.deepEqual(context.binaryRequests, [])
   } finally { context.close() }
+})
+
+test('分类对比历史切换面积单位后重新生成报告，下载与该次预览一致', async () => {
+  const history = await mount({ url: '/change-history?resultId=178' })
+  const units = []
+  api.classificationReport = async ({ params }) => {
+    units.push(params.unit)
+    return new Blob([`classification-report-${params.unit}`], { type: 'application/pdf' })
+  }
+  const downloads = []
+  const originalDocument = globalThis.document
+  globalThis.document = { createElement: () => ({
+    click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
+  }) }
+  try {
+    const initialPreview = await history.openReport()
+    assert.equal(await resolveObjectURL(initialPreview.src).text(), 'classification-report-ha')
+    await clickButton(history.root, '关闭')
+    assert.equal(resolveObjectURL(initialPreview.src), undefined)
+    await selectAreaUnit(history.root, 'm2')
+    const preview = await history.openReport()
+    assert.equal(await resolveObjectURL(preview.src).text(), 'classification-report-m2')
+    await clickButton(history.root, '导出 PDF')
+    assert.equal(downloads[0].filename, '变化检测报告-178-m2.pdf')
+    assert.equal(await downloads[0].blob.text(), 'classification-report-m2')
+    assert.deepEqual(units, ['ha', 'm2'])
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
+    history.close()
+  }
 })
 
 test('模型仍有关联时不误报不可用', async () => {
