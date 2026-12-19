@@ -51,3 +51,7 @@ node --import jiti/register --test --test-concurrency=1 `
 npm.cmd run type-check
 npm.cmd run lint
 ```
+
+在修复提交 `6504e3c` 对应的代码上再次运行 `npm.cmd run check`，退出码为 0。全量测试通过 412 项，0 失败、0 跳过，测试用时约 281 秒。Vue 和 TypeScript 类型检查、Oxlint、ESLint 及 Vite 生产构建均通过。Vite 仍提示部分分块压缩后超过 500 kB。
+
+上面的 Chrome 复核在审查修正前执行。修正后的代理错误和后端公开消息由组件测试验证，未重复执行浏览器下载。
