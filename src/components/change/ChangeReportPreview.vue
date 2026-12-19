@@ -52,7 +52,7 @@ defineExpose({
     v-model="visible"
     title="PDF 报告预览"
     width="min(1100px, 92vw)"
-    @closed="close"
+    @close="close"
   >
     <el-alert
       v-if="reportError"

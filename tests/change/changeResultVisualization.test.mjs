@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { setImmediate } from 'node:timers'
+import { AxiosError } from 'axios'
 import { createRenderer, h, nextTick, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 
@@ -22,7 +23,7 @@ let artifactMetadata = null
 
 globalThis.__changeVisualizationTest = {
   calls, map, get artifactMetadata() { return artifactMetadata },
-  failRender: null, render: null, savedResultId: null,
+  failRender: null, render: null, savedResultId: null, zipError: null,
 }
 const originalCreateObjectURL = URL.createObjectURL
 const originalRevokeObjectURL = URL.revokeObjectURL
@@ -62,7 +63,7 @@ const server = await createTestServer({
       if (id === '\0change-test:change-results') {
         return `export async function getChangeResultArtifacts(requestId) { globalThis.__changeVisualizationTest.calls.metadata.push(requestId); return globalThis.__changeVisualizationTest.artifactMetadata }
 function getArtifact(source, id, filename) { globalThis.__changeVisualizationTest.calls.artifact.push({ source, id, filename }); if (filename === 'legend.json') return new Blob([JSON.stringify({ transitions: [{ code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } }] })], { type: 'application/json' }); return new Blob(['image']) }
-function getZip(source, id) { globalThis.__changeVisualizationTest.calls.downloads.push({ source, id }); return new Blob(['zip']) }
+function getZip(source, id) { const state = globalThis.__changeVisualizationTest; state.calls.downloads.push({ source, id }); if (state.zipError !== null) throw state.zipError; return new Blob(['zip']) }
 export async function getChangeResultArtifact(id, filename) { return getArtifact('current', id, filename) }
 export async function getChangeHistoryArtifact(id, filename) { return getArtifact('history', id, filename) }
 export async function getChangeResultDownloadZip(id) { return getZip('current', id) }
@@ -221,6 +222,48 @@ for (const [resourceSource, scene, id, render] of [
     assert.deepEqual(completedDownloads, ['visualization.png', '变化检测结果-41.zip'])
   })
 }
+
+test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', async t => {
+  const state = globalThis.__changeVisualizationTest
+  state.zipError = new AxiosError('Request failed with status code 403', undefined, undefined, undefined, {
+    status: 403, data: new Blob([JSON.stringify({ message: '无权下载此变化结果' })], { type: 'application/json' }),
+  })
+  const { app, root } = mount(baseResult({ artifacts: {
+    visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
+    legend: { filename: 'legend.json', media_type: 'application/json' },
+  } }), result => h(HistoryDetail, { result: { ...result, model_available: true }, unit: 'ha' }))
+  t.after(() => {
+    app.unmount()
+    state.zipError = null
+  })
+
+  await settle()
+  const currentLayer = layers[0]
+  assert.ok(currentLayer)
+  await findButton(root, '下载全部 ZIP').onClick()
+  await settle()
+  assert.match(textOf(root), /无权下载此变化结果/)
+  assert.doesNotMatch(textOf(root), /Request failed/)
+  assert.equal(layers[0], currentLayer)
+  assert.equal(findButton(root, '下载全部 ZIP').disabled, false)
+})
+
+test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
+  const state = globalThis.__changeVisualizationTest
+  state.zipError = new AxiosError('Request failed with status code 409', undefined, undefined, undefined, {
+    status: 409, data: new Blob([JSON.stringify({ message: '变化结果文件不完整' })], { type: 'application/json' }),
+  })
+  const { app, root } = mount(baseResult({ artifacts: { visualization_png: { filename: 'visualization.png' } } }))
+  t.after(() => {
+    app.unmount()
+    state.zipError = null
+  })
+  await settle()
+  assert.match(textOf(root), /持久化转移图例不可用/)
+  await findButton(root, '下载全部 ZIP').onClick()
+  await settle()
+  assert.match(textOf(root), /变化结果文件不完整/)
+})
 
 test('T08 历史记录没有文件描述时不读取当前结果的描述或文件', async t => {
   calls.metadata.length = 0

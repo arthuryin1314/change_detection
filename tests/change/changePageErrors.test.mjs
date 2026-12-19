@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import axios from 'axios'
+import axios, { AxiosError, CanceledError } from 'axios'
 import { createPinia } from 'pinia'
 import { defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -257,6 +257,45 @@ test('矢量导出超时显示中文提示并允许重试', async () => {
     await button.onClick()
     await flush()
     assert.match(nodes(context.root).find(node => node.role === 'alert').text, /矢量导出超时.*稍后重试/)
+    assert.equal(button.disabled, false)
+  } finally { context.app.unmount() }
+})
+
+test('矢量导出只在操作旁显示可读的代理故障提示', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  runtime.vector = async config => {
+    throw new AxiosError('Upstream failed: /srv/private/result.tif', undefined, config, undefined, {
+      status: 502, headers: {}, config,
+      data: new Blob(['<html>upstream /srv/private/result.tif</html>'], { type: 'text/html' }),
+    })
+  }
+  try {
+    await context.detect()
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    await button.onClick()
+    await flush()
+    assert.deepEqual(nodes(context.root).filter(node => node.role === 'alert').map(node => node.text), ['服务暂时不可用，请稍后重试'])
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(button.disabled, false)
+  } finally { context.app.unmount() }
+})
+
+test('矢量导出断网时提供重试提示，主动取消时保持安静', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  try {
+    await context.detect()
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    const alerts = () => nodes(context.root).filter(node => node.role === 'alert').map(node => node.text)
+    runtime.vector = async () => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK) }
+    await button.onClick()
+    await flush()
+    assert.deepEqual(alerts(), ['网络连接失败，请检查网络后重试'])
+
+    runtime.vector = async () => { throw new CanceledError() }
+    await button.onClick()
+    await flush()
+    assert.deepEqual(alerts(), [])
+    assert.deepEqual(runtime.messages, [])
     assert.equal(button.disabled, false)
   } finally { context.app.unmount() }
 })

@@ -68,6 +68,7 @@ const server = await createTestServer({
 })
 
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
+const { getDownloadError } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
 const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
 
 function findNode(node, tag, matches = () => true) {
@@ -166,6 +167,49 @@ test('影像目录登录过期只显示登录提示并跳转一次', async conte
   })
   assert.deepEqual([...globalThis.__authExpiryTest.messages], ['登录已过期，请重新登录'])
   assert.equal(globalThis.__authExpiryTest.redirects, 1)
+})
+
+test('下载收到当前会话的两个 Blob 401 时只提示登录一次，调用方不追加错误', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  state.redirects = 0
+  state.store.token = 'expired-token'
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Request failed with status code 401', undefined, config, undefined, {
+      status: 401, headers: {}, config,
+      data: new Blob([JSON.stringify({ message: 'token过期或无效' })], { type: 'application/json' }),
+    })
+  }
+  const results = await Promise.allSettled([
+    request.get('/change-results/history/9/report.pdf', { responseType: 'blob', silentError: true }),
+    request.get('/change-results/history/9/vector', { responseType: 'blob', silentError: true }),
+  ])
+  assert.deepEqual(results.map(result => result.status), ['rejected', 'rejected'])
+  assert.deepEqual(await Promise.all(results.map(result => getDownloadError(result.reason, '下载失败'))), [null, null])
+  assert.deepEqual(state.messages, ['登录已过期，请重新登录'])
+  assert.equal(state.redirects, 1)
+})
+
+test('旧账号的 Blob 401 迟到时不提示、不清除新账号', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  state.redirects = 0
+  state.store.token = 'previous-token'
+  const pending = Promise.withResolvers()
+  request.defaults.adapter = async config => {
+    await pending.promise
+    throw new AxiosError('Request failed with status code 401', undefined, config, undefined, {
+      status: 401, headers: {}, config, data: new Blob(),
+    })
+  }
+  const response = request.get('/change-results/history/9/download.zip', { responseType: 'blob', silentError: true })
+  state.store.sessionVersion += 1
+  state.store.token = 'current-token'
+  pending.resolve()
+  await assert.rejects(response, { code: 'ERR_CANCELED' })
+  assert.deepEqual(state.messages, [])
+  assert.equal(state.redirects, 0)
+  assert.equal(state.store.token, 'current-token')
 })
 
 for (const [status, message] of [[403, '没有影像访问权限'], [500, '服务暂时不可用'], [null, 'Network Error']]) {

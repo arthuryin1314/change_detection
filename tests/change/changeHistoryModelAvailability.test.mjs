@@ -87,8 +87,12 @@ async function mountPage({ name, path, page, url }) {
   }
   app.component('ElDialog', defineComponent({
     props: { modelValue: Boolean },
-    setup(props, { slots }) {
-      return () => props.modelValue ? h('dialog', {}, [...slots.default(), ...slots.footer()]) : null
+    emits: ['close'],
+    setup(props, { emit, slots }) {
+      return () => props.modelValue ? h('dialog', {}, [
+        h('button', { 'aria-label': '关闭弹窗', onClick: () => emit('close') }),
+        ...slots.default(), ...slots.footer(),
+      ]) : null
     },
   }))
   app.directive('loading', {})
@@ -261,13 +265,15 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
     const oldDocument = globalThis.document
     const downloads = []
     globalThis.document = { createElement: () => ({
-      click() { downloads.push({ url: this.href, filename: this.download }) },
+      click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
     }) }
     try {
       const downloadButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).includes('导出 PDF'))
       assert.ok(downloadButton, '历史报告弹窗应提供 PDF 下载入口')
       downloadButton.onClick()
-      assert.deepEqual(downloads, [{ url: frame.src, filename: `二值变化检测报告-${binaryTaskId}.pdf` }])
+      assert.deepEqual(downloads.map(record => record.filename), [`二值变化检测报告-${binaryTaskId}.pdf`])
+      assert.equal(await downloads[0].blob.text(), 'saved-binary-report')
+      assert.equal(await resolveObjectURL(frame.src).text(), 'saved-binary-report')
     } finally {
       if (oldDocument === undefined) delete globalThis.document
       else globalThis.document = oldDocument
@@ -626,7 +632,7 @@ test('本人零变化历史仍可下载两种矢量格式，导出失败会显�
   api.binaryVector = async options => {
     requests.push(options.params.format)
     if (requests.length === 1) throw {
-      isAxiosError: true, response: { data: new Blob([JSON.stringify({ detail: message })]) },
+      isAxiosError: true, response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) },
     }
     return new Blob([options.params.format])
   }
@@ -727,6 +733,26 @@ test('模型仍有关联时不误报不可用', async () => {
   const context = await mount({ url: '/change-history?resultId=178' })
   try {
     assert.doesNotMatch(textOf(context.root), /原模型不可用/)
+  } finally { context.close() }
+})
+
+test('开始关闭报告弹窗就取消请求，迟到失败不弹出提示', async () => {
+  const context = await mount({ url: '/change-history?resultId=178' })
+  const pending = Promise.withResolvers()
+  let signal
+  api.classificationReport = options => {
+    signal = options.signal
+    return pending.promise
+  }
+  try {
+    await clickButton(context.root, '预览 PDF 报告')
+    assert.ok(signal && !signal.aborted)
+    nodes(context.root).find(node => node['aria-label'] === '关闭弹窗').onClick()
+    assert.equal(signal.aborted, true)
+    pending.reject(new Error('迟到的报告故障'))
+    await flush()
+    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog' || node.tag === 'ElAlert'))
+    assert.deepEqual(api.messages, [])
   } finally { context.close() }
 })
 

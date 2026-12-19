@@ -12,6 +12,8 @@ const componentPath = fileURLToPath(new URL('../../src/views/identification/hist
 const classificationRenderPath = fileURLToPath(new URL('../../src/utils/map/classificationRender.ts', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../../src/components/result/ResultSourceSummary.vue', import.meta.url))
 const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVectorExport.vue', import.meta.url))
+const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
+const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
 const calls = []
 const vectorCalls = []
 const layers = []
@@ -32,6 +34,8 @@ const server = await createTestServer({
       if (id === '@/utils/map/classificationRender') return classificationRenderPath
       if (id === '@/components/result/ResultSourceSummary.vue') return summaryPath
       if (id === '@/components/result/ResultVectorExport.vue') return exportPath
+      if (id === '@/utils/file/download') return downloadPath
+      if (id === '@/utils/http/apiError') return apiErrorPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {
@@ -50,9 +54,6 @@ const server = await createTestServer({
       if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
         export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
       if (id.endsWith('api/image/catalog')) return 'export const getImageDetails = () => {}'
-      if (id.endsWith('utils/http/apiError')) {
-        return 'export const getApiErrorMessage = e => e.message'
-      }
       if (id === '\0history-test:@/composables/history/useHistoryImagePreview') return 'export const useHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {

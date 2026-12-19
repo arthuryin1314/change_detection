@@ -1,6 +1,6 @@
 import { computed, getCurrentInstance, onBeforeUnmount, shallowRef, readonly } from 'vue'
-import { isAxiosError } from 'axios'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { downloadBlob } from '@/utils/file/download'
+import { getDownloadError } from '@/utils/http/apiError'
 import type { AreaUnit as ChangeReportUnit } from '@/types/common'
 
 export type ChangeReportStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -13,25 +13,29 @@ export interface ChangeReportOptions<Id extends number | string = number> {
   api: ChangeReportApi<Id>
 }
 
-async function parseBlobError(error: unknown): Promise<string | null> {
-  if (!isAxiosError(error)) return null
-  const response = error.response
-  if (response === undefined || !(response.data instanceof Blob)) return null
-  try {
-    const payload = JSON.parse(await response.data.text()) as {
-      message?: string
-      data?: { missing_items?: Array<{ period?: string; resource?: string }> }
+const reportPeriods = new Map([['before', '第一期'], ['after', '第二期']])
+const reportResources = new Map([
+  ['classification', '分类结果'],
+  ['image', '源影像记录'],
+  ['original', '原始影像'],
+  ['mask', '分类图或有效像元掩膜'],
+  ['area', '面积统计'],
+])
+
+function describeMissingResources(data: unknown): string[] {
+  if (typeof data !== 'object' || data === null || !('missing_items' in data) || !Array.isArray(data.missing_items)) return []
+  const details: string[] = []
+  for (const item of data.missing_items as unknown[]) {
+    if (typeof item !== 'object' || item === null || !('resource' in item) || typeof item.resource !== 'string') continue
+    if (item.resource === 'transition_artifact') {
+      details.push('转移结果图或图例')
+    } else if ('period' in item && typeof item.period === 'string') {
+      const period = reportPeriods.get(item.period)
+      const resource = reportResources.get(item.resource)
+      if (period !== undefined && resource !== undefined) details.push(`${period}${resource}`)
     }
-    const message = payload.message
-    const missingItems = payload.data && payload.data.missing_items
-    if (missingItems !== undefined && missingItems.length > 0) {
-      const details = missingItems.map(item => `${item.period || '未知周期'}：${item.resource || '报告资源'}`).join('、')
-      return `${message || '报告生成失败'}（${details}）`
-    }
-    return message || null
-  } catch {
-    return null
   }
+  return details
 }
 
 export function useChangeReport<Id extends number | string>(options: ChangeReportOptions<Id>) {
@@ -84,10 +88,14 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
       })
       .catch(async cause => {
         if (currentSequence !== sequence) return
-        if (isAxiosError(cause) && cause.code === 'ERR_CANCELED') return
-        const message = await parseBlobError(cause)
+        const failure = await getDownloadError(cause, '生成 PDF 报告失败', '生成 PDF 报告超时，请稍后重试')
         if (currentSequence !== sequence) return
-        error.value = message || getApiErrorMessage(cause, '生成 PDF 报告失败')
+        if (failure === null) {
+          status.value = 'idle'
+          return
+        }
+        const details = describeMissingResources(failure.data)
+        error.value = details.length > 0 ? `${failure.message}（${details.join('、')}）` : failure.message
         status.value = 'error'
       })
       .finally(() => {
@@ -115,11 +123,7 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
   }
 
   function download(filename: string): void {
-    if (blobUrl.value === null) return
-    const anchor = document.createElement('a')
-    anchor.href = blobUrl.value
-    anchor.download = filename
-    anchor.click()
+    if (blob.value !== null) downloadBlob(blob.value, filename)
   }
 
   function destroy(): void {

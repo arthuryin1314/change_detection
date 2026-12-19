@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
-import { setImmediate } from 'node:timers/promises'
+import { setImmediate, setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
@@ -146,12 +146,15 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
     assert.match(visible, /变化面积\s+8 公顷/)
     assert.match(visible, /两期共同有效面积\s+100 公顷/)
     assert.match(visible, /变化占比\s+8%/)
-    assert.equal(nodes(root).find(node => node.tag === 'img').src.startsWith('blob:'), true)
+    const preview = nodes(root).find(node => node.tag === 'img').src
+    assert.equal(await resolveObjectURL(preview).text(), 'preview')
     const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('下载 GeoTIFF'))
     await button.onClick()
     assert.deepEqual(calls, [resultPath, resultPath + '/preview', resultPath + '/raster'])
     assert.equal(downloads[0].filename, `binary-change-${task.task_id}.tif`)
     assert.equal(await downloads[0].blob.text(), 'original-raster')
+    await setTimeout(0)
+    assert.equal(await resolveObjectURL(preview).text(), 'preview')
   } finally {
     app.unmount()
     if (oldDocument === undefined) delete globalThis.document
@@ -251,8 +254,11 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       const downloadButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF'))
       assert.ok(downloadButton, '预览弹窗应提供 PDF 下载入口')
       downloadButton.onClick()
-      assert.equal(downloads[0].url, frame.src)
+      assert.equal(await downloads[0].blob.text(), 'binary-report')
       assert.equal(downloads[0].filename, `二值变化检测报告-${task.task_id}.pdf`)
+      t.mock.timers.tick(1)
+      assert.equal(resolveObjectURL(downloads[0].url), undefined)
+      assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report')
       assert.deepEqual(reports, [resultPath + '/report.pdf'])
 
       const format = nodes(root).find(node => node['aria-label'] === '矢量格式')

@@ -20,6 +20,8 @@ import {
 } from '@/api/change/classification'
 import { renderIdentificationResult } from '@/api/identification/results'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
+import { downloadBlob } from '@/utils/file/download'
+import { getDownloadError } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
 import type {
   ChangeArtifactDescriptor,
@@ -400,15 +402,6 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value)
 }
 
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-}
-
 async function download(name: ArtifactKey | 'zip'): Promise<void> {
   if (abortController === null || downloadBusy.value !== null) return
   const { result, resourceSource } = props
@@ -427,9 +420,8 @@ async function download(name: ArtifactKey | 'zip'): Promise<void> {
       : fetchArtifact(result, filename, signal))
     if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    if (!signal.aborted) {
-      downloadError.value = reason instanceof Error ? reason.message : `下载变化结果${name === 'zip' ? '压缩包' : ' artifact'}失败`
-    }
+    const failure = await getDownloadError(reason, name === 'zip' ? '下载变化结果压缩包失败' : '下载变化结果文件失败')
+    if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloadBusy.value = null
   }
@@ -537,6 +529,13 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+    <p
+      v-if="downloadError !== null"
+      class="download-error"
+      role="alert"
+    >
+      {{ downloadError }}
+    </p>
 
     <template
       v-for="period in classificationPeriods"
@@ -668,12 +667,6 @@ onBeforeUnmount(() => {
             </tbody>
           </table>
         </div>
-        <p
-          v-if="downloadError !== null"
-          class="download-error"
-        >
-          {{ downloadError }}
-        </p>
       </aside>
     </div>
   </section>

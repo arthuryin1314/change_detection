@@ -54,8 +54,11 @@ axiosInstance.interceptors.response.use(function (response) {
   // 对响应错误做点什么
   const status = error.response?.status
   const message = getApiErrorMessage(error, '请求失败')
+  const isBlobRequest = error.config?.responseType === 'blob'
 
-  if (!error.config?.anonymous && (status === 401 || /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message))) {
+  if (!error.config?.anonymous && (status === 401 || (
+    !isBlobRequest && /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)
+  ))) {
     const usersStore = useUsersStore()
     const sessionVersion = error.config?.sessionVersion
     if (usersStore.token && sessionVersion === usersStore.sessionVersion) {

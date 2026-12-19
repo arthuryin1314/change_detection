@@ -1,7 +1,8 @@
 <script setup lang="ts" generic="ResultId extends string | number">
 import { onBeforeUnmount, shallowRef } from 'vue'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { downloadBlob } from '@/utils/file/download'
+import { getDownloadError } from '@/utils/http/apiError'
 
 const props = defineProps<{
   resultId: ResultId
@@ -28,14 +29,10 @@ async function download(): Promise<void> {
   try {
     const file = await props.downloadFile(resultId, selected, signal)
     if (signal.aborted) return
-    const url = URL.createObjectURL(file)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${props.filenamePrefix}-${resultId}.${selected === 'gpkg' ? 'gpkg' : 'zip'}`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadBlob(file, `${props.filenamePrefix}-${resultId}.${selected === 'gpkg' ? 'gpkg' : 'zip'}`)
   } catch (error) {
-    if (!signal.aborted) downloadError.value = getApiErrorMessage(error, '矢量导出失败')
+    const failure = await getDownloadError(error, '矢量导出失败', '矢量导出超时，大图处理可能仍在进行，请稍后重试。')
+    if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloading.value = false
   }

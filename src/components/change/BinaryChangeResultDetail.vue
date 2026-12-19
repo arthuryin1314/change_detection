@@ -8,7 +8,8 @@ import {
 } from '@/api/change/binary'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { downloadBlob } from '@/utils/file/download'
+import { getApiErrorMessage, getDownloadError } from '@/utils/http/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 
@@ -87,14 +88,10 @@ async function download(): Promise<void> {
   try {
     const raster = await getBinaryChangeRaster(id, signal)
     if (signal.aborted) return
-    const url = URL.createObjectURL(raster)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `binary-change-${id}.tif`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadBlob(raster, `binary-change-${id}.tif`)
   } catch (error) {
-    if (!signal.aborted) downloadError.value = getApiErrorMessage(error, '下载 GeoTIFF 失败')
+    const failure = await getDownloadError(error, '下载 GeoTIFF 失败')
+    if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloading.value = false
   }
