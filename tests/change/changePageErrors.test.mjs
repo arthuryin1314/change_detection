@@ -1,0 +1,897 @@
+/* eslint vue/one-component-per-file: "off" -- Component integration test with local UI stubs. */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import axios, { AxiosError, CanceledError } from 'axios'
+import { createPinia } from 'pinia'
+import { defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
+import { installTestStorage } from '../support/webStorage.mjs'
+import { compileTestComponent, createTestServer } from '../support/vite.mjs'
+import { renderer } from '../support/vueRenderer.mjs'
+
+const runtime = { messages: [], selectors: [], requests: [], user: reactive({ userInfo: { id: 7 } }) }
+test.beforeEach(context => {
+  installTestStorage(context)
+  installTestStorage(context, 'sessionStorage')
+})
+globalThis.__changePageErrors = runtime
+const originalAdapter = axios.defaults.adapter
+axios.defaults.adapter = async config => {
+  const { method, url } = config
+  const payload = config.data === undefined ? undefined : JSON.parse(config.data)
+  let data
+  let status = 200
+  try {
+    if (url === '/change-results/history/181/vector' && method === 'get') {
+      data = await runtime.vector(config)
+    } else {
+      runtime.requests.push({ method: method.toUpperCase(), url, payload, config })
+      if (method === 'post' && url === '/change-results') {
+        status = 202
+        data = await runtime.create(payload)
+      } else if (method === 'post' && /^\/change-results\/[0-9a-f-]+\/retry$/.test(url)) {
+        status = 202
+        data = await runtime.retry(url, payload)
+      } else if (method === 'get' && /^\/change-results\/[0-9a-f-]+$/.test(url)) {
+        data = await runtime.query(url)
+      } else {
+        throw new Error(`Unexpected ${method}: ${url}`)
+      }
+    }
+  } catch (error) {
+    if (axios.isAxiosError(error)) error.config = config
+    throw error
+  }
+  return { data: config.responseType === 'blob' ? data : { code: status, message: '请求成功', data }, status, headers: {}, config }
+}
+const server = await createTestServer({
+  ssr: { noExternal: ['element-plus', 'vue-router'] },
+  server: { hmr: false },
+  plugins: [{
+    name: 'change-page-errors', enforce: 'pre',
+    resolveId(id) {
+      if (id === 'element-plus' || id === 'vue-router') return `\0change-test:${id}`
+      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) return '\0change-test:router'
+    },
+    load(id) {
+      if (id === '\0change-test:element-plus') return `export const ElMessage = {
+        error(message) { globalThis.__changePageErrors.messages.push(message) }
+      }`
+      if (id === '\0change-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
+      if (id === '\0change-test:router') return 'export default { replace: async () => {} }'
+      if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => globalThis.__changePageErrors.user'
+      if (id.endsWith('/api/model/catalog.ts')) return `export const getModelList = async ({ page, pageSize }) => ({
+        items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'],
+          production_version_id: 1, version: { id: 1, status: 'AVAILABLE', version: 'v1' } }],
+        total: 1, page, pageSize, can_manage: false
+      })`
+      if (id.endsWith('/api/identification/results.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'
+      if (id.endsWith('/ImageSelectionTable.vue')) return `import { defineComponent, h } from 'vue';
+        export default defineComponent({ emits: ['select'], setup(_, { emit }) {
+          globalThis.__changePageErrors.selectors.push(image => emit('select', image))
+          return () => h('div')
+        } })`
+      if (['/ChangeReportPreview.vue', '/ChangeResultVisualization.vue'].some(name => id.endsWith(name))) {
+        return 'export default { render() { return null } }'
+      }
+      if (id.endsWith('.vue')) return compileTestComponent(id, 'change-page-errors')
+    },
+  }],
+})
+const { default: Page } = await server.ssrLoadModule('/src/views/change/classification/index.vue')
+const { usePreferencesStore } = await server.ssrLoadModule('/src/stores/preferences.ts')
+function nodes(node) {
+  return [node, ...(node.children || []).flatMap(nodes)]
+}
+async function flush() {
+  await setImmediate()
+  await nextTick()
+}
+async function mount(create, { query, retry, cached = false, selectInputs = true } = {}) {
+  runtime.messages.length = 0
+  runtime.selectors.length = 0
+  runtime.requests.length = 0
+  runtime.user.userInfo = { id: 7 }
+  runtime.user.token = 'test-token'
+  runtime.create = create
+  runtime.query = query
+  runtime.retry = retry
+  const root = { children: [] }
+  const active = shallowRef(true)
+  const CachedParent = { render: () => h(Page) }
+  const app = renderer.createApp(cached ? {
+    render: () => h(KeepAlive, null, { default: () => active.value ? h(CachedParent) : null }),
+  } : Page)
+  const pinia = createPinia()
+  app.use(pinia)
+  app.component('ElSteps', defineComponent({ setup(_, { attrs, slots }) {
+    return () => h('ol', attrs, slots.default())
+  } }))
+  app.component('ElStep', defineComponent({ setup(_, { attrs }) {
+    return () => h('li', attrs, attrs.title)
+  } }))
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
+    app.component(name, defineComponent({ setup(_, { attrs, slots }) {
+      return () => h(name, attrs, slots.default ? slots.default() : [])
+    } }))
+  }
+  app.directive('loading', {
+    mounted(node, binding) { node.loading = binding.value },
+    updated(node, binding) { node.loading = binding.value },
+  })
+  app.mount(root)
+  await flush()
+  const selects = nodes(root).filter(node => node.tag === 'el-select')
+  if (selectInputs) {
+    selects[0]['onUpdate:modelValue'](10)
+    await flush()
+    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+  }
+  const detectButton = () => {
+    const matrix = nodes(root).find(node => node.class === 'matrix-panel')
+    return nodes(matrix).find(node => node.tag === 'el-button' && node.type === 'primary')
+  }
+  return {
+    app, root, detectButton, preferences: usePreferencesStore(pinia),
+    async setActive(value) {
+      active.value = value
+      await flush()
+    },
+    async detect() {
+      const button = detectButton()
+      assert.equal(button.disabled, false)
+      button.onClick()
+      await flush()
+    },
+    async setUnit(unit) {
+      selects[1]['onUpdate:modelValue'](unit)
+      await flush()
+    },
+  }
+}
+const reason = '第一阶段暂不支持新建变化检测任务'
+function unavailable() {
+  return {
+    isAxiosError: true,
+    message: 'Request failed with status code 503',
+    response: { status: 503, data: { message: reason, data: { error_code: 'CHANGE_DETECTION_DISABLED' } } },
+  }
+}
+test.after(async () => {
+  delete globalThis.__changePageErrors
+  axios.defaults.adapter = originalAdapter
+  await server.close()
+})
+
+test('分类对比显示模型生产版本，同日的不同影像可按模型 ID 提交', async () => {
+  const submitted = []
+  const context = await mount(async payload => {
+    submitted.push(payload)
+    throw unavailable()
+  })
+  try {
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    const options = nodes(modelSelect).filter(node => node.tag === 'el-option')
+    assert.deepEqual(options.map(node => [node.label, node.value]), [['地物模型 · v1', 10]])
+
+    runtime.selectors[1]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    await flush()
+    assert.equal(context.detectButton().disabled, true)
+    assert.ok(nodes(context.root).some(node => typeof node.text === 'string'
+      && node.text.trim() === '两期影像不能选择同一条记录，请重新选择。'))
+    assert.deepEqual(submitted, [])
+
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+    await context.detect()
+    assert.deepEqual(submitted.map(payload => [payload.before_image_id, payload.after_image_id, payload.model_id]), [[1, 2, 10]])
+  } finally { context.app.unmount() }
+})
+
+function completedChange(payload, swappedArea) {
+  const classes = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地'].map((name, id) => ({ id, name }))
+  const snapshot = period => ({
+    status: 'SUCCEEDED', result_id: period, identity_sha256: `${period}-identity`,
+    area_status: 'SUCCEEDED', class_area_m2: [10000, 10000, 10000, 10000, 10000, 10000],
+  })
+  const before = snapshot('before')
+  const after = snapshot('after')
+  return {
+    status: 'SUCCEEDED', request_id: payload.request_id, result_id: 181,
+    inputs: payload, periods: { before, after }, before, after, classes,
+    calculated_at: '2026-09-10T00:00:05Z', common_valid_area_m2: 60000,
+    matrix_m2: [
+      [10000 - swappedArea, swappedArea, 0, 0, 0, 0],
+      [swappedArea, 10000 - swappedArea, 0, 0, 0, 0],
+      [0, 0, 10000, 0, 0, 0],
+      [0, 0, 0, 10000, 0, 0],
+      [0, 0, 0, 0, 10000, 0],
+      [0, 0, 0, 0, 0, 10000],
+    ],
+  }
+}
+
+test('分类对比切换全局面积偏好后即时更新两期面积与转移矩阵，无需重新计算', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  try {
+    await context.detect()
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    const panels = nodes(context.root).filter(node => node.class === 'period-panel')
+    const matrix = nodes(context.root).find(node => node.class === 'matrix-panel')
+    assert.equal(panels.length, 2)
+    const requests = runtime.requests.length
+    for (const [unit, label, periodArea, matrixArea] of [
+      ['m2', '平方米', '10,000', '60,000'],
+      ['km2', '平方公里', '0.01', '0.06'],
+      ['ha', '公顷', '1', '6'],
+    ]) {
+      await context.setUnit(unit)
+      assert.equal(context.preferences.areaUnit, unit)
+      for (const panel of panels) {
+        assert.ok(text(panel).includes(label))
+        assert.ok(nodes(panel).some(node => node.text === periodArea))
+      }
+      assert.ok(text(matrix).includes(label))
+      assert.ok(nodes(matrix).some(node => node.text === matrixArea))
+    }
+    assert.equal(runtime.requests.length, requests)
+  } finally { context.app.unmount() }
+})
+
+function processingChange(payload, phase, periods) {
+  return {
+    status: 'PROCESSING', phase, request_id: payload.request_id, result_id: 181,
+    inputs: payload, periods,
+  }
+}
+
+function matrixProgress(root) {
+  const progress = nodes(root).find(node => node['aria-label'] === '变化分析进度')
+  assert.ok(progress, '转移矩阵中应显示变化分析进度')
+  return nodes(progress).map(node => node.text?.trim()).filter(text => text && text !== 'v-if').join(' ')
+}
+
+test('仅用旧响应可确认的事实分别显示两期进度', async () => {
+  const context = await mount(async payload => processingChange(payload, 'ENSURING_AFTER', {
+    before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'before-identity' },
+    after: { status: 'PROCESSING' },
+  }))
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /变化前\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+正在处理分类结果/)
+    assert.doesNotMatch(progress, /复用已有结果|已排队|推理中|\d+%/)
+  } finally { context.app.unmount() }
+})
+
+// #49 尚未交付。以下扩展样例用于验证前端展示，对应字段需与真实响应核对。
+test('分别展示复用、排队和作业执行，只在明确上报后显示推理中', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const before = {
+    status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity',
+  }
+  const stages = [
+    { task_status: 'RUNNING' },
+    { task_status: 'RUNNING', execution_stage: 'PREPARING' },
+    { task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+  ]
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before,
+      after: { status: 'PROCESSING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  }, {
+    query: async () => processingChange(submitted, 'ENSURING_AFTER', {
+      before,
+      after: { status: 'PROCESSING', source: 'CREATED', ...stages.shift() },
+    }),
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(matrixProgress(context.root), /变化后\s+本次新建作业\s+作业排队中/)
+
+    for (const expected of [/作业运行中/, /准备推理资源/, /推理中/]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      const progress = matrixProgress(context.root)
+      assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+      assert.match(progress, expected)
+      if (stages.length > 0) assert.doesNotMatch(progress, /推理中|\d+%/)
+    }
+  } finally { context.app.unmount() }
+})
+
+test('按服务端阶段推进到计算矩阵、生成结果文件和完成，并保留矩阵', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const submission = Promise.withResolvers()
+  const phases = ['COMPUTING_MATRIX', 'GENERATING_ARTIFACTS']
+  let submitted
+  const context = await mount(payload => {
+    submitted = payload
+    return submission.promise
+  }, {
+    query: async () => {
+      const result = completedChange(submitted, 5000)
+      return phases.length === 0 ? result : processingChange(submitted, phases.shift(), result.periods)
+    },
+  })
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /检查输入.*准备任务.*两期分类.*计算转移矩阵.*生成结果文件.*完成/)
+    assert.match(progress, /正在提交变化分析任务/)
+
+    submission.resolve(processingChange(submitted, 'PREPARING', {
+      before: { status: 'PENDING' }, after: { status: 'PENDING' },
+    }))
+    await flush()
+    assert.match(matrixProgress(context.root), /正在冻结并核对提交时的输入版本/)
+
+    for (const [step, expected] of [[3, /正在计算变化矩阵/], [4, /正在生成结果文件/], [6, /变化分析已完成/]]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      assert.match(matrixProgress(context.root), expected)
+      assert.equal(nodes(context.root).find(node => node.tag === 'ol').active, step)
+    }
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('超时后保留成功期次，只显示失败期次及其公开原因', async () => {
+  const context = await mount(async payload => ({
+    ...processingChange(payload, 'FAILED', {
+      before: { status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity' },
+      after: {
+        status: 'PENDING', source: 'CREATED', task_status: 'TIMEOUT',
+        failure: { code: 'TIMEOUT', message: '推理容器超过运行时限', internal_detail: 'worker-internal-detail' },
+      },
+    }),
+    status: 'FAILED', error_message: '识别执行失败', error_data: { retryable: true },
+  }))
+  try {
+    await context.detect()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /失败\s+识别执行失败/)
+    assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+本次新建作业\s+分类超时\s+推理容器超过运行时限/)
+    assert.doesNotMatch(progress, /worker-internal-detail/)
+    const cards = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.match(cards[0].children[0].text, /本期分类结果已就绪/)
+    assert.match(cards[1].children[0].text, /推理容器超过运行时限/)
+  } finally { context.app.unmount() }
+})
+
+test('真实旧契约的查询超时保留前期结果就绪和后期公开原因', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let requestId
+  const context = await mount(async payload => {
+    requestId = payload.request_id
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'b'.repeat(64) },
+      after: { status: 'PROCESSING' },
+    })
+  }, {
+    query: async () => {
+      throw new AxiosError('Request failed with status code 422', undefined, undefined, undefined, {
+        status: 422, headers: {}, data: {
+          code: 422, message: '识别执行失败', data: {
+            request_id: requestId, status: 'FAILED', phase: 'FAILED', retryable: true,
+            periods: { after: { status: 'FAILED', reason: 'TIMEOUT: 推理容器超过运行时限' } },
+          },
+        },
+      })
+    },
+  })
+  try {
+    await context.detect()
+    t.mock.timers.tick(2000)
+    await flush()
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /变化前\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+分类超时\s+推理容器超过运行时限/)
+    const cards = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.match(cards[0].children[0].text, /本期分类结果已就绪/)
+    assert.match(cards[1].children[0].text, /推理容器超过运行时限/)
+    const areaButtons = nodes(context.root).filter(node => node.class === 'period-panel')
+      .map(panel => nodes(panel).find(node => node.tag === 'el-button'))
+    assert.deepEqual(areaButtons.map(button => button.disabled), [true, true])
+  } finally { context.app.unmount() }
+})
+
+test('稀疏失败响应保留本请求确认的两期来源，重试时按新请求重新显示', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  let queries = 0
+  const context = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_AFTER', {
+      before: { status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity' },
+      after: { status: 'PROCESSING', source: 'CREATED', task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+    })
+  }, {
+    query: async () => {
+      if (queries++ === 0) throw new AxiosError('Network Error', AxiosError.ERR_NETWORK)
+      throw { isAxiosError: true, response: { status: 422, data: {
+        message: '识别执行失败', data: {
+          request_id: submitted.request_id, status: 'FAILED', retryable: true,
+          periods: { after: { status: 'FAILED', reason: '推理未产生完整分类掩膜' } },
+        },
+      } } }
+    },
+    retry: async (_url, payload) => processingChange({ ...submitted, ...payload }, 'PREPARING', {
+      before: { status: 'PENDING' }, after: { status: 'PENDING' },
+    }),
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化后\s+本次新建作业\s+作业运行中，推理中/)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      t.mock.timers.tick(2000)
+      await flush()
+    }
+    const failed = matrixProgress(context.root)
+    assert.match(failed, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(failed, /变化后\s+本次新建作业\s+分类失败\s+推理未产生完整分类掩膜/)
+    assert.doesNotMatch(failed, /作业排队中|推理中/)
+
+    await context.detect()
+    assert.doesNotMatch(matrixProgress(context.root), /复用已有结果|本次新建作业|推理未产生/)
+    assert.notEqual(runtime.requests.at(-1).payload.request_id, submitted.request_id)
+  } finally { context.app.unmount() }
+})
+
+test('刷新后首次查询即超时，从 422 响应恢复前期就绪、两期来源和后期公开原因', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let requestId
+  const before = {
+    status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'b'.repeat(64),
+    source: 'REUSED', task_status: 'SUCCEEDED',
+  }
+  const first = await mount(async payload => {
+    requestId = payload.request_id
+    return processingChange(payload, 'PREPARING', {
+      before, after: { status: 'PENDING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  })
+  try { await first.detect() } finally { first.app.unmount() }
+
+  const restored = await mount(undefined, {
+    selectInputs: false,
+    query: async () => {
+      throw new AxiosError('Request failed with status code 422', undefined, undefined, undefined, {
+        status: 422, headers: {}, data: {
+          code: 422, message: '识别执行失败', data: {
+            request_id: requestId, status: 'FAILED', phase: 'FAILED', retryable: true,
+            error_code: 'IDENTIFICATION_EXECUTION_FAILED',
+            periods: {
+              before,
+              after: {
+                status: 'TIMEOUT', source: 'CREATED', task_status: 'TIMEOUT',
+                failure: { code: 'TIMEOUT', message: '推理容器超过运行时限' },
+                reason: 'TIMEOUT: 推理容器超过运行时限',
+              },
+            },
+          },
+        },
+      })
+    },
+  })
+  try {
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${requestId}`],
+    ])
+    const progress = matrixProgress(restored.root)
+    assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+本次新建作业\s+分类超时\s+推理容器超过运行时限/)
+    const cards = nodes(restored.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.equal(cards[0].children[0].text, '本期分类结果已就绪。')
+    assert.equal(cards[1].children[0].text, '推理容器超过运行时限')
+    assert.equal(restored.detectButton().disabled, false)
+  } finally { restored.app.unmount() }
+})
+
+test('刷新后按原编号恢复，两期可独立展示不同的作业执行阶段', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const first = await mount(async payload => {
+    submitted = payload
+    return processingChange(payload, 'ENSURING_BEFORE', {
+      before: { status: 'PROCESSING', source: 'WAITING', task_status: 'QUEUED' },
+      after: { status: 'PENDING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  })
+  try {
+    await first.detect()
+    assert.match(matrixProgress(first.root), /变化前\s+等待已有作业\s+作业排队中/)
+  } finally { first.app.unmount() }
+
+  const restored = await mount(async () => { throw new Error('恢复任务时不应重新提交') }, {
+    selectInputs: false,
+    query: async () => processingChange(submitted, 'ENSURING_BEFORE', {
+      before: { status: 'PROCESSING', source: 'WAITING', task_status: 'RUNNING', execution_stage: 'PREPARING' },
+      after: { status: 'PENDING', source: 'CREATED', task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+    }),
+  })
+  try {
+    assert.match(matrixProgress(restored.root), /正在恢复上次未完成的变化分析/)
+    assert.doesNotMatch(matrixProgress(restored.root), /作业排队中|推理中/)
+    t.mock.timers.tick(1999)
+    await flush()
+    assert.equal(runtime.requests.length, 0)
+    t.mock.timers.tick(1)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    const progress = matrixProgress(restored.root)
+    assert.match(progress, /变化前\s+等待已有作业\s+作业运行中，正在准备推理资源/)
+    assert.match(progress, /变化后\s+本次新建作业\s+作业运行中，推理中/)
+  } finally { restored.app.unmount() }
+})
+
+test('暂缺来源时沿用本请求确认的来源，同一份分类结果在新请求中可显示不同来源', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  let queries = 0
+  const context = await mount(async payload => {
+    const result = completedChange(payload, 5000)
+    if (submitted !== undefined) {
+      result.periods.before.source = 'REUSED'
+      return result
+    }
+    submitted = payload
+    result.periods.before.source = 'CREATED'
+    return processingChange(payload, 'COMPUTING_MATRIX', result.periods)
+  }, {
+    query: async () => {
+      const result = completedChange(submitted, 5000)
+      return queries++ === 0
+        ? processingChange(submitted, 'GENERATING_ARTIFACTS', result.periods)
+        : result
+    },
+  })
+  try {
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+本次新建作业\s+分类结果已就绪/)
+
+    for (const phase of [/正在生成结果文件/, /变化分析已完成/]) {
+      t.mock.timers.tick(2000)
+      await flush()
+      const progress = matrixProgress(context.root)
+      assert.match(progress, phase)
+      assert.match(progress, /变化前\s+本次新建作业\s+分类结果已就绪/)
+    }
+
+    await context.detect()
+    assert.match(matrixProgress(context.root), /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.doesNotMatch(matrixProgress(context.root), /本次新建作业/)
+    assert.notEqual(runtime.requests[0].payload.request_id, runtime.requests.at(-1).payload.request_id)
+  } finally { context.app.unmount() }
+})
+
+test('分类矩阵全为对角项时提示零变化并展示成功结果，等面积空间互换时没有零变化提示', async () => {
+  const message = '检测完成，未发现变化（0 个图斑）'
+  for (const [swappedArea, expectsMessage] of [[0, true], [5000, false]]) {
+    const context = await mount(async payload => completedChange(payload, swappedArea))
+    try {
+      await context.detect()
+      const rendered = nodes(context.root)
+      assert.equal(rendered.some(node => typeof node.text === 'string' && node.text.trim() === message), expectsMessage)
+      assert.ok(rendered.some(node => node.tag === 'table'))
+      assert.ok(rendered.some(node => node.class === 'report-card'))
+      assert.deepEqual(runtime.messages, [])
+    } finally { context.app.unmount() }
+  }
+})
+
+test('分类对比完成后可从结果页选择和下载两种矢量格式', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  const formats = []
+  runtime.vector = async config => {
+    assert.equal(config.responseType, 'blob')
+    assert.equal(config.timeout, 1_800_000)
+    formats.push(config.params.format)
+    return new Blob(['saved vector'])
+  }
+  const downloads = []
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  try {
+    assert.ok(!nodes(context.root).some(node => node['aria-label'] === '矢量格式'))
+    await context.detect()
+    const select = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
+    assert.ok(select, '成功结果应提供矢量格式选择')
+    assert.deepEqual(nodes(select).filter(node => node.tag === 'option').map(node => node.text.trim()),
+      ['GeoPackage', 'Shapefile ZIP'])
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    assert.ok(button)
+    button.onClick()
+    await flush()
+    select.onChange({ target: { value: 'shp' } })
+    button.onClick()
+    await flush()
+    assert.deepEqual(formats, ['gpkg', 'shp'])
+    assert.deepEqual(downloads, ['classification-change-181.gpkg', 'classification-change-181.zip'])
+  } finally {
+    delete globalThis.document
+    context.app.unmount()
+  }
+})
+
+test('矢量导出超时显示中文提示并允许重试', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  runtime.vector = async () => {
+    throw Object.assign(new Error('timeout of 1800000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' })
+  }
+  try {
+    await context.detect()
+    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
+    await button.onClick()
+    await flush()
+    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /矢量导出超时.*稍后重试/)
+    assert.equal(button.disabled, false)
+  } finally { context.app.unmount() }
+})
+
+const unavailableHint = '服务暂时不可用，请稍后重试'
+const upstreamDetail = 'Upstream failed: /srv/private/result.tif'
+const publicReason = '矢量导出服务暂时暂停，请稍后重试'
+
+for (const [name, status, body, contentType, expected] of [
+  ['HTML 代理错误', 502, `<html>${upstreamDetail}</html>`, 'text/html', unavailableHint],
+  ['JSON 代理错误', 502, JSON.stringify({ message: upstreamDetail }),
+    'application/json', unavailableHint],
+  ['响应码与请求状态不符', 502, JSON.stringify({ code: 500, message: upstreamDetail }),
+    'application/json', unavailableHint],
+  ['后端公开原因', 503, JSON.stringify({ code: 503, message: publicReason, data: null }),
+    'application/json', publicReason],
+]) {
+  test(`矢量导出只在操作旁显示可公开的提示（${name}）`, async () => {
+    const context = await mount(async payload => completedChange(payload, 5000))
+    runtime.vector = async config => {
+      throw new AxiosError(upstreamDetail, undefined, config, undefined, {
+        status, headers: {}, config, data: new Blob([body], { type: contentType }),
+      })
+    }
+    try {
+      await context.detect()
+      const button = nodes(context.root).find(node =>
+        node.tag === 'button' && node.text.trim() === '导出矢量')
+      await button.onClick()
+      await flush()
+      const alerts = nodes(context.root).filter(node => node.role === 'alert')
+        .map(node => node.text)
+      assert.deepEqual(alerts, [expected])
+      assert.deepEqual(runtime.messages, [])
+      assert.equal(button.disabled, false)
+    } finally { context.app.unmount() }
+  })
+}
+
+test('矢量导出断网时提供重试提示，主动取消时保持安静', async () => {
+  const context = await mount(async payload => completedChange(payload, 5000))
+  try {
+    await context.detect()
+    const button = nodes(context.root).find(node =>
+      node.tag === 'button' && node.text.trim() === '导出矢量')
+    const alerts = () => nodes(context.root).filter(node => node.role === 'alert')
+      .map(node => node.text)
+    runtime.vector = async () => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK) }
+    await button.onClick()
+    await flush()
+    assert.deepEqual(alerts(), ['网络连接失败，请检查网络后重试'])
+
+    runtime.vector = async () => { throw new CanceledError() }
+    await button.onClick()
+    await flush()
+    assert.deepEqual(alerts(), [])
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(button.disabled, false)
+  } finally { context.app.unmount() }
+})
+
+test('开始检测收到 503 后弹出服务端原因，同时保留面板中的错误信息', async () => {
+  const context = await mount(async () => { throw unavailable() })
+  try {
+    await context.detect()
+    assert.ok(nodes(context.root).some(node => node.text === reason))
+    assert.deepEqual(runtime.messages, [reason])
+    const cards = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.equal(cards.length, 2)
+    for (const card of cards) {
+      assert.equal(card.loading, false, '任务已失败，两期面积面板都必须停止加载')
+      assert.ok(nodes(card).some(node => node.text === reason))
+    }
+    const periodPanels = nodes(context.root).filter(node => node.class === 'period-panel')
+    for (const panel of periodPanels) {
+      assert.equal(nodes(panel).find(node => node.tag === 'el-button').disabled, true)
+    }
+    await context.setUnit('m2')
+    assert.deepEqual(runtime.messages, [reason], '切换单位不重复弹出同一次失败')
+    await context.detect()
+    assert.deepEqual(runtime.messages, [reason, reason], '再次提交失败仍须提示')
+  } finally { context.app.unmount() }
+})
+
+test('提交超时立即按原编号确认，404 后用户可以继续查询同一个任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const confirmation = Promise.withResolvers()
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' }
+  }, { query: () => confirmation.promise })
+  try {
+    await context.detect()
+    const requestUrl = `/change-results/${submitted.request_id}`
+    const requests = () => runtime.requests.map(({ method, url }) => [method, url])
+    const status = () => nodes(context.root).find(node => node.class === 'matrix-status')
+    const text = root => nodes(root).map(node => node.text || '').join(' ')
+    assert.equal(runtime.requests[0].config.timeout, 15_000)
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
+    assert.match(text(status()), /提交超时.*受理状态未确认/)
+    assert.notEqual(status().loading, true, '查询提示须可见')
+    assert.equal(context.detectButton().disabled, true)
+
+    confirmation.reject({ isAxiosError: true, response: { status: 404 } })
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    assert.match(text(status()), /旧任务可能仍在运行/)
+    assert.notEqual(status().loading, true)
+    const periods = nodes(context.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(periods.map(card => card.loading), [false, false])
+    assert.equal(context.detectButton().disabled, false)
+    assert.match(text(context.detectButton()), /重新提交/)
+    assert.deepEqual(runtime.messages, [])
+
+    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
+    modelSelect['onUpdate:modelValue'](10)
+    await flush()
+    assert.match(text(status()), /暂未查到任务.*仍未确认/)
+    assert.match(text(context.detectButton()), /重新提交/)
+
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
+
+    runtime.query = async () => completedChange(submitted, 5000)
+    const continueButton = nodes(context.root).find(node => node.tag === 'el-button' && text(node).trim() === '继续查询')
+    continueButton.onClick()
+    await flush()
+    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl], ['GET', requestUrl]])
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('暂停后用户可主动重新提交，使用新编号和原输入', async () => {
+  const context = await mount(async () => {
+    throw { isAxiosError: true, response: { status: 504 } }
+  }, { query: async () => { throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' } } })
+  try {
+    await context.detect()
+    const [{ payload: first }, confirmation] = runtime.requests
+    assert.equal(confirmation.url, `/change-results/${first.request_id}`)
+    assert.match(nodes(context.root).map(node => node.text || '').join(' '), /查询超时/)
+    runtime.create = async payload => completedChange(payload, 5000)
+    await context.detect()
+    const { request_id: secondId, ...secondInputs } = runtime.requests[2].payload
+    assert.notEqual(secondId, first.request_id)
+    assert.equal(runtime.requests.length, 3)
+    assert.deepEqual(secondInputs, { before_image_id: 1, after_image_id: 2, model_id: 10 })
+    assert.equal(runtime.requests[2].url, '/change-results')
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('换图后忽略旧请求的迟到失败，不弹出过期提示', async () => {
+  const pending = Promise.withResolvers()
+  const context = await mount(() => pending.promise)
+  try {
+    await context.detect()
+    runtime.selectors[1]({ id: 3, image_name: '新的变化后' })
+    await flush()
+    assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
+    const periodPanels = nodes(context.root).filter(node => node.class === 'period-panel')
+    assert.deepEqual(periodPanels.map(panel => nodes(panel).find(node => node.tag === 'el-button').disabled), [true, true])
+    pending.reject(unavailable())
+    await flush()
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(nodes(context.root).some(node => node.text === reason), false)
+  } finally { context.app.unmount() }
+})
+
+test('换账号立即清空原选择，丢弃旧账号迟到的成功结果', async () => {
+  const pending = Promise.withResolvers()
+  const context = await mount(payload => pending.promise.then(() => completedChange(payload, 5000)))
+  try {
+    await context.detect()
+    runtime.user.userInfo = { id: 8 }
+    await flush()
+    assert.equal(context.detectButton().disabled, true)
+    assert.equal(nodes(context.root).filter(node => node.text === '尚未选择影像').length, 2)
+    pending.resolve()
+    await flush()
+    assert.equal(nodes(context.root).some(node => node.class === 'report-card'), false)
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    assert.deepEqual(runtime.messages, [])
+  } finally { context.app.unmount() }
+})
+
+test('202 重放失败任务显示服务端逐期错误，重试使用原任务端点和新编号', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return {
+      ...completedChange(payload, 5000),
+      status: 'FAILED', phase: 'FAILED',
+      error_message: '识别执行失败',
+      error_code: 'IDENTIFICATION_EXECUTION_FAILED',
+      error_data: { retryable: true, periods: { after: { status: 'FAILED', reason: '模型推理失败' } } },
+    }
+  }, {
+    retry: async (_url, payload) => completedChange({ ...submitted, ...payload }, 5000),
+  })
+  try {
+    await context.detect()
+    assert.deepEqual(runtime.messages, ['识别执行失败'])
+    const pageText = nodes(context.root).map(node => node.text || '').join(' ')
+    assert.match(matrixProgress(context.root), /变化后\s+分类失败\s+模型推理失败/)
+    assert.match(pageText, /重试任务/)
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+
+    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    await flush()
+    await context.detect()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['POST', `/change-results/${submitted.request_id}/retry`],
+    ])
+    assert.deepEqual(Object.keys(runtime.requests[1].payload), ['request_id'])
+    assert.notEqual(runtime.requests[1].payload.request_id, submitted.request_id)
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('离开缓存页面时停止查询，返回后恢复运行中的原任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return { ...completedChange(payload, 5000), status: 'PROCESSING', phase: 'PREPARING' }
+  }, { cached: true, query: async () => completedChange(submitted, 5000) })
+  try {
+    await context.detect()
+    await context.setActive(false)
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    await context.setActive(true)
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    assert.ok(nodes(context.root).some(node => node.class === 'report-card'))
+
+    await context.setActive(false)
+    await context.setActive(true)
+    assert.ok(nodes(context.root).some(node => node.class === 'report-card'))
+    assert.equal(runtime.requests.length, 2)
+  } finally { context.app.unmount() }
+})

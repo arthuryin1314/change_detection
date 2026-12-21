@@ -1,22 +1,16 @@
-import databaseRouter from './database'
-import changeDetectionRouter from './changeDetection'
-import statisticRouter from './statistic'
-import modelDatabaseRouter from './modelDatabase'
-import userManagementRouter from './userManagement'
 import type { RouteRecordRaw } from 'vue-router'
+import imageRoute from './image'
+import analysisRoute from './analysis'
+import statisticsRoute from './statistics'
+import modelRoute from './model'
+import userManagementRoute from './userManagement'
 
-const layoutRouter = {
-  path:'/',
-  component:()=>import('@/views/layout/index.vue'),
-  name:'Layout',
+const layoutRoute = {
+  path: '/',
+  component: () => import('@/views/layout/index.vue'),
+  name: 'Layout',
   redirect: '/database',
-  children:[
-    databaseRouter,
-    changeDetectionRouter,
-    statisticRouter,
-    modelDatabaseRouter,
-    userManagementRouter,
-  ]
+  children: [imageRoute, analysisRoute, statisticsRoute, modelRoute, userManagementRoute],
 } satisfies RouteRecordRaw
 
-export default layoutRouter
+export default layoutRoute

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
-import { queryImages } from '@/api/images'
-import type { ImageQuery, ImageRecord } from '@/types/image'
+import { onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
+import { queryImages } from '@/api/image/catalog'
+import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
+import { useImageCatalogStore } from '@/stores/imageCatalog'
+import type { ImageQuery, ImageRecord } from '@/types/image/catalog'
 
 defineOptions({
   name: 'ImageSelectionTable',
@@ -14,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [image: ImageRecord]
 }>()
+const catalog = useImageCatalogStore()
 
 const tableData = ref<ImageRecord[]>([])
 const total = shallowRef(0)
@@ -24,16 +27,19 @@ const pagination = reactive({
 })
 let requestSeq = 0
 
-async function fetchImageList(params: ImageQuery): Promise<void> {
+async function fetchImageList(params: ImageQuery): Promise<boolean> {
   const currentRequestSeq = ++requestSeq
   isLoading.value = true
   try {
     const page = await queryImages(params)
-    if (currentRequestSeq !== requestSeq) return
+    if (currentRequestSeq !== requestSeq) return false
     tableData.value = page.items
     total.value = page.total
+    return true
   } catch {
     // request 层已展示 API 错误。
+    if (currentRequestSeq === requestSeq) tableData.value = []
+    return false
   } finally {
     if (currentRequestSeq === requestSeq) isLoading.value = false
   }
@@ -45,6 +51,7 @@ async function handlePageChange(page: number): Promise<void> {
 }
 
 function handleRowClick(row: ImageRecord): void {
+  if (isLoading.value || catalog.changes.get(row.id)?.kind === 'deleted') return
   emit('select', row)
 }
 
@@ -52,9 +59,7 @@ function rowClassName(data: { row: ImageRecord; rowIndex: number }): string {
   return data.row.id === props.selectedImageId ? 'image-row-selected' : ''
 }
 
-onMounted(() => {
-  void fetchImageList({ ...pagination })
-})
+useImageCatalogRefresh(() => fetchImageList({ ...pagination }))
 
 onBeforeUnmount(() => {
   requestSeq += 1

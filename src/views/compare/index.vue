@@ -13,10 +13,11 @@ import MapTools from '@/components/map/MapTools.vue'
 import {
   DEFAULT_CENTER,
   DEFAULT_ZOOM,
-} from '@/components/map/openlayers'
-import type { ImageRecord } from '@/types/image'
+} from '@/utils/map/openlayers'
+import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
+import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 
 defineOptions({
   name: 'CompareIndexView',
@@ -69,22 +70,30 @@ function handleMapDestroyed(side: CompareSide): void {
 }
 
 function selectedImageId(side: CompareSide): number | null {
-  const image = side === 'left'
-    ? sessionView.value.left.selectedImage
-    : sessionView.value.right.selectedImage
-  return image === null ? null : image.id
+  return sessionView.value[side].selectedImage?.id ?? null
 }
 
 function imageTitle(image: ImageRecord | null): string {
   return image === null ? '未选择图像' : image.image_name
 }
 
-function handleImageSelected(side: CompareSide, image: ImageRecord): void {
+function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
   try {
     session.selectImage(side, image)
   } catch (error) {
     showSessionError(error, '所选影像缺少有效的 WMS 配置')
   }
+}
+
+const acceptSelection = useImageCatalogSelection(
+  ['left', 'right'],
+  side => sessionView.value[side].selectedImage,
+  handleImageSelected,
+)
+
+function selectImage(side: CompareSide, image: ImageRecord): void {
+  handleImageSelected(side, image)
+  acceptSelection(image)
 }
 
 function updateWipeRatio(event: PointerEvent): void {
@@ -200,7 +209,7 @@ onBeforeUnmount(() => {
         </div>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('left')"
-          @select="(image) => handleImageSelected('left', image)"
+          @select="(image) => selectImage('left', image)"
         />
       </div>
     </div>
@@ -236,7 +245,7 @@ onBeforeUnmount(() => {
         </div>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('right')"
-          @select="(image) => handleImageSelected('right', image)"
+          @select="(image) => selectImage('right', image)"
         />
       </div>
     </div>

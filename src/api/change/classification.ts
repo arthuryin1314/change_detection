@@ -1,0 +1,152 @@
+import type { AreaUnit } from '@/types/common'
+import request from '@/utils/http/request'
+import { exportResultVector } from '@/api/result/vectorExport'
+import type { VectorExportFormat } from '@/types/result/vectorExport'
+import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import type {
+  ChangeHistoryDeletionId,
+  ChangeHistoryPage,
+  ChangeHistoryDetail,
+  ChangeHistoryMode,
+  ChangeResultDetail,
+  ChangeResultReference,
+  CreateChangeResultPayload,
+  RetryChangeResultPayload,
+  ChangeResultArtifacts,
+} from '@/types/change/classification'
+
+export function listChangeHistory(
+  page: number,
+  pageSize: number,
+  mode: ChangeHistoryMode | null,
+): Promise<ChangeHistoryPage> {
+  return request.get<ChangeHistoryPage>('/change-results/history/unified', {
+    params: { page, page_size: pageSize, mode },
+    silentError: true,
+  })
+}
+
+export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail> {
+  return request.get<ChangeHistoryDetail>(`/change-results/history/${resultId}`, {
+    silentError: true,
+  })
+}
+
+export function previewChangeHistoryDeletion(
+  resultIds: ChangeHistoryDeletionId[],
+): Promise<HistoryDeletionPreview<ChangeHistoryDeletionId>> {
+  return request.post<HistoryDeletionPreview<ChangeHistoryDeletionId>>('/change-results/history/delete-preview', {
+    result_ids: resultIds,
+  }, { silentError: true })
+}
+
+export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<ChangeHistoryDeletionId>> {
+  return request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
+    confirmation_token: token,
+  }, { silentError: true })
+}
+
+export function exportClassificationChangeVector(
+  resultId: number,
+  format: VectorExportFormat,
+  signal: AbortSignal,
+): Promise<Blob> {
+  return exportResultVector(`/change-results/history/${resultId}/vector`, format, signal)
+}
+
+export function createChangeResult(
+  data: CreateChangeResultPayload,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.post<ChangeResultDetail | ChangeResultReference>('/change-results', data, {
+    timeout: 15000,
+    silentError: true,
+  })
+}
+
+export function retryChangeResult(
+  requestId: string,
+  data: RetryChangeResultPayload,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.post<ChangeResultDetail | ChangeResultReference>(
+    `/change-results/${requestId}/retry`,
+    data,
+    {
+      timeout: 15000,
+      silentError: true,
+    },
+  )
+}
+
+export function getChangeResult(
+  requestId: string,
+): Promise<ChangeResultDetail | ChangeResultReference> {
+  return request.get<ChangeResultDetail | ChangeResultReference>(`/change-results/${requestId}`, {
+    silentError: true,
+  })
+}
+
+export function getChangeReport(resultId: number, unit: AreaUnit, signal?: AbortSignal): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
+    params: { unit },
+    responseType: 'blob',
+    timeout: 120000,
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifacts(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<ChangeResultArtifacts | null> {
+  return request.get<ChangeResultArtifacts | null>(`/change-results/${requestId}/artifacts`, {
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultArtifact(
+  requestId: string,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeResultDownloadZip(
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/${requestId}/download.zip`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryArtifact(
+  resultId: number,
+  artifactName: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/artifacts/${artifactName}`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}
+
+export function getChangeHistoryDownloadZip(
+  resultId: number,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/change-results/history/${resultId}/download.zip`, {
+    responseType: 'blob',
+    signal,
+    silentError: true,
+  })
+}

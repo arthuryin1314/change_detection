@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 
 import 'axios'
-import 'vue-router'
 
 declare module 'axios' {
   // Must match AxiosRequestConfig's upstream generic declaration exactly.
@@ -9,13 +8,6 @@ declare module 'axios' {
   interface AxiosRequestConfig<D = any> {
     silentError?: boolean
     anonymous?: boolean
-  }
-}
-
-declare module 'vue-router' {
-  interface RouteMeta {
-    title?: string
-    keepAlive?: boolean
-    componentName?: string
+    sessionVersion?: number
   }
 }

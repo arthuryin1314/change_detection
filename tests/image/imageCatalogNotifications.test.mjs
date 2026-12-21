@@ -1,0 +1,199 @@
+/* eslint vue/one-component-per-file: "off" -- Integration test with local UI stubs. */
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { setImmediate as settle } from 'node:timers/promises'
+import axios from 'axios'
+import { createPinia } from 'pinia'
+import { defineComponent, h, KeepAlive, shallowRef } from 'vue'
+import { compileTestComponent, createTestServer } from '../support/vite.mjs'
+import { renderer } from '../support/vueRenderer.mjs'
+
+const server = await createTestServer({
+  server: { hmr: false },
+  plugins: [{
+    name: 'image-catalog-notification-test',
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) {
+        return '\0catalog-test-router'
+      }
+    },
+    load(id) {
+      if (id === '\0catalog-test-router') return 'export default { replace: async () => {} }'
+      if (id.endsWith('.vue')) return compileTestComponent(id, 'catalog-notifications')
+    },
+  }],
+})
+const originalAdapter = axios.defaults.adapter
+let respond
+axios.defaults.adapter = config => respond(config)
+const api = await server.ssrLoadModule('/src/api/image/catalog.ts')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { default: Table } = await server.ssrLoadModule(
+  '/src/components/image/ImageSelectionTable.vue',
+)
+const { default: Management } = await server.ssrLoadModule(
+  '/src/views/image/components/ImageCatalog.vue',
+)
+
+after(async () => {
+  axios.defaults.adapter = originalAdapter
+  await server.close()
+})
+
+function reply(config, data) {
+  return { config, status: 200, data: { code: 200, data } }
+}
+
+function page(params, items) {
+  return { ...params, items, total: 12, totalPages: 3 }
+}
+
+function descendants(node, tag) {
+  return (node.children ?? []).flatMap(child => [
+    ...(child.tag === tag ? [child] : []), ...descendants(child, tag),
+  ])
+}
+
+function mount({ management = false } = {}) {
+  const showCached = shallowRef(true)
+  const selected = shallowRef(42)
+  const cachePage = defineComponent({
+    setup: () => () => h(Table, { selectedImageId: selected.value }),
+  })
+  const otherPage = defineComponent({ setup: () => () => h('div') })
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  const firstUser = { id: 1, username: 'first' }
+  users.startSession({ token: 'first', userInfo: firstUser }, users.sessionVersion)
+  const root = { children: [] }
+  const content = defineComponent({
+    setup: () => () => [h(Table, { selectedImageId: null }), h(KeepAlive, null, {
+      default: () => h(showCached.value ? cachePage : otherPage),
+    }), management ? h(Management) : null],
+  })
+  const app = renderer.createApp(defineComponent({
+    setup: () => () => users.token ? h(content, { key: users.sessionVersion }) : null,
+  }))
+  app.use(pinia)
+  const ui = ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard']
+  for (const name of ui) {
+    app.component(name, defineComponent({ setup: (_, { attrs, slots }) => () => h(name, attrs,
+      name === 'ElCard' || name === 'ElTable' ? slots.default?.() : [],
+    ) }))
+  }
+  app.directive('loading', {})
+  app.mount(root)
+  return { app, root, showCached, users }
+}
+
+test('成功增删改使活跃列表取新数据，缓存列表激活后保留独立分页和选择', async () => {
+  const queries = []
+  const existing = { id: 42, image_name: '原名称' }
+  let records = [existing]
+  respond = async config => {
+    if (config.method !== 'get') return reply(config, { id: config.method === 'put' ? 42 : 51 })
+    queries.push(config.params.page)
+    return reply(config, page(config.params, records))
+  }
+  const { app, root, showCached } = mount()
+  try {
+    await settle()
+    descendants(root, 'ElPagination')[1].onCurrentChange(2)
+    await settle()
+    showCached.value = false
+    await settle()
+    queries.length = 0
+
+    const added = { id: 51, image_name: '上传影像' }
+    records = [existing, added]
+    await api.createImage(new FormData())
+    await settle()
+    assert.deepEqual(descendants(root, 'ElTable')[0].data, [existing, added])
+
+    const edited = { ...existing, image_name: '修改后名称' }
+    records = [edited, added]
+    await api.updateImage(42, new FormData())
+    await settle()
+    assert.deepEqual(descendants(root, 'ElTable')[0].data, [edited, added])
+
+    records = [edited]
+    await api.deleteImage(51)
+    await settle()
+    assert.deepEqual(descendants(root, 'ElTable')[0].data, [edited])
+    assert.deepEqual(queries, [1, 1, 1])
+
+    showCached.value = true
+    await settle()
+    assert.deepEqual(queries, [1, 1, 1, 2])
+    const cached = descendants(root, 'ElTable')[1]
+    assert.deepEqual(cached.data, [edited])
+    assert.equal(cached['row-class-name']({ row: edited }), 'image-row-selected')
+
+    showCached.value = false
+    await settle()
+    showCached.value = true
+    await settle()
+    assert.deepEqual(queries, [1, 1, 1, 2])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('数据管理影像变更后按当前关键词和页码重查', async () => {
+  const queries = []
+  respond = async config => {
+    if (config.method === 'put') return reply(config, { id: 7 })
+    if (config.params.pageSize === 10) queries.push(config.params)
+    return reply(config, page(config.params, []))
+  }
+  const { app, root } = mount({ management: true })
+  try {
+    await settle()
+    descendants(root, 'ElInput')[0].onInput('湿地')
+    await new Promise(resolve => setTimeout(resolve, 420))
+    descendants(root, 'ElPagination').at(-1).onCurrentChange(2)
+    await settle()
+    assert.deepEqual(queries.at(-1), { page: 2, pageSize: 10, keyword: '湿地' })
+    const beforeEdit = queries.length
+    await api.updateImage(7, new FormData())
+    await settle()
+    assert.deepEqual(queries.slice(beforeEdit), [{ page: 2, pageSize: 10, keyword: '湿地' }])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('切换账号后旧读取和旧写入回包不能覆盖新列表或触发重查', async () => {
+  const oldRead = Promise.withResolvers()
+  const oldWrite = Promise.withResolvers()
+  let nextReads = 0
+  const newRecord = { id: 58, image_name: '账号二的影像' }
+  respond = async config => {
+    if (config.headers.Authorization === 'Bearer first') {
+      return config.method === 'get'
+        ? reply(config, page(config.params, await oldRead.promise))
+        : reply(config, await oldWrite.promise)
+    }
+    assert.equal(config.headers.Authorization, 'Bearer next')
+    nextReads++
+    return reply(config, page(config.params, [newRecord]))
+  }
+  const { app, root, users } = mount()
+  try {
+    const staleWrite = assert.rejects(api.updateImage(7, new FormData()), axios.isCancel)
+    const nextUser = { id: 2, username: 'next' }
+    users.startSession({ token: 'next', userInfo: nextUser }, users.sessionVersion)
+    await settle()
+    assert.equal(nextReads, 2)
+    oldRead.resolve([{ id: 7, image_name: '账号一的旧影像' }])
+    oldWrite.resolve({ id: 7 })
+    await staleWrite
+    await settle()
+    assert.equal(nextReads, 2)
+    const rows = descendants(root, 'ElTable').map(table => table.data)
+    assert.deepEqual(rows, [[newRecord], [newRecord]])
+  } finally {
+    app.unmount()
+  }
+})

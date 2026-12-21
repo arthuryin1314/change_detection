@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { ResultSourceSnapshot } from '@/types/identification/results'
+
+const props = defineProps<{
+  title: string
+  source: ResultSourceSnapshot | null | undefined
+  imageId: number | null
+  imageVersion: string
+  modelVersion?: string
+  pipelineVersion?: string
+  schemeVersion?: string
+}>()
+
+const emit = defineEmits<{
+  openImage: [imageId: number, expectedSha256: string]
+}>()
+
+function sourceName(value: string | null): string {
+  return value === null ? '历史名称未记录' : value
+}
+
+const resolvedImageId = computed(() => (
+  props.source === null || props.source === undefined
+    ? props.imageId
+    : props.source.image.id
+))
+</script>
+
+<template>
+  <section class="source-summary">
+    <h3>{{ title }}</h3>
+    <dl v-if="source !== null && source !== undefined">
+      <div>
+        <dt>影像</dt>
+        <dd>{{ sourceName(source.image.name) }}</dd>
+        <small>ID {{ source.image.id }}</small>
+      </div>
+      <div>
+        <dt>模型</dt>
+        <dd>{{ sourceName(source.model.name) }}</dd>
+        <small>ID {{ source.model.id }}</small>
+      </div>
+      <div v-if="source.model.version !== undefined">
+        <dt>生产版本</dt>
+        <dd>{{ source.model.version }}</dd>
+        <small>版本 ID {{ source.model.version_id }}</small>
+      </div>
+      <div v-if="source.model.image_digest !== undefined">
+        <dt>镜像摘要</dt>
+        <dd>{{ source.model.image_digest }}</dd>
+      </div>
+      <div v-if="source.model.code_config_sha256 !== undefined">
+        <dt>代码／配置哈希</dt>
+        <dd>{{ source.model.code_config_sha256 }}</dd>
+      </div>
+    </dl>
+    <p v-else>
+      历史名称未记录
+    </p>
+    <el-button
+      v-if="resolvedImageId !== null"
+      class="open-image"
+      text
+      type="primary"
+      @click="emit('openImage', resolvedImageId, imageVersion)"
+    >
+      打开源影像
+    </el-button>
+    <dl
+      v-if="modelVersion !== undefined || pipelineVersion !== undefined || schemeVersion !== undefined"
+      class="version-list"
+    >
+      <div>
+        <dt>影像内容版本</dt>
+        <dd>{{ imageVersion }}</dd>
+      </div>
+      <div v-if="modelVersion !== undefined">
+        <dt>模型权重版本</dt>
+        <dd>{{ modelVersion }}</dd>
+      </div>
+      <div v-if="pipelineVersion !== undefined">
+        <dt>推理流水线</dt>
+        <dd>{{ pipelineVersion }}</dd>
+      </div>
+      <div v-if="schemeVersion !== undefined">
+        <dt>分类方案</dt>
+        <dd>{{ schemeVersion }}</dd>
+      </div>
+    </dl>
+  </section>
+</template>
+
+<style scoped>
+.source-summary {
+  padding: 16px;
+  border: 1px solid #e5eaf1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+h3,
+dl,
+dd,
+p {
+  margin: 0;
+}
+
+h3 {
+  color: #172033;
+  font-size: 15px;
+}
+
+dl {
+  display: grid;
+  margin-top: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.version-list {
+  padding-top: 12px;
+  border-top: 1px solid #e5eaf1;
+  grid-template-columns: 1fr;
+}
+
+.version-list dd {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+dt,
+small,
+p {
+  color: #667085;
+  font-size: 12px;
+}
+
+dd {
+  margin-top: 3px;
+  color: #344054;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+small {
+  display: block;
+  margin-top: 2px;
+}
+
+.open-image {
+  height: auto;
+  margin-top: 5px;
+  padding: 0;
+}
+
+p {
+  margin-top: 12px;
+}
+</style>

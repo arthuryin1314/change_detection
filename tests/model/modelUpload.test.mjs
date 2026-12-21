@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mount, runtime, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+
+function mockNavigator(context, navigator) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator })
+  context.after(() => {
+    if (original === undefined) delete globalThis.navigator
+    else Object.defineProperty(globalThis, 'navigator', original)
+  })
+}
+
+test('管理员上传新模型包，提交文件与目录信息并在完成后刷新目录', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('上传模型 C')
+    const file = new File(['zip'], 'model.zip', { type: 'application/zip' })
+    nodes(root).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [file] } })
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.equal(runtime.uploads.length, 1)
+    const { url, payload, config } = runtime.uploads[0]
+    assert.equal(url, '/models/upload')
+    assert.equal(payload.get('model_name'), '上传模型 C')
+    assert.equal(payload.get('file').name, 'model.zip')
+    assert.equal(payload.has('model_id'), false)
+    assert.equal(config.timeout, 600_000)
+    assert.equal(runtime.queries.length, 2)
+    assert.ok(textOf(root).includes('上传完成'))
+    assert.ok(textOf(root).includes('后台 Worker'))
+    assert.equal(nodes(root).some(node => node.loading === true), false)
+  } finally { app.unmount() }
+})
+
+test('两种上传入口的打包说明默认收起、可互斥展开，已选文件仍可上传', async () => {
+  for (const entry of ['上传模型', '追加版本']) {
+    const { app, root } = await mount(true)
+    try {
+      button(root, entry).onClick()
+      await flush()
+      if (entry === '上传模型') {
+        nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
+      }
+      const file = new File(['zip'], 'model.zip', { type: 'application/zip' })
+      nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({ target: { files: [file] } })
+
+      const guide = button(root, '打包说明')
+      assert.ok(guide)
+      assert.equal(guide['aria-expanded'], false)
+      guide.onClick()
+      await flush()
+      assert.equal(guide['aria-expanded'], true)
+      const agent = button(root, '使用 Agent 打包')
+      const manual = button(root, '手工打包')
+      assert.ok(agent && manual)
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], false)
+      assert.equal(button(root, '复制提示词'), undefined)
+      assert.ok(!textOf(root).includes('第一步：新建一个打包文件夹'))
+
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], true)
+      assert.equal(manual['aria-expanded'], false)
+      assert.ok(button(root, '复制提示词'))
+      manual.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], true)
+      assert.equal(button(root, '复制提示词'), undefined)
+      assert.ok(textOf(root).includes('第一步：新建一个打包文件夹'))
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], true)
+      assert.equal(manual['aria-expanded'], false)
+      agent.onClick()
+      await flush()
+      assert.equal(agent['aria-expanded'], false)
+      assert.equal(manual['aria-expanded'], false)
+
+      guide.onClick()
+      await flush()
+      assert.equal(guide['aria-expanded'], false)
+      assert.ok(!textOf(root).includes('手工打包'))
+
+      button(root, '开始上传').onClick()
+      await flush()
+      assert.equal(runtime.uploads[0].payload.get('file').name, 'model.zip')
+    } finally { app.unmount() }
+  }
+})
+
+test('两种上传入口都把显示的完整 Agent 提示词复制到剪贴板', async context => {
+  const clipboard = []
+  mockNavigator(context, { clipboard: { async writeText(text) { clipboard.push(text) } } })
+  for (const entry of ['上传模型', '追加版本']) {
+    const { app, root } = await mount(true)
+    try {
+      button(root, entry).onClick()
+      await flush()
+      button(root, '打包说明').onClick()
+      await flush()
+      button(root, '使用 Agent 打包').onClick()
+      await flush()
+      const copy = button(root, '复制提示词')
+      assert.ok(copy)
+      const prompt = nodes(root).find(node => node['aria-label'] === 'Agent 提示词')
+      assert.ok(prompt.value)
+      copy.onClick()
+      await flush()
+      assert.equal(clipboard.at(-1), prompt.value)
+      assert.ok(nodes(root).some(node => node.role === 'status' && textOf(node) === '提示词已复制'))
+    } finally { app.unmount() }
+  }
+  assert.equal(clipboard.length, 2)
+  assert.equal(clipboard[0], clipboard[1])
+})
+
+test('剪贴板不可用或拒绝写入时，提示手动复制并保留完整提示词', async context => {
+  const navigator = {}
+  mockNavigator(context, navigator)
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    button(root, '使用 Agent 打包').onClick()
+    await flush()
+    const prompt = nodes(root).find(node => node['aria-label'] === 'Agent 提示词').value
+    for (const clipboard of [undefined, { async writeText() { throw new Error('Permission denied') } }]) {
+      navigator.clipboard = clipboard
+      await assert.doesNotReject(button(root, '复制提示词').onClick())
+      await flush()
+      assert.ok(nodes(root).some(node => node.role === 'status' && textOf(node).includes('手动复制')))
+      assert.equal(nodes(root).find(node => node['aria-label'] === 'Agent 提示词').value, prompt)
+    }
+  } finally { app.unmount() }
+})
+
+test('手工教程的第三步和第四步之间可查看两个配置示例', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    button(root, '手工打包').onClick()
+    await flush()
+    const tutorial = textOf(root)
+    const start = tutorial.indexOf('第三步：填写模型说明和环境依赖')
+    const end = tutorial.indexOf('第四步：让平台能够调用模型')
+    const examples = tutorial.slice(start, end)
+    assert.ok(examples.includes('单期地物识别示例'))
+    assert.ok(examples.includes('双时相变化检测示例'))
+  } finally { app.unmount() }
+})
+
+test('手工教程末尾可下载完整的 LCD-Net 1.1.0 示例', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    button(root, '打包说明').onClick()
+    await flush()
+    assert.equal(nodes(root).some(node => node.tag === 'a' && node.download === 'lcd-net-1.1.0.zip'), false)
+    button(root, '手工打包').onClick()
+    await flush()
+    const tutorial = nodes(root)
+    const lastStep = tutorial.findIndex(node => node.tag === 'h4' && textOf(node) === '第七步：检查后上传')
+    const link = tutorial.slice(lastStep + 1).find(node => node.tag === 'a' && node.download === 'lcd-net-1.1.0.zip')
+    assert.ok(lastStep >= 0 && link)
+    assert.equal(link.href, '/model-package-examples/lcd-net-1.1.0.zip')
+  } finally { app.unmount() }
+})
+
+test('缺失文件和名称不合法时保留可操作表单，不发送上传请求', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('请选择模型 ZIP 文件'))
+    assert.equal(button(root, '重试上传').disabled, false)
+    nodes(root).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    await flush()
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('模型名称长度为 2 到 40 个字符'))
+    assert.equal(runtime.uploads.length, 0)
+    assert.equal(button(root, '重试上传').loading, false)
+  } finally { app.unmount() }
+})
+
+test('上传与编辑目录信息遵守一致的名称、描述和标签规则，修正后规范化提交', async () => {
+  for (const mode of ['upload', 'edit']) {
+    const { app, root } = await mount(true)
+    try {
+      button(root, mode === 'upload' ? '上传模型' : '编辑').onClick()
+      await flush()
+      const name = nodes(root).find(node => node['aria-label'] === '模型名称')
+      const description = nodes(root).find(node => node['aria-label'] === '模型描述')
+      const tags = nodes(root).find(node => node['aria-label'] === '模型标签')
+      if (mode === 'upload') {
+        nodes(root).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+      }
+      for (const invalid of [
+        { name: ' ', description: '', tags: '', message: '模型名称长度为 2 到 40 个字符' },
+        { name: '模'.repeat(41), description: '', tags: '', message: '模型名称长度为 2 到 40 个字符' },
+        { name: '模型 C', description: '描'.repeat(201), tags: '', message: '描述不超过 200 字' },
+        { name: '模型 C', description: '', tags: '标'.repeat(41), message: '每个标签不超过 40 字' },
+        { name: '模型 C', description: '', tags: Array.from({ length: 21 }, (_, i) => `标签${i}`).join(','), message: '最多 20 个标签' },
+      ]) {
+        name['onUpdate:modelValue'](invalid.name)
+        description['onUpdate:modelValue'](invalid.description)
+        tags['onUpdate:modelValue'](invalid.tags)
+        const submit = mode === 'edit' ? button(root, '保存') : button(root, '开始上传') || button(root, '重试上传')
+        submit.onClick()
+        await flush()
+        assert.ok(textOf(root).includes(invalid.message), `${mode}: ${invalid.message}`)
+        assert.equal(runtime.uploads.length + runtime.updates.length, 0)
+        assert.equal(submit.disabled, false)
+        assert.equal(submit.loading, false)
+      }
+      name['onUpdate:modelValue']('  模型 C  ')
+      description['onUpdate:modelValue']('保留描述')
+      tags['onUpdate:modelValue'](' RGB, 生产，RGB, ,')
+      button(root, mode === 'upload' ? '重试上传' : '保存').onClick()
+      await flush()
+      const payload = mode === 'upload' ? {
+        model_name: runtime.uploads[0].payload.get('model_name'),
+        description: runtime.uploads[0].payload.get('description'),
+        tags: JSON.parse(runtime.uploads[0].payload.get('tags')),
+      } : runtime.updates[0].payload
+      assert.deepEqual(payload, { model_name: '模型 C', description: '保留描述', tags: ['RGB', '生产'] })
+      assert.equal(runtime.queries.length, 2)
+    } finally { app.unmount() }
+  }
+})
+
+test('上传中禁止重复提交，服务端拒绝后恢复全部按钮和文件控件并可重试', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
+    const input = nodes(root).find(node => node.tag === 'input' && node.type === 'file')
+    input.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    let rejectUpload
+    runtime.upload = () => new Promise((_, reject) => { rejectUpload = reject })
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.equal(button(root, '开始上传').disabled, true)
+    assert.equal(button(root, '开始上传').loading, true)
+    assert.equal(button(root, '取消').disabled, true)
+    assert.equal(input.disabled, true)
+    rejectUpload({ isAxiosError: true, response: { status: 409, data: { detail: '该模型版本号已存在' } } })
+    await flush()
+    assert.ok(textOf(root).includes('该模型版本号已存在'))
+    assert.equal(button(root, '重试上传').disabled, false)
+    assert.equal(button(root, '重试上传').loading, false)
+    assert.equal(button(root, '取消').disabled, false)
+    assert.equal(input.disabled, false)
+    assert.equal(nodes(root).some(node => node.loading === true), false)
+    assert.equal(runtime.queries.length, 1)
+    runtime.upload = async () => ({ model_id: 17, version_id: 21, version: 'v3', status: 'UPLOADING' })
+    button(root, '重试上传').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('上传完成'))
+    assert.ok(textOf(root).includes('v3'))
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('上传请求遭遇权限撤销后同步目录权限，保留错误且禁止再次上传', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
+    nodes(root).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    runtime.admin = false
+    runtime.upload = async () => { throw { isAxiosError: true, response: { status: 403, data: { detail: '仅管理员可上传模型' } } } }
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('仅管理员可上传模型'))
+    assert.equal(button(root, '上传模型') === undefined, true)
+    assert.equal(button(root, '编辑') === undefined, true)
+    assert.equal(button(root, '重试上传').disabled, true)
+    assert.equal(button(root, '重试上传').loading, false)
+    assert.equal(button(root, '取消').disabled, false)
+    assert.equal(nodes(root).some(node => node.loading === true), false)
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('管理员给已有逻辑模型追加版本，仅提交模型身份和 ZIP，保留已有生产版本', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.ok(textOf(dialog).includes('为 土地 A 追加版本'))
+    assert.equal(nodes(dialog).some(node => node['aria-label'] === '模型名称'), false)
+    nodes(dialog).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [new File(['zip'], 'next-version.zip')] } })
+    button(root, '开始上传').onClick()
+    await flush()
+    const payload = runtime.uploads[0].payload
+    assert.deepEqual([...payload.keys()], ['file', 'model_id'])
+    assert.equal(payload.get('model_id'), '15')
+    assert.equal(payload.get('file').name, 'next-version.zip')
+    assert.equal(runtime.queries.length, 2)
+    assert.ok(textOf(root).includes('v1 · PyTorch'))
+    assert.ok(textOf(root).includes('上传完成：版本 v2'))
+  } finally { app.unmount() }
+})

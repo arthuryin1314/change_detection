@@ -1,0 +1,126 @@
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
+import { isAxiosError } from 'axios'
+import type { SmsRequestResult } from '@/types/auth/authentication'
+import type { SmsProof } from '@/types/common'
+import { getApiErrorMessage } from '@/utils/http/apiError'
+import type { ApiErrorPayload } from '@/utils/http/apiError'
+import { useAuthSubmit } from './useAuthSubmit'
+
+interface SmsErrorPayload extends ApiErrorPayload {
+  data?: { error_code?: string; retry_after?: number }
+}
+
+export function usePhoneSms(
+  phone: () => string,
+  sendSms: (phone: string) => Promise<SmsRequestResult>,
+  session?: () => number,
+) {
+  const code = shallowRef('')
+  const receipt = shallowRef<SmsRequestResult>()
+  const { submitting: sending, run, invalidate: cancelSend } = useAuthSubmit()
+  const remainingSeconds = shallowRef(0)
+  const requestError = shallowRef<{ message: string; onlyWhileWaiting: boolean }>()
+  const error = computed(() => {
+    const feedback = requestError.value
+    if (!feedback || (feedback.onlyWhileWaiting && remainingSeconds.value === 0)) return ''
+    return feedback.message
+  })
+  const codeError = shallowRef('')
+  const hasRequestedCode = shallowRef(false)
+  let countdown: ReturnType<typeof setInterval> | undefined
+
+  function stopCountdown() {
+    clearInterval(countdown)
+    remainingSeconds.value = 0
+  }
+
+  function startCountdown(seconds: number) {
+    stopCountdown()
+    if (seconds <= 0) return
+    const startedAt = Date.now()
+    remainingSeconds.value = seconds
+    countdown = setInterval(() => {
+      remainingSeconds.value = Math.max(0, seconds - Math.floor((Date.now() - startedAt) / 1000))
+      if (remainingSeconds.value === 0) stopCountdown()
+    }, 1000)
+  }
+
+  function clearReceipt() {
+    code.value = ''
+    receipt.value = undefined
+    codeError.value = ''
+  }
+
+  function reset() {
+    cancelSend()
+    clearReceipt()
+    requestError.value = undefined
+    hasRequestedCode.value = false
+    stopCountdown()
+  }
+
+  watch(() => [phone(), session?.()], reset, { flush: 'sync' })
+  watch(code, () => { codeError.value = '' }, { flush: 'sync' })
+  onScopeDispose(reset)
+
+  const sendLabel = computed(() => {
+    if (remainingSeconds.value > 0) return `${remainingSeconds.value} 秒后重发`
+    return hasRequestedCode.value ? '重新获取' : '获取验证码'
+  })
+  const sendDisabled = computed(() => sending.value || remainingSeconds.value > 0)
+
+  function showError(cause: unknown, action: 'send' | 'submit', fallback: string) {
+    if (!isAxiosError<SmsErrorPayload>(cause)) throw cause
+    const details = cause.response?.data?.data
+    const errorCode = details?.error_code
+    const retryAfter = details?.retry_after
+    const message = getApiErrorMessage(cause.response ? cause : null, fallback)
+
+    if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
+      startCountdown(Math.ceil(retryAfter))
+    }
+    if (errorCode === 'reapply' || (action === 'send' && errorCode !== 'wait')) clearReceipt()
+    if (errorCode === 'incorrect_code') {
+      codeError.value = message
+    } else {
+      requestError.value = { message, onlyWhileWaiting: errorCode === 'wait' }
+    }
+  }
+
+  async function send(validatePhone: () => Promise<boolean> | undefined) {
+    if (sendDisabled.value) return
+    await run(async isCurrent => {
+      const valid = await validatePhone()
+      if (!valid || !isCurrent()) return
+      requestError.value = undefined
+      codeError.value = ''
+      try {
+        const result = await sendSms(phone())
+        if (!isCurrent()) return
+        clearReceipt()
+        receipt.value = result
+        startCountdown(result.retry_after)
+      } catch (cause) {
+        if (isCurrent()) showError(cause, 'send', '短信发送失败，请重试')
+      } finally {
+        if (isCurrent()) hasRequestedCode.value = true
+      }
+    })
+  }
+
+  function validateCode(): SmsProof | undefined {
+    if (!receipt.value) {
+      if (!error.value) codeError.value = '请先获取短信验证码'
+      return
+    }
+    if (!/^[0-9]{6}$/.test(code.value)) {
+      codeError.value = '请输入 6 位数字验证码'
+      return
+    }
+    codeError.value = ''
+    requestError.value = undefined
+    return { request_id: receipt.value.request_id, code: code.value }
+  }
+
+  return { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError, clearReceipt, cancelSend }
+}

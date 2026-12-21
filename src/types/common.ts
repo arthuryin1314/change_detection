@@ -14,3 +14,10 @@ export interface PaginatedData<T> {
   total: number
   page: number
 }
+
+export interface SmsProof {
+  request_id: string
+  code: string
+}
+
+export type AreaUnit = 'ha' | 'm2' | 'km2'

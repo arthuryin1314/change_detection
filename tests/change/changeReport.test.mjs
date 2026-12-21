@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setTimeout } from 'node:timers/promises'
+import { createTestServer } from '../support/vite.mjs'
+
+const server = await createTestServer()
+const { useChangeReport } = await server.ssrLoadModule('/src/composables/report/useChangeReport.ts')
+test.after(async () => { await server.close() })
+
+function setup() {
+  const calls = []
+  const pending = []
+  const report = useChangeReport({
+    api: {
+      getReport(resultId, unit, signal) {
+        const promise = Promise.withResolvers()
+        calls.push({ resultId, unit, signal })
+        pending.push(promise)
+        return promise.promise
+      },
+    },
+  })
+  return { report, calls, pending }
+}
+
+test('same result and unit while loading is idempotent', async () => {
+  const context = setup()
+  const first = context.report.open(150, 'ha')
+  const second = context.report.open(150, 'ha')
+  assert.equal(context.calls.length, 1)
+  context.pending[0].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
+  await Promise.all([first, second])
+  assert.equal(context.report.status.value, 'ready')
+})
+
+test('changing unit while loading cancels old request and keeps new blob', async () => {
+  const context = setup()
+  const first = context.report.open(150, 'ha')
+  const second = context.report.open(150, 'm2')
+  assert.equal(context.calls.length, 2)
+  assert.equal(context.calls[0].signal.aborted, true)
+  context.pending[0].resolve(new Blob(['old'], { type: 'application/pdf' }))
+  context.pending[1].resolve(new Blob(['new'], { type: 'application/pdf' }))
+  await Promise.all([first, second])
+  assert.equal(context.report.status.value, 'ready')
+  assert.equal(context.report.unit.value, 'm2')
+  assert.equal(await context.report.blob.value.text(), 'new')
+})
+
+test('report errors show the specific missing source periods and resource categories', async () => {
+  const context = setup()
+  const error = {
+    isAxiosError: true,
+    response: {
+      status: 409,
+      data: new Blob([JSON.stringify({
+        message: '报告所需资源缺失',
+        data: { missing_items: [
+          { period: 'before', resource: 'area' },
+          { period: 'after', resource: 'original' },
+        ] },
+      })], { type: 'application/json' }),
+    },
+  }
+  const promise = context.report.open(150, 'ha')
+  context.pending[0].reject(error)
+  await promise
+  assert.equal(context.report.status.value, 'error')
+  assert.equal(context.report.error.value, '报告所需资源缺失（第一期面积统计、第二期原始影像）')
+})
+
+test('new request clears old blob before the replacement arrives', async () => {
+  const context = setup()
+  const first = context.report.open(150, 'ha')
+  context.pending[0].resolve(new Blob(['old'], { type: 'application/pdf' }))
+  await first
+  assert.equal(context.report.status.value, 'ready')
+
+  const second = context.report.open(150, 'm2')
+  assert.equal(context.report.blobUrl.value, null)
+  assert.equal(context.report.blob.value, null)
+  context.pending[1].resolve(new Blob(['new'], { type: 'application/pdf' }))
+  await second
+  assert.equal(await context.report.blob.value.text(), 'new')
+})
+
+test('downloading releases the download URL and preserves the open PDF preview', async () => {
+  const context = setup()
+  const originalDocument = globalThis.document
+  const anchors = []
+  globalThis.document = {
+    createElement() {
+      const anchor = {
+        href: '', download: '',
+        click() {
+          anchors.push({ filename: this.download, href: this.href, response: fetch(this.href) })
+        },
+      }
+      return anchor
+    },
+  }
+  try {
+    const request = context.report.open(150, 'ha')
+    context.pending[0].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
+    await request
+    const previewHref = context.report.blobUrl.value
+    context.report.download('report.pdf')
+    const [{ href, filename, response }] = anchors
+    assert.equal(filename, 'report.pdf')
+    assert.equal(await (await response).text(), 'pdf')
+    await setTimeout(0)
+    await assert.rejects(fetch(href))
+    assert.equal(context.report.blobUrl.value, previewHref)
+    assert.equal(await (await fetch(previewHref)).text(), 'pdf')
+    assert.equal(context.calls.length, 1)
+    context.report.close()
+    await assert.rejects(fetch(previewHref))
+  } finally {
+    context.report.close()
+    globalThis.document = originalDocument
+  }
+})

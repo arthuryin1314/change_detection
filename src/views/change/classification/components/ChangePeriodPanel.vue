@@ -1,0 +1,206 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
+import type { ImageRecord } from '@/types/image/catalog'
+import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
+import type { AreaUnit } from '@/types/common'
+import type { ChangePeriodState } from '../changeSession'
+
+const props = defineProps<{
+  title: string
+  state: ChangePeriodState
+  selectedImage: ImageRecord | null
+  modelSelected: boolean
+  queryPaused: boolean
+  canQueryResult: boolean
+  unit: AreaUnit
+}>()
+
+const emit = defineEmits<{
+  select: [image: ImageRecord]
+  refresh: []
+  retryAreas: []
+}>()
+
+const isBusy = computed(() => (
+  (!props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing'))
+  || props.state.kind === 'calculating'
+))
+const canRefresh = computed(() => {
+  const { kind } = props.state
+  return kind === 'ready' || kind === 'area-failed' || (kind === 'prepared' && props.canQueryResult)
+})
+const selectedImageId = computed(() => (
+  props.selectedImage === null ? null : props.selectedImage.id
+))
+const selectedImageName = computed(() => (
+  props.selectedImage === null ? '尚未选择影像' : props.selectedImage.image_name
+))
+
+const statusMessage = computed(() => {
+  if (props.selectedImage === null) return '请选择本期影像。'
+  if (!props.modelSelected) return '请选择两期共用的识别模型。'
+  if (props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing')) {
+    return '已暂停查询本期分类结果。'
+  }
+  switch (props.state.kind) {
+  case 'empty':
+    return '选择两期影像后开始检测，系统会自动复用或生成分类结果。'
+  case 'queued':
+    return '等待本期分类结果。'
+  case 'processing':
+    return '正在处理本期分类结果…'
+  case 'prepared':
+    return '本期分类结果已就绪。'
+  case 'calculating':
+    return '正在从已保存的分类栅格统计面积…'
+  case 'failed':
+  case 'area-failed':
+    return props.state.reason
+  case 'ready':
+    return ''
+  }
+  throw new Error('未知的面积状态')
+})
+
+</script>
+
+<template>
+  <section class="period-panel">
+    <div class="period-heading">
+      <div>
+        <p class="period-kicker">
+          {{ title }}
+        </p>
+        <h2>{{ selectedImageName }}</h2>
+      </div>
+      <el-button
+        text
+        type="primary"
+        :disabled="!canRefresh"
+        @click="emit('refresh')"
+      >
+        重新查询
+      </el-button>
+    </div>
+
+    <ImageSelectionTable
+      :selected-image-id="selectedImageId"
+      @select="emit('select', $event)"
+    />
+
+    <ClassAreaSummary
+      v-if="state.kind === 'ready'"
+      class="area-section"
+      :classes="state.classes"
+      :class-area-m2="state.classAreaM2"
+      area-status="SUCCEEDED"
+      :unit="unit"
+    />
+
+    <div
+      v-else
+      class="area-section"
+    >
+      <div class="area-heading">
+        <div>
+          <h3>六类面积</h3>
+          <p>统计范围：整幅有效区域</p>
+        </div>
+      </div>
+      <div
+        v-loading="isBusy"
+        class="status-card"
+      >
+        <p>{{ statusMessage }}</p>
+        <el-button
+          v-if="state.kind === 'area-failed'"
+          type="primary"
+          plain
+          @click="emit('retryAreas')"
+        >
+          重试面积统计
+        </el-button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.period-panel {
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid #dbe3ee;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07);
+}
+
+.period-heading,
+.area-heading {
+  display: flex;
+  align-items: center;
+}
+
+.period-heading,
+.area-heading {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.period-heading {
+  margin-bottom: 18px;
+}
+
+.period-kicker {
+  margin: 0 0 4px;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h2 {
+  color: #172033;
+  font-size: 20px;
+}
+
+.area-section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #e5eaf1;
+}
+
+.area-heading h3 {
+  color: #172033;
+  font-size: 17px;
+}
+
+.area-heading p {
+  margin-top: 4px;
+  color: #667085;
+  font-size: 13px;
+}
+
+.status-card {
+  display: flex;
+  min-height: 190px;
+  margin-top: 16px;
+  padding: 20px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #667085;
+  text-align: center;
+}
+</style>

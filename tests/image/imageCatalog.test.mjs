@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict'
+import test, { after } from 'node:test'
+import axios from 'axios'
+import { createTestServer } from '../support/vite.mjs'
+
+const requests = []
+let responseData
+const originalAdapter = axios.defaults.adapter
+
+axios.defaults.adapter = async config => {
+  requests.push(config)
+  return {
+    data: { code: 200, message: 'success', data: responseData },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  }
+}
+
+const server = await createTestServer({
+  plugins: [{
+    name: 'request-dependencies',
+    enforce: 'pre',
+    resolveId(id) {
+      const normalized = id.replaceAll('\\', '/')
+      if (id === '@/stores/users' || normalized.endsWith('/src/stores/users')) return '\0mock:store'
+      if (id === '@/router' || normalized.endsWith('/src/router')) return '\0mock:router'
+    },
+    load(id) {
+      if (id === '\0mock:store') {
+        return 'export const useUsersStore = () => ({ token: null, userInfo: null })'
+      }
+      if (id === '\0mock:router') {
+        return 'export default { replace: async () => {} }'
+      }
+    },
+  }],
+})
+
+const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
+const images = await server.ssrLoadModule('/src/api/image/catalog.ts')
+const models = await server.ssrLoadModule('/src/api/model/catalog.ts')
+const { segmentImage } = await server.ssrLoadModule('/src/api/identification/segment.ts')
+
+after(async () => {
+  await server.close()
+  axios.defaults.adapter = originalAdapter
+})
+
+test('request unwraps the common response envelope', async () => {
+  requests.length = 0
+  responseData = { id: 1 }
+
+  assert.deepEqual(await request.get('/example'), { id: 1 })
+  assert.equal(requests[0].url, '/example')
+  assert.equal(requests[0].method, 'get')
+})
+
+test('queryImages delegates the query unchanged', async () => {
+  requests.length = 0
+  responseData = {
+    items: [{ id: 1, image_name: '杭州影像' }],
+    total: 21,
+    page: 2,
+    pageSize: 10,
+    totalPages: 3,
+  }
+
+  assert.deepEqual(await images.queryImages({ page: 2, pageSize: 10 }), responseData)
+  assert.equal(requests[0].url, '/images')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 2, pageSize: 10 })
+})
+
+test('queryImages delegates keyword pagination to the backend', async () => {
+  requests.length = 0
+  responseData = {
+    items: [{ id: 3, image_name: '影像 3' }],
+    total: 3,
+    page: 2,
+    pageSize: 2,
+    totalPages: 2,
+  }
+
+  assert.deepEqual(
+    await images.queryImages({ page: 2, pageSize: 2, keyword: '影像' }),
+    responseData,
+  )
+  assert.equal(requests[0].url, '/images')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, { page: 2, pageSize: 2, keyword: '影像' })
+})
+
+test('getImageDetails returns the unwrapped record', async () => {
+  requests.length = 0
+  responseData = { id: 7, image_name: '详情影像' }
+
+  assert.deepEqual(await images.getImageDetails(7), responseData)
+  assert.equal(requests[0].url, '/images/7')
+  assert.equal(requests[0].method, 'get')
+})
+
+test('getImageDetails can require the historical content version', async () => {
+  requests.length = 0
+  responseData = { id: 9 }
+
+  await images.getImageDetails(9, 'f'.repeat(64))
+
+  assert.equal(requests[0].url, '/images/9')
+  assert.deepEqual(requests[0].params, { expected_sha256: 'f'.repeat(64) })
+})
+
+test('getModelList delegates callable land-cover catalog filters', async () => {
+  requests.length = 0
+  responseData = {
+    items: [{ id: 10, model_name: '地物模型' }],
+    total: 1,
+    page: 1,
+    pageSize: 100,
+  }
+
+  const params = {
+    page: 1,
+    pageSize: 100,
+    modelType: 'land-cover',
+    business: 'land-cover',
+  }
+  assert.deepEqual(await models.getModelList(params), responseData)
+  assert.equal(requests[0].url, '/models/list')
+  assert.equal(requests[0].method, 'get')
+  assert.deepEqual(requests[0].params, params)
+})
+
+test('image upload api keeps session, multipart and save configuration', async () => {
+  requests.length = 0
+  const beginInput = {
+    fileName: 'river.tif',
+    fileSize: 4,
+    chunkSize: 4,
+    totalChunks: 1,
+    fileHash: 'hash',
+  }
+  responseData = { uploadId: 'upload-1', uploadedChunks: [], totalChunks: 1 }
+  assert.deepEqual(await images.beginImageUpload(beginInput), responseData)
+  assert.equal(requests[0].url, '/images/uploads')
+  assert.equal(requests[0].method, 'post')
+  assert.equal(requests[0].silentError, true)
+  assert.deepEqual(JSON.parse(requests[0].data), beginInput)
+
+  const chunk = new Blob(['data'])
+  responseData = { uploadId: 'upload-1', uploadedChunks: [0], totalChunks: 1 }
+  await images.uploadImageChunk('upload-1', 0, chunk)
+  assert.equal(requests[1].url, '/images/uploads/upload-1/chunks/0')
+  assert.equal(requests[1].method, 'put')
+  assert.equal(requests[1].silentError, true)
+  assert.equal(requests[1].data.get('chunk').size, chunk.size)
+
+  const data = new FormData()
+  data.append('imageName', '河流影像')
+  responseData = { id: 7, image_name: '河流影像' }
+  assert.deepEqual(await images.createImage(data), responseData)
+  assert.equal(requests[2].url, '/images')
+  assert.equal(requests[2].method, 'post')
+  assert.equal(requests[2].timeout, 300000)
+
+  await images.updateImage(7, data)
+  assert.equal(requests[3].url, '/images/7')
+  assert.equal(requests[3].method, 'put')
+  assert.equal(requests[3].timeout, 300000)
+})
+
+test('segmentation keeps its long timeout', async () => {
+  requests.length = 0
+  const payload = {
+    image_id: 1,
+    model_id: 10,
+    bbox: '0,0,1,1',
+    width: 1,
+    height: 1,
+    srs: 'EPSG:4326',
+    classes: [1, 2],
+  }
+  responseData = { image: 'result', bbox: payload.bbox }
+  assert.deepEqual(await segmentImage(payload), responseData)
+  assert.equal(requests[0].timeout, 300000)
+  assert.equal(requests[0].silentError, true)
+  assert.deepEqual(JSON.parse(requests[0].data), payload)
+})

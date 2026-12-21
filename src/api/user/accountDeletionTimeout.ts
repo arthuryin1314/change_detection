@@ -1,0 +1,1 @@
+export const ACCOUNT_DELETION_TIMEOUT_MS = 60_000

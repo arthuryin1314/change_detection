@@ -1,0 +1,47 @@
+.profile-dialog {
+  border-radius: 12px;
+}
+
+.profile-dialog :deep(.el-dialog__header) {
+  margin-right: 0;
+  padding: 20px 24px 12px;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.profile-dialog :deep(.el-dialog__title) {
+  font-size: 16px;
+  font-weight: 600;
+  color: #25324b;
+}
+
+.profile-dialog :deep(.el-dialog__body) {
+  padding: 18px 24px 8px;
+}
+
+.profile-form {
+  padding-right: 12px;
+}
+
+.profile-form-item {
+  margin-bottom: 18px;
+}
+
+.profile-form :deep(.el-form-item__label) {
+  color: #53627a;
+  font-weight: 500;
+}
+
+.profile-form :deep(.el-input__wrapper) {
+  width: 100%;
+}
+
+.profile-dialog :deep(.el-dialog__footer) {
+  padding: 8px 24px 20px;
+  border-top: 1px solid #f2f5f9;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

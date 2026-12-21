@@ -3,10 +3,10 @@ import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
-import './components/map/projections'
+import './utils/map/projections'
 import App from './App.vue'
 import router from './router'
-import '@/icons/font_5131793_mjw25r2w47b/iconfont.css'
+import '@/assets/icons/font_5131793_mjw25r2w47b/iconfont.css'
 
 const app = createApp(App)
 const pinia = createPinia()
