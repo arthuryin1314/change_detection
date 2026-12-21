@@ -1,4 +1,4 @@
-import type { ChangePeriodProgress, ChangeResultErrorData, ChangeResultReference } from '@/types/change/classification'
+import type { ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
 
 interface PeriodFeedback {
   source?: string
@@ -18,15 +18,15 @@ export const changeProcessingPhases = new Map<string, { step: number; message: s
   ['GENERATING_ARTIFACTS', { step: 4, message: '正在生成结果文件…' }],
 ])
 
-const sourceLabels = new Map<ChangePeriodProgress['source'], string>([
+const sourceLabels = new Map<ChangePeriodSnapshot['source'], string>([
   ['REUSED', '复用已有结果'],
   ['CREATED', '本次新建作业'],
   ['WAITING', '等待已有作业'],
 ])
 
-function periodStatus(period: ChangePeriodProgress | undefined): string {
-  if (period?.status === 'SUCCEEDED') return '分类结果已就绪'
-  switch (period?.task_status) {
+function periodStatus(period: ChangePeriodSnapshot): string {
+  if (period.status === 'SUCCEEDED') return '分类结果已就绪'
+  switch (period.task_status) {
   case 'QUEUED':
     return '作业排队中'
   case 'RUNNING':
@@ -36,20 +36,17 @@ function periodStatus(period: ChangePeriodProgress | undefined): string {
   case 'SUCCEEDED':
     return '作业已完成，分类结果待确认'
   }
-  return period?.status === 'PROCESSING' ? '正在处理分类结果' : '暂无明确进度'
+  return period.status === 'PROCESSING' ? '正在处理分类结果' : '暂无明确进度'
 }
 
-function describePeriod(
-  period: ChangePeriodProgress | undefined,
-  error: NonNullable<ChangeResultErrorData['periods']>['before'],
-): PeriodFeedback {
-  const source = sourceLabels.get(period?.source)
-  const legacyReason = typeof error?.reason === 'string' ? error.reason : undefined
+function describePeriod(period: ChangePeriodSnapshot): PeriodFeedback {
+  const source = sourceLabels.get(period.source)
+  const legacyReason = typeof period.reason === 'string' ? period.reason : undefined
   const legacyTimeoutReason = legacyReason?.match(/^TIMEOUT: (.+)$/)?.[1]
-  const timedOut = error?.status === 'TIMEOUT' || period?.task_status === 'TIMEOUT' || legacyTimeoutReason !== undefined
-  const failed = timedOut || error?.status === 'FAILED' || period?.task_status === 'FAILED' || Boolean(legacyReason)
+  const timedOut = period.status === 'TIMEOUT' || period.task_status === 'TIMEOUT' || legacyTimeoutReason !== undefined
+  const failed = timedOut || period.status === 'FAILED' || period.task_status === 'FAILED' || Boolean(legacyReason)
   if (failed) {
-    const message = period?.failure?.message
+    const message = period.failure?.message
     return {
       source,
       status: timedOut ? '分类超时' : '分类失败',
@@ -61,11 +58,10 @@ function describePeriod(
 }
 
 export function describeChangePeriods(
-  periods: Partial<ChangeResultReference['periods']>,
-  errors?: ChangeResultErrorData['periods'],
+  periods: Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>,
 ): ChangePeriodFeedback {
   return {
-    before: describePeriod(periods.before, errors?.before),
-    after: describePeriod(periods.after, errors?.after),
+    before: describePeriod(periods.before),
+    after: describePeriod(periods.after),
   }
 }

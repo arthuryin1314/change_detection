@@ -2,7 +2,7 @@ import { isAxiosError } from 'axios'
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import type {
-  ChangePeriodProgress,
+  ChangePeriodSnapshot,
   ChangeResultDetail,
   ChangeResultErrorData,
   ChangeResultReference,
@@ -400,10 +400,9 @@ export function createChangeSession(
 
   function acceptPeriodFeedback(
     job: ActiveJob,
-    progress: Partial<ChangeResultReference['periods']>,
-    errors?: ChangeResultErrorData['periods'],
+    progress: Record<ChangePeriod, ChangePeriodSnapshot>,
   ): ChangePeriodFeedback {
-    const periods = describeChangePeriods(progress, errors)
+    const periods = describeChangePeriods(progress)
     for (const period of ['before', 'after'] as const) {
       const feedback = periods[period]
       if (feedback.source === undefined) feedback.source = job.periodSources[period]
@@ -414,7 +413,7 @@ export function createChangeSession(
 
   function updatePeriodProgress(
     period: ChangePeriod,
-    progress: ChangePeriodProgress,
+    progress: ChangePeriodSnapshot,
     job: ActiveJob,
     feedback: ChangePeriodFeedback[ChangePeriod],
   ): void {
@@ -459,29 +458,25 @@ export function createChangeSession(
     if (!current(job)) return
     cancelPoll()
     removeStoredJob()
-    const knownProgress: Partial<ChangeResultReference['periods']> = failure.progress ?? {
-      before: slots.before.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
-      after: slots.after.state.value.kind === 'prepared' ? { status: 'SUCCEEDED' } : undefined,
+    // GET 失败直接返回分期快照，POST 重放还会单独返回常规进度。
+    function snapshot(period: ChangePeriod): ChangePeriodSnapshot {
+      const state = slots[period].state.value
+      const prepared = state.kind === 'prepared'
+        ? { status: 'SUCCEEDED' as const, result_id: state.resultId, identity_sha256: state.identitySha256 }
+        : undefined
+      return { ...prepared, ...failure.progress?.[period], ...failure.periods?.[period] }
     }
-    const periods = acceptPeriodFeedback(job, knownProgress, failure.periods)
+    const knownProgress = { before: snapshot('before'), after: snapshot('after') }
+    const periods = acceptPeriodFeedback(job, knownProgress)
     const hasPeriodFailure = periods.before.failed || periods.after.failed
     for (const period of ['before', 'after'] as const) {
-      const feedback = periods[period]
-      if (failure.progress !== undefined) updatePeriodProgress(period, failure.progress[period], job, feedback)
+      updatePeriodProgress(period, knownProgress[period], job, periods[period])
       const state = slots[period].state.value
-      if (state.kind === 'prepared' && !feedback.failed) continue
-      if (state.kind === 'queued' || state.kind === 'processing' || state.kind === 'prepared' || state.kind === 'failed') {
-        let reason = failure.reason
-        if (feedback.failed) reason = feedback.reason ?? feedback.status
-        else if (knownProgress[period]?.status === 'SUCCEEDED') reason = '本期分类结果已就绪，变化分析未完成。'
-        else if (hasPeriodFailure) reason = '变化分析未完成，本期面积暂不可用。'
-        slots[period].state.value = {
-          kind: 'failed',
-          image: state.image,
-          modelId: state.modelId,
-          reason,
-        }
-      }
+      if (state.kind !== 'queued' && state.kind !== 'processing') continue
+      let reason = failure.reason
+      if (knownProgress[period].status === 'SUCCEEDED') reason = '本期分类结果已就绪，变化分析未完成。'
+      else if (hasPeriodFailure) reason = '变化分析未完成，本期面积暂不可用。'
+      slots[period].state.value = { ...state, kind: 'failed', reason }
     }
     change.value = {
       kind: 'failed',

@@ -448,6 +448,59 @@ test('稀疏失败响应保留本请求确认的两期来源，重试时按新�
   } finally { context.app.unmount() }
 })
 
+test('刷新后首次查询即超时，从 422 响应恢复前期就绪、两期来源和后期公开原因', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let requestId
+  const before = {
+    status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'b'.repeat(64),
+    source: 'REUSED', task_status: 'SUCCEEDED',
+  }
+  const first = await mount(async payload => {
+    requestId = payload.request_id
+    return processingChange(payload, 'PREPARING', {
+      before, after: { status: 'PENDING', source: 'CREATED', task_status: 'QUEUED' },
+    })
+  })
+  try { await first.detect() } finally { first.app.unmount() }
+
+  const restored = await mount(undefined, {
+    selectInputs: false,
+    query: async () => {
+      throw new AxiosError('Request failed with status code 422', undefined, undefined, undefined, {
+        status: 422, headers: {}, data: {
+          code: 422, message: '识别执行失败', data: {
+            request_id: requestId, status: 'FAILED', phase: 'FAILED', retryable: true,
+            error_code: 'IDENTIFICATION_EXECUTION_FAILED',
+            periods: {
+              before,
+              after: {
+                status: 'TIMEOUT', source: 'CREATED', task_status: 'TIMEOUT',
+                failure: { code: 'TIMEOUT', message: '推理容器超过运行时限' },
+                reason: 'TIMEOUT: 推理容器超过运行时限',
+              },
+            },
+          },
+        },
+      })
+    },
+  })
+  try {
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${requestId}`],
+    ])
+    const progress = matrixProgress(restored.root)
+    assert.match(progress, /变化前\s+复用已有结果\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+本次新建作业\s+分类超时\s+推理容器超过运行时限/)
+    const cards = nodes(restored.root).filter(node => node.class === 'status-card')
+    assert.deepEqual(cards.map(card => card.loading), [false, false])
+    assert.equal(cards[0].children[0].text, '本期分类结果已就绪。')
+    assert.equal(cards[1].children[0].text, '推理容器超过运行时限')
+    assert.equal(restored.detectButton().disabled, false)
+  } finally { restored.app.unmount() }
+})
+
 test('刷新后按原编号恢复，两期可独立展示不同的作业执行阶段', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let submitted

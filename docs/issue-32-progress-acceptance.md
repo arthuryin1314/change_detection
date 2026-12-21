@@ -2,9 +2,25 @@
 
 [前端 #32](https://github.com/arthuryin1314/change_detection/issues/32) 对应 [Spec #17 V1.1](https://github.com/arthuryin1314/change_detection/issues/17) 的 T07-09 和 AC03。前端基准为 `3864972`。
 
-**#49 新增字段的真实联调未完成。** 已验证后端 `6d16de76` 的实际行为。[后端 #49](https://github.com/arthuryin1314/change_detection/issues/49) 仍开放，尚未提供新增字段契约和实测样例。当前接口无法确认本次请求的复用来源、等待已有作业、新作业排队或实际推理起点。
+## #49 交付后的刷新恢复复验
 
-## 自动检查
+以前端 `b7e214a` 为修复基准，使用[后端 #49 的接口契约](https://github.com/arthuryin1314/change_dection_backend/blob/0d42c14f9951e786f386bbee7febe6fbf61d646a/evidence/spec-17/classification-progress/README.md)和[脱敏实测响应](https://github.com/arthuryin1314/change_dection_backend/blob/0d42c14f9951e786f386bbee7febe6fbf61d646a/evidence/spec-17/classification-progress/responses.json)。旧版前端刷新后首次查询直接收到 422 时，只读取失败原因，丢失已就绪期次和两期来源。[页面回归](../tests/change/changePageErrors.test.mjs)先复现了前期显示“暂无明确进度”，修复后核对原请求号、两期来源、公开原因、面积卡及重试按钮。
+
+使用后端 `0d42c14f` 的隔离验收入口、一次性 PostgreSQL/PostGIS、真实 Chrome 登录和 GPU 推理 Worker。用两期真实影像和 DeepLabV3+（Xception）1.0.0 先完成前期分类，再从地物分类对比页面发起两个相同输入的请求。
+
+- 两个请求共享结果。前期均为 REUSED，后期分别为 CREATED、WAITING。
+- 仅将隔离 Worker 的推理时限设为 1 秒，使后期实际超时。原页面刷新后首次 GET 沿用原请求号，返回 422，未重复提交。矩阵区保留前期复用和就绪状态，后期标明本次新建、分类超时及公开原因。前期面积卡显示“本期分类结果已就绪。”，后期显示“推理容器超过运行时限”。加载遮罩退出，两张卡的重新查询按钮均禁用，任务可重试。
+- 恢复 3600 秒时限后点击“重试任务”，原任务的重试接口以新请求号返回 202。前期复用，后期依次进入排队、准备资源和实际推理。页面随后显示计算矩阵、生成文件和完成。与同一组输入的原成功任务对照，分类栅格、矩阵、面积统计及最终文件等 31 项均一致。
+- 重试成功后通过接口重放两份原始 POST，均返回 202 和 FAILED，前期仍为 SUCCEEDED，后期仍为 TIMEOUT，保留各自的 CREATED 和 WAITING，未生成额外作业。旧字段缺失和 202 重放的前端展示由组件测试覆盖。
+- 首次自动检查在遮罩淡出时过早读取了可见状态。改为等待遮罩退出后复测通过。验收入口的 `stop` 和 `check` 已确认隔离资源清理完成。
+
+`npm.cmd run test:change-session` 通过 70 项。`npm.cmd run check` 通过 432 项，0 失败、0 跳过，含上述专项。类型检查、Oxlint、ESLint 和生产构建通过，Vite 仍提示部分分块超过 500 kB。
+
+## #49 交付前的验收记录
+
+下文记录当时使用后端 `6d16de76` 的验收范围与限制。
+
+### 自动检查
 
 在 Windows 前端仓库根目录使用 Node.js 24.13.1 和 npm 11.16.0。
 
@@ -24,7 +40,7 @@ npm.cmd run check
 | [分类对比页面](../tests/change/changePageErrors.test.mjs) | 运行真实页面、会话和矩阵面板，替换网络及步骤条等界面依赖。验证旧响应、各期独立进度、矩阵计算、生成文件、终态、失败详情和刷新恢复。 |
 | [会话](../tests/change/changeSession.test.mjs) | 检查提交超时后只查询一次、正常轮询退避、暂停恢复、请求身份、重试与迟到响应。 |
 
-## 真实前后端联调
+### 真实前后端联调
 
 2026-12-18 用 Playwright 驱动 Chrome 159.0.8154.59 打开 Vite 生产构建，通过登录表单进入地物分类对比。后端使用 `scripts/model_worker_acceptance.py` 启动一次性 PostgreSQL/PostGIS 和 FastAPI，登记 #77 合成影像。通过隔离 API 上传已有的 `success-v1.zip`，用 `python -m model_worker` 验证版本可用，用 `python -m inference_worker` 逐个处理队列。两种 Worker 均使用隔离环境文件、受控运行配置和 `--once`。样例适配器实际执行 GPU 计算，验证范围限于任务链路。未使用业务库或业务影像，未模拟 API。
 
@@ -37,7 +53,7 @@ npm.cmd run check
 
 两个 Worker 运行 `--recover-only` 后，验收脚本通过 `stop` 正常退出。`check` 确认隔离数据库、临时资产、凭据、容器和工作目录已清理，前后端两个端口均已释放。
 
-## 接口证据与交付边界
+### 接口证据与交付边界
 
 以下是实测响应中影响展示的部分。两期状态顺序为变化前、变化后。
 
@@ -52,4 +68,4 @@ npm.cmd run check
 
 真实轮询未单独捕获矩阵计算和文件生成两个短暂阶段，已用组件测试覆盖。
 
-[前端进度类型](../src/types/change/classification.ts) 暂用 `source`（REUSED、CREATED、WAITING）和 `execution_stage`（PREPARING、INFERENCING），并借用地物识别接口的 `task_status` 和 `failure.message`。这些字段在分类对比接口中均待 #49 确认。`RUNNING` 本身只说明作业运行中。刷新时重新查询原请求，页面不持久化来源。#49 交付后仍须逐项核对字段、枚举、可选性及公开错误，并以真实响应复测同一结果的不同请求来源、旧记录和 HTTP 202 重放。
+初次验收时，[前端进度类型](../src/types/change/classification.ts) 中的 `source`、`execution_stage`、`task_status` 和 `failure.message` 尚待后端确认。#49 交付的字段与枚举和前端一致。`RUNNING` 本身只说明作业运行中。刷新时重新查询原请求，页面不持久化来源。

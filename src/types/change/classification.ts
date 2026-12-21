@@ -27,9 +27,14 @@ export interface ChangePeriodProgress extends Pick<IdentificationResultReference
   status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED'
   result_id?: string
   identity_sha256?: string
-  // #49 待联调：请求来源和可确认的执行阶段为候选扩展字段。
   source?: 'REUSED' | 'CREATED' | 'WAITING'
   execution_stage?: 'PREPARING' | 'INFERENCING'
+}
+
+// 查询失败时也会返回已就绪期次的完整信息，旧记录可能只有失败原因。
+export interface ChangePeriodSnapshot extends Omit<ChangePeriodProgress, 'status'> {
+  status?: ChangePeriodProgress['status'] | 'FAILED' | 'TIMEOUT'
+  reason?: string
 }
 
 export interface ChangeResultReference {
@@ -171,5 +176,5 @@ export interface ChangeResultErrorData {
   phase?: string
   error_code?: string
   retryable?: boolean
-  periods?: Partial<Record<keyof ChangeResultReference['periods'], { reason?: string; status?: string }>>
+  periods?: Partial<Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>>
 }
