@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isCancel } from 'axios'
 import { deleteImage, queryImages } from '@/api/image/catalog'
-import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
+import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 

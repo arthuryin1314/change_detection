@@ -15,7 +15,7 @@ import {
   renderIdentificationResult,
 } from '@/api/identification/results'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
-import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
+import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'

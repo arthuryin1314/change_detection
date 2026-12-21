@@ -17,7 +17,7 @@ import {
 import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
-import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
+import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 
 defineOptions({
   name: 'CompareIndexView',

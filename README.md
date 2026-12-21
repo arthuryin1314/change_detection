@@ -1,6 +1,6 @@
-# change_dection
+# 南通市遥感影像变化检测系统前端
 
-This template should help get you started developing with Vue 3 in Vite.
+项目使用 Vue 3、TypeScript 和 Vite。[#54 前端系统验收](docs/issue-54-system-acceptance.md)记录受验版本、检查结果、真实联调和限制。
 
 ## Recommended IDE Setup
 

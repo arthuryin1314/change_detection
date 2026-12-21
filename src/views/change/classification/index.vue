@@ -10,7 +10,7 @@ import {
   retryChangeResult,
 } from '@/api/change/classification'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
-import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
+import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import { useUsersStore } from '@/stores/users'
 import { usePreferencesStore } from '@/stores/preferences'
 import type { ImageRecord } from '@/types/image/catalog'

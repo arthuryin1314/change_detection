@@ -44,4 +44,4 @@
 
 审查修复后单独复查了 50 项账号相关测试和 6 项代理测试，全部通过。最后一次 Chrome 联调用的是修复后的代码。
 
-[后端 #47](https://github.com/arthuryin1314/change_detection/issues/47) 尚未提供约定的脱敏样例。以上联调覆盖当前后端的真实响应，待 #47 交付后仍需对照正式样例复验。三类任务的并发互斥由 #47 验证。
+首轮联调时 [#47](https://github.com/arthuryin1314/change_detection/issues/47) 尚未交付正式样例。交付后，前端 `81fc387` 与后端 `bd29aba0` 已在 Chrome 对照样例完成[联合复验](https://github.com/arthuryin1314/change_detection/issues/26#issuecomment-7901279590)。三类未完成任务均返回 409 并保持登录。注销超时后只主动查询一次当前资料，覆盖 200、401 和断网后手动核实，均未自动重发注销。并发互斥见 #47，注销后的资源清理见 [#48](https://github.com/arthuryin1314/change_detection/issues/48#issuecomment-7886310053)。

@@ -2,7 +2,7 @@
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
-import { useImageCatalogSelection } from '@/composables/useImageCatalogSelection'
+import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'

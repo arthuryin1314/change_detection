@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { queryImages } from '@/api/image/catalog'
-import { useImageCatalogRefresh } from '@/composables/useImageCatalogRefresh'
+import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import type { ImageQuery, ImageRecord } from '@/types/image/catalog'
 
