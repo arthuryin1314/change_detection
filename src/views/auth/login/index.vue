@@ -11,7 +11,7 @@ import type { LoginPayload } from '@/types/auth/authentication'
 import { loginPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/utils/auth/phonePrefill'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -45,7 +45,15 @@ async function btnOk() {
     const auth = await login(form.value).catch((error: unknown) => {
       if (!isAxiosError(error)) throw error
       if (isCurrent()) {
-        ElMessage.error(getApiErrorMessage(error, '登录失败，请重试'))
+        const failure = getRequestError(error, '登录失败，请重试。')
+        if (failure.notified || failure.kind === 'cancelled') return
+        if (failure.kind === 'network') {
+          ElMessage.error('暂时无法登录，请检查网络后重新登录。')
+        } else if (failure.kind === 'gateway' || failure.kind === 'timeout' || failure.kind === 'invalid-response') {
+          ElMessage.error('这次没能正常登录，请重新登录。如果仍然失败，请联系管理员。')
+        } else {
+          ElMessage.error(failure.message)
+        }
       }
     })
     if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return

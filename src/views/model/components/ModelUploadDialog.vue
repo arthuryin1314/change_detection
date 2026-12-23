@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { onScopeDispose, reactive, shallowRef } from 'vue'
-import { uploadModelPackage } from '@/api/model/catalog'
-import type { ModelRecord, ModelUploadResult } from '@/types/model/catalog'
-import { getRequestError } from '@/utils/http/apiError'
+import { getModelList, getModelVersions, uploadModelPackage } from '@/api/model/catalog'
+import type { ModelRecord, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
+import { modelVersionStatus } from '../modelVersionStatus'
 import ModelPackagingGuide from './ModelPackagingGuide.vue'
 
 const props = defineProps<{ model: ModelRecord | null; canManage: boolean }>()
-const emit = defineEmits<{ close: []; uploaded: []; forbidden: []; status: [result: ModelUploadResult] }>()
+const emit = defineEmits<{ close: []; uploaded: []; forbidden: []; recheckCatalog: []; status: [result: ModelUploadResult] }>()
 const draft = reactive({ name: '', description: '', tags: '' })
 const file = shallowRef<File | null>(null)
 const uploading = shallowRef(false)
@@ -15,7 +16,12 @@ type UploadField = 'model_name' | 'description' | 'tags' | 'file'
 const error = shallowRef<{ field?: UploadField; message: string } | null>(null)
 const result = shallowRef<ModelUploadResult | null>(null)
 const showPackagingGuide = shallowRef(false)
+const checkPageSize = 20
+type VersionCheck = { id: number; name: string; versions: ModelVersionSummary[] }
+const verification = shallowRef<null | { status: 'pending' | 'loading' } | { status: 'error'; message: string }
+  | { status: 'ready'; results: VersionCheck[]; total: number; page: number }>(null)
 let active = true
+let hadUncertainUpload = false
 onScopeDispose(() => { active = false })
 
 function selectFile(event: Event): void {
@@ -25,15 +31,49 @@ function selectFile(event: Event): void {
 }
 
 function close(): void {
-  if (!uploading.value) emit('close')
+  if (uploading.value) return
+  if (hadUncertainUpload) emit('recheckCatalog')
+  emit('close')
 }
 
 function fieldError(field: UploadField): string | undefined {
   return error.value?.field === field ? error.value.message : undefined
 }
 
+async function checkUploadedVersion(page = 1): Promise<void> {
+  if (verification.value === null || verification.value.status === 'loading') return
+  verification.value = { status: 'loading' }
+  try {
+    const model = props.model
+    const name = model === null ? draft.name.trim() : model.model_name
+    const list = model === null
+      ? await getModelList({ page, pageSize: checkPageSize, keyword: name })
+      : { items: [model], total: 1 }
+    if (!active) return
+    const models = list.items.filter(item => item.model_name === name)
+    const results = await Promise.all(models.map(async model => ({
+      id: model.id,
+      name: model.model_name,
+      versions: (await getModelVersions(model.id)).items,
+    })))
+    if (active) verification.value = { status: 'ready', results, total: list.total, page }
+  } catch (cause) {
+    if (!active) return
+    const failure = getRequestError(cause, '暂时无法读取版本状态。请稍后再查看。')
+    if (failure.notified || failure.kind === 'cancelled') return
+    verification.value = { status: 'error', message: failure.message }
+    if (failure.status === 403) emit('forbidden')
+  }
+}
+
+function resumeAfterVerification(): void {
+  if (verification.value?.status !== 'ready') return
+  verification.value = null
+  error.value = null
+}
+
 async function upload(): Promise<void> {
-  if (uploading.value || !props.canManage || result.value !== null) return
+  if (uploading.value || !props.canManage || result.value !== null || verification.value !== null) return
   if (file.value === null) {
     error.value = { field: 'file', message: '请选择模型 ZIP 文件' }
     return
@@ -67,10 +107,12 @@ async function upload(): Promise<void> {
     const field = failure.data?.field
     if (missing.length > 0) {
       error.value = { field: 'file', message: `模型包缺少 ${missing.join('、')}。名称等信息已保留，请补齐文件后重新打包，再选择 ZIP 上传。` }
-    } else if (['network', 'timeout', 'gateway', 'invalid-response', 'server'].includes(failure.kind) || (failure.status !== undefined && failure.status >= 500)) {
+    } else if (isWriteOutcomeUnconfirmed(failure) || (failure.status !== undefined && failure.status >= 500)) {
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
       const network = failure.kind === 'network' ? '网络连接中断。' : ''
-      error.value = { message: `${reason}${network}上传结果还未确认，已保留填写内容和选中的模型包。请先查看模型目录确认是否已上传。` }
+      hadUncertainUpload = true
+      verification.value = { status: 'pending' }
+      error.value = { message: `${reason}${network}暂时无法确认是否上传成功。填写内容和选中的模型包仍在本页，请先点“查看版本状态”核对。` }
     } else if (field === 'file' || (props.model === null && (field === 'model_name' || field === 'description' || field === 'tags'))) {
       error.value = { field, message: failure.message }
     } else {
@@ -97,8 +139,8 @@ async function upload(): Promise<void> {
       v-if="result !== null"
       role="status"
     >
-      <p>上传完成：版本 {{ result.version }} 已接收，等待后续处理。</p>
-      <p>后台 Worker 异步执行构建与验证；技术可用和业务可调用分别判断。</p>
+      <p>已收到版本 {{ result.version }}，请点“查看构建状态”了解进度。</p>
+      <p>系统会自动准备运行环境并检查模型。你可以关闭此窗口，之后在模型仓库的“业务能力”栏查看它支持哪些任务。</p>
       <el-button @click="emit('status', result)">
         查看构建状态
       </el-button>
@@ -120,7 +162,7 @@ async function upload(): Promise<void> {
             aria-label="模型名称"
             :aria-invalid="fieldError('model_name') !== undefined"
             :maxlength="40"
-            :disabled="uploading || !canManage"
+            :disabled="uploading || !canManage || verification !== null"
           />
         </el-form-item>
         <el-form-item
@@ -133,7 +175,7 @@ async function upload(): Promise<void> {
             :aria-invalid="fieldError('description') !== undefined"
             type="textarea"
             :maxlength="200"
-            :disabled="uploading || !canManage"
+            :disabled="uploading || !canManage || verification !== null"
           />
         </el-form-item>
         <el-form-item
@@ -145,7 +187,7 @@ async function upload(): Promise<void> {
             aria-label="模型标签"
             :aria-invalid="fieldError('tags') !== undefined"
             placeholder="多个标签以逗号分隔"
-            :disabled="uploading || !canManage"
+            :disabled="uploading || !canManage || verification !== null"
           />
         </el-form-item>
       </template>
@@ -163,7 +205,7 @@ async function upload(): Promise<void> {
           accept=".zip,application/zip"
           aria-label="模型 ZIP 文件"
           :aria-invalid="fieldError('file') !== undefined"
-          :disabled="uploading || !canManage"
+          :disabled="uploading || !canManage || verification !== null"
           @change="selectFile"
         >
         <el-button
@@ -187,27 +229,87 @@ async function upload(): Promise<void> {
       </p>
     </el-form>
     <p
-      v-if="error !== null && error.field === undefined"
+      v-if="error !== null && error.field === undefined && (verification === null || verification.status === 'pending' || verification.status === 'loading')"
       role="alert"
       class="upload-error"
     >
       {{ error.message }}
     </p>
+    <p
+      v-if="verification?.status === 'error'"
+      role="alert"
+      class="upload-error"
+    >
+      {{ verification.message }} 填写内容和模型包仍在本页，可以再次点“查看版本状态”。
+    </p>
+    <section
+      v-if="verification?.status === 'ready'"
+      aria-label="版本状态查询结果"
+    >
+      <p v-if="verification.total > checkPageSize">
+        匹配的模型较多，请逐页核对同名模型的版本。
+      </p>
+      <p v-else-if="verification.results.length === 0">
+        暂未查到同名模型。刚提交的版本可能还在处理，请稍后再查看。
+      </p>
+      <p v-else>
+        以下是系统查到的版本，请与模型包的版本号核对。如果已经保存，直接关闭窗口即可。
+      </p>
+      <div
+        v-for="check in verification.results"
+        :key="check.id"
+      >
+        <strong>{{ check.name }}</strong>
+        <ul v-if="check.versions.length > 0">
+          <li
+            v-for="version in check.versions"
+            :key="version.id"
+          >
+            {{ version.version }} · {{ modelVersionStatus[version.status] }}
+          </li>
+        </ul>
+        <p v-else>
+          暂未查到版本，请稍后再查看。
+        </p>
+      </div>
+      <el-pagination
+        v-if="verification.total > checkPageSize"
+        layout="prev, pager, next"
+        :current-page="verification.page"
+        :page-size="checkPageSize"
+        :total="verification.total"
+        @current-change="checkUploadedVersion"
+      />
+    </section>
     <template #footer>
       <el-button
         :disabled="uploading"
         @click="close"
       >
-        {{ result === null ? '取消' : '完成' }}
+        {{ verification !== null ? '关闭' : result === null ? '取消' : '完成' }}
       </el-button>
       <el-button
-        v-if="result === null"
+        v-if="result === null && verification === null"
         type="primary"
         :loading="uploading"
         :disabled="uploading || !canManage"
         @click="upload"
       >
         {{ error === null ? '开始上传' : '重试上传' }}
+      </el-button>
+      <el-button
+        v-if="verification?.status === 'ready'"
+        @click="resumeAfterVerification"
+      >
+        确认版本未保存，返回表单
+      </el-button>
+      <el-button
+        v-if="verification !== null"
+        type="primary"
+        :loading="verification.status === 'loading'"
+        @click="checkUploadedVersion()"
+      >
+        查看版本状态
       </el-button>
     </template>
   </el-dialog>

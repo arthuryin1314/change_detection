@@ -83,7 +83,7 @@ function identify() {
         role="alert"
         class="identification-failure"
       >
-        所选模型已不可调用，请重新选择。
+        这个模型现在不能用于地物识别，请换一个模型。
       </p>
       <p
         v-if="props.isIdentifying"

@@ -16,7 +16,7 @@ const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
 const { task, pending, submitting, requestError, submit, refresh, reset } = useBinaryChangeTask()
 const modelId = shallowRef<number | null>(null)
 const modelError = computed(() => catalog.value.status === 'error'
-  ? getApiErrorMessage(catalog.value.error, '未能加载二值检测生产模型') : null)
+  ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
 
@@ -46,12 +46,18 @@ const statusText: Record<BinaryChangeStatus, string | null> = {
 }
 const taskStatus = computed(() => {
   if (task.value === null) return null
-  if (task.value.cleanup_pending) return '后台正在清理任务…'
+  if (task.value.cleanup_pending) {
+    return requestError.value === null
+      ? '系统正在处理这次任务的收尾工作，请稍等。页面会自动更新状态。'
+      : '上次查询时，系统还在处理这次任务的收尾工作。'
+  }
   return statusText[task.value.status]
 })
 const taskFailure = computed(() => {
   if (task.value === null || task.value.failure === null) return null
-  if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') return '两期影像没有共同有效区域，请重新选择影像。'
+  if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') {
+    return '两张影像没有能同时用于检测的区域。请选两张覆盖同一地区、重叠处都有可用数据的影像。'
+  }
   return getPublicErrorMessage(task.value.failure.message) ?? '检测未完成，请联系开发人员。'
 })
 
@@ -120,13 +126,13 @@ function start(): Promise<void> | void {
     >
       <div class="task-controls">
         <label class="model-control">
-          <span>检测模型与生产版本</span>
+          <span>检测模型与版本</span>
           <el-select
             :model-value="modelUnavailable ? null : modelId"
             :disabled="formLocked"
             :loading="catalog.status === 'loading'"
             placeholder="请选择检测模型"
-            no-data-text="暂无可用生产模型"
+            no-data-text="暂无可用的检测模型"
             @update:model-value="selectModel"
           >
             <el-option
@@ -155,11 +161,14 @@ function start(): Promise<void> | void {
           重新加载模型
         </el-button>
       </div>
+      <p v-if="catalog.status === 'ready' && catalog.models.length === 0">
+        目前没有可用的检测模型。请联系管理员确认是否已启用模型。
+      </p>
       <p
         v-if="modelUnavailable"
         role="alert"
       >
-        所选模型已不可调用，请重新选择。
+        这个模型现在不能用于检测，请换一个模型。
       </p>
       <p
         v-if="isSameRecord"

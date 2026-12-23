@@ -1,9 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import { isAxiosError } from 'axios'
 import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
 import { useModelCatalogStore } from '@/stores/modelCatalog'
 import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model/catalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
   const modelCatalog = useModelCatalogStore()
@@ -15,6 +14,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)
   const retrying = shallowRef(false)
+  const needsStatusCheck = shallowRef(false)
   const selected = computed(() => versions.value.find(version => version.id === selectedId.value))
   const canRetry = computed(() => canManage() && selected.value !== undefined
     && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(selected.value.status)
@@ -23,9 +23,20 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   let sequence = 0
   let stopped = false
 
-  function handleError(cause: unknown): void {
-    error.value = getApiErrorMessage(cause, '读取模型版本状态失败')
-    if (isAxiosError(cause) && cause.response !== undefined && cause.response.status === 403) {
+  function handleError(cause: unknown, action?: string): void {
+    const failure = getRequestError(cause, action === undefined ? '暂时无法读取模型版本状态。' : `暂时无法${action}。`)
+    if (failure.notified || failure.kind === 'cancelled') return
+    if (action !== undefined && isWriteOutcomeUnconfirmed(failure)) {
+      needsStatusCheck.value = true
+      const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+      error.value = `${reason}暂时无法确认${action}是否成功，请先点“刷新状态”核对当前版本。`
+    } else if (action === undefined && failure.status !== 403) {
+      const reason = failure.message.replace(/[。！]$/, '')
+      error.value = `${reason}。请点“刷新状态”再查一次。`
+    } else {
+      error.value = failure.message
+    }
+    if (failure.status === 403) {
       diagnostics.value = null
       forbidden()
     }
@@ -50,6 +61,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
         if (current !== sequence || stopped) return
         diagnostics.value = detail
       }
+      needsStatusCheck.value = false
       if (result.items.some(version => ['UPLOADING', 'BUILDING', 'VALIDATING'].includes(version.status))) {
         timer = setTimeout(() => { void refresh() }, 2000)
       }
@@ -66,21 +78,21 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   async function retry(): Promise<void> {
-    if (!canRetry.value || selectedId.value === null || retrying.value) return
+    if (!canRetry.value || selectedId.value === null || retrying.value || needsStatusCheck.value) return
     retrying.value = true
     error.value = null
     try {
       await retryModelValidation(modelId, selectedId.value)
       if (!stopped) await refresh()
     } catch (cause) {
-      if (!stopped) handleError(cause)
+      if (!stopped) handleError(cause, '重新验证')
     } finally {
       if (!stopped) retrying.value = false
     }
   }
 
   async function changeProduction(version: ModelVersionSummary, action: 'production' | 'offline'): Promise<void> {
-    if (!canManage() || loading.value || retrying.value || changing.value || version.status !== 'AVAILABLE') return
+    if (!canManage() || loading.value || retrying.value || changing.value || needsStatusCheck.value || version.status !== 'AVAILABLE') return
     changing.value = true
     error.value = null
     try {
@@ -92,7 +104,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
         await refresh()
       }
     } catch (cause) {
-      if (!stopped) handleError(cause)
+      if (!stopped) handleError(cause, action === 'production' ? '切换生产版本' : '下线版本')
     } finally {
       if (!stopped) changing.value = false
     }
@@ -100,5 +112,5 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
 
   onMounted(refresh)
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
-  return { productionVersionId, changing, changeProduction, versions, selectedId, diagnostics, error, loading, retrying, canRetry, refresh, retry, select }
+  return { productionVersionId, changing, changeProduction, versions, selectedId, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
 }

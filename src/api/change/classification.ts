@@ -38,7 +38,7 @@ export function previewChangeHistoryDeletion(
 ): Promise<HistoryDeletionPreview<ChangeHistoryDeletionId>> {
   return request.post<HistoryDeletionPreview<ChangeHistoryDeletionId>>('/change-results/history/delete-preview', {
     result_ids: resultIds,
-  }, { silentError: true })
+  }, { silentError: true, readOnly: true })
 }
 
 export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<ChangeHistoryDeletionId>> {
@@ -90,7 +90,7 @@ export function getChangeReport(resultId: number, unit: AreaUnit, signal?: Abort
   return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
     params: { unit },
     responseType: 'blob',
-    errorSource: 'preview',
+    errorSource: 'report-preview',
     fileFormat: 'pdf',
     timeout: 120000,
     signal,
@@ -118,7 +118,7 @@ function artifactFileConfig(artifactName: string, signal?: AbortSignal): AxiosRe
   case 'legend.json':
     return { responseType: 'blob', silentError: true, signal, errorSource: 'map', fileFormat: 'legend' }
   default:
-    throw new Error('找不到这个结果文件，请刷新结果后再试')
+    throw new Error('找不到这个结果文件，请重新打开这条结果后再下载')
   }
 }
 

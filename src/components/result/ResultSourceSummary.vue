@@ -34,25 +34,14 @@ const resolvedImageId = computed(() => (
       <div>
         <dt>影像</dt>
         <dd>{{ sourceName(source.image.name) }}</dd>
-        <small>ID {{ source.image.id }}</small>
       </div>
       <div>
         <dt>模型</dt>
         <dd>{{ sourceName(source.model.name) }}</dd>
-        <small>ID {{ source.model.id }}</small>
       </div>
       <div v-if="source.model.version !== undefined">
-        <dt>生产版本</dt>
+        <dt>当时使用的版本</dt>
         <dd>{{ source.model.version }}</dd>
-        <small>版本 ID {{ source.model.version_id }}</small>
-      </div>
-      <div v-if="source.model.image_digest !== undefined">
-        <dt>镜像摘要</dt>
-        <dd>{{ source.model.image_digest }}</dd>
-      </div>
-      <div v-if="source.model.code_config_sha256 !== undefined">
-        <dt>代码／配置哈希</dt>
-        <dd>{{ source.model.code_config_sha256 }}</dd>
       </div>
     </dl>
     <p v-else>
@@ -67,27 +56,49 @@ const resolvedImageId = computed(() => (
     >
       打开源影像
     </el-button>
-    <dl
-      v-if="modelVersion !== undefined || pipelineVersion !== undefined || schemeVersion !== undefined"
-      class="version-list"
-    >
-      <div>
-        <dt>影像内容版本</dt>
-        <dd>{{ imageVersion }}</dd>
-      </div>
-      <div v-if="modelVersion !== undefined">
-        <dt>模型权重版本</dt>
-        <dd>{{ modelVersion }}</dd>
-      </div>
-      <div v-if="pipelineVersion !== undefined">
-        <dt>推理流水线</dt>
-        <dd>{{ pipelineVersion }}</dd>
-      </div>
-      <div v-if="schemeVersion !== undefined">
-        <dt>分类方案</dt>
-        <dd>{{ schemeVersion }}</dd>
-      </div>
-    </dl>
+    <details class="technical-details">
+      <summary>技术详情（供排查问题使用）</summary>
+      <dl class="version-list">
+        <div v-if="resolvedImageId !== null">
+          <dt>影像 ID</dt>
+          <dd>{{ resolvedImageId }}</dd>
+        </div>
+        <template v-if="source !== null && source !== undefined">
+          <div>
+            <dt>模型 ID</dt>
+            <dd>{{ source.model.id }}</dd>
+          </div>
+          <div v-if="source.model.version_id !== undefined">
+            <dt>版本 ID</dt>
+            <dd>{{ source.model.version_id }}</dd>
+          </div>
+          <div v-if="source.model.image_digest !== undefined">
+            <dt>镜像摘要</dt>
+            <dd>{{ source.model.image_digest }}</dd>
+          </div>
+          <div v-if="source.model.code_config_sha256 !== undefined">
+            <dt>代码／配置哈希</dt>
+            <dd>{{ source.model.code_config_sha256 }}</dd>
+          </div>
+        </template>
+        <div>
+          <dt>影像内容版本</dt>
+          <dd>{{ imageVersion }}</dd>
+        </div>
+        <div v-if="modelVersion !== undefined">
+          <dt>模型权重版本</dt>
+          <dd>{{ modelVersion }}</dd>
+        </div>
+        <div v-if="pipelineVersion !== undefined">
+          <dt>推理流水线</dt>
+          <dd>{{ pipelineVersion }}</dd>
+        </div>
+        <div v-if="schemeVersion !== undefined">
+          <dt>分类方案</dt>
+          <dd>{{ schemeVersion }}</dd>
+        </div>
+      </dl>
+    </details>
   </section>
 </template>
 
@@ -124,13 +135,22 @@ dl {
   grid-template-columns: 1fr;
 }
 
+.technical-details {
+  margin-top: 12px;
+}
+
+.technical-details summary {
+  color: #2563eb;
+  cursor: pointer;
+  font-size: 13px;
+}
+
 .version-list dd {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
 }
 
 dt,
-small,
 p {
   color: #667085;
   font-size: 12px;
@@ -141,11 +161,6 @@ dd {
   color: #344054;
   font-weight: 700;
   overflow-wrap: anywhere;
-}
-
-small {
-  display: block;
-  margin-top: 2px;
 }
 
 .open-image {

@@ -87,10 +87,17 @@ async function requestDeletionPreview(): Promise<void> {
     deletionDialog.value = { status: 'preview', data, labels }
   } catch (error) {
     if (revision !== deletionRevision) return
-    const failure = getRequestError(error, '暂时无法预览删除，请关闭后再点“预览删除”。')
-    deletionDialog.value = failure.notified || failure.kind === 'cancelled'
-      ? { status: 'closed' }
-      : { status: 'error', message: failure.message }
+    const failure = getRequestError(error, '暂时无法检查所选记录')
+    if (failure.notified || failure.kind === 'cancelled') {
+      deletionDialog.value = { status: 'closed' }
+      return
+    }
+    const message = failure.kind === 'session-expired' || failure.kind === 'business' || failure.kind === 'server'
+      ? `${failure.message.replace(/[。！]$/, '')}。尚未删除任何记录。`
+      : failure.kind === 'network'
+        ? '网络连接中断，尚未删除任何记录。请恢复网络，关闭窗口后再点“查看可删除的记录”。'
+        : '暂时无法检查所选记录，尚未删除任何记录。请关闭窗口后再点“查看可删除的记录”。'
+    deletionDialog.value = { status: 'error', message }
   }
 }
 
@@ -105,9 +112,9 @@ async function submitDeletion(): Promise<void> {
     checkedIds.value = []
     deletionDialog.value = { status: 'closed' }
     emit('deletionCompleted', data.deleted_ids)
-    const message = `已删除 ${data.deleted_ids.length} 条，跳过 ${data.skipped.length} 条。`
+    const message = `已删除 ${data.deleted_ids.length} 条`
     if (data.skipped.length === 0) {
-      ElMessage({ type: 'success', message })
+      ElMessage({ type: 'success', message: `${message}。` })
       return
     }
     ElMessage({
@@ -115,7 +122,7 @@ async function submitDeletion(): Promise<void> {
       message: h('div', {
         style: { maxWidth: 'min(520px, 70vw)', maxHeight: '45vh', overflowY: 'auto', lineHeight: 1.5 },
       }, [
-        h('div', message),
+        h('div', `${message}，另有 ${data.skipped.length} 条未删除。原因见下方列表。`),
         h(HistoryDeletionReasons, { entries: data.skipped, labels: preview.labels }),
       ]),
       duration: 10000,
@@ -213,7 +220,7 @@ async function submitDeletion(): Promise<void> {
     <el-dialog
       v-if="deletionDialog.status !== 'closed'"
       :model-value="true"
-      title="删除历史预览"
+      title="查看可删除的记录"
       width="min(560px, 92vw)"
       :show-close="!confirming"
       :close-on-click-modal="false"
@@ -233,7 +240,13 @@ async function submitDeletion(): Promise<void> {
         {{ deletionDialog.message }}
       </p>
       <template v-else-if="review !== null">
-        <p>已选 {{ review.labels.size }} 条，可删除 {{ review.data.deletable_ids.length }} 条，无法删除 {{ review.data.excluded.length }} 条（被引用 {{ referencedCount }} 条）。</p>
+        <p>已选 {{ review.labels.size }} 条，可删除 {{ review.data.deletable_ids.length }} 条。</p>
+        <p v-if="review.data.excluded.length > 0">
+          有 {{ review.data.excluded.length }} 条不能删除<span v-if="referencedCount > 0">，其中 {{ referencedCount }} 条仍用于分类对比</span>。请查看下方明细。
+        </p>
+        <p v-if="!confirming">
+          确认前不会删除任何记录。
+        </p>
         <template v-if="review.data.deletable_ids.length > 0">
           <ul>
             <li

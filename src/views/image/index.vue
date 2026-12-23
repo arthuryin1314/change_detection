@@ -12,6 +12,7 @@ defineOptions({
 const formVisible = ref(false)
 const editingImage = ref<ImageRecord | null>(null)
 const previewImage = ref<ImageRecord | null>(null)
+const refreshKey = ref(0)
 
 function openCreateDialog() {
   editingImage.value = null
@@ -36,6 +37,7 @@ onDeactivated(() => { previewImage.value = null })
 
 <template>
   <ImageCatalog
+    :refresh-key="refreshKey"
     @create="openCreateDialog"
     @edit="openEditDialog"
     @preview="openPreviewDialog"
@@ -43,6 +45,7 @@ onDeactivated(() => { previewImage.value = null })
   <ImageFormDialog
     v-model="formVisible"
     :image="editingImage"
+    @closed-after-uncertain-save="refreshKey++"
   />
   <ImagePreviewDialog
     :model-value="previewImage !== null"

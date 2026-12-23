@@ -3,7 +3,7 @@ import { shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listManagedUsers, promoteUser } from '@/api/user/accounts'
 import type { ManagedUser, UserRoleFilter } from '@/types/user/accounts'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorMessage, getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 const roleFilter = shallowRef<UserRoleFilter>('all')
 const users = shallowRef<ManagedUser[]>([])
@@ -37,9 +37,19 @@ async function confirmPromotion() {
     await promoteUser(target.id)
     promotionTarget.value = null
     reload.value++
-    ElMessage.success('升级成功')
-  } catch {
-    // 请求层显示错误，保留确认框以便重试。
+    ElMessage.success(`已将“${target.username}”设为管理员。`)
+  } catch (error) {
+    const failure = getRequestError(error, '暂时无法设为管理员，请稍后再试。')
+    if (failure.notified || failure.kind === 'cancelled') return
+    if (isWriteOutcomeUnconfirmed(failure)) {
+      promotionTarget.value = null
+      roleFilter.value = 'all'
+      reload.value++
+      const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+      ElMessage.warning(`${reason}暂时无法确认“${target.username}”是否已设为管理员。请先在用户管理列表核对该用户的身份。`)
+    } else {
+      ElMessage.error(failure.message)
+    }
   } finally {
     promoting.value = false
   }
@@ -137,7 +147,7 @@ async function confirmPromotion() {
     :close-on-press-escape="!promoting"
     @update:model-value="promotionTarget = null"
   >
-    你确定要升级吗？
+    确定授予“{{ promotionTarget?.username }}”管理员权限吗？
     <template #footer>
       <el-button
         :disabled="promoting"

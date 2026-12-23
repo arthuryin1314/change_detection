@@ -17,7 +17,7 @@ import {
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
-import { getRequestError } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
 import { createIdentificationSession, IdentificationStatusUnavailableError } from './identificationSession'
@@ -80,7 +80,7 @@ function handleModelSelected(modelId: number | null) {
 function identify() {
   if (!imagesReady.value) return
   if (map.value === null) {
-    ElMessage.warning('地图尚未初始化完成')
+    ElMessage.warning('地图还在加载，地图显示后再点“地物识别”。')
     return
   }
 
@@ -92,8 +92,9 @@ function identify() {
     }
     const failure = getRequestError(error, '暂时无法完成识别，请稍后再试。')
     if (failure.notified || failure.kind === 'cancelled') return
-    if (['network', 'timeout', 'gateway'].includes(failure.kind)) {
-      ElMessage.warning(`${failure.message.replace(/[。！]$/, '')}。所选影像和模型仍在本页，可先到“识别历史”查看。`)
+    if (isWriteOutcomeUnconfirmed(failure)) {
+      const reason = failure.kind === 'network' ? '请先恢复网络。' : failure.kind === 'server' ? `${failure.message}。` : ''
+      ElMessage.warning(`暂时无法确认是否提交成功。所选影像和模型仍在本页。${reason}请稍后查看“识别历史”，暂时查不到时请勿连续提交。`)
     } else {
       ElMessage.error(failure.message)
     }

@@ -42,7 +42,7 @@ type VisualizationMode = 'transition' | 'before' | 'after' | 'overlay'
 type ClassificationPeriod = 'before' | 'after'
 
 const classificationPeriods = ['before', 'after'] as const
-const classificationLabels = { before: '变化前分类', after: '变化后分类' }
+const classificationLabels = { before: '变化前', after: '变化后' }
 const classificationState = reactive<Record<ClassificationPeriod, { loading: boolean; error: string | null }>>({
   before: { loading: false, error: null },
   after: { loading: false, error: null },
@@ -230,7 +230,8 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
     state.error = null
   } catch (reason) {
     if (revision === requestRevision && !signal.aborted) {
-      state.error = classificationRenderError(reason, `${classificationLabels[period]}图`)
+      const label = classificationLabels[period]
+      state.error = classificationRenderError(reason, `${label}的分类图`, `重试${label}分类`)
     }
   } finally {
     if (revision === requestRevision) state.loading = false
@@ -277,7 +278,7 @@ async function loadTransition(result: ChangeResultDetail, signal: AbortSignal, r
     await loadVisualization(result, signal, revision)
   } catch (reason) {
     if (revision !== requestRevision || signal.aborted) return
-    const failure = getRequestError(reason, '暂时无法加载变化结果图', 'map')
+    const failure = getRequestError(reason, '变化结果图暂时打不开', 'map')
     if (!failure.notified && failure.kind !== 'cancelled') {
       error.value = `${failure.message.replace(/[。！]$/, '')}。变化统计仍可查看。`
     }
@@ -431,8 +432,8 @@ async function download(name: ArtifactKey | 'zip'): Promise<void> {
       : fetchArtifact(result, filename, signal))
     if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    const fallback = name === 'zip' ? '下载变化结果压缩包失败' : '下载变化结果文件失败'
-    const failure = await getDownloadError(reason, fallback, undefined, 'download')
+    const fallback = name === 'zip' ? '这次没有下载到全部 ZIP，请稍后重新下载。' : '这次没有下载成功，请稍后重新下载。'
+    const failure = await getDownloadError(reason, fallback, '等候时间过长，这次没有下载成功。请稍后重新下载。', 'download')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloadBusy.value = null
@@ -468,7 +469,7 @@ onBeforeUnmount(() => {
           DIRECTED TRANSITIONS
         </p>
         <h3>变化结果可视化</h3>
-        <p>主图显示实际发生的有向类别转移；可切换前后分类图检查对照关系。</p>
+        <p>主图显示地物从哪一类变成了哪一类，例如从种植土地变成道路。可切换前后分类图对照查看。</p>
       </div>
       <div
         class="mode-tabs"
@@ -564,7 +565,7 @@ onBeforeUnmount(() => {
           :disabled="classificationState[period].loading"
           @click="retryClassificationImage(period)"
         >
-          {{ classificationState[period].loading ? '正在重试…' : `重试${classificationLabels[period]}` }}
+          {{ classificationState[period].loading ? '正在重试…' : `重试${classificationLabels[period]}分类` }}
         </button>
       </div>
     </template>
@@ -598,7 +599,7 @@ onBeforeUnmount(() => {
       v-else-if="legendUnavailable"
       class="visualization-state error-state"
     >
-      该结果缺少转移图例，仍可查看上方的变化统计。
+      这条结果缺少图例，暂时无法按颜色查看地物变化。仍可查看上方的面积统计。
     </div>
     <div
       v-if="!loading && legacyMessage === ''"
@@ -613,17 +614,17 @@ onBeforeUnmount(() => {
           @destroyed="onMapDestroyed"
         />
         <span
-          v-if="!hasVisualArtifact && activeMode === 'transition'"
-          class="map-note"
-        >暂无变化结果图</span>
-        <span
-          v-if="resultGrid === null && activeMode !== 'transition'"
-          class="map-note"
-        >缺少分析空间网格，无法加载分类图</span>
-        <span
           v-if="projectionUnavailable"
           class="map-note"
-        >分析坐标系未注册，无法定位结果图层</span>
+        >地图暂时不支持这张结果图的坐标系，无法在地图上显示。请联系管理员。</span>
+        <span
+          v-else-if="resultGrid === null && activeMode !== 'transition'"
+          class="map-note"
+        >这条结果缺少地图定位信息，无法显示分类图。请先查看上方的变化统计，需要看图时请联系管理员。</span>
+        <span
+          v-else-if="!hasVisualArtifact && activeMode === 'transition'"
+          class="map-note"
+        >暂无变化结果图</span>
       </div>
       <aside class="transition-sidebar">
         <div class="summary-grid">
@@ -634,13 +635,13 @@ onBeforeUnmount(() => {
           <h4>实际转移图例</h4><span>{{ entries.length }} 项</span>
         </div>
         <p
-          v-if="entries.length === 0"
+          v-if="entries.length === 0 && !legendUnavailable"
           class="empty-legend"
         >
-          当前结果没有可展示的有向转移。
+          没有可显示的地物类别变化。
         </p>
         <ul
-          v-else
+          v-else-if="entries.length > 0"
           class="legend-list"
         >
           <li
@@ -706,14 +707,15 @@ onBeforeUnmount(() => {
 .download-actions button:disabled { cursor: wait; opacity: .6; }
 .visualization-state { display: grid; min-height: 250px; margin-top: 14px; place-items: center; border: 1px dashed #cbd5e1; border-radius: 9px; color: #667085; }
 .error-state { color: #b42318; }
-.classification-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 9px 12px; border: 1px solid #fecdca; border-radius: 7px; background: #fff4f2; color: #b42318; font-size: 13px; }
-.classification-error button { flex-shrink: 0; padding: 5px 9px; border: 1px solid #fda29b; border-radius: 5px; background: #fff; color: #b42318; cursor: pointer; }
+.classification-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 9px 12px; border: 1px solid #fecdca; border-radius: 7px; background: #fff4f2; color: #b42318; font-size: 13px; }
+.classification-error span { flex: 1 1 16rem; min-width: 0; text-wrap: balance; }
+.classification-error button { flex-shrink: 0; padding: 5px 9px; border: 1px solid #fda29b; border-radius: 5px; background: #fff; color: #b42318; cursor: pointer; white-space: nowrap; }
 .classification-error button:disabled { opacity: .6; cursor: wait; }
 .legacy-state { color: #8a4b08; background: #fffaeb; }
 .visualization-body { display: grid; margin-top: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(360px, .75fr); gap: 14px; }
 .map-frame { position: relative; min-height: 450px; overflow: hidden; border: 1px solid #dbe3ee; border-radius: 9px; background: #eef3f8; }
 .map-frame :deep(.base-ol-map) { min-height: 450px; }
-.map-note { position: absolute; top: 12px; left: 12px; padding: 6px 9px; border-radius: 6px; background: rgba(255,255,255,.9); color: #667085; font-size: 12px; }
+.map-note { position: absolute; top: 12px; left: 12px; right: 12px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; padding: 6px 9px; border-radius: 6px; background: rgba(255,255,255,.9); color: #667085; font-size: 12px; }
 .transition-sidebar { min-width: 0; }
 .summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .summary-grid > div { display: grid; padding: 9px 10px; border-radius: 8px; background: #eff6ff; color: #1e3a8a; grid-template-columns: 1fr auto; }

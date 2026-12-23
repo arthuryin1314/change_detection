@@ -73,7 +73,7 @@ const hasSavedArea = computed(() => rows.value.length === props.classes.length)
       v-else
       class="area-empty"
     >
-      面积汇总未保存
+      识别结果已保存，但没有保存各类地物的面积统计。
     </div>
   </section>
 </template>

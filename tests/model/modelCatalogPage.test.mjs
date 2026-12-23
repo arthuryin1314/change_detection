@@ -44,7 +44,7 @@ test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重�
     runtime.remove = async () => ({ cleanup_pending: true })
     button(root, '删除模型').onClick()
     await flush()
-    assert.match(runtime.messages[0], /部分文件清理失败/)
+    assert.match(runtime.messages[0], /还有部分文件未清理.*无需重复删除/)
     assert.equal(runtime.queries.length, 2)
   } finally { app.unmount() }
 })
@@ -96,7 +96,7 @@ test('删除受引用模型时按版本显示匿名分组、记录数与任务�
     assert.match(versions[0], /地物分类对比任务（处理中）：1 条/)
     assert.match(versions[0], /地物识别任务（排队中）：2 条.*地物识别任务（运行中）：1 条/)
     assert.doesNotMatch(versions[0], /其他管理员合计/)
-    assert.match(versions[1], /版本 v2.*其他管理员合计.*地物识别任务待收尾（尚未完成清理）[：\s]*1 条/)
+    assert.match(versions[1], /版本 v2.*其他管理员合计.*等待清理临时文件的地物识别任务[：\s]*1 条/)
     assert.match(versions[1], /版本处理中[：\s]*1 条/)
     assert.doesNotMatch(versions.join(' '), /undefined/)
     assert.deepEqual(runtime.deletes, [15])
@@ -134,7 +134,7 @@ test('删除受引用模型时按版本显示匿名分组、记录数与任务�
     const binaryDialog = nodes(root).find(node => node.tag === 'el-dialog')
     assert.match(binaryDialog.title, /变化 B/)
     assert.match(textOf(binaryDialog), /版本 v2.*你.*二值变化检测历史：1 条/)
-    assert.doesNotMatch(textOf(binaryDialog), /普通用户合计|其他管理员合计|待收尾/)
+    assert.doesNotMatch(textOf(binaryDialog), /普通用户合计|其他管理员合计|等待清理临时文件/)
     assert.deepEqual(runtime.deletes, [15, 15, 16])
   } finally { app.unmount() }
 })
@@ -184,7 +184,7 @@ test('可用的二值模型在模型目录显示可用于二值变化检测', as
   try {
     const capabilities = nodes(root).filter(node => node.tag === 'cell').map(node => textOf(node).trim())
     assert.ok(capabilities.includes('可用于二值变化检测'))
-    assert.equal(capabilities.filter(value => value === '暂不可调用').length, 1)
+    assert.equal(capabilities.filter(value => value === '暂时不能用于识别或检测').length, 1)
   } finally { app.unmount() }
 })
 

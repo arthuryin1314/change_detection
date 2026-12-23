@@ -258,7 +258,7 @@ test('PDF 报告接口以 HTTP 200 返回 HTML 时拒绝交付文件，只由页
   const reports = await Promise.allSettled([getChangeReport(9, 'ha')])
   assert.equal(reports[0].status, 'rejected')
   const failure = await getDownloadError(reports[0].reason, '暂时无法打开报告，请重新打开')
-  assert.equal(failure.message, '暂时没有收到预览文件，请稍后重新打开')
+  assert.equal(failure.message, '报告暂时打不开')
   assert.deepEqual(state.messages, [])
 })
 
@@ -283,15 +283,15 @@ test('ZIP 下载收到空文件时拒绝交付文件', async () => {
   })
   const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
   assert.equal(outcome.status, 'rejected')
-  assert.equal((await getDownloadError(outcome.reason, '下载失败')).message, '没有收到文件，请稍后再试')
+  assert.equal((await getDownloadError(outcome.reason, '下载失败')).message, '这次没有下载成功，请稍后重新下载')
 })
 
-for (const [name, load, type, content] of [
-  ['PDF', () => getChangeReport(9, 'ha'), 'application/pdf', ['%PDF-', pdfFile().slice(0, -9)]],
-  ['ZIP', () => getChangeHistoryDownloadZip(9), 'application/zip', [zipFile().slice(0, 4), zipFile().slice(0, -12)]],
+for (const [name, load, type, content, message] of [
+  ['PDF', () => getChangeReport(9, 'ha'), 'application/pdf', ['%PDF-', pdfFile().slice(0, -9)], '报告暂时打不开'],
+  ['ZIP', () => getChangeHistoryDownloadZip(9), 'application/zip', [zipFile().slice(0, 4), zipFile().slice(0, -12)], '这次没有下载成功，请稍后重新下载'],
   ['PNG', () => renderIdentificationResult('classification', {
     bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [],
-  }), 'image/png', [pngFile.slice(0, 8), pngFile.slice(0, -1)]],
+  }), 'image/png', [pngFile.slice(0, 8), pngFile.slice(0, -1)], '地图暂时显示不出来'],
 ]) {
   test(`HTTP 200 返回截断的 ${name} 时拒绝交付文件`, async () => {
     const state = globalThis.__authExpiryTest
@@ -302,7 +302,7 @@ for (const [name, load, type, content] of [
       })
       const [outcome] = await Promise.allSettled([load()])
       assert.equal(outcome.status, 'rejected')
-      assert.match((await getDownloadError(outcome.reason, '文件读取失败')).message, /请.*再试|重新打开/)
+      assert.equal((await getDownloadError(outcome.reason, '文件读取失败')).message, message)
     }
     assert.deepEqual(state.messages, [])
   })
@@ -346,7 +346,7 @@ test('打开分类图收到英文网关页时只返回可执行的中文提示',
   await assert.rejects(renderIdentificationResult('classification', query), error => {
     const failure = getRequestError(error)
     assert.equal(failure.message, '暂时无法显示地图，请稍后重试')
-    assert.equal(classificationRenderError(error, '前期分类图'), '暂时无法打开前期分类图，请稍后重试。')
+    assert.equal(classificationRenderError(error, '前期分类图', '重试变化前分类'), '前期分类图暂时打不开。请稍后点“重试变化前分类”。')
     assert.equal(failure.notified, false)
     return true
   })
@@ -437,7 +437,17 @@ test('写请求断网时提示先核对连接和原操作结果', async () => {
   await assert.rejects(request.post('/change-results', {}, { silentError: true }), error => {
     const failure = getRequestError(error)
     assert.equal(failure.kind, 'network')
-    assert.equal(failure.message, '网络连接中断，暂时无法确认操作结果，请先检查网络')
+    assert.equal(failure.message, '网络连接中断，暂时无法确认操作是否成功。网络恢复后请先核对结果，避免重复提交。')
+    return true
+  })
+})
+
+test('写操作收到空响应时提醒先核对结果', async () => {
+  request.defaults.adapter = async config => ({ status: 200, headers: {}, config, data: '' })
+  await assert.rejects(request.put('/users/updateInfo', {}, { silentError: true }), error => {
+    const failure = getRequestError(error)
+    assert.equal(failure.kind, 'invalid-response')
+    assert.equal(failure.message, '暂时无法确认操作是否成功。请先核对结果，避免重复提交。')
     return true
   })
 })

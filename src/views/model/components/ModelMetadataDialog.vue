@@ -3,7 +3,7 @@ import { reactive, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { updateModel } from '@/api/model/catalog'
 import type { ModelRecord } from '@/types/model/catalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
 
 const props = defineProps<{ model: ModelRecord }>()
@@ -34,7 +34,12 @@ async function save(): Promise<void> {
     ElMessage.success('目录信息已更新')
     emit('saved')
   } catch (cause) {
-    error.value = getApiErrorMessage(cause, '保存目录信息失败')
+    const failure = getRequestError(cause, '暂时无法保存目录信息，请稍后再试。')
+    if (failure.notified || failure.kind === 'cancelled') return
+    const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+    error.value = isWriteOutcomeUnconfirmed(failure)
+      ? `${reason}暂时无法确认目录信息是否已保存。填写内容仍在本页，可以关闭窗口，到模型仓库按填写的名称核对。`
+      : failure.message
   } finally {
     saving.value = false
   }

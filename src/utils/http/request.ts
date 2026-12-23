@@ -39,11 +39,15 @@ async function readFileResponse(response: AxiosResponse<unknown>): Promise<Blob>
     assertCurrentRequest(config)
     if (file !== null) return file
   }
-  const message = config.errorSource === 'map'
-    ? '地图没有加载成功，请重新打开地图'
-    : !isFile
-      ? '没有收到文件，请稍后再试'
-      : '收到的文件无法打开，请稍后再试'
+  const fileFailure = {
+    map: '地图暂时显示不出来',
+    'report-preview': '报告暂时打不开',
+    'image-preview': '这张原图暂时打不开',
+    download: '这次没有下载成功，请稍后重新下载',
+    upload: '暂时无法读取上传结果',
+    request: '收到的文件无法打开，请稍后再试',
+  }
+  const message = fileFailure[config.errorSource ?? 'request']
   throw new AxiosError(message, AxiosError.ERR_BAD_RESPONSE, config, undefined, response)
 }
 
@@ -66,7 +70,7 @@ axiosInstance.interceptors.response.use(function (response) {
   const payload: unknown = response.data
   if (typeof payload !== 'object' || payload === null || !('data' in payload) ||
       ('code' in payload && typeof payload.code === 'number' && payload.code >= 400)) {
-    throw new AxiosError('暂时没有收到操作结果，请稍后再试', AxiosError.ERR_BAD_RESPONSE, response.config, undefined, response)
+    throw new AxiosError('暂时无法读取结果，请稍后再试', AxiosError.ERR_BAD_RESPONSE, response.config, undefined, response)
   }
   return payload.data as typeof response
 })

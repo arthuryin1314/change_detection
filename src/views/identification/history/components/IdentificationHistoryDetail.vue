@@ -78,7 +78,7 @@ async function loadRender(): Promise<void> {
   }
   if (grid === null) {
     renderStatus.value = 'error'
-    renderError.value = getPublicErrorMessage(props.detail.render_error) ?? '这条记录缺少显示分类图所需的信息。'
+    renderError.value = getPublicErrorMessage(props.detail.render_error) ?? '这条记录缺少可用的地图定位信息，暂时无法显示分类图。请点页面上方的“刷新”重新检查。'
     return
   }
   renderStatus.value = 'loading'
@@ -110,7 +110,7 @@ async function loadRender(): Promise<void> {
     renderStatus.value = 'ready'
   } catch (error) {
     if (requestRevision !== renderRevision || controller.signal.aborted) return
-    renderError.value = classificationRenderError(error, '分类图')
+    renderError.value = classificationRenderError(error, '分类图', '重试分类图')
     renderStatus.value = renderError.value === null ? 'idle' : 'error'
   }
 }
@@ -177,10 +177,10 @@ onBeforeUnmount(() => {
       class="model-unavailable"
       role="status"
     >
-      原模型不可用，不能重新执行；已保存的分类图和面积仍可查看。
+      原模型不可用，不能重新执行。这条历史记录仍可查看。
     </p>
     <ResultSourceSummary
-      title="计算时来源"
+      title="当时使用的影像和模型"
       :source="detail.source"
       :image-id="detail.source_image_id"
       :image-version="detail.image_content_sha256"
@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
       <div class="section-heading">
         <div>
           <h3>分类图</h3>
-          <p>从已保存分类栅格只读渲染</p>
+          <p>这里显示的是上次保存的分类图，查看时不会重新识别。</p>
         </div>
         <el-tag
           :type="renderStatus === 'error' ? 'danger' : detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
@@ -217,10 +217,10 @@ onBeforeUnmount(() => {
           class="map-message"
         >
           <p v-if="detail.render_status === 'UNAVAILABLE'">
-            已保存分类文件不可读取
+            这条记录的分类图暂时打不开。请先查看其他已保存的信息，需要恢复图片时请联系管理员。
           </p>
           <p v-else-if="detail.grid === undefined">
-            空间网格信息未记录
+            这条记录没有保存地图定位信息，无法在地图上显示分类图。
           </p>
           <div
             v-else-if="renderStatus === 'error'"
@@ -263,11 +263,11 @@ onBeforeUnmount(() => {
           <dt>结果范围</dt>
           <dd>{{ detail.grid.bounds === null ? '未记录' : detail.grid.bounds.join(', ') }}</dd>
         </div>
-        <div>
-          <dt>结果身份</dt>
-          <dd>{{ detail.identity_sha256 }}</dd>
-        </div>
       </dl>
+      <details class="crs-definition result-identity">
+        <summary>结果识别码（供排查问题使用）</summary>
+        <code>{{ detail.identity_sha256 }}</code>
+      </details>
     </section>
 
     <ClassAreaSummary
@@ -379,8 +379,7 @@ onBeforeUnmount(() => {
   background: #f8fafc;
 }
 
-.grid-meta .wide-meta,
-.grid-meta div:last-child {
+.grid-meta .wide-meta {
   grid-column: 1 / -1;
 }
 
@@ -402,6 +401,10 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-weight: 400;
+}
+
+.result-identity code {
+  overflow-wrap: anywhere;
 }
 
 .grid-meta dt {

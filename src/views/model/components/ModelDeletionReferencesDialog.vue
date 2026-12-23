@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type {
   ModelDeletionAccountScope, ModelDeletionRecordType, ModelDeletionTaskStatus, ModelDeletionVersionReferences,
 } from '@/types/model/catalog'
 
-defineProps<{
+const props = defineProps<{
   modelName: string
   message: string
   versions: ModelDeletionVersionReferences[]
@@ -30,12 +31,18 @@ const recordLabels: Record<ModelDeletionRecordType, string> = {
   identification_task: '地物识别任务',
   classification_comparison_task: '地物分类对比任务',
   binary_change_task: '二值变化检测任务',
-  identification_cleanup_pending: '地物识别任务待收尾（尚未完成清理）',
-  binary_change_cleanup_pending: '二值变化检测任务待收尾（尚未完成清理）',
+  identification_cleanup_pending: '等待清理临时文件的地物识别任务',
+  binary_change_cleanup_pending: '等待清理临时文件的二值变化检测任务',
   identification_retry: '可重试的地物识别任务',
   version_processing: '版本处理中',
-  build_cleanup_pending: '待清理的构建记录',
+  build_cleanup_pending: '等待清理临时运行环境的记录',
 }
+const hasPendingCleanup = computed(() => props.versions.some(version =>
+  version.system_records.some(record => record.record_type === 'build_cleanup_pending')
+  || version.accounts.some(account => account.records.some(record =>
+    record.record_type === 'identification_cleanup_pending' || record.record_type === 'binary_change_cleanup_pending',
+  )),
+))
 </script>
 
 <template>
@@ -48,6 +55,9 @@ const recordLabels: Record<ModelDeletionRecordType, string> = {
   >
     <p class="deletion-reason">
       {{ message }}
+    </p>
+    <p v-if="hasPendingCleanup">
+      系统还在清理临时文件或运行环境。请稍后再查看关联记录。
     </p>
     <div class="referenced-versions">
       <section

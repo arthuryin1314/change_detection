@@ -46,13 +46,22 @@ export function useHistoryImagePreview(
       status.value = 'ready'
     } catch (cause) {
       if (requestRevision !== revision) return
-      const failure = getRequestError(cause, '暂时无法查看原影像，请关闭预览后再试。', 'preview')
+      const retry = '这张原图暂时打不开，请关闭预览后再试。'
+      const failure = getRequestError(cause, retry, 'image-preview')
       if (failure.kind === 'cancelled' || failure.notified) {
         close()
         return
       }
       status.value = 'error'
-      error.value = failure.message
+      if (failure.kind === 'server' || failure.kind === 'session-expired' || failure.kind === 'unknown') {
+        error.value = failure.message
+      } else if (failure.kind === 'network') {
+        error.value = '这张原图暂时打不开，请检查网络，关闭预览后再试。'
+      } else {
+        error.value = failure.publicReason ?? (failure.status === 403
+          ? '你没有权限查看这张原图，请联系管理员。'
+          : retry)
+      }
     }
   }
 

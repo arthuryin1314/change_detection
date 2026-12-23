@@ -277,7 +277,7 @@ test('取消或关闭升级确认不提交，确认后刷新列表并保留唯�
 
   const findDialog = () => [...descendants(root)].find(node => node.tag === 'el-dialog')
   await clickButton(root, '升级为管理员')
-  assert.match(textContent(findDialog()), /你确定要升级吗？/)
+  assert.match(textContent(findDialog()), /确定授予“待升级账号”管理员权限吗？/)
   await clickButton(findDialog(), '取消')
   assert.equal(findDialog(), undefined)
   assert.deepEqual(promotions, [])

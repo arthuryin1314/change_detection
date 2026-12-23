@@ -451,7 +451,7 @@ test('T04-08 识别模型下架后，原任务继续按结果编号读取且不�
   assert.ok(button(root, '清除结果'))
   assert.equal(button(root, '地物识别').disabled, true)
   assert.equal(selector(root, '请选择模型')['model-value'], null)
-  assert.match(textOf(root), /所选模型已不可调用/)
+  assert.match(textOf(root), /这个模型现在不能用于地物识别，请换一个模型。/)
   button(root, '地物识别').onClick()
   await flush()
   assert.ok(button(root, '清除结果'))

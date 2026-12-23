@@ -2,7 +2,7 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import type { SmsRequestResult } from '@/types/auth/authentication'
 import type { SmsProof } from '@/types/common'
-import { getRequestError } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import type { ApiErrorPayload } from '@/utils/http/apiError'
 import { useAuthSubmit } from './useAuthSubmit'
 
@@ -69,7 +69,7 @@ export function usePhoneSms(
   })
   const sendDisabled = computed(() => sending.value || remainingSeconds.value > 0)
 
-  function showError(cause: unknown, action: 'send' | 'submit', fallback: string) {
+  function showError(cause: unknown, action: 'send' | 'submit', fallback: string, unconfirmed?: string) {
     if (!isAxiosError<SmsErrorPayload>(cause)) throw cause
     const details = cause.response?.data?.data
     const retryAfter = details?.retry_after
@@ -77,9 +77,15 @@ export function usePhoneSms(
     if (failure.notified || failure.kind === 'cancelled') return
     const errorCode = failure.data?.error_code
     let message = failure.message
-    if (action === 'send' && failure.kind === 'invalid-response') message = fallback
     if (failure.kind === 'server' && errorCode === 'reapply') {
       message = `${failure.message}。请重新获取验证码后再试。`
+    } else if (isWriteOutcomeUnconfirmed(failure)) {
+      const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+      if (action === 'send') {
+        message = `${reason}暂时无法确认短信是否已发出。请核对手机号和短信；需要新的验证码时点“重新获取”。`
+      } else if (unconfirmed !== undefined) {
+        message = `${reason}${unconfirmed}`
+      }
     }
 
     if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {

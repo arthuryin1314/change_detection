@@ -107,7 +107,7 @@ const gridDetails = computed(() => {
       v-else
       class="missing-grid"
     >
-      分析网格信息未记录
+      这条记录没有保存用于计算的地图网格信息。仍可查看下方的变化面积表。
     </p>
     <div class="matrix-scroll">
       <table>
@@ -143,7 +143,7 @@ const gridDetails = computed(() => {
       </table>
     </div>
     <p class="matrix-note">
-      对角线表示类别未变化面积；矩阵总和仅覆盖双方有效掩膜的交集。
+      表格只统计两张影像中都有有效数据的区域。对角线表示地物类别没有变化的面积。
     </p>
   </div>
 </template>

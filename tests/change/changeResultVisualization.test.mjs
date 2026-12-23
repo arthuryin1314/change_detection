@@ -91,7 +91,7 @@ export async function exportClassificationChangeVector() { throw new Error('此�
       }
       if (id === '\0change-test:visual-utils') {
         return `export function hasTransitionSnapshot(result) { const transition = result.transition; return transition !== null && transition !== undefined && Array.isArray(transition.transition_pixel_counts) && transition.transition_pixel_counts.length === 36 && Array.isArray(transition.transition_area_m2) && transition.transition_area_m2.length === 36 }
-export function legacyTransitionMessage(result) { return hasTransitionSnapshot(result) ? '' : '该历史结果仅保存旧版变化矩阵，暂无多值转移结果' }
+export function legacyTransitionMessage(result) { return hasTransitionSnapshot(result) ? '' : '这条记录只保存了变化面积表，没有可查看的变化图。请查看上方表格。' }
 export function buildTransitionEntries(result, legend) { if (!hasTransitionSnapshot(result) || legend === null) return []; const counts = result.transition.transition_pixel_counts; const areas = result.transition.transition_area_m2; return legend.filter(item => Math.floor(item.code / 6) !== item.code % 6 && (counts[item.code] > 0 || areas[item.code] > 0)).map(item => ({ ...item, pixelCount: counts[item.code], areaM2: areas[item.code] })) }
 export function transitionTotals(result) { const transition = result.transition; return { unchangedPixelCount: transition?.unchanged_pixel_count || 0, unchangedAreaM2: transition?.unchanged_area_m2 || 0, nodataPixelCount: transition?.nodata_pixel_count || 0, nodataAreaM2: transition?.nodata_area_m2 || 0 } }`
       }
@@ -272,7 +272,7 @@ test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
     state.zipError = null
   })
   await settle()
-  assert.match(textOf(root), /该结果缺少转移图例/)
+  assert.match(textOf(root), /这条结果缺少图例/)
   await findButton(root, '下载全部 ZIP').onClick()
   await settle()
   assert.match(textOf(root), /变化结果文件不完整/)
@@ -334,7 +334,7 @@ test('历史旧记录只显示 legacy 矩阵提示且不请求不存在的 artif
   assert.equal(calls.metadata.length, 0)
   assert.equal(calls.artifact.length, 0)
   assert.equal(calls.render.length, 0)
-  assert.ok(textOf(root).includes('该历史结果仅保存旧版变化矩阵，暂无多值转移结果'))
+  assert.ok(textOf(root).includes('这条记录只保存了变化面积表，没有可查看的变化图。请查看上方表格。'))
   assert.equal(findButton(root, '下载全部 ZIP'), null)
   app.unmount()
 })
@@ -436,7 +436,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
     const { app, root } = mount(baseResult())
     try {
       await settle()
-      assert.ok(textOf(root).includes(`暂时无法打开${label}图`))
+      assert.ok(textOf(root).includes(`${label.replace("分类", "的分类图")}暂时打不开`))
       findButton(root, label).onClick()
       await nextTick()
       assert.equal(layers.length, 0)
@@ -444,7 +444,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
       assert.ok(retry)
       retry.onClick()
       await settle()
-      assert.ok(textOf(root).includes(`暂时无法打开${label}图`), '重试仍失败时保留恢复入口')
+      assert.ok(textOf(root).includes(`${label.replace("分类", "的分类图")}暂时打不开`), '重试仍失败时保留恢复入口')
 
       let resolveRender
       globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { resolveRender = resolve })
@@ -457,7 +457,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
       resolveRender(new Blob(['recovered'], { type: 'image/png' }))
       await settle()
       assert.equal(layers.length, 1)
-      assert.ok(!textOf(root).includes(`暂时无法打开${label}图`))
+      assert.ok(!textOf(root).includes(`${label.replace("分类", "的分类图")}暂时打不开`))
       assert.equal(findButton(root, `重试${label}`), null)
       assert.equal(calls.artifact.length, 2, '重试不重复加载转移图和图例')
       findButton(root, '前后叠加').onClick()
@@ -476,7 +476,7 @@ test('已有分类图遇到资源占用时只提示一次，明确保留结果�
   state.render = async id => {
     if (id === 'before-1') throw new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', undefined, undefined, {
       status: 409,
-      data: { code: 409, message: '识别资源暂时繁忙', data: { error_code: 'RESOURCE_BUSY', retryable: true, auto_retry: false } },
+      data: { code: 409, message: '识别资源暂时繁忙', data: { error_code: 'RESOURCE_BUSY', status: 'SUCCEEDED', retryable: true, auto_retry: false } },
     })
     return new Blob(['class'], { type: 'image/png' })
   }
@@ -484,13 +484,13 @@ test('已有分类图遇到资源占用时只提示一次，明确保留结果�
   try {
     await settle()
     const pageText = textOf(root)
-    assert.equal(pageText.match(/变化前分类图正在使用中/g)?.length, 1)
-    assert.match(pageText, /结果已保留.*稍后手动重试/)
+    assert.equal(pageText.match(/变化前的分类图暂时打不开/g)?.length, 1)
+    assert.match(pageText, /识别结果已保存.*稍后点“重试变化前分类”/)
     assert.doesNotMatch(pageText, /Request failed|409/)
     state.render = null
     findButton(root, '重试变化前分类').onClick()
     await settle()
-    assert.doesNotMatch(textOf(root), /变化前分类图正在使用中/)
+    assert.doesNotMatch(textOf(root), /变化前的分类图暂时打不开/)
   } finally {
     app.unmount()
     state.render = null

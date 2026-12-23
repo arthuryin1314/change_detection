@@ -5,7 +5,7 @@ import { updateUserInfo } from '@/api/user/accounts'
 import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import type { UpdateUserInfoPayload } from '@/types/user/accounts'
-import { getRequestError } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 const emit = defineEmits<{ close: []; retry: []; changePhone: [] }>()
 const users = useUsersStore()
@@ -45,8 +45,11 @@ async function submit() {
         usernameError.value = failure.data.error_code === 'DATA_CONFLICT'
           ? '用户名已存在，请换一个用户名。'
           : failure.message
+      } else if (isWriteOutcomeUnconfirmed(failure)) {
+        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+        saveError.value = `${reason}暂时无法确认用户名是否已保存。你填写的内容仍在本页，可以刷新页面后在“修改用户资料”核对用户名。`
       } else {
-        saveError.value = `${failure.message}。你填写的内容仍在本页。`
+        saveError.value = `${failure.message.replace(/[。！]$/, '')}。你填写的内容仍在本页。`
       }
     }
   })

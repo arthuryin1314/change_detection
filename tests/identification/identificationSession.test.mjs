@@ -312,7 +312,7 @@ test('非法选择不会破坏当前识别结果', async () => {
   const context = await readySession()
   await context.session.identify()
 
-  assert.throws(() => context.session.selectImage(999), /当前目录/)
+  assert.throws(() => context.session.selectImage(999), /列表里已找不到这张影像/)
 
   assert.equal(context.session.state.value.kind, 'result')
   assert.equal(context.session.view.value.hasResult, true)

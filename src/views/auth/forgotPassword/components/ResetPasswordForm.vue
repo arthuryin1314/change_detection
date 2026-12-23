@@ -5,8 +5,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { resetPassword } from '@/api/auth/authentication'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
 import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
-import { getApiErrorMessage } from '@/utils/http/apiError'
-import type { ApiErrorPayload } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
 
 const { telNum, token, expiresAt, leaving } = defineProps<{ telNum: string; token: string; expiresAt: number; leaving: boolean }>()
@@ -23,7 +22,7 @@ const rules: FormRules<typeof form> = {
 }
 const { submitting: saving, run } = useAuthSubmit(() => leaving)
 const saveError = shallowRef('')
-const expiredMessage = '重置授权已过期，请重新获取验证码并验证。'
+const expiredMessage = '上次手机验证已过期。请重新获取验证码，验证后再设置新密码。'
 
 const expiration = setTimeout(() => {
   if (!saving.value) emit('reverify', expiredMessage)
@@ -49,15 +48,19 @@ async function savePassword() {
     try {
       await resetPassword({ telNum, reset_token: token, password: form.password })
     } catch (cause) {
-      if (!isAxiosError<ApiErrorPayload & { data?: { error_code?: string } }>(cause)) throw cause
+      if (!isAxiosError(cause)) throw cause
       if (!isCurrent()) return
-      const message = getApiErrorMessage(cause.response ? cause : null, '修改密码失败，请重试')
-      if (cause.response?.data?.data?.error_code === 'reapply') {
-        emit('reverify', message)
+      const failure = getRequestError(cause, '修改密码失败，请重试。')
+      if (failure.notified || failure.kind === 'cancelled') return
+      if (failure.data?.error_code === 'reapply') {
+        emit('reverify', failure.message)
       } else if (Date.now() >= expiresAt) {
         emit('reverify', expiredMessage)
+      } else if (isWriteOutcomeUnconfirmed(failure)) {
+        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+        saveError.value = `${reason}暂时无法确认新密码是否已保存。请先返回登录页，用新密码尝试登录。`
       } else {
-        saveError.value = message
+        saveError.value = failure.message
       }
       return
     }

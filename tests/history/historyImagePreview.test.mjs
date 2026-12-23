@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { createTestServer } from '../support/vite.mjs'
 
 const server = await createTestServer({
@@ -46,6 +47,18 @@ test('源影像无权访问或读取失败时给出明确错误，不保留旧�
   assert.equal(preview.view.value.status, 'error')
   assert.equal(preview.view.value.image, null)
   assert.equal(preview.view.value.error, '源影像不存在或无权访问')
+})
+
+test('打开历史原图遇服务器内部错误时说明原图打不开，保留开发人员提示', async () => {
+  const preview = useHistoryImagePreview(async () => {
+    throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 500, data: { code: 500, data: { error_code: 'INTERNAL_ERROR' } },
+    })
+  })
+
+  await preview.open(2, 'b'.repeat(64))
+  assert.equal(preview.view.value.status, 'error')
+  assert.equal(preview.view.value.error, '这张原图暂时打不开。服务器出现问题，请联系开发人员。')
 })
 
 test('快速切换两期影像时忽略先发后到的旧响应', async () => {

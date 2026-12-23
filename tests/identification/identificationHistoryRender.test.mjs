@@ -81,6 +81,7 @@ const renderer = createRenderer({
 const detail = {
   model_available: true,
   source_image_id: 1, image_content_sha256: 'image-sha256',
+  identity_sha256: 'saved-result-identity',
   result_id: 'result-1', status: 'SUCCEEDED', source: null, classes: [{ id: 0 }, { id: 1 }],
   completed_at: null, area_completed_at: null, area_status: 'SUCCEEDED', class_area_m2: [1, 2, 0, 0, 0, 0],
   render_status: 'AVAILABLE', render_error: null, crs_label: 'EPSG:4528 · CGCS2000 / 3-degree Gauss-Kruger zone 40',
@@ -191,21 +192,28 @@ test('普通用户历史展示计算时生产版本，无内部哈希也可读�
   const root = mount({ ...detail, source: { image: { id: 1, name: '原影像' },
     model: { id: 11, name: '历史模型', version_id: 12, version: '1.2.3' } } })
   await settle()
-  assert.ok(textOf(root).includes('生产版本'))
+  assert.ok(textOf(root).includes('当时使用的版本'))
   assert.ok(textOf(root).includes('1.2.3'))
   assert.ok(!textOf(root).includes('模型权重版本'))
   assert.equal(calls.length, previous + 1)
 })
 
-test('管理员历史展示原生产版本镜像、代码配置和权重身份', async () => {
+test('管理员历史默认展示使用的版本，并把原镜像、代码和权重留在技术详情中', async () => {
   const root = mount({ ...detail, weight_content_sha256: 'weight-sha256', source: {
     image: { id: 1, name: '原影像' }, model: { id: 11, name: '历史模型', version_id: 12, version: '1.2.3',
       image_digest: 'sha256:original-image', code_config_sha256: 'original-code-config' },
   } })
   await settle()
-  for (const text of ['生产版本', '1.2.3', '镜像摘要', 'sha256:original-image', '代码／配置哈希', 'original-code-config', '模型权重版本', 'weight-sha256']) {
-    assert.ok(textOf(root).includes(text), text)
+  assert.match(textOf(root), /当时使用的版本\s*1\.2\.3/)
+  const disclosure = nodes(root).find(node => node.tag === 'details' && textOf(node).includes('技术详情'))
+  assert.ok(disclosure)
+  assert.ok(!disclosure.open)
+  for (const text of ['镜像摘要', 'sha256:original-image', '代码／配置哈希', 'original-code-config', '模型权重版本', 'weight-sha256']) {
+    assert.ok(textOf(disclosure).includes(text), text)
   }
+  const identity = nodes(root).find(node => node.tag === 'details' && textOf(node).includes('结果识别码'))
+  assert.ok(!identity.open)
+  assert.ok(textOf(identity).includes(detail.identity_sha256))
 })
 
 
@@ -225,7 +233,7 @@ test('坐标系显示简短名称，原始定义放在默认折叠的详情中',
   const nodes = []
   function walk(node) { nodes.push(node); (node.children || []).forEach(walk) }
   walk(root)
-  const disclosure = nodes.find(node => node.tag === 'details')
+  const disclosure = nodes.find(node => node.tag === 'details' && textOf(node).includes('查看完整定义'))
   assert.ok(disclosure, '完整定义应放入原生 details')
   assert.ok(!disclosure.open, '默认折叠')
   assert.ok(textOf(disclosure).includes('查看完整定义'))

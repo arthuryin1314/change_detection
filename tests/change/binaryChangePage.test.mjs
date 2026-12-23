@@ -350,13 +350,13 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
     assert.match(textOf(root), /正在排队，轮到后会自动开始/)
     t.mock.timers.tick(2000)
     await flush()
-    assert.match(textOf(root), /没有共同有效区域，请重新选择影像/)
+    assert.match(textOf(root), /没有能同时用于检测的区域.*覆盖同一地区、重叠处都有可用数据/)
     assert.equal(button().disabled, false)
     after.onSelect({ id: 21, image_name: '丙' })
     await nextTick()
     await button().onClick()
     assert.deepEqual(submissions.map(input => input.after_image_id), [11, 21])
-    assert.doesNotMatch(textOf(root), /请重新选择影像/)
+    assert.doesNotMatch(textOf(root), /没有能同时用于检测的区域/)
   } finally {
     app.unmount()
   }
@@ -386,6 +386,33 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
   await flush()
   assert.deepEqual(requests.map(request => request.path), [taskPath])
   assert.equal(requests[0].signal.aborted, true)
+})
+
+test('二值提交断网时保留所选内容，并告知历史暂时没记录时也不要连续提交', async () => {
+  runtime.get = async path => {
+    assert.equal(path, '/models/list')
+    return modelPage
+  }
+  let submissions = 0
+  runtime.post = async () => {
+    submissions += 1
+    throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
+  }
+  const { root, app } = await mountPage()
+  try {
+    const select = nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')
+    select['onUpdate:modelValue'](12)
+    const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+    before.onSelect({ id: 10, image_name: '前期保留' })
+    after.onSelect({ id: 11, image_name: '后期保留' })
+    await nextTick()
+    const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+    await button.onClick()
+    await nextTick()
+    assert.match(textOf(root), /前期保留.*后期保留/)
+    assert.match(textOf(root), /暂时无法确认是否提交成功.*已保留所选影像和模型.*变化历史.*暂时查不到也请勿连续提交/)
+    assert.equal(submissions, 1)
+  } finally { app.unmount() }
 })
 
 test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任务 ID', async () => {

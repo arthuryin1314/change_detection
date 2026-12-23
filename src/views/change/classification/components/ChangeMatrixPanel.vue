@@ -101,8 +101,8 @@ const progress = computed(() => {
       class="matrix-status"
     >
       <template v-if="state.kind === 'idle'">
-        <strong>等待选择两期输入</strong>
-        <p>选择两期影像和共用模型后，系统会在一个任务中完成识别复用、缺失补算与变化矩阵。</p>
+        <strong>请选择变化前、变化后各一张影像，再选择一个共用模型。</strong>
+        <p>点“开始检测”后，系统会使用已有的分类结果，自动补做缺少的分类，再统计各类地物的变化面积。</p>
       </template>
       <template v-else-if="state.kind === 'confirming'">
         <p role="status">
@@ -121,11 +121,14 @@ const progress = computed(() => {
       </template>
     </div>
 
-    <p class="registration-notice">
-      输入影像须已完成内容配准；系统仅统一坐标系、分辨率与网格原点，不会纠正内容位置偏移。
-      单期面积按各期原始分类网格统计；矩阵按共同有效区的统一分析网格统计，范围和最近邻重采样均可能造成面积差异。
-      分析网格以目标像元中心判断有效性，选中的像元按完整像元地表面积计入。
-    </p>
+    <div class="registration-notice">
+      <p>请先确认两张影像中同一条路、同一栋房子的位置能对上。系统会统一地图坐标系和网格，不会自动纠正影像里的地物位置偏移。</p>
+      <p>单期面积统计每张影像中能识别的全部区域。变化面积表只统计两张影像都有有效数据的区域，边界处的计算方式也有差异，所以总面积可能不同。</p>
+      <details>
+        <summary>边界面积怎么算</summary>
+        <p>统一前后影像的网格时，按最近邻取值。边界上的小格，中心落在统计范围内就按整格的地表面积计算。</p>
+      </details>
+    </div>
   </section>
 </template>
 

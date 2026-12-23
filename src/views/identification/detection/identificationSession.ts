@@ -223,7 +223,7 @@ function selectedClassIds(values: readonly LegendName[]): number[] {
 function findImage(images: readonly ImageRecord[], imageId: number): ImageRecord {
   const image = images.find(item => item.id === imageId)
   if (image === undefined) {
-    throw new IdentificationSessionError('所选影像不在当前目录中')
+    throw new IdentificationSessionError('列表里已找不到这张影像，请重新选择。')
   }
   return image
 }
@@ -231,7 +231,7 @@ function findImage(images: readonly ImageRecord[], imageId: number): ImageRecord
 function findModel(models: readonly ModelRecord[], modelId: number): ModelRecord {
   const model = models.find(item => item.id === modelId)
   if (model === undefined) {
-    throw new IdentificationSessionError('所选模型不在当前目录中')
+    throw new IdentificationSessionError('列表里已找不到这个模型，请重新选择。')
   }
   return model
 }
@@ -343,7 +343,7 @@ export function createIdentificationSession(
         kind: 'image-invalid',
         image,
         model,
-        reason: '影像范围数据异常，无法进行地物识别',
+        reason: '系统无法确定这张影像在地图上的位置。请换一张影像，或请管理员检查坐标信息。',
       }
       return
     }
@@ -603,10 +603,10 @@ export function createIdentificationSession(
     const image = selectedImage()
     if (image === null) throw new IdentificationSessionError('请先选择影像再进行地物识别')
     const productionModel = selectedProductionModel.value
-    if (productionModel === undefined) throw new IdentificationSessionError('所选模型已不可调用或目录正在更新，请重新选择模型')
+    if (productionModel === undefined) throw new IdentificationSessionError('暂时不能使用这个模型。请等列表更新后再选，仍不可用时换一个模型。')
     const model = productionModel
     const imageBbox = normalizeImageBbox(image)
-    if (imageBbox === null) throw new IdentificationSessionError('所选影像缺少有效范围')
+    if (imageBbox === null) throw new IdentificationSessionError('系统无法确定这张影像在地图上的位置。请换一张影像，或请管理员检查坐标信息。')
     const size = calculateInferenceSize(imageBbox)
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
     const previousLookup = pendingLookupId.value
@@ -653,7 +653,7 @@ export function createIdentificationSession(
           const failure = getRequestError(error)
           if (failure.data?.error_code === 'RESOURCE_BUSY' && failure.data.status === 'SUCCEEDED') {
             pendingLookupId.value = resultId
-            failureDetail = '识别结果已保存，分类图正在使用中，请稍后点“继续查询”。'
+            failureDetail = '识别结果已保存，分类图暂时打不开。请稍后点“继续查询”。'
             throw new IdentificationSessionError(failureDetail)
           }
           if (failure.kind === 'server') {

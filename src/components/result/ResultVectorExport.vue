@@ -32,7 +32,12 @@ async function download(): Promise<void> {
     const extension = selected === 'gpkg' ? 'gpkg' : 'zip'
     downloadBlob(file, `${props.filenamePrefix}-${resultId}.${extension}`)
   } catch (error) {
-    const failure = await getDownloadError(error, '矢量导出失败', '矢量导出超时，大图处理可能仍在进行，请稍后重试。')
+    const failure = await getDownloadError(
+      error,
+      '这次没有下载到矢量文件，请稍后再点“导出矢量”。',
+      '这次没有下载到矢量文件。大图处理可能需要更长时间，请稍后再点“导出矢量”。',
+      'download',
+    )
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloading.value = false

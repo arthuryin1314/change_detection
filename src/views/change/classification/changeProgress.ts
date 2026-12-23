@@ -10,6 +10,8 @@ interface PeriodFeedback {
 
 export type ChangePeriodFeedback = Record<keyof ChangeResultReference['periods'], PeriodFeedback>
 
+export const PERIOD_CLASSIFICATION_READY = '本期分类结果已就绪，两期对比还没完成。请查看下方的检测进度。'
+
 export const changeProcessingPhases = new Map<string, { step: number; message: string }>([
   ['PREPARING', { step: 1, message: '正在检查所选影像和模型。' }],
   ['WAITING_BEFORE', { step: 2, message: '正在处理两期分类结果…' }],
@@ -20,9 +22,9 @@ export const changeProcessingPhases = new Map<string, { step: number; message: s
 ])
 
 const sourceLabels = new Map<ChangePeriodSnapshot['source'], string>([
-  ['REUSED', '复用已有结果'],
-  ['CREATED', '本次新算'],
-  ['WAITING', '等待已有分类完成'],
+  ['REUSED', '使用已有的分类结果'],
+  ['CREATED', '本次新做分类'],
+  ['WAITING', '正在等待之前的分类任务完成'],
 ])
 
 function periodStatus(period: ChangePeriodSnapshot): string {
@@ -37,7 +39,7 @@ function periodStatus(period: ChangePeriodSnapshot): string {
   case 'SUCCEEDED':
     return '正在确认分类结果'
   }
-  return period.status === 'PROCESSING' ? '正在处理分类结果' : '暂无明确进度'
+  return period.status === 'PROCESSING' ? '正在处理分类结果' : '暂时还没有进度信息'
 }
 
 function describePeriod(period: ChangePeriodSnapshot): PeriodFeedback {

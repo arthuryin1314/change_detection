@@ -62,7 +62,7 @@ test('找回密码只为格式正确的手机号发码，使用统一脱敏提�
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000021')
   await clickButton(root, '获取验证码')
   assert.deepEqual(requests, [['post', '/users/resetPassword/sms', { telNum: '13800000021' }]])
-  assert.match(textContent(root), /若 138\*\*\*\*0021 已绑定并验证，请留意【找回签名】发送的短信。/)
+  assert.match(textContent(root), /如果 138\*\*\*\*0021 已绑定并验证，请留意【找回签名】发来的短信。没收到？请核对号码，倒计时结束后点“重新获取”。/)
   await clickButton(root, '2 秒后重发')
   assert.equal(requests.length, 1)
 
@@ -197,10 +197,10 @@ test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存�
   })
   const verifyAdapter = request.defaults.adapter
   const responses = [
-    { data: '<!doctype html><title>Proxy</title>', contentType: 'text/html', hint: '服务器暂时没有返回结果，请先核对原操作' },
-    { data: { code: 200 }, contentType: 'application/json', hint: '暂时没有收到操作结果，请稍后再试' },
-    { data: 'null', contentType: 'application/json', hint: '暂时没有收到操作结果，请稍后再试' },
-    { data: { code: 200, data: false }, contentType: 'application/json', hint: '修改密码失败，请重试' },
+    { data: '<!doctype html><title>Proxy</title>', contentType: 'text/html' },
+    { data: { code: 200 }, contentType: 'application/json' },
+    { data: 'null', contentType: 'application/json' },
+    { data: { code: 200, data: false }, contentType: 'application/json' },
     { data: { code: 200, message: '密码重置成功，请重新登录', data: null }, contentType: 'application/json' },
   ]
   let saves = 0
@@ -217,7 +217,7 @@ test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存�
     await clickButton(root, '确认修改')
     assert.equal(saves, attempt)
     assert.doesNotMatch(textContent(root), /密码修改成功/)
-    assert.ok(textContent(root).includes(responses[attempt - 1].hint))
+    assert.match(textContent(root), /暂时无法确认新密码是否已保存。请先返回登录页，用新密码尝试登录。/)
     assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '修改密码')
   }
   await clickButton(root, '确认修改')
@@ -250,7 +250,7 @@ test('找回授权从核验成功后独立计时，到期不退出已有登录�
   context.mock.timers.tick(289_000)
   await nextTick()
   assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '验证身份')
-  assert.match(textContent(root), /重置授权已过期，请重新获取验证码并验证/)
+  assert.match(textContent(root), /上次手机验证已过期。请重新获取验证码，验证后再设置新密码/)
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '')
   assert.doesNotMatch(textContent(root), /请使用新密码重新登录/)
   assert.equal(router.currentRoute.value.path, '/forgot-password')
@@ -258,7 +258,7 @@ test('找回授权从核验成功后独立计时，到期不退出已有登录�
   assert.deepEqual(errors, [])
   await fillInput(root, node => node.placeholder === '请输入手机号', '13800000022')
   await nextTick()
-  assert.doesNotMatch(textContent(root), /重置授权已过期/)
+  assert.doesNotMatch(textContent(root), /上次手机验证已过期/)
 })
 
 test('找回密码复用新密码长度、英文字母和数字规则，合规密码提交时保持原样', async context => {
@@ -313,7 +313,7 @@ test('旧密码及网络失败可重试，服务端拒绝过期授权后须重�
   assert.doesNotMatch(textContent(root), /密码修改成功/)
   await fillResetPassword(root, 'NextExample2')
   await clickButton(root, '确认修改')
-  assert.match(textContent(root), /修改密码失败，请重试/)
+  assert.match(textContent(root), /暂时无法确认新密码是否已保存/)
   assert.doesNotMatch(textContent(root), /密码修改成功/)
   await clickButton(root, '确认修改')
   assert.match(textContent(root), /请重新获取短信验证码/)
@@ -425,7 +425,7 @@ test('重新进入找回并填写新号码后，迟到的旧核验结果不能�
   previousVerification.resolve({ ...recoveryAuthorization, reset_token: 'obsolete-authorization' })
   await setImmediate()
   assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '验证身份')
-  assert.match(textContent(root), /若 138\*\*\*\*0022 已绑定并验证，请留意【当前签名】/)
+  assert.match(textContent(root), /如果 138\*\*\*\*0022 已绑定并验证，请留意【当前签名】/)
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '000004')
 
   await clickButton(root, '下一步')

@@ -175,6 +175,7 @@ export interface ChangeResultErrorData {
   status?: 'FAILED'
   phase?: string
   error_code?: string
+  reason_code?: string
   retryable?: boolean
   periods?: Partial<Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>>
 }

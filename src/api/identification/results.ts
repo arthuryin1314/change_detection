@@ -34,7 +34,7 @@ export function getIdentificationHistory(
 export function previewIdentificationHistoryDeletion(resultIds: string[]): Promise<HistoryDeletionPreview<string>> {
   return request.post<HistoryDeletionPreview<string>>('/identification-results/history/delete-preview', {
     result_ids: resultIds,
-  }, { silentError: true })
+  }, { silentError: true, readOnly: true })
 }
 
 export function confirmIdentificationHistoryDeletion(token: string): Promise<HistoryDeletionResult<string>> {

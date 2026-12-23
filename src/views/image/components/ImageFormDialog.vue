@@ -7,10 +7,10 @@ import type {
   UploadRawFile,
   UploadUserFile,
 } from 'element-plus'
-import { getImageDetails } from '@/api/image/catalog'
+import { getImageDetails, queryImages } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
-import { getRequestError } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import {
   createImage,
   editImage,
@@ -27,6 +27,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  'closedAfterUncertainSave': []
 }>()
 
 const visible = computed({
@@ -45,6 +46,10 @@ const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
 type ImageFormField = keyof ImageMetadata | 'imageFile' | 'boundaryFiles'
 const formError = ref<{ field?: ImageFormField; message: string } | null>(null)
+const verification = ref<null | { status: 'pending' | 'loading' } | { status: 'error'; message: string }
+  | { status: 'ready'; items: ImageRecord[]; total: number; page: number }>(null)
+const checkPageSize = 10
+let hadUncertainSave = false
 const formFields: Readonly<Record<string, ImageFormField>> = {
   imageName: 'imageName', resolution: 'resolution', captureDate: 'captureDate',
   satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode',
@@ -131,6 +136,13 @@ function resetForm(): void {
   imageFileList.value = []
   progress.value = null
   formError.value = null
+  verification.value = null
+  hadUncertainSave = false
+}
+
+function closeForm(): void {
+  if (hadUncertainSave) emit('closedAfterUncertainSave')
+  resetForm()
 }
 
 async function prepareForm(image: ImageRecord | null, detailSignal: AbortSignal): Promise<void> {
@@ -183,16 +195,16 @@ function handleBoundaryFileChange(file: UploadFile): void {
     .length
   if (duplicateCount > 1) {
     removeSelectedFile(boundaryFileList, file)
-    ElMessage.warning(`已存在 .${extension} 文件，每种类型仅允许 1 个`)
+    ElMessage.warning(`已经选过一个 .${extension} 文件。要换文件，请先移除原来的。`)
   }
 }
 
 function handleBoundaryExceed(): void {
-  ElMessage.warning('最多上传 3 个文件')
+  ElMessage.warning('最多选择 3 个边界文件。要换文件，请先移除原来的。')
 }
 
 function handleImageExceed(): void {
-  ElMessage.warning('遥感影像仅允许上传 1 个文件')
+  ElMessage.warning('只能选择 1 个遥感影像文件。要换文件，请先移除原来的。')
 }
 
 function collectBoundaryFiles(): File[] {
@@ -230,8 +242,34 @@ function updateProgress(value: ImageUploadProgress): void {
   progress.value = value
 }
 
+async function checkSavedImage(page = 1): Promise<void> {
+  if (verification.value === null || verification.value.status === 'loading') return
+  const sequence = formLoadSequence
+  const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
+  verification.value = { status: 'loading' }
+  try {
+    const options = { signal, silentError: true }
+    const data = props.image === null
+      ? await queryImages({ page, pageSize: checkPageSize, keyword: form.value.imageName.trim() }, options)
+      : { items: [await getImageDetails(props.image.id, undefined, options)], total: 1 }
+    if (isCurrent()) verification.value = { status: 'ready', items: data.items, total: data.total, page }
+  } catch (cause) {
+    if (!isCurrent()) return
+    const failure = getRequestError(cause, '暂时无法读取影像列表。请稍后再查看。')
+    if (!failure.notified && failure.kind !== 'cancelled') {
+      verification.value = { status: 'error', message: failure.message }
+    }
+  }
+}
+
+function resumeAfterVerification(): void {
+  if (verification.value?.status !== 'ready') return
+  verification.value = null
+  formError.value = null
+}
+
 async function submit(): Promise<void> {
-  if (signal.aborted || isPreparing.value || isSubmitting.value) return
+  if (signal.aborted || isPreparing.value || isSubmitting.value || verification.value !== null) return
   formError.value = null
   if (!validateForm()) return
   const sequence = formLoadSequence
@@ -280,16 +318,21 @@ async function submit(): Promise<void> {
     if (field !== undefined) {
       showFieldError(field, failure.message)
     } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
-      const next = failure.data.auto_retry === true
-        ? '系统会自动继续。'
-        : '本次不会自动重试。请先在影像库查看，确认未保存后再重试。'
-      formError.value = { message: `影像正在处理中，已保留资料和选中的文件。${next}` }
-    } else if (['network', 'timeout', 'gateway', 'server', 'invalid-response'].includes(failure.kind)
-      || failure.data?.status === 'UNCONFIRMED') {
+      hadUncertainSave = true
+      verification.value = { status: 'pending' }
+      const continuation = failure.data.auto_retry === true ? '系统会自动继续。' : '本次不会自动重试。'
+      formError.value = { message: `系统还在处理上一次保存。${continuation}资料和文件仍在本页，请稍后点“查看影像列表”核对。` }
+    } else if (failure.data?.actions?.includes('check_upload') && failure.data.status !== 'UNCONFIRMED') {
+      verification.value = { status: 'pending' }
+      formError.value = { message: `${failure.message} 资料和文件仍在本页，可以点“查看影像列表”。` }
+    } else if (isWriteOutcomeUnconfirmed(failure)) {
       const retained = '已保留资料和选中的文件。'
       if (saving.value) {
+        hadUncertainSave = true
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        formError.value = { message: `${reason}保存结果还未确认。${retained}请先在影像库查看，再决定是否重试。` }
+        const network = failure.kind === 'network' ? '网络恢复后，' : ''
+        verification.value = { status: 'pending' }
+        formError.value = { message: `${reason}暂时无法确认影像是否已保存。${retained}${network}请先点“查看影像列表”核对。` }
       } else if (failure.kind === 'network') {
         formError.value = { message: `上传中断。${retained}请检查网络，恢复后点“确认”继续上传。` }
       } else {
@@ -328,12 +371,12 @@ watch(
     :close-on-click-modal="!isSubmitting"
     :close-on-press-escape="!isSubmitting"
     :show-close="!isSubmitting"
-    @closed="resetForm"
+    @closed="closeForm"
   >
     <el-form
       ref="imgForm"
       :model="form"
-      :disabled="isPreparing || isSubmitting"
+      :disabled="isPreparing || isSubmitting || verification !== null"
       class="upload-form"
     >
       <el-form-item
@@ -470,15 +513,61 @@ watch(
       </el-form-item>
     </el-form>
     <p
-      v-if="formError !== null && formError.field === undefined"
+      v-if="formError !== null && formError.field === undefined && (verification === null || verification.status === 'pending' || verification.status === 'loading')"
       role="alert"
       class="form-error"
     >
       {{ formError.message }}
     </p>
+    <p
+      v-if="verification?.status === 'error'"
+      role="alert"
+      class="form-error"
+    >
+      {{ verification.message }} 资料和文件仍在本页，可以再次点“查看影像列表”。
+    </p>
+    <section
+      v-if="verification?.status === 'ready'"
+      aria-label="影像列表查询结果"
+    >
+      <p v-if="verification.total === 0">
+        暂未查到相关影像。刚提交的影像可能还在处理，请稍后再查看。
+      </p>
+      <p v-else>
+        以下是系统查到的影像，请与当前表单核对。如果已经保存，直接关闭窗口即可。
+      </p>
+      <ul v-if="verification.items.length > 0">
+        <li
+          v-for="record in verification.items"
+          :key="record.id"
+        >
+          {{ record.image_name }} · {{ record.capture_date }} · {{ getFileNameFromPath(record.img_path) }}
+          <template v-if="image !== null">
+            <div>
+              分辨率 {{ record.resolution }} · 卫星 {{ record.satellite || '未填写' }}
+            </div>
+            <div>
+              影像类型 {{ record.image_type || '未填写' }} · 区域代码 {{ record.region_code || '未填写' }}
+            </div>
+            <div>
+              系统保存的边界文件 {{ [record.shp_path, record.prj_path, record.dbf_path].map(getFileNameFromPath).filter(Boolean).join('、') }}
+            </div>
+          </template>
+        </li>
+      </ul>
+      <el-pagination
+        v-if="verification.total > checkPageSize"
+        layout="prev, pager, next"
+        :current-page="verification.page"
+        :page-size="checkPageSize"
+        :total="verification.total"
+        @current-change="checkSavedImage"
+      />
+    </section>
     <template #footer>
       <div class="dialog-footer">
         <el-button
+          v-if="verification === null"
           type="primary"
           :loading="isSubmitting"
           :disabled="isPreparing"
@@ -487,10 +576,24 @@ watch(
           确认
         </el-button>
         <el-button
+          v-else
+          type="primary"
+          :loading="verification.status === 'loading'"
+          @click="checkSavedImage()"
+        >
+          查看影像列表
+        </el-button>
+        <el-button
+          v-if="verification?.status === 'ready'"
+          @click="resumeAfterVerification"
+        >
+          确认未保存，返回表单
+        </el-button>
+        <el-button
           :disabled="isSubmitting"
           @click="visible = false"
         >
-          取消
+          {{ verification === null ? '取消' : '关闭' }}
         </el-button>
       </div>
     </template>

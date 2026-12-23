@@ -5,6 +5,7 @@ import type { ImageRecord } from '@/types/image/catalog'
 import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangePeriodState } from '../changeSession'
+import { PERIOD_CLASSIFICATION_READY } from '../changeProgress'
 
 const props = defineProps<{
   title: string
@@ -41,19 +42,19 @@ const statusMessage = computed(() => {
   if (props.selectedImage === null) return '请选择本期影像。'
   if (!props.modelSelected) return '请选择两期共用的识别模型。'
   if (props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing')) {
-    return '已暂停查询本期分类结果。'
+    return '这期的进度暂时查不到。请到下方点“继续查询”核对任务状态。'
   }
   switch (props.state.kind) {
   case 'empty':
-    return '选择两期影像后开始检测，系统会自动复用或生成分类结果。'
+    return '选择两期影像后开始检测，系统会使用已有的分类结果，并补做缺少的分类。'
   case 'queued':
     return '等待本期分类结果。'
   case 'processing':
     return '正在处理本期分类结果…'
   case 'prepared':
-    return '本期分类结果已就绪。'
+    return PERIOD_CLASSIFICATION_READY
   case 'calculating':
-    return '正在从已保存的分类栅格统计面积…'
+    return '正在根据已保存的分类图计算各类地物面积…'
   case 'failed':
   case 'area-failed':
     return props.state.reason

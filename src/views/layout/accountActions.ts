@@ -1,10 +1,10 @@
 import { computed, shallowRef, watch } from 'vue'
-import { AxiosError, isAxiosError } from 'axios'
+import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { logout } from '@/api/auth/authentication'
 import { deleteUser, verifyCurrentSession } from '@/api/user/accounts'
 import { useUsersStore } from '@/stores/users'
-import { getApiErrorResponseMessage } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { redirectToLogin } from '@/utils/http/request'
 
 type Verification = 'checking' | 'valid' | 'unavailable'
@@ -71,22 +71,20 @@ export function accountActions() {
       } catch (error) {
         if (!isAxiosError(error)) throw error
         if (users.sessionVersion !== sessionVersion) return
-        const status = error.response?.status
-        const timedOut = error.code === AxiosError.ECONNABORTED ||
-          error.code === AxiosError.ETIMEDOUT ||
-          status === 504
-        if (deleting && timedOut) {
-          ElMessage.warning('注销结果未确认')
+        const failure = getRequestError(error)
+        if (failure.notified || failure.kind === 'cancelled') return
+        const unconfirmed = isWriteOutcomeUnconfirmed(failure)
+        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+        if (deleting && unconfirmed) {
+          ElMessage.warning(`${reason}暂时无法确认账号是否已注销，正在检查登录状态。请先不要重复注销。`)
           await verifySession(sessionVersion)
+        } else if (!deleting && unconfirmed) {
+          ElMessage.error(`${reason}暂时无法确认是否已退出。请刷新页面检查登录状态。`)
         } else {
-          if (deleting && (status === 403 || status === 409)) verification.value = undefined
+          if (deleting && (failure.status === 403 || failure.status === 409)) verification.value = undefined
           const action = deleting ? '注销' : '退出登录'
-          const advice = error.code === AxiosError.ERR_NETWORK ? '请检查网络后重试' : '请稍后重试'
-          const fallback = `${action}失败，${advice}`
-          const message = !error.response && error.code === AxiosError.ERR_BAD_RESPONSE
-            ? error.message
-            : getApiErrorResponseMessage(error)
-          ElMessage.error(message || fallback)
+          const fallback = `${action}失败，请稍后重试。`
+          ElMessage.error(failure.publicReason ?? fallback)
         }
         return
       }

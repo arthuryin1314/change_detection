@@ -46,7 +46,9 @@ async function submit() {
     if (!proof) return
     const { telNum, oldPassword } = form
     const user = await changePhone({ telNum, oldPassword, ...proof }).catch((cause: unknown) => {
-      if (isCurrent()) showError(cause, 'submit', '更换手机号失败，请重试')
+      if (isCurrent()) {
+        showError(cause, 'submit', '更换手机号失败，请重试', '暂时无法确认手机号是否已更换。请刷新页面后，在“修改用户资料”核对登录手机号。')
+      }
     })
     if (!user || !isCurrent() || !usersStore.updateProfile(user, sessionVersion)) return
     emit('changed')

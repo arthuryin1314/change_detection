@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
 import type { ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
 
@@ -13,10 +14,18 @@ export function deleteModel(id: number): Promise<{ cleanup_pending: boolean }> {
   return request.delete(`/models/${id}`, { silentError: true })
 }
 
-export function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
-  return request.post<ModelUploadResult>('/models/upload', data, {
+export async function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
+  const result = await request.post<unknown>('/models/upload', data, {
     timeout: 600000, silentError: true, errorSource: 'upload',
   })
+  if (result === null || typeof result !== 'object'
+    || !('model_id' in result) || typeof result.model_id !== 'number' || !Number.isSafeInteger(result.model_id) || result.model_id < 1
+    || !('version_id' in result) || typeof result.version_id !== 'number' || !Number.isSafeInteger(result.version_id) || result.version_id < 1
+    || !('version' in result) || typeof result.version !== 'string' || !result.version
+    || !('status' in result) || result.status !== 'UPLOADING') {
+    throw new AxiosError('暂时无法确认是否上传成功。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return { model_id: result.model_id, version_id: result.version_id, version: result.version, status: result.status }
 }
 
 export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: ModelVersionSummary[] }> {

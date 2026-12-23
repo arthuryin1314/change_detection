@@ -58,7 +58,7 @@ export async function getBinaryChangeReport(taskId: string, unit: AreaUnit, sign
     responseType: 'blob',
     timeout: 120000,
     silentError: true,
-    errorSource: 'preview',
+    errorSource: 'report-preview',
     fileFormat: 'pdf',
   })
 }

@@ -438,7 +438,7 @@ test('混合变化历史仍可预览并删除文件不可用的二值结果与�
     assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
     assert.match(textOf(context.root), /结果文件缺失或损坏/)
     await check(context.root, '全选本页')
-    await clickButton(context.root, '预览删除')
+    await clickButton(context.root, '查看可删除的记录')
     assert.deepEqual(requests, [{ result_ids: selectedIds }])
     const dialog = nodes(context.root).find(node => node.tag === 'dialog')
     assert.match(textOf(dialog), /可删除 2 条/)
@@ -450,7 +450,7 @@ test('混合变化历史仍可预览并删除文件不可用的二值结果与�
     assert.doesNotMatch(textOf(context.root), /历史影像|前期影像|缺失或损坏/)
     assert.equal(api.messages.length, 1)
     assert.equal(api.messages[0].type, 'success')
-    assert.match(messageText(api.messages[0]), /已删除 2 条，跳过 0 条/)
+    assert.match(messageText(api.messages[0]), /已删除 2 条。/)
     assert.doesNotMatch(textOf(context.root), /已删除|跳过/)
     assert.deepEqual(context.listRequests, [{ page: 1, mode: null }, { page: 1, mode: null }])
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
@@ -477,7 +477,7 @@ test('混合变化历史只勾选分类对比时，二值结果仍可查看', as
   }
   try {
     await check(context.root, '选择 历史影像 → 历史影像')
-    await clickButton(context.root, '预览删除')
+    await clickButton(context.root, '查看可删除的记录')
     assert.deepEqual(requests, [{ result_ids: [178] }])
     const dialog = nodes(context.root).find(node => node.tag === 'dialog')
     assert.match(textOf(dialog), /历史影像/)
@@ -486,6 +486,30 @@ test('混合变化历史只勾选分类对比时，二值结果仍可查看', as
     assert.doesNotMatch(textOf(context.root), /历史影像/)
     await context.openRow('前期影像')
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+  } finally { context.close() }
+})
+
+test('检查可删除记录时断网，用户保留选择并可再次检查，期间没有删除请求', async () => {
+  const context = await mount()
+  const previews = []
+  let deletions = 0
+  api.deletePreview = async body => {
+    previews.push(body)
+    if (previews.length === 1) throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
+    return { deletable_ids: [178], excluded: [], confirmation_token: 'reviewed' }
+  }
+  api.deleteConfirm = async () => { deletions += 1 }
+  try {
+    await check(context.root, '选择 历史影像 → 历史影像')
+    await clickButton(context.root, '查看可删除的记录')
+    const dialog = nodes(context.root).find(node => node.tag === 'dialog')
+    assert.match(textOf(dialog), /网络连接中断.*尚未删除任何记录.*查看可删除的记录/)
+    assert.doesNotMatch(textOf(dialog), /无法确认|核对结果/)
+    await clickButton(context.root, '关闭')
+    await clickButton(context.root, '查看可删除的记录')
+    assert.match(textOf(nodes(context.root).find(node => node.tag === 'dialog')), /确认前不会删除任何记录/)
+    assert.deepEqual(previews, [{ result_ids: [178] }, { result_ids: [178] }])
+    assert.equal(deletions, 0)
   } finally { context.close() }
 })
 
@@ -513,20 +537,20 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
   const { root, close, router } = await mountIdentification('/identification-history?resultId=result-3')
   try {
     await check(root, '全选本页')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     const dialog = nodes(root).find(node => node.tag === 'dialog')
     assert.match(textOf(dialog), /已选 5 条/)
     assert.match(textOf(dialog), /可删除 3 条/)
-    assert.match(textOf(dialog), /无法删除 2 条/)
-    assert.match(textOf(dialog), /被引用 2 条/)
-    assert.match(textOf(dialog), /仍被分类对比引用/)
+    assert.match(textOf(dialog), /有 2 条不能删除/)
+    assert.match(textOf(dialog), /其中 2 条仍用于分类对比/)
+    assert.match(textOf(dialog), /仍用于分类对比，暂时不能删除/)
     assert.match(textOf(dialog), /对比 #104/)
     await clickButton(root, '确认删除 3 条')
     assert.equal(api.messages.length, 1)
     assert.equal(api.messages[0].type, 'warning')
     const message = messageText(api.messages[0])
-    assert.match(message, /已删除 2 条，跳过 1 条/)
-    assert.match(message, /识别影像 3.*仍被分类对比引用/)
+    assert.match(message, /已删除 2 条，另有 1 条未删除/)
+    assert.match(message, /识别影像 3.*仍用于分类对比，暂时不能删除/)
     assert.match(message, /对比 #103/)
     assert.doesNotMatch(textOf(root), /已删除|跳过|对比 #103/)
     assert.doesNotMatch(textOf(root), /识别影像 [12]\b/)
@@ -548,13 +572,13 @@ test('单选的识别结果被引用时预览解释原因且不提供确认删�
   const { root, close } = await mountIdentification()
   try {
     await check(root, '选择 识别影像 2')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     const dialog = nodes(root).find(node => node.tag === 'dialog')
     const preview = textOf(dialog)
     assert.match(preview, /已选 1 条/)
     assert.match(preview, /可删除 0 条/)
-    assert.match(preview, /被引用 1 条/)
-    assert.match(preview, /识别影像 2.*仍被分类对比引用/)
+    assert.match(preview, /其中 1 条仍用于分类对比/)
+    assert.match(preview, /识别影像 2.*仍用于分类对比，暂时不能删除/)
     assert.match(preview, /一期影像.*二期影像.*对比 #102/)
     assert.doesNotMatch(preview, /确认删除/)
     await clickButton(root, '关闭')
@@ -587,7 +611,7 @@ test('删除最后一页仅有的识别结果后关闭已删详情并回到仍�
   const { root, close, router } = await mountIdentification('/identification-history?page=2&resultId=result-21')
   try {
     await check(root, '选择 识别影像 21')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     await clickButton(root, '确认删除 1 条')
     assert.match(messageText(api.messages[0]), /已删除 1 条/)
     assert.match(textOf(root), /识别影像 20/)
@@ -651,14 +675,14 @@ test('取消和切页使已发出的预览失效，加载下一页时不能全�
   try {
     await check(root, '选择 识别影像 1')
     await check(root, '选择 识别影像 2')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     await clickButton(root, '取消')
     previews[0].resolve({ confirmation_token: 'cancelled', deletable_ids: ['result-1', 'result-2'], excluded: [] })
     await flush()
     assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
 
     await check(root, '选择 识别影像 2', false)
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     nodes(root).find(node => node.tag === 'ElPagination').onCurrentChange(2)
     await flush()
     assert.ok(!nodes(root).some(node => node['aria-label'] === '全选本页'))
@@ -667,10 +691,10 @@ test('取消和切页使已发出的预览失效，加载下一页时不能全�
     nextPage.resolve({ items: [identificationRow(21)], total: 21, page: 2, page_size: 20 })
     await flush()
     assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
-    const previewButton = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
+    const previewButton = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '查看可删除的记录')
     assert.equal(previewButton.disabled, true)
     await check(root, '全选本页')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     assert.deepEqual(requests, [
       { result_ids: ['result-1', 'result-2'] },
       { result_ids: ['result-1'] },
@@ -685,7 +709,7 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
   api.deletePreview = () => pending.promise
   try {
     await check(context.root, '全选本页')
-    await clickButton(context.root, '预览删除')
+    await clickButton(context.root, '查看可删除的记录')
     await context.selectMode('binary')
     pending.resolve({ confirmation_token: 'old-mode', deletable_ids: [178], excluded: [] })
     await flush()
@@ -694,7 +718,7 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
     const binaryCheckbox = nodes(context.root).find(node => node['aria-label'] === '选择 前期影像 → 后期影像')
     assert.equal(binaryCheckbox.checked, false)
     await context.selectMode('classification')
-    const previewButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览删除')
+    const previewButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '查看可删除的记录')
     assert.equal(previewButton.disabled, true)
   } finally { context.close() }
 })
@@ -719,7 +743,7 @@ test('按二值模式筛选后单独删除二值结果，分类对比仍可查�
   }
   try {
     await check(context.root, '选择 前期影像 → 后期影像')
-    await clickButton(context.root, '预览删除')
+    await clickButton(context.root, '查看可删除的记录')
     assert.deepEqual(requests, [{ result_ids: [binaryHistoryId] }])
     await clickButton(context.root, '确认删除 1 条')
     assert.equal(context.router.currentRoute.value.query.mode, 'binary')
@@ -751,7 +775,7 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
   const { root, close, router } = await mountIdentification('/identification-history?resultId=result-1')
   try {
     await check(root, '选择 识别影像 1')
-    await clickButton(root, '预览删除')
+    await clickButton(root, '查看可删除的记录')
     await clickButton(root, '确认删除 1 条')
     const dialog = nodes(root).find(node => node.tag === 'dialog')
     for (const label of ['确认删除 1 条', '取消']) {
@@ -841,12 +865,14 @@ test('打开原始栅格已缺失的历史时，详情显示缺失原因并结�
     url: `/change-history?mode=binary&resultId=binary:${binaryTaskId}`,
     binaryResultError: {
       isAxiosError: true,
-      response: { status: 409, data: { message: '缺少原始结果栅格，无法导出矢量' } },
+      response: { status: 409, data: { code: 409, message: '文件暂不可读', data: {
+        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
+      } } },
     },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /二值变化检测结果文件缺失/)
+    assert.match(textOf(alert), /这次检测的结果文件缺失或无法读取.*重新分析/)
     assert.doesNotMatch(textOf(alert), /损坏|无法导出矢量/)
     assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
@@ -854,21 +880,24 @@ test('打开原始栅格已缺失的历史时，详情显示缺失原因并结�
 })
 
 test('无法确定缺失或损坏时保留接口原因，返回列表或选择重新分析均不自动提交', async () => {
-  const message = '二值变化检测结果文件缺失或损坏，请重新提交'
   const context = await mount({
     url: `/change-history?page=1&mode=binary&resultId=binary:${binaryTaskId}`,
-    binaryResultError: { isAxiosError: true, response: { status: 409, data: { message } } },
+    binaryResultError: { isAxiosError: true, response: { status: 409, data: {
+      code: 409, message: '结果文件缺失或无法读取', data: {
+        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
+      },
+    } } },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /结果文件缺失或损坏/)
+    assert.match(textOf(alert), /结果文件缺失或无法读取/)
     assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
     assert.deepEqual(api.binarySubmissions, [])
 
     await clickButton(context.root, '返回列表')
     assert.deepEqual(context.router.currentRoute.value.query, { page: '1', mode: 'binary' })
-    assert.doesNotMatch(textOf(context.root), /缺失或损坏/)
+    assert.doesNotMatch(textOf(context.root), /结果文件缺失或无法读取/)
     await context.openRow('前期影像')
     await clickButton(context.root, '重新分析')
     assert.equal(context.router.currentRoute.value.fullPath, '/binary-change')
@@ -891,7 +920,7 @@ test('二值详情遇到其他读取失败时可以刷新同一结果并恢复�
     assert.match(textOf(context.root), /旧版本 v1.0/)
     await clickButton(context.root, '刷新')
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /网络连接失败，请检查网络后重试/)
+    assert.match(textOf(alert), /网络连接失败.*请检查网络，恢复后点“刷新”/)
     assert.doesNotMatch(textOf(context.root), /缺失|损坏|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(failedRequests, [binaryResultPath])
 
@@ -918,24 +947,27 @@ test('代理 5xx 返回的非公开错误不出现在二值结果详情', async 
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /服务器暂时没有返回结果.*稍后再试/)
+    assert.match(textOf(alert), /暂时无法读取这次检测的结果.*刷新/)
     assert.doesNotMatch(textOf(context.root), /upstream|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
   } finally { context.close() }
 })
 
 test('结果信息读出后预览文件不可用时保留已读内容，并按公开原因提示', async () => {
-  const message = '二值变化检测结果文件缺失或损坏，请重新提交'
   const context = await mount({
     url: `/change-history?resultId=binary:${binaryTaskId}`,
     binaryPreviewError: {
       isAxiosError: true,
-      response: { status: 409, data: new Blob([JSON.stringify({ code: 409, message })]) },
+      response: { status: 409, data: new Blob([JSON.stringify({
+        code: 409, message: '文件暂不可读', data: {
+          error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
+        },
+      })]) },
     },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /结果文件缺失或损坏/)
+    assert.match(textOf(alert), /变化图暂时打不开.*结果文件缺失或无法读取.*重新分析/)
     assert.match(textOf(context.root), /旧版本 v1.0/)
     assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
@@ -956,7 +988,7 @@ test('历史结果的坐标无法用于面积计算时仍可查看黑白图和�
     click() { downloads.push(resolveObjectURL(this.href)) },
   }) }
   try {
-    assert.match(textOf(context.root), /坐标信息无法用于面积计算/)
+    assert.match(textOf(context.root), /影像的坐标信息不完整或不适用.*暂时无法计算面积.*联系管理员/)
     assert.doesNotMatch(textOf(context.root), /变化占比\s+0%/)
     const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
     assert.ok(image, '面积不可用时应保留黑白图')
@@ -973,6 +1005,30 @@ test('历史结果的坐标无法用于面积计算时仍可查看黑白图和�
   }
 })
 
+test('二值变化图暂时打不开时，重试只读取预览图，保留已显示的结果', async () => {
+  const context = await mount()
+  const read = api.binary
+  let failures = 0
+  api.binary = async (path, options) => {
+    if (path === binaryResultPath + '/preview' && failures === 0) {
+      failures += 1
+      throw { isAxiosError: true, code: 'ETIMEDOUT' }
+    }
+    return read(path, options)
+  }
+  try {
+    await context.openRow('前期影像')
+    assert.match(textOf(context.root), /旧版本 v1\.0/)
+    const alert = nodes(context.root).find(node => node.role === 'alert')
+    assert.match(textOf(alert), /变化图暂时打不开.*仍可查看.*重试变化图/)
+    await clickButton(context.root, '重试变化图')
+    const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
+    assert.equal(await resolveObjectURL(image.src).text(), 'preview')
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    assert.doesNotMatch(textOf(context.root), /变化图暂时打不开|重新分析/)
+  } finally { context.close() }
+})
+
 test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，并提示无法重跑', async () => {
   const context = await mount({ url: '/change-history?resultId=178', modelAvailable: false })
   try {
@@ -982,7 +1038,7 @@ test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，�
     await context.openRow('历史影像')
     const text = textOf(context.root)
     assert.equal((text.match(/原模型不可用/g) || []).length, 2)
-    assert.match(text, /不能重新执行/)
+    assert.match(text, /原模型不可用，不能用它重新检测/)
     assert.match(text, /历史模型/)
     assert.match(text, /预览 PDF 报告/)
     assert.match(text, /可查看/)

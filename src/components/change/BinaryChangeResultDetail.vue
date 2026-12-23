@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, useTemplateRef, watch } from 'vue'
+import { shallowRef, useSlots, useTemplateRef, watch } from 'vue'
 import {
   exportBinaryChangeVector,
   getBinaryChangePreview,
@@ -10,16 +10,24 @@ import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
 import { usePreferencesStore } from '@/stores/preferences'
 import { downloadBlob } from '@/utils/file/download'
-import { getDownloadError } from '@/utils/http/apiError'
+import { getDownloadError, getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 
 const { taskId } = defineProps<{ taskId: string }>()
 
+interface ReadError {
+  message: string
+  unavailable: boolean
+  retryable: boolean
+}
+
+const slots = useSlots()
 const result = shallowRef<BinaryChangeResult | null>(null)
 const preview = shallowRef<string | null>(null)
-const resultError = shallowRef<string | null>(null)
-const previewError = shallowRef<string | null>(null)
+const resultError = shallowRef<ReadError | null>(null)
+const previewError = shallowRef<ReadError | null>(null)
+const retryCount = shallowRef(0)
 const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
 const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
@@ -50,7 +58,49 @@ function openReport(): void {
   if (reportPreview.value !== null) void reportPreview.value.open()
 }
 
-watch(() => taskId, async (id, _previous, onCleanup) => {
+function describeReadError(error: unknown, isPreview: boolean): ReadError | null {
+  const problem = isPreview ? '变化图暂时打不开。' : '暂时无法读取这次检测的结果。'
+  const failure = getRequestError(error, problem, 'request')
+  if (failure.kind === 'cancelled' || failure.notified) return null
+  if (failure.data?.error_code === 'ARTIFACT_UNAVAILABLE') {
+    const next = slots['unavailable-actions']
+      ? '如需重新检测，请点“重新分析”，回到检测页重新选择影像和模型。'
+      : '如需重新检测，请核对影像和模型，再点“开始检测”。'
+    const saved = isPreview ? '仍可查看已经显示的检测信息。' : ''
+    return {
+      message: `${problem}这次检测的结果文件缺失或无法读取。${saved}${next}`,
+      unavailable: true,
+      retryable: false,
+    }
+  }
+  if (['server', 'business', 'session-expired'].includes(failure.kind) && failure.message !== problem) {
+    const reason = failure.message.replace(/[。！]$/, '')
+    return { message: `${problem}${reason}。`, unavailable: false, retryable: false }
+  }
+  const label = isPreview ? '重试变化图' : slots['unavailable-actions'] ? '刷新' : '重试读取结果'
+  const reason = failure.kind === 'network'
+    ? '网络连接失败。' : failure.kind === 'timeout' ? '加载时间过长。' : ''
+  const next = failure.kind === 'network' ? '请检查网络，恢复后点' : '请稍后点'
+  const saved = isPreview ? '仍可查看已经显示的检测信息。' : ''
+  return { message: `${reason}${problem}${saved}${next}“${label}”。`, unavailable: false, retryable: true }
+}
+
+async function loadPreview(id: string, signal: AbortSignal): Promise<void> {
+  previewError.value = null
+  try {
+    const image = await getBinaryChangePreview(id, signal)
+    if (!signal.aborted) preview.value = URL.createObjectURL(image)
+  } catch (error) {
+    await parseRequestErrorBody(error)
+    if (!signal.aborted) previewError.value = describeReadError(error, true)
+  }
+}
+
+function retryPreview(): void {
+  if (previewError.value?.retryable === true) void loadPreview(taskId, controller.signal)
+}
+
+watch([() => taskId, retryCount], async ([id], _previous, onCleanup) => {
   const taskController = new AbortController()
   controller = taskController
   const { signal } = taskController
@@ -70,22 +120,10 @@ watch(() => taskId, async (id, _previous, onCleanup) => {
     if (signal.aborted) return
     result.value = detail
   } catch (error) {
-    const failure = await getDownloadError(error, '读取二值变化检测结果失败，请稍后重试')
-    if (!signal.aborted && failure !== null) {
-      resultError.value = failure.message === '缺少原始结果栅格，无法导出矢量'
-        ? '二值变化检测结果文件缺失'
-        : failure.message
-    }
+    if (!signal.aborted) resultError.value = describeReadError(error, false)
     return
   }
-
-  try {
-    const image = await getBinaryChangePreview(id, signal)
-    if (!signal.aborted) preview.value = URL.createObjectURL(image)
-  } catch (error) {
-    const failure = await getDownloadError(error, '读取二值变化图失败，请稍后重试')
-    if (!signal.aborted && failure !== null) previewError.value = failure.message
-  }
+  await loadPreview(id, signal)
 }, { immediate: true })
 
 async function download(): Promise<void> {
@@ -99,7 +137,7 @@ async function download(): Promise<void> {
     if (signal.aborted) return
     downloadBlob(raster, `binary-change-${id}.tif`)
   } catch (error) {
-    const failure = await getDownloadError(error, '下载 GeoTIFF 失败')
+    const failure = await getDownloadError(error, '这次没有下载到 GeoTIFF，请稍后再点“下载 GeoTIFF”。')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloading.value = false
@@ -114,9 +152,18 @@ async function download(): Promise<void> {
   >
     <template v-if="resultError !== null">
       <p role="alert">
-        {{ resultError }}
+        {{ resultError.message }}
       </p>
-      <slot name="unavailable-actions" />
+      <slot
+        v-if="resultError.unavailable"
+        name="unavailable-actions"
+      />
+      <el-button
+        v-else-if="resultError.retryable && !$slots['unavailable-actions']"
+        @click="retryCount += 1"
+      >
+        重试读取结果
+      </el-button>
     </template>
     <p
       v-else-if="result === null"
@@ -202,7 +249,7 @@ async function download(): Promise<void> {
         v-if="result.changed_area_m2 === null"
         role="status"
       >
-        坐标信息无法用于面积计算
+        影像的坐标信息不完整或不适用，暂时无法计算面积。请联系管理员检查影像坐标。
       </p>
       <dl
         v-else
@@ -232,9 +279,18 @@ async function download(): Promise<void> {
       </ul>
       <template v-if="previewError !== null">
         <p role="alert">
-          {{ previewError }}
+          {{ previewError.message }}
         </p>
-        <slot name="unavailable-actions" />
+        <slot
+          v-if="previewError.unavailable"
+          name="unavailable-actions"
+        />
+        <el-button
+          v-else-if="previewError.retryable"
+          @click="retryPreview"
+        >
+          重试变化图
+        </el-button>
       </template>
       <p
         v-else-if="preview === null"

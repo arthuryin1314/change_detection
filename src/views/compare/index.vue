@@ -54,8 +54,9 @@ async function applyMode(nextMode: CompareMode): Promise<void> {
   if (nextMode === 'twoScreen') stopWipeDrag()
   try {
     await session.setMode(nextMode)
-  } catch (error) {
-    showSessionError(error, '切换对比模式失败')
+  } catch {
+    const label = nextMode === 'twoScreen' ? '双屏比对' : '卷帘比对'
+    ElMessage.error(`暂时无法切换到${label}，请稍后再试。`)
   }
 }
 

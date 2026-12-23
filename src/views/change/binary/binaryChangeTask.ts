@@ -67,9 +67,13 @@ export function useBinaryChangeTask() {
       if (failure.notified || failure.kind === 'cancelled') return
       const reason = failure.message.replace(/[。！]$/, '')
       const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response'].includes(failure.kind)
-      requestError.value = unknown
-        ? `${reason}。所选影像和模型仍在，请先到“变化历史”查看。`
-        : `${reason}。所选影像和模型仍在本页。`
+      if (unknown) {
+        const cause = failure.kind === 'network' ? '网络连接中断。' : failure.kind === 'server' ? `${reason}。` : ''
+        const next = failure.kind === 'network' ? '请恢复网络后查看' : '请稍后查看'
+        requestError.value = `${cause}暂时无法确认是否提交成功。已保留所选影像和模型，${next}“变化历史”。暂时查不到也请勿连续提交。`
+      } else {
+        requestError.value = `${reason}。所选影像和模型仍在本页。`
+      }
     } finally {
       if (!signal.aborted) submitting.value = false
     }

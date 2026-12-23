@@ -232,7 +232,7 @@ test('识别成功后可清空模型并重选，真正不在目录的模型仍�
 
     selectFor(root, '请选择模型').onChange(999)
     await flush()
-    assert.deepEqual(runtime.messages, ['所选模型不在当前目录中'])
+    assert.deepEqual(runtime.messages, ['列表里已找不到这个模型，请重新选择。'])
     assert.equal(identifyButton(root).disabled, true)
 
     selectFor(root, '请选择模型').onChange(11)
@@ -328,7 +328,7 @@ test('单期重试只重新打开已保存的分类图，取消或已提示的�
   const renders = []
   const errors = [
     new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', undefined, undefined, {
-      status: 409, data: { code: 409, message: '当前资源繁忙', data: { error_code: 'RESOURCE_BUSY' } },
+      status: 409, data: { code: 409, message: '当前资源繁忙', data: { error_code: 'RESOURCE_BUSY', status: 'SUCCEEDED' } },
     }),
     new CanceledError(),
     expired,
@@ -343,7 +343,7 @@ test('单期重试只重新打开已保存的分类图，取消或已提示的�
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
-    assert.match(textOf(context.root), /分类图正在使用中，结果已保留/)
+    assert.match(textOf(context.root), /分类图暂时打不开。识别结果已保存。请稍后点“重试分类图”/)
     assert.equal(runtime.submissions.length, 1)
     button(context.root, '重试分类图').onClick()
     await flush()
@@ -395,14 +395,14 @@ test('单期结果已保存且查询时分类图正被使用，继续查询沿�
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
-    assert.match(textOf(context.root), /识别结果已保存，分类图正在使用中，请稍后点“继续查询”/)
+    assert.match(textOf(context.root), /识别结果已保存，分类图暂时打不开。请稍后点“继续查询”/)
     assert.deepEqual(runtime.messages, [])
     runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
     button(context.root, '继续查询').onClick()
     await flush()
     assert.equal(runtime.submissions.length, 1)
     assert.ok(button(context.root, '清除结果'))
-    assert.doesNotMatch(textOf(context.root), /分类图正在使用中/)
+    assert.doesNotMatch(textOf(context.root), /分类图暂时打不开/)
   } finally { context.app.unmount() }
 })
 

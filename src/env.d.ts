@@ -12,6 +12,7 @@ declare module 'axios' {
     anonymous?: boolean
     sessionVersion?: number
     errorSource?: RequestErrorSource
+    readOnly?: boolean
     fileFormat?: ResponseFileFormat
   }
 }

@@ -10,6 +10,7 @@ import { useUsersStore } from '@/stores/users'
 import type { UpdatePasswordPayload } from '@/types/auth/authentication'
 import { newPasswordRules, oldPasswordRules } from '@/utils/auth/passwordRules'
 import { redirectToLogin } from '@/utils/http/request'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 interface PasswordForm extends UpdatePasswordPayload {
   confirmPassword: string
@@ -43,6 +44,13 @@ async function submit() {
       await updatePassword({ oldPassword, password })
     } catch (cause) {
       if (!isAxiosError(cause)) throw cause
+      if (!isCurrent()) return
+      const failure = getRequestError(cause, '修改密码失败，请重试。')
+      if (failure.notified || failure.kind === 'cancelled') return
+      const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+      ElMessage.error(isWriteOutcomeUnconfirmed(failure)
+        ? `${reason}暂时无法确认新密码是否已保存。请在账号菜单退出登录，再用新密码尝试登录。`
+        : failure.message)
       return
     }
     if (!isCurrent()) return

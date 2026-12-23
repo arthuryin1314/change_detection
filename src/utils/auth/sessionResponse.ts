@@ -14,19 +14,20 @@ export function isUserIdentity(value: unknown): value is UserIdentity {
     'telNum' in value && typeof value.telNum === 'string'
 }
 
-export function parseUser(value: unknown): User {
+export function parseUser(value: unknown, invalidMessage = '暂时无法读取账号资料，请刷新页面后再试。'): User {
   if (!isUserIdentity(value) || typeof value.is_admin !== 'boolean' || typeof value.phone_verified !== 'boolean') {
-    throw new AxiosError('用户资料响应无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError(invalidMessage, AxiosError.ERR_BAD_RESPONSE)
   }
   const { id, username, telNum, is_admin, phone_verified } = value
   return { id, username, telNum, is_admin, phone_verified }
 }
 
 export function parseAuthResult(value: unknown): AuthResult {
+  const invalidMessage = '这次没能正常登录，请重新登录。如果仍然失败，请联系管理员。'
   if (!value || typeof value !== 'object' ||
       !('token' in value) || typeof value.token !== 'string' || !value.token ||
       !('userInfo' in value)) {
-    throw new AxiosError('登录会话响应无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError(invalidMessage, AxiosError.ERR_BAD_RESPONSE)
   }
-  return { token: value.token, userInfo: parseUser(value.userInfo) }
+  return { token: value.token, userInfo: parseUser(value.userInfo, invalidMessage) }
 }

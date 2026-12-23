@@ -48,7 +48,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
   title: sourceName(item, 'image'),
   subtitle: `模型：${sourceName(item, 'model')}${item.model_available ? '' : ' · 原模型不可用'}`,
   completedAt: item.completed_at,
-  statusLabel: item.area_status === 'SUCCEEDED' ? '面积已保存' : '面积汇总未保存',
+  statusLabel: item.area_status === 'SUCCEEDED' ? '面积已保存' : '识别结果已保存，面积统计未保存',
   statusType: item.area_status === 'SUCCEEDED' ? 'success' : 'info',
 })))
 
@@ -58,7 +58,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
   <ResultHistoryPage
     eyebrow="CLASSIFICATION HISTORY"
     title="地物识别历史"
-    subtitle="查看当前账号已保存的成功分类结果及其计算时来源。"
+    subtitle="查看过去识别成功的分类结果，以及当时使用的影像和模型。"
     back-label="返回地物识别"
     :rows="listRows"
     :preview-deletion="previewIdentificationHistoryDeletion"

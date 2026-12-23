@@ -21,6 +21,8 @@ const clearedSession = { token: null, userInfo: null }
 const profilePath = 'GET /api/users/info'
 const deletePath = 'DELETE /api/users/deleteUser'
 const logoutPath = 'POST /api/users/logout'
+const unconfirmedDeletion = '暂时无法确认账号是否已注销，正在检查登录状态。请先不要重复注销。'
+const unconfirmedLogout = '暂时无法确认是否已退出。请刷新页面检查登录状态。'
 
 function deletionTimeout(config) {
   return new AxiosError('timeout of 60000ms exceeded', AxiosError.ECONNABORTED, config)
@@ -63,25 +65,25 @@ for (const [failure, timeout] of [
     const verification = Promise.withResolvers()
     const { choose, requests, root, router, storage } = await mountAccount(context, config => {
       if (config.method === 'delete') throw timeout(config)
-      assert.deepEqual(warnings, ['注销结果未确认'])
+      assert.deepEqual(warnings, [unconfirmedDeletion])
       return verification.promise
     })
 
     const operation = choose('deleteUser')
     await setImmediate()
-    assert.deepEqual(warnings, ['注销结果未确认'])
+    assert.deepEqual(warnings, [unconfirmedDeletion])
     assert.deepEqual(errors, [])
     assert.deepEqual(requests, [profilePath, deletePath, profilePath])
     verification.resolve(account)
     await operation
     await nextTick()
 
-    assert.match(textContent(root), /当前登录仍有效/)
+    assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
     assert.doesNotMatch(textContent(root), /重新核实/)
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
     assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-    assert.deepEqual(warnings, ['注销结果未确认'])
+    assert.deepEqual(warnings, [unconfirmedDeletion])
   })
 }
 
@@ -107,10 +109,10 @@ test('自动核实遇网络错误可手动核实，连续点击只发送一次�
   await manualCheck
   await nextTick()
 
-  assert.match(textContent(root), /当前登录仍有效/)
+  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
   assert.doesNotMatch(textContent(root), /重新核实/)
   assert.deepEqual(JSON.parse(storage.get('users')), session)
-  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(warnings, [unconfirmedDeletion])
   assert.deepEqual(errors, [])
 })
 
@@ -119,7 +121,7 @@ test('再注销时发生网络错误仍可手动核实先前未确认的注销�
   let verificationAttempts = 0
   const { choose, requests, root, router, storage } = await mountAccount(context, config => {
     if (config.method === 'delete' && ++deletionAttempts === 1) throw deletionTimeout(config)
-    if (config.method === 'get' && ++verificationAttempts === 2) return account
+    if (config.method === 'get' && ++verificationAttempts === 3) return account
     throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
   })
 
@@ -127,13 +129,13 @@ test('再注销时发生网络错误仍可手动核实先前未确认的注销�
   await choose('deleteUser')
   await nextTick()
 
-  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath])
-  assert.deepEqual(warnings, ['注销结果未确认'])
-  assert.deepEqual(errors, ['注销失败，请检查网络后重试'])
+  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath, profilePath])
+  assert.deepEqual(warnings, [unconfirmedDeletion, unconfirmedDeletion])
+  assert.deepEqual(errors, [])
   await findRetry(root).onClick()
   await nextTick()
-  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath, profilePath])
-  assert.match(textContent(root), /当前登录仍有效/)
+  assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath, profilePath, profilePath])
+  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
   assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.equal(router.currentRoute.value.path, '/')
 })
@@ -163,9 +165,9 @@ test('主动再次注销等待期间禁止重复操作，收到 409 后只显示
   await nextTick()
 
   assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath])
-  assert.doesNotMatch(textContent(root), /重新核实|注销状态仍待确认/)
+  assert.doesNotMatch(textContent(root), /重新核实|暂时无法确认账号是否已注销/)
   assert.deepEqual(errors, [reason])
-  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(warnings, [unconfirmedDeletion])
   assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.equal(router.currentRoute.value.path, '/')
 })
@@ -207,31 +209,33 @@ for (const [command, path, label] of [
     assert.equal(router.currentRoute.value.path, '/login')
   })
 
-  test(`${label}遇网络错误，显示一次失败反馈并保留登录`, async context => {
+  test(`${label}遇网络错误时提示操作未确认，并保留登录`, async context => {
     const { choose, requests, router, storage } = await mountAccount(context, config => {
       throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
     })
 
     await choose(command)
 
-    assert.deepEqual(requests, [profilePath, path])
-    assert.deepEqual(errors, [`${label}失败，请检查网络后重试`])
+    assert.deepEqual(requests, command === 'logout' ? [profilePath, path] : [profilePath, path, profilePath])
+    assert.deepEqual(errors, command === 'logout' ? [unconfirmedLogout] : [])
+    assert.deepEqual(warnings, command === 'logout' ? [] : [unconfirmedDeletion])
     assert.deepEqual(infos, [])
     assert.deepEqual(successes, [])
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
   })
 
-  test(`${label}遇无公开原因的网关错误，显示中文失败反馈`, async context => {
+  test(`${label}遇无公开原因的网关错误时提示操作未确认`, async context => {
     const { choose, requests, router, storage } = await mountAccount(context, config => {
       throw gatewayError(config, command === 'logout' ? 503 : 500)
     })
 
     await choose(command)
 
-    assert.deepEqual(requests, [profilePath, path])
-    assert.deepEqual(errors, [`${label}失败，请稍后重试`])
-    assert.deepEqual([...infos, ...warnings, ...successes], [])
+    assert.deepEqual(requests, command === 'logout' ? [profilePath, path] : [profilePath, path, profilePath])
+    assert.deepEqual(errors, command === 'logout' ? [unconfirmedLogout] : [])
+    assert.deepEqual(warnings, command === 'logout' ? [] : [unconfirmedDeletion])
+    assert.deepEqual([...infos, ...successes], [])
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
   })
@@ -241,8 +245,9 @@ for (const [command, path, label] of [
 
     await choose(command)
 
-    assert.deepEqual(requests, [profilePath, path])
-    assert.deepEqual(errors, [`${label}回执无效`])
+    assert.deepEqual(requests, command === 'logout' ? [profilePath, path] : [profilePath, path, profilePath])
+    assert.deepEqual(errors, command === 'logout' ? [unconfirmedLogout] : [])
+    assert.deepEqual(warnings, command === 'logout' ? [] : [unconfirmedDeletion])
     assert.deepEqual(successes, [])
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
@@ -252,7 +257,7 @@ for (const [command, path, label] of [
 test('超时后的核实收到 401，仅报告登录已过期并清理当前会话', async context => {
   const { choose, requests, root, router, storage } = await mountAccount(context, config => {
     if (config.method === 'delete') throw deletionTimeout(config)
-    assert.deepEqual(warnings, ['注销结果未确认'])
+    assert.deepEqual(warnings, [unconfirmedDeletion])
     throw registrationError(config, 401, '登录已过期', null)
   })
 
@@ -261,7 +266,7 @@ test('超时后的核实收到 401，仅报告登录已过期并清理当前会�
 
   assert.deepEqual(requests, [profilePath, deletePath, profilePath])
   assert.deepEqual(errors, ['登录已过期，请重新登录'])
-  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(warnings, [unconfirmedDeletion])
   assert.deepEqual(successes, [])
   assert.doesNotMatch(textContent(root), /重新核实/)
   assert.deepEqual(JSON.parse(storage.get('users')), clearedSession)
@@ -289,9 +294,9 @@ test('有持久化资料和旧资料请求在途时，新请求仍绕过缓存�
   verification.resolve(account)
   await deletion
   await nextTick()
-  assert.match(textContent(root), /当前登录仍有效/)
+  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
   assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(warnings, [unconfirmedDeletion])
 })
 
 test('换号后旧注销请求迟到超时，不发起核实或修改新会话', async context => {
@@ -332,9 +337,9 @@ test('换号后旧核实的迟到 401 不提示、不清理新会话或跳转', 
   await nextTick()
 
   assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-  assert.deepEqual(warnings, ['注销结果未确认'])
+  assert.deepEqual(warnings, [unconfirmedDeletion])
   assert.deepEqual([...errors, ...infos, ...successes], [])
-  assert.doesNotMatch(textContent(root), /核实当前登录状态|重新核实|注销状态仍待确认/)
+  assert.doesNotMatch(textContent(root), /核实当前登录状态|重新核实|暂时无法确认账号是否已注销/)
   assert.deepEqual(JSON.parse(storage.get('users')), nextSession)
   assert.equal(router.currentRoute.value.path, '/')
 })

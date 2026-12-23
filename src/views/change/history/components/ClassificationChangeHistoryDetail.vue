@@ -82,7 +82,7 @@ function setImagePreviewVisible(value: boolean): void {
     </header>
 
     <p v-if="!result.model_available">
-      原模型不可用，不能重新执行；已保存的变化矩阵和报告仍可查看。
+      原模型不可用，不能用它重新检测。已保存的变化面积表仍可查看。
     </p>
 
     <div class="period-sources">

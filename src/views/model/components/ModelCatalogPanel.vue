@@ -3,7 +3,7 @@ import { shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { deleteModel } from '@/api/model/catalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelRecord, ModelUploadResult } from '@/types/model/catalog'
 import { useModelCatalog } from '../modelCatalog'
 import ModelCatalogFilters from './ModelCatalogFilters.vue'
@@ -43,21 +43,26 @@ async function remove(model: ModelRecord): Promise<void> {
     }
     const result = await deleteModel(model.id)
     if (result.cleanup_pending) {
-      ElMessage.warning('模型已删除，部分文件清理失败，请联系管理员查看服务端日志')
+      ElMessage.warning('模型已从仓库删除，还有部分文件未清理。请联系运维人员处理，无需重复删除。')
     } else {
       ElMessage.success('模型及全部版本已删除')
     }
     if (items.value.length === 1 && page.value > 1) page.value -= 1
     await refresh()
   } catch (cause) {
-    const message = getApiErrorMessage(cause, '删除模型失败')
+    const failure = getRequestError(cause, '暂时无法删除模型，请稍后再试。')
+    const message = failure.message
     const response = isAxiosError<{ data?: ModelDeletionConflict } | null>(cause) ? cause.response : undefined
     const conflict = response?.data?.data
     if (response?.status === 409 && conflict?.error_code === 'MODEL_DELETE_REFERENCED' && canManage.value) {
       deleteConflict.value = { modelName: model.model_name, message, versions: conflict.versions }
       return
     }
-    deleteError.value = message
+    if (failure.notified || failure.kind === 'cancelled') return
+    const reason = failure.kind === 'server' ? `${message}。` : ''
+    deleteError.value = isWriteOutcomeUnconfirmed(failure)
+      ? `${reason}暂时无法确认“${model.model_name}”是否已删除。请先在模型仓库按名称搜索并核对。`
+      : message
     if (response?.status === 403) {
       await syncPermission()
     }
@@ -190,6 +195,7 @@ async function saved(): Promise<void> {
     :can-manage="canManage"
     @close="uploadSession = null"
     @uploaded="refresh"
+    @recheck-catalog="refresh"
     @forbidden="syncPermission"
     @status="showUploadStatus"
   />

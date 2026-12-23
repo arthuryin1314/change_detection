@@ -1,6 +1,6 @@
 import { computed, getCurrentInstance, onBeforeUnmount, shallowRef, readonly } from 'vue'
 import { downloadBlob } from '@/utils/file/download'
-import { getDownloadError } from '@/utils/http/apiError'
+import { getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import type { AreaUnit as ChangeReportUnit } from '@/types/common'
 
 export type ChangeReportStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -13,29 +13,42 @@ export interface ChangeReportOptions<Id extends number | string = number> {
   api: ChangeReportApi<Id>
 }
 
-const reportPeriods = new Map([['before', '第一期'], ['after', '第二期']])
 const reportResources = new Map([
-  ['classification', '分类结果'],
-  ['image', '源影像记录'],
-  ['original', '原始影像'],
-  ['mask', '分类图或有效像元掩膜'],
-  ['area', '面积统计'],
+  ['classification', { label: '分类结果', needsSupport: true }],
+  ['image', { label: '原影像记录', needsSupport: false }],
+  ['original', { label: '原图', needsSupport: false }],
+  ['mask', { label: '分类图或有效区域文件', needsSupport: true }],
+  ['area', { label: '面积统计', needsSupport: false }],
+  ['transition_artifact', { label: '变化图或图例', needsSupport: true }],
+  ['raster', { label: '二值变化图文件', needsSupport: true }],
 ])
+const reportUnavailable = '报告暂时打不开，请稍后点“重试”。'
 
-function describeMissingResources(items: unknown[]): string[] {
-  const details: string[] = []
+function describeMissingResources(items: unknown[], binary: boolean): string {
+  const visible: string[] = []
+  const support: string[] = []
   for (const item of items) {
     if (typeof item !== 'object' || item === null || !('resource' in item)) continue
     if (typeof item.resource !== 'string') continue
-    if (item.resource === 'transition_artifact') {
-      details.push('转移结果图或图例')
-    } else if ('period' in item && typeof item.period === 'string') {
-      const period = reportPeriods.get(item.period)
-      const resource = reportResources.get(item.resource)
-      if (period !== undefined && resource !== undefined) details.push(`${period}${resource}`)
+    const resource = reportResources.get(item.resource)
+    if (resource === undefined) continue
+    let label = resource.label
+    if ('period' in item) {
+      if (item.period === 'before') label = `${binary ? '前期' : '变化前'}${label}`
+      if (item.period === 'after') label = `${binary ? '后期' : '变化后'}${label}`
     }
+    const details = resource.needsSupport ? support : visible
+    details.push(label)
   }
-  return details
+  const instructions: string[] = []
+  if (visible.length > 0) {
+    instructions.push(`生成报告所需的${visible.join('、')}暂时无法使用。请关闭预览，核对这些资料。如需帮助，请联系管理员。`)
+  }
+  if (support.length > 0) {
+    instructions.push(`请联系开发人员检查${support.join('、')}。`)
+  }
+  if (instructions.length === 0) instructions.push('请联系开发人员检查报告所需的资料。')
+  return `报告暂时无法生成。${instructions.join('')}`
 }
 
 export function useChangeReport<Id extends number | string>(options: ChangeReportOptions<Id>) {
@@ -88,17 +101,23 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
       })
       .catch(async cause => {
         if (currentSequence !== sequence) return
-        const failure = await getDownloadError(cause, '生成 PDF 报告失败', '生成 PDF 报告超时，请稍后重试', 'preview')
+        await parseRequestErrorBody(cause)
         if (currentSequence !== sequence) return
-        if (failure === null) {
+        const failure = getRequestError(cause, reportUnavailable, 'report-preview')
+        if (failure.kind === 'cancelled' || failure.notified) {
           status.value = 'idle'
           return
         }
-        const details = describeMissingResources(failure.data?.missing_items ?? [])
-        if (details.length > 0 || failure.data?.error_code === 'REPORT_ITEMS_MISSING') {
-          const saved = failure.data?.status === 'SUCCEEDED' ? '检测结果已保存。' : ''
-          const items = details.length > 0 ? `（${details.join('、')}）` : ''
-          error.value = `${saved}${failure.message}${items}。请关闭预览，在检测结果中检查这些内容。若仍缺少，请联系开发人员。`
+        const data = failure.data
+        const saved = data?.status === 'SUCCEEDED' ? '检测结果已保存。' : ''
+        if (data?.error_code === 'REPORT_ITEMS_MISSING') {
+          error.value = saved + describeMissingResources(data.missing_items ?? [], typeof nextResultId === 'string')
+        } else if (data?.error_code === 'RESOURCE_BUSY') {
+          error.value = `${saved}暂时读不到分类图，报告还没生成。请稍后点“重试”。`
+        } else if (failure.kind === 'gateway' || failure.kind === 'invalid-response') {
+          error.value = saved + reportUnavailable
+        } else if (failure.kind === 'timeout') {
+          error.value = `${saved}生成报告的等候时间过长，请稍后点“重试”。`
         } else {
           error.value = failure.message
         }

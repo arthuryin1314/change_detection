@@ -15,8 +15,8 @@ import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
 } from '@/types/identification/results'
-import { getApiErrorMessage, getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
-import { changeProcessingPhases, describeChangePeriods, type ChangePeriodFeedback } from './changeProgress'
+import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
+import { changeProcessingPhases, describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from './changeProgress'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -160,7 +160,10 @@ type StoredJob = ChangeInputs & {
 
 const POLL_INTERVAL_MS = 2000
 const MAX_QUERY_RETRIES = 3
-const MISMATCHED_RESPONSE = '暂时无法核对这次检测。已保留原任务编号，请点击“继续查询”。'
+const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“继续查询”，不用重新提交。'
+const RETRY_AREA = '请点“重试面积统计”，无需重新检测。'
+const AREA_UNAVAILABLE = `暂时无法显示这期的面积。${RETRY_AREA}`
+const INVALID_CHANGE_AREA = '本次变化面积计算异常，无法生成统计。服务器出现问题，请联系开发人员。'
 
 const defaultScheduler: ChangeSessionScheduler = {
   setTimeout(callback, delay) {
@@ -252,7 +255,7 @@ function parseFailure(error: unknown, fallback: string): {
   const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
   const progress = isAxiosError<{ data?: ChangeResultErrorData }>(error) ? error.response?.data?.data?.periods : undefined
   return {
-    reason: failure.message,
+    reason: taskFailed && data?.reason_code === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.message,
     kind,
     notified,
     errorCode,
@@ -465,7 +468,7 @@ export function createChangeSession(
       const state = slots[period].state.value
       if (state.kind !== 'queued' && state.kind !== 'processing' && state.kind !== 'failed') continue
       const reason = knownProgress[period].status === 'SUCCEEDED'
-        ? '本期分类结果已就绪，检测未完成。'
+        ? PERIOD_CLASSIFICATION_READY
         : '本期面积暂不可用，请查看下方的检测进度。'
       slots[period].state.value = { ...state, kind: 'failed', reason }
     }
@@ -499,7 +502,7 @@ export function createChangeSession(
         slots[period].state.value = {
           kind: 'area-failed',
           ...matched,
-          reason: '面积统计结果与当前识别结果不一致',
+          reason: `面积数据与这次分类结果对不上，暂不显示。${RETRY_AREA}`,
         }
         return
       }
@@ -510,10 +513,23 @@ export function createChangeSession(
       }
     } catch (error) {
       if (!current(job)) return
+      const failure = getRequestError(error, '暂时无法显示这期的面积，请联系管理员检查这期的分类结果')
+      let reason = AREA_UNAVAILABLE
+      if (failure.data?.error_code === 'RESOURCE_BUSY') {
+        reason = `${failure.message.replace(/[。！]$/, '')}。${RETRY_AREA}`
+      } else if (failure.kind === 'server') {
+        reason = `分类图已保存，暂时无法显示这期的面积。${failure.message}。`
+      } else if (failure.kind === 'business') {
+        reason = `${failure.message.replace(/[。！]$/, '')}。`
+      } else if (failure.kind === 'network') {
+        reason = `网络连接中断，暂时无法显示这期的面积。网络恢复后，${RETRY_AREA}`
+      } else if (failure.kind === 'session-expired') {
+        reason = `${failure.message}。`
+      }
       slots[period].state.value = {
         kind: 'area-failed',
         ...matched,
-        reason: getApiErrorMessage(error, '面积统计失败'),
+        reason,
       }
     }
   }
@@ -536,7 +552,7 @@ export function createChangeSession(
         slots[period].state.value = {
           kind: 'area-failed',
           ...matched,
-          reason: '已保存的面积统计无效',
+          reason: AREA_UNAVAILABLE,
         }
       }
       return
@@ -545,7 +561,7 @@ export function createChangeSession(
       slots[period].state.value = {
         kind: 'area-failed',
         ...matched,
-        reason: snapshot.area_failure_detail || '面积统计失败',
+        reason: AREA_UNAVAILABLE,
       }
       return
     }
@@ -580,7 +596,8 @@ export function createChangeSession(
     }
     if (response.status === 'FAILED') {
       failJob(job, {
-        reason: getPublicErrorMessage(response.error_message) ?? '检测未完成，请联系开发人员。',
+        reason: response.error_data?.reason_code === 'INVALID_CHANGE_AREA'
+          ? INVALID_CHANGE_AREA : getPublicErrorMessage(response.error_message) ?? '检测未完成，请联系开发人员。',
         errorCode: response.error_code || response.error_data?.error_code || null,
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
@@ -641,13 +658,16 @@ export function createChangeSession(
         return
       }
       const known = job.lastKnownProgress
-      const reason = known === undefined
+      let reason = known === undefined
         ? '正在确认是否提交成功。已保留原任务编号。'
         : `暂时无法获取最新进度，任务已提交。${known}`
-      const cause = failure.status === 404
-        ? '暂未查到任务，当前情况仍未确认。'
-        : failure.kind === 'timeout' ? '查询超时。' : ['server', 'session-expired'].includes(failure.kind)
-          ? `${failure.reason}。` : ''
+      if (failure.status === 404) {
+        reason = known === undefined
+          ? '暂时没查到这次任务。已保留原任务编号。'
+          : `暂时没查到这次任务，原任务已提交。${known}`
+      }
+      const cause = failure.kind === 'timeout' ? '查询超时。' : ['server', 'session-expired'].includes(failure.kind)
+        ? `${failure.reason}。` : ''
       const connection = failure.kind === 'network' ? '请检查网络，' : ''
       job.queryFailures += 1
       if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
@@ -661,7 +681,7 @@ export function createChangeSession(
         schedulePoll(job, delay)
         return
       }
-      const next = connection === '' ? '请点击“继续查询”。' : '请检查网络，恢复后点击“继续查询”。'
+      const next = connection === '' ? '请点“继续查询”，先不要重新提交。' : '请检查网络，恢复后点“继续查询”，先不要重新提交。'
       pauseQuery(job, `${cause}${reason}${next}`)
     } finally {
       job.polling = false

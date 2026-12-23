@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { Search, UploadFilled } from '@element-plus/icons-vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isCancel } from 'axios'
 import { deleteImage, queryImages } from '@/api/image/catalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
-import { getRequestError } from '@/utils/http/apiError'
+import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
+const props = defineProps<{ refreshKey?: number }>()
 const emit = defineEmits<{
   create: []
   edit: [image: ImageRecord]
@@ -81,12 +82,18 @@ function deleteCatalogImage(image: ImageRecord): void {
       if (!isCurrent()) return
       const failure = getRequestError(error, '暂时无法删除影像，请先刷新影像列表。')
       if (failure.notified || failure.kind === 'cancelled') return
-      ElMessage.error(failure.message)
+      if (isWriteOutcomeUnconfirmed(failure)) {
+        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+        ElMessage.warning(`${reason}暂时无法确认“${image.image_name}”是否已删除。请先在影像列表按名称搜索并核对。`)
+      } else {
+        ElMessage.error(failure.message)
+      }
     }
   }).catch(() => undefined)
 }
 
 useImageCatalogRefresh(refresh)
+watch(() => props.refreshKey, () => { void refresh() })
 onBeforeUnmount(() => {
   active = false
   if (searchTimer) clearTimeout(searchTimer)

@@ -42,7 +42,9 @@ async function verifyCode() {
     const proof = validateCode()
     if (!proof) return
     const result = await verifyPasswordResetSms(phone.telNum, proof).catch((cause: unknown) => {
-      if (isCurrent()) showError(cause, 'submit', '短信验证失败，请重试')
+      if (isCurrent()) {
+        showError(cause, 'submit', '短信验证失败，请重试', '暂时无法确认手机号已验证，请稍后点“下一步”再查一次。')
+      }
     })
     if (!result || !isCurrent()) return
     clearReceipt()
@@ -166,7 +168,7 @@ function showSuccess() {
             class="sms-status"
             role="status"
           >
-            若 {{ receipt.masked_phone }} 已绑定并验证，请留意【{{ receipt.sign }}】发送的短信。
+            如果 {{ receipt.masked_phone }} 已绑定并验证，请留意【{{ receipt.sign }}】发来的短信。没收到？请核对号码，倒计时结束后点“重新获取”。
           </p>
           <p
             v-if="smsError || codeError"

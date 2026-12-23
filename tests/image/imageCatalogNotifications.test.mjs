@@ -66,7 +66,7 @@ function mountImageForm() {
   const visible = shallowRef(true)
   const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, { modelValue: visible.value, image: imageFormRecord }) }))
   app.use(createPinia())
-  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress']) {
+  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
       if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
       return () => h(name, attrs, name === 'ElDialog' && !attrs.modelValue ? [] : [slots.default?.(), slots.footer?.()])
@@ -97,25 +97,38 @@ test('影像保存回执不明或正忙时先查影像库，影像文件错误�
   const failures = [
     { data: { accepted: true }, status: 200 },
     { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: false } }, status: 200 },
+    { data: { code: 409, message: '这次上传已用于其他操作。请先核对影像列表。', data: { actions: ['check_upload'] } }, status: 200 },
     { data: { code: 422, message: '请选择有效的影像文件', data: { error_code: 'INVALID_FIELD', field: 'imageFile' } }, status: 200 },
   ]
   let saves = 0
-  respond = async config => config.method === 'get' ? reply(config, imageFormRecord) : { config, ...failures[saves++] }
+  const requests = []
+  respond = async config => {
+    requests.push(config.method)
+    return config.method === 'get' ? reply(config, imageFormRecord) : { config, ...failures[saves++] }
+  }
   const { app, root } = mountImageForm()
   try {
     await settle()
-    const submit = () => descendants(root, 'ElButton').find(button => button.children.some(child => child.text?.includes('确认')))
-    await submit().onClick()
-    await settle()
-    assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, /保存结果还未确认.*先在影像库查看/)
-    await submit().onClick()
-    await settle()
-    assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, /不会自动重试.*影像库.*未保存.*重试/)
-    await submit().onClick()
+    const button = label => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === label))
+    for (const message of [/暂时无法确认影像是否已保存/, /系统还在处理上一次保存。.*本次不会自动重试/, /这次上传已用于其他操作/]) {
+      await button('确认').onClick()
+      await settle()
+      assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, message)
+      assert.equal(button('确认'), undefined)
+      assert.equal(button('确认未保存，返回表单'), undefined)
+      await button('查看影像列表').onClick()
+      await settle()
+      assert.equal(requests.at(-1), 'get')
+      assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
+      assert.equal(descendants(root, 'p').some(node => node.role === 'alert'), false)
+      await button('确认未保存，返回表单').onClick()
+      await settle()
+    }
+    await button('确认').onClick()
     await settle()
     assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, '请选择有效的影像文件')
     assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
-    assert.equal(saves, 3)
+    assert.equal(saves, 4)
   } finally { app.unmount() }
 })
 

@@ -7,7 +7,7 @@ test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可�
   try {
     button(root, '版本状态').onClick()
     await flush()
-    assert.ok(textOf(root).includes('验证失败'))
+    assert.ok(textOf(root).includes('运行检查失败'))
     assert.ok(textOf(root).includes('private stack'))
     assert.ok(textOf(root).includes('TIMEOUT'))
     runtime.retry = async () => { throw new Error('暂时无法排队') }
@@ -24,7 +24,7 @@ test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可�
     }
     button(root, '重新验证').onClick()
     await flush()
-    assert.ok(textOf(root).includes('构建中'))
+    assert.ok(textOf(root).includes('正在准备运行环境'))
     assert.equal(button(root, '重新验证'), undefined)
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
@@ -44,7 +44,7 @@ test('普通用户版本页仅查询公开摘要，诊断查询失败与权限�
       }
       button(root, '版本状态').onClick()
       await flush()
-      assert.ok(textOf(root).includes('验证失败'))
+      assert.ok(textOf(root).includes('运行检查失败'))
       assert.equal(textOf(root).includes('private'), false)
       assert.equal(button(root, '重新验证'), undefined)
       if (admin) assert.ok(textOf(root).includes('管理员权限已撤销'))

@@ -10,7 +10,7 @@ after(async () => { await server.close() })
 test('legacy matrix result is explicitly reported as lacking multi-value transition data', () => {
   const result = { matrix_m2: Array.from({ length: 6 }, () => Array(6).fill(1)) }
   assert.equal(visualization.hasTransitionSnapshot(result), false)
-  assert.equal(visualization.legacyTransitionMessage(result), '该历史结果仅保存旧版变化矩阵，暂无多值转移结果')
+  assert.equal(visualization.legacyTransitionMessage(result), '这条记录只保存了变化面积表，没有可查看的变化图。请查看上方表格。')
 })
 
 test('transition entries contain only actual directed transitions and preserve backend counts', () => {

@@ -68,13 +68,13 @@ export function login(user: LoginPayload): Promise<AuthResult> {
 }
 
 export function updatePassword(data: UpdatePasswordPayload): Promise<null> {
-  return request.put<null>('/users/updatePassword', data)
+  return request.put<null>('/users/updatePassword', data, { silentError: true })
 }
 
 export async function logout(): Promise<null> {
   const result = await request.post<unknown>('/users/logout', undefined, { silentError: true })
   if (result !== null) {
-    throw new AxiosError('退出登录回执无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认是否已退出。请刷新页面检查登录状态。', AxiosError.ERR_BAD_RESPONSE)
   }
   return result
 }

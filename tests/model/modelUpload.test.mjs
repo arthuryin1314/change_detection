@@ -46,36 +46,40 @@ test('模型包缺件时提示补齐哪个文件，保留目录填写并允许�
   } finally { app.unmount() }
 })
 
-test('模型上传回执不明时提示先查目录，业务 403 即刻核对权限', async () => {
-  const { app, root } = await mount(true)
-  try {
-    button(root, '上传模型').onClick()
-    await flush()
-    nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
-    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
-    for (const failure of [
-      new AxiosError('响应内容无效', 'ERR_BAD_RESPONSE'),
-      new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
-        status: 500, data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
-      }),
-    ]) {
-      runtime.upload = async () => { throw failure }
-      const submit = button(root, '开始上传') || button(root, '重试上传')
-      submit.onClick()
+for (const [name, respond] of [
+  ['成功回包缺少版本号', async () => ({ model_id: 15, version_id: 21, status: 'UPLOADING' })],
+  ['已确认的内部错误', async () => {
+    throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 500, data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
+    })
+  }],
+]) {
+  test(`模型上传结果待确认时只可核对版本，不会重复上传（${name}）`, async () => {
+    const { app, root } = await mount(true)
+    try {
+      button(root, '追加版本').onClick()
       await flush()
-      assert.match(textOf(root), /请先查看模型目录.*是否已上传/)
-    }
-    runtime.upload = async () => {
-      throw new AxiosError('Forbidden', 'ERR_BAD_RESPONSE', undefined, undefined, {
-        status: 200, data: { code: 403, message: '你没有权限上传模型' },
-      })
-    }
-    button(root, '重试上传').onClick()
-    await flush()
-    assert.equal(runtime.queries.length, 2)
-    assert.match(textOf(root), /你没有权限上传模型/)
-  } finally { app.unmount() }
-})
+      const file = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+      file.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+      let attempts = 0
+      runtime.upload = async () => { attempts++; return respond() }
+      button(root, '开始上传').onClick()
+      await flush()
+      assert.match(textOf(root), /暂时无法确认是否上传成功.*填写内容和选中的模型包/)
+      assert.equal(button(root, '重试上传'), undefined)
+      assert.equal(button(root, '确认版本未保存，返回表单'), undefined)
+      button(root, '查看版本状态').onClick()
+      await flush()
+      assert.match(textOf(root), /土地 A.*v1/)
+      assert.doesNotMatch(textOf(root), /请先点“查看版本状态”核对/)
+      assert.equal(attempts, 1)
+      button(root, '确认版本未保存，返回表单').onClick()
+      await flush()
+      assert.equal(file.disabled, false)
+      assert.ok(button(root, '开始上传'))
+    } finally { app.unmount() }
+  })
+}
 
 test('管理员上传新模型包，提交文件与目录信息并在完成后刷新目录', async () => {
   const { app, root } = await mount(true)
@@ -95,8 +99,8 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.equal(payload.has('model_id'), false)
     assert.equal(config.timeout, 600_000)
     assert.equal(runtime.queries.length, 2)
-    assert.ok(textOf(root).includes('上传完成'))
-    assert.ok(textOf(root).includes('后台 Worker'))
+    assert.ok(textOf(root).includes('已收到版本 v2'))
+    assert.ok(textOf(root).includes('系统会自动准备运行环境并检查模型'))
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
 })
@@ -340,7 +344,7 @@ test('上传中禁止重复提交，服务端拒绝后恢复全部按钮和文�
     runtime.upload = async () => ({ model_id: 17, version_id: 21, version: 'v3', status: 'UPLOADING' })
     button(root, '重试上传').onClick()
     await flush()
-    assert.ok(textOf(root).includes('上传完成'))
+    assert.ok(textOf(root).includes('已收到版本'))
     assert.ok(textOf(root).includes('v3'))
     assert.equal(runtime.queries.length, 2)
   } finally { app.unmount() }
@@ -385,6 +389,6 @@ test('管理员给已有逻辑模型追加版本，仅提交模型身份和 ZIP�
     assert.equal(payload.get('file').name, 'next-version.zip')
     assert.equal(runtime.queries.length, 2)
     assert.ok(textOf(root).includes('v1 · PyTorch'))
-    assert.ok(textOf(root).includes('上传完成：版本 v2'))
+    assert.ok(textOf(root).includes('已收到版本 v2'))
   } finally { app.unmount() }
 })

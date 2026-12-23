@@ -406,7 +406,7 @@ for (const error of [queryHttpError(404), new AxiosError('timeout', 'ETIMEDOUT')
     const requestId = context.calls.create[0].request_id
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'query-paused')
-    assert.equal(/暂未查到任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
+    assert.equal(/暂时没查到这次任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
     assert.deepEqual(context.scheduler.delays, [])
     assert.deepEqual(context.calls.retry, [])
   })
@@ -420,7 +420,7 @@ test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查
   await first.scheduler.runNext()
   const paused = first.session.view.value.change
   assert.equal(paused.kind, 'query-paused')
-  assert.match(paused.reason, /暂未查到任务.*仍未确认/)
+  assert.match(paused.reason, /暂时没查到这次任务.*原任务已提交.*继续查询.*先不要重新提交/)
   assert.deepEqual(first.calls.get, [requestId])
   assert.equal(first.scheduler.tasks.size, 0)
   first.session.destroy()
@@ -574,6 +574,40 @@ test('任务明确失败即使使用 HTTP 500 也不作为临时查询错误重�
   assert.equal(context.storage.getItem('change-analysis:7'), null)
 })
 
+test('变化面积异常的查询和重放都说明影响，不暴露服务器诊断', async () => {
+  const errorData = {
+    status: 'FAILED', error_code: 'CHANGE_RESULT_FAILED', reason_code: 'INVALID_CHANGE_AREA',
+    retryable: false, trace_id: 'area-diagnostic',
+  }
+  const query = setup({
+    async getImpl(requestId) {
+      throw new AxiosError('Request failed', 'ERR_BAD_RESPONSE', undefined, undefined, {
+        status: 500,
+        data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { ...errorData, request_id: requestId } },
+      })
+    },
+  })
+  const replay = setup({
+    async createImpl(payload) {
+      return {
+        ...processingChange(payload.request_id), status: 'FAILED',
+        error_message: '服务器出现问题，请联系开发人员', error_data: errorData,
+      }
+    },
+  })
+  await selectInputs(query.session)
+  await query.session.detectChange()
+  await query.scheduler.runNext()
+  await selectInputs(replay.session)
+  await replay.session.detectChange()
+  for (const context of [query, replay]) {
+    const result = context.session.view.value.change
+    assert.equal(result.kind, 'failed')
+    assert.equal(result.reason, '本次变化面积计算异常，无法生成统计。服务器出现问题，请联系开发人员。')
+    assert.equal(context.scheduler.tasks.size, 0)
+  }
+})
+
 for (const error of [queryHttpError(401), queryHttpError(403), queryHttpError(422), new Error('invalid response')]) {
   test(`查询遇到 ${error.message} 暂停查询但不声称任务执行失败`, async () => {
     const context = setup({ getImpl: async () => { throw error } })
@@ -690,6 +724,7 @@ for (const [name, getImpl] of [
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'query-paused')
     assert.equal(context.session.view.value.change.requestId, requestId)
+    assert.match(context.session.view.value.change.reason, /原任务编号已保留.*继续查询.*不用重新提交/)
     assert.equal(context.session.view.value.lastSuccessfulReport, null)
     assert.deepEqual(context.scheduler.delays, [])
   })
@@ -843,6 +878,7 @@ test('面积统计失败可单期重试', async () => {
   await context.session.detectChange()
 
   assert.equal(context.session.view.value.before.kind, 'area-failed')
+  assert.match(context.session.view.value.before.reason, /暂时无法显示这期的面积.*重试面积统计.*无需重新检测/)
   assert.equal(context.session.view.value.after.kind, 'ready')
   failArea = false
   await context.session.retryAreas('before')

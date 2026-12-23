@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
 import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
@@ -9,8 +10,8 @@ import type {
   ImageUploadSession,
 } from '@/types/image/catalog'
 
-export function queryImages(query: ImageQuery): Promise<ImagePage> {
-  return request.get<ImagePage>('/images', { params: query })
+export function queryImages(query: ImageQuery, options?: { silentError?: boolean; signal?: AbortSignal }): Promise<ImagePage> {
+  return request.get<ImagePage>('/images', { params: query, ...options })
 }
 
 export function beginImageUpload(data: BeginImageUploadInput, signal?: AbortSignal): Promise<ImageUploadSession> {
@@ -52,6 +53,7 @@ export function getImageDetails(
   return request.get<ImageRecord>(`/images/${imageId}`, {
     params: { expected_sha256: expectedSha256 },
     silentError: true,
+    errorSource: 'image-preview',
     ...options,
   })
 }
@@ -63,7 +65,7 @@ export function updateImage(imageId: number, data: FormData, signal?: AbortSigna
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {
   return notifyAfterWrite('deleted', () =>
-    request.delete<{ id: number }>(`/images/delete/${imageId}`))
+    request.delete<{ id: number }>(`/images/delete/${imageId}`, { silentError: true }))
 }
 
 async function notifyAfterWrite<T extends { id: number }>(
@@ -74,6 +76,9 @@ async function notifyAfterWrite<T extends { id: number }>(
   const session = users.sessionVersion
   const authenticated = Boolean(users.token)
   const result = await write()
+  if (result === null || typeof result !== 'object' || !Number.isSafeInteger(result.id) || result.id < 1) {
+    throw new AxiosError('暂时无法确认影像操作是否成功。', AxiosError.ERR_BAD_RESPONSE)
+  }
   if (authenticated && session === users.sessionVersion) {
     useImageCatalogStore().notify(result.id, change)
   }

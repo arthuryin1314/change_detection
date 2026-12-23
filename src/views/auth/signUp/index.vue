@@ -84,7 +84,9 @@ async function btnOk() {
       if (!isCurrent()) return
     }
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
-      if (isCurrent()) showError(cause, 'submit', '注册失败，请重试')
+      if (isCurrent()) {
+        showError(cause, 'submit', '注册失败，请重试', '暂时无法确认账号是否已注册。请先用填写的手机号和密码登录。')
+      }
     })
     if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
     ElMessage.success('注册成功')

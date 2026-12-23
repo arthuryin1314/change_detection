@@ -92,7 +92,7 @@ function formatDate(value: string | null): string {
         :disabled="checkedIds.length === 0"
         @click="emit('previewDeletion')"
       >
-        预览删除
+        查看可删除的记录
       </el-button>
     </div>
 

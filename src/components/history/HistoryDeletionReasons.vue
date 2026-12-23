@@ -13,7 +13,10 @@ defineProps<{
       v-for="entry in entries"
       :key="entry.result_id"
     >
-      {{ labels.get(entry.result_id) }}：{{ entry.reason === 'REFERENCED' ? '仍被分类对比引用' : '记录已不存在或无法访问' }}
+      {{ labels.get(entry.result_id) }}：{{ entry.reason === 'REFERENCED' ? '这条识别结果仍用于分类对比，暂时不能删除。' : '记录已不存在或无法访问。' }}
+      <template v-if="entry.references.length > 0">
+        请先查看关联的对比记录。
+      </template>
       <ul v-if="entry.references.length > 0">
         <li
           v-for="reference in entry.references"
