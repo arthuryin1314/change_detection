@@ -10,6 +10,8 @@ export function exportResultVector(
   return request.get<Blob>(path, {
     params: { format },
     responseType: 'blob',
+    errorSource: 'download',
+    fileFormat: format === 'gpkg' ? 'gpkg' : 'zip',
     timeout: VECTOR_EXPORT_TIMEOUT_MS,
     silentError: true,
     signal,

@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { AxiosError } from 'axios'
+import { AxiosError, CanceledError } from 'axios'
 import { createPinia } from 'pinia'
 import { h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
+import { pdfFile, pngFile, tiffFile, vectorFile, zipFile } from '../support/responseFile.mjs'
 
 globalThis.__authExpiryTest = {
   messages: [],
@@ -68,7 +69,12 @@ const server = await createTestServer({
 })
 
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
-const { getDownloadError } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
+const { getDownloadError, getRequestError } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
+const {
+  getChangeReport, getChangeHistoryArtifact, getChangeHistoryDownloadZip, exportClassificationChangeVector,
+} = await server.ssrLoadModule('/src/api/change/classification.ts')
+const { renderIdentificationResult } = await server.ssrLoadModule('/src/api/identification/results.ts')
+const { classificationRenderError } = await server.ssrLoadModule('/src/utils/map/classificationRender.ts')
 const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
 
 function findNode(node, tag, matches = () => true) {
@@ -216,15 +222,254 @@ test('旧账号的 Blob 401 迟到时不提示、不清除新账号', async () =
   assert.equal(state.store.token, 'current-token')
 })
 
-for (const [status, message] of [[403, '没有影像访问权限'], [500, '服务暂时不可用'], [null, 'Network Error']]) {
+test('已确认的内部异常使用统一文案，并保留已知状态和维护关联', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Request failed with status code 500', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+      status: 500, headers: {}, config,
+      data: {
+        code: 500,
+        message: 'Traceback: /srv/internal/worker.py',
+        data: { error_code: 'INTERNAL_ERROR', trace_id: 'diag-test-1', status: 'PROCESSING' },
+      },
+    })
+  }
+
+  await assert.rejects(request.get('/change-results/known'), error => {
+    const failure = getRequestError(error, '读取任务失败')
+    assert.equal(failure.kind, 'server')
+    assert.equal(failure.message, '服务器出现问题，请联系开发人员')
+    assert.equal(failure.data.status, 'PROCESSING')
+    assert.equal(failure.data.trace_id, 'diag-test-1')
+    assert.equal(failure.notified, true)
+    return true
+  })
+  assert.deepEqual(state.messages, ['服务器出现问题，请联系开发人员'])
+})
+
+test('PDF 报告接口以 HTTP 200 返回 HTML 时拒绝交付文件，只由页面提示', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  request.defaults.adapter = async config => ({
+    status: 200, headers: {}, config,
+    data: new Blob(['<!doctype html><title>Bad Gateway</title>'], { type: 'application/pdf' }),
+  })
+  const reports = await Promise.allSettled([getChangeReport(9, 'ha')])
+  assert.equal(reports[0].status, 'rejected')
+  const failure = await getDownloadError(reports[0].reason, '暂时无法打开报告，请重新打开')
+  assert.equal(failure.message, '暂时没有收到预览文件，请稍后重新打开')
+  assert.deepEqual(state.messages, [])
+})
+
+test('ZIP 下载收到 HTTP 200 的业务错误时保留原因，页面可提供下一步', async () => {
+  request.defaults.adapter = async config => ({
+    status: 200, headers: {}, config,
+    data: new Blob([JSON.stringify({
+      code: 409, message: '变化结果文件缺失，请刷新结果后再试',
+      data: { error_code: 'ARTIFACT_MISSING', status: 'READY' },
+    })], { type: 'application/zip' }),
+  })
+  const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
+  assert.equal(outcome.status, 'rejected')
+  const failure = await getDownloadError(outcome.reason, '下载失败')
+  assert.equal(failure.message, '变化结果文件缺失，请刷新结果后再试')
+  assert.equal(failure.data.status, 'READY')
+})
+
+test('ZIP 下载收到空文件时拒绝交付文件', async () => {
+  request.defaults.adapter = async config => ({
+    status: 200, headers: {}, config, data: new Blob([], { type: 'application/zip' }),
+  })
+  const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
+  assert.equal(outcome.status, 'rejected')
+  assert.equal((await getDownloadError(outcome.reason, '下载失败')).message, '没有收到文件，请稍后再试')
+})
+
+for (const [name, load, type, content] of [
+  ['PDF', () => getChangeReport(9, 'ha'), 'application/pdf', ['%PDF-', pdfFile().slice(0, -9)]],
+  ['ZIP', () => getChangeHistoryDownloadZip(9), 'application/zip', [zipFile().slice(0, 4), zipFile().slice(0, -12)]],
+  ['PNG', () => renderIdentificationResult('classification', {
+    bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [],
+  }), 'image/png', [pngFile.slice(0, 8), pngFile.slice(0, -1)]],
+]) {
+  test(`HTTP 200 返回截断的 ${name} 时拒绝交付文件`, async () => {
+    const state = globalThis.__authExpiryTest
+    state.messages.length = 0
+    for (const bytes of content) {
+      request.defaults.adapter = async config => ({
+        status: 200, headers: {}, config, data: new Blob([bytes], { type }),
+      })
+      const [outcome] = await Promise.allSettled([load()])
+      assert.equal(outcome.status, 'rejected')
+      assert.match((await getDownloadError(outcome.reason, '文件读取失败')).message, /请.*再试|重新打开/)
+    }
+    assert.deepEqual(state.messages, [])
+  })
+}
+
+test('ZIP 下载遇到确认的内部异常时说明已保存的结果和未下载的文件', async () => {
+  let textReads = 0
+  class CountedBlob extends Blob {
+    text() {
+      textReads++
+      return super.text()
+    }
+  }
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Request failed with status code 500', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+      status: 500, headers: {}, config,
+      data: new CountedBlob([JSON.stringify({
+        code: 500, message: '服务器出现问题，请联系开发人员',
+        data: { error_code: 'INTERNAL_ERROR', status: 'SUCCEEDED', trace_id: 'zip-diagnostic' },
+      })], { type: 'application/json' }),
+    })
+  }
+  const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
+  assert.equal(outcome.status, 'rejected')
+  const failure = await getDownloadError(outcome.reason, '下载失败')
+  assert.equal(failure.message, '结果已保存，本次文件未下载。服务器出现问题，请联系开发人员。')
+  assert.equal(failure.data.trace_id, 'zip-diagnostic')
+  assert.equal(textReads, 1)
+})
+
+test('打开分类图收到英文网关页时只返回可执行的中文提示', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Request failed with status code 409', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+      status: 409, headers: {}, config,
+      data: new Blob(['<html><body>409 Conflict</body></html>'], { type: 'text/html' }),
+    })
+  }
+  const query = { bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [] }
+  await assert.rejects(renderIdentificationResult('classification', query), error => {
+    const failure = getRequestError(error)
+    assert.equal(failure.message, '暂时无法显示地图，请稍后重试')
+    assert.equal(classificationRenderError(error, '前期分类图'), '暂时无法打开前期分类图，请稍后重试。')
+    assert.equal(failure.notified, false)
+    return true
+  })
+  assert.deepEqual(state.messages, [])
+})
+
+test('分类图收到可公开的 409 业务原因时保留后端给出的原因', async () => {
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Request failed with status code 409', AxiosError.ERR_BAD_REQUEST, config, undefined, {
+      status: 409, headers: {}, config,
+      data: new Blob([JSON.stringify({
+        code: 409, message: '暂时无法打开分类图', data: { error_code: 'ARTIFACT_UNAVAILABLE' },
+      })], { type: 'application/json' }),
+    })
+  }
+  const query = { bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [] }
+  await assert.rejects(renderIdentificationResult('classification', query), error => {
+    assert.equal(classificationRenderError(error, '前期分类图'), '暂时无法打开分类图。')
+    return true
+  })
+})
+
+test('真实 API 接口交付当前业务使用的文件格式，接受通用二进制类型', async () => {
+  const signal = new AbortController().signal
+  const query = { bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [] }
+  const files = [
+    [() => getChangeReport(9, 'ha'), pdfFile()],
+    [() => getChangeHistoryDownloadZip(9), zipFile()],
+    [() => exportClassificationChangeVector(9, 'gpkg', signal), vectorFile('gpkg')],
+    [() => renderIdentificationResult('classification', query), pngFile],
+    [() => getChangeHistoryArtifact(9, 'transition.tif'), tiffFile],
+    [() => getChangeHistoryArtifact(9, 'legend.json'), new Blob(['{"classes":[],"transitions":[]}'], { type: 'application/json' })],
+  ]
+  for (const [load, file] of files) {
+    const blob = file.slice(0, file.size, 'application/octet-stream')
+    request.defaults.adapter = async config => ({ status: 200, headers: {}, config, data: blob })
+    const received = await load()
+    assert.equal(received.type, file.type)
+    assert.deepEqual(await received.arrayBuffer(), await blob.arrayBuffer())
+  }
+})
+
+test('ZIP 下载保留长度达到格式上限的合法注释', async () => {
+  const file = zipFile('a'.repeat(65535))
+  request.defaults.adapter = async config => ({ status: 200, headers: {}, config, data: file })
+  assert.equal(await getChangeHistoryDownloadZip(9), file)
+})
+
+test('主动取消文件请求没有提示，也不向调用方交付文件', async () => {
+  const signal = new AbortController()
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  request.defaults.adapter = config => new Promise((resolve, reject) => {
+    config.signal.addEventListener('abort', () => reject(new CanceledError()))
+  })
+  const pending = getChangeReport(9, 'ha', signal.signal)
+  signal.abort()
+  const [outcome] = await Promise.allSettled([pending])
+  assert.equal(outcome.status, 'rejected')
+  assert.equal(await getDownloadError(outcome.reason, '下载失败'), null)
+  assert.deepEqual(state.messages, [])
+})
+
+test('HTTP 200 的错误回执拒绝普通静默请求，保留页面需要的字段', async () => {
+  const state = globalThis.__authExpiryTest
+  state.messages.length = 0
+  request.defaults.adapter = async config => ({
+    status: 200, headers: {}, config,
+    data: {
+      code: 422, message: '请输入大于零的分辨率',
+      data: { error_code: 'VALIDATION_ERROR', field: 'resolution' },
+    },
+  })
+  await assert.rejects(request.post('/images', {}, { silentError: true }), error => {
+    const failure = getRequestError(error)
+    assert.equal(failure.message, '请输入大于零的分辨率')
+    assert.equal(failure.data.field, 'resolution')
+    assert.equal(failure.notified, false)
+    return true
+  })
+  assert.deepEqual(state.messages, [])
+})
+
+test('写请求断网时提示先核对连接和原操作结果', async () => {
+  request.defaults.adapter = async config => {
+    throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config)
+  }
+  await assert.rejects(request.post('/change-results', {}, { silentError: true }), error => {
+    const failure = getRequestError(error)
+    assert.equal(failure.kind, 'network')
+    assert.equal(failure.message, '网络连接中断，暂时无法确认操作结果，请先检查网络')
+    return true
+  })
+})
+
+for (const body of ['', '<html><body>Bad Gateway</body></html>']) {
+  test(`HTTP 200 的${body ? '网关页' : '空回执'}拒绝普通请求，并保留提示归属`, async () => {
+    const state = globalThis.__authExpiryTest
+    state.messages.length = 0
+    request.defaults.adapter = async config => ({ status: 200, headers: {}, config, data: body })
+    await assert.rejects(request.get('/images', { silentError: true }), error => {
+      const failure = getRequestError(error)
+      assert.match(failure.message, /请稍后再试/)
+      assert.equal(failure.notified, false)
+      return true
+    })
+    assert.deepEqual(state.messages, [])
+  })
+}
+
+for (const [status, message, expected] of [
+  [403, '没有影像访问权限', '没有影像访问权限'],
+  [500, '<html><body>Bad Gateway</body></html>', '服务器暂时没有返回结果，请稍后再试'],
+  [null, 'Network Error', '网络连接失败，请检查网络后重试'],
+]) {
   test(`影像目录遇到 ${status ?? '网络故障'} 保留真实提示并可重新加载`, async context => {
     const root = await mountCatalog(context, async config => {
       if (status === null) throw new AxiosError(message, 'ERR_NETWORK', config)
       throw new AxiosError('请求失败', undefined, config, undefined, {
-        status, data: { detail: message }, headers: {}, config,
+        status, data: status === 500 ? message : { detail: message }, headers: {}, config,
       })
     })
-    assert.deepEqual([...globalThis.__authExpiryTest.messages], [message])
+    assert.deepEqual([...globalThis.__authExpiryTest.messages], [expected])
     assert.equal(globalThis.__authExpiryTest.redirects, 0)
 
     request.defaults.adapter = async config => ({

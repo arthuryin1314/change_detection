@@ -81,7 +81,7 @@ const periodRows = computed(() => {
       v-if="retryable"
       class="analysis-message"
     >
-      此任务可以重试，重试会使用新的请求标识并保留原任务记录。
+      点“重试任务”即可再试，原任务记录会保留。
     </p>
   </section>
 </template>

@@ -4,7 +4,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
-import { buildClassificationRenderParams, createClassificationImageSource } from '@/utils/map/classificationRender'
+import { buildClassificationRenderParams, classificationRenderError, createClassificationImageSource } from '@/utils/map/classificationRender'
 import {
   exportIdentificationVector,
   renderIdentificationResult,
@@ -12,7 +12,7 @@ import {
 import { getImageDetails } from '@/api/image/catalog'
 import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import type { IdentificationHistoryDetail } from '@/types/identification/results'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getPublicErrorMessage } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
 import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
 import ResultSourceSummary from '@/components/result/ResultSourceSummary.vue'
@@ -33,14 +33,12 @@ const map = shallowRef<Map | null>(null)
 const layer = shallowRef<ImageLayer<ImageStatic> | null>(null)
 const renderStatus = shallowRef<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const renderError = shallowRef<string | null>(null)
-const imagePreview = useHistoryImagePreview(
-  getImageDetails,
-  error => getApiErrorMessage(error, '源影像不存在或无权访问'),
-)
+const imagePreview = useHistoryImagePreview(getImageDetails)
 const imagePreviewView = imagePreview.view
 let imageUrl: string | null = null
 let renderRevision = 0
 let mapPositioned = false
+let renderController: AbortController | undefined
 
 function formatDate(value: string | null): string {
   if (value === null) return '未记录'
@@ -60,6 +58,8 @@ function renderSize(width: number, height: number): { width: number; height: num
 }
 
 function clearLayer(): void {
+  renderController?.abort()
+  renderController = undefined
   if (map.value !== null && layer.value !== null) map.value.removeLayer(layer.value)
   layer.value = null
   if (imageUrl !== null) URL.revokeObjectURL(imageUrl)
@@ -78,16 +78,18 @@ async function loadRender(): Promise<void> {
   }
   if (grid === null) {
     renderStatus.value = 'error'
-    renderError.value = props.detail.render_error
+    renderError.value = getPublicErrorMessage(props.detail.render_error) ?? '这条记录缺少显示分类图所需的信息。'
     return
   }
   renderStatus.value = 'loading'
+  const controller = new AbortController()
+  renderController = controller
   try {
     const extent = grid.bounds
     const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
     const classes = props.detail.classes.map(item => item.id)
     const params = buildClassificationRenderParams(grid, size, classes)
-    const blob = await renderIdentificationResult(props.detail.result_id, params)
+    const blob = await renderIdentificationResult(props.detail.result_id, params, controller.signal)
     if (requestRevision !== renderRevision || map.value !== currentMap) return
     imageUrl = URL.createObjectURL(blob)
     const resultLayer = new ImageLayer<ImageStatic>({
@@ -107,9 +109,9 @@ async function loadRender(): Promise<void> {
     }
     renderStatus.value = 'ready'
   } catch (error) {
-    if (requestRevision !== renderRevision) return
-    renderStatus.value = 'error'
-    renderError.value = getApiErrorMessage(error, '读取分类图失败')
+    if (requestRevision !== renderRevision || controller.signal.aborted) return
+    renderError.value = classificationRenderError(error, '分类图')
+    renderStatus.value = renderError.value === null ? 'idle' : 'error'
   }
 }
 
@@ -220,9 +222,19 @@ onBeforeUnmount(() => {
           <p v-else-if="detail.grid === undefined">
             空间网格信息未记录
           </p>
-          <p v-else-if="renderStatus === 'error'">
-            {{ renderError }}
-          </p>
+          <div
+            v-else-if="renderStatus === 'error'"
+            role="alert"
+          >
+            <p>{{ renderError }}</p>
+            <el-button
+              v-if="detail.render_grid !== null"
+              link
+              @click="loadRender"
+            >
+              重试分类图
+            </el-button>
+          </div>
         </div>
       </div>
       <dl

@@ -7,7 +7,7 @@ import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import { useBinaryChangeTask } from './binaryChangeTask'
 
@@ -38,7 +38,7 @@ const input = computed<BinaryChangeInput | null>(() => {
 })
 
 const statusText: Record<BinaryChangeStatus, string | null> = {
-  QUEUED: '已加入队列，等待检测。',
+  QUEUED: '正在排队，轮到后会自动开始。',
   RUNNING: '正在检测…',
   SUCCEEDED: null,
   FAILED: '检测失败。',
@@ -52,7 +52,7 @@ const taskStatus = computed(() => {
 const taskFailure = computed(() => {
   if (task.value === null || task.value.failure === null) return null
   if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') return '两期影像没有共同有效区域，请重新选择影像。'
-  return task.value.failure.message
+  return getPublicErrorMessage(task.value.failure.message) ?? '检测未完成，请联系开发人员。'
 })
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {

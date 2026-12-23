@@ -22,11 +22,9 @@ const reportResources = new Map([
   ['area', '面积统计'],
 ])
 
-function describeMissingResources(data: unknown): string[] {
-  if (typeof data !== 'object' || data === null || !('missing_items' in data)) return []
-  if (!Array.isArray(data.missing_items)) return []
+function describeMissingResources(items: unknown[]): string[] {
   const details: string[] = []
-  for (const item of data.missing_items as unknown[]) {
+  for (const item of items) {
     if (typeof item !== 'object' || item === null || !('resource' in item)) continue
     if (typeof item.resource !== 'string') continue
     if (item.resource === 'transition_artifact') {
@@ -90,16 +88,20 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
       })
       .catch(async cause => {
         if (currentSequence !== sequence) return
-        const failure = await getDownloadError(cause, '生成 PDF 报告失败', '生成 PDF 报告超时，请稍后重试')
+        const failure = await getDownloadError(cause, '生成 PDF 报告失败', '生成 PDF 报告超时，请稍后重试', 'preview')
         if (currentSequence !== sequence) return
         if (failure === null) {
           status.value = 'idle'
           return
         }
-        const details = describeMissingResources(failure.data)
-        error.value = details.length > 0
-          ? `${failure.message}（${details.join('、')}）`
-          : failure.message
+        const details = describeMissingResources(failure.data?.missing_items ?? [])
+        if (details.length > 0 || failure.data?.error_code === 'REPORT_ITEMS_MISSING') {
+          const saved = failure.data?.status === 'SUCCEEDED' ? '检测结果已保存。' : ''
+          const items = details.length > 0 ? `（${details.join('、')}）` : ''
+          error.value = `${saved}${failure.message}${items}。请关闭预览，在检测结果中检查这些内容。若仍缺少，请联系开发人员。`
+        } else {
+          error.value = failure.message
+        }
         status.value = 'error'
       })
       .finally(() => {

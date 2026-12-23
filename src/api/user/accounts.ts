@@ -46,7 +46,7 @@ export function promoteUser(id: number): Promise<null> {
 }
 
 export function updateUserInfo({ username }: UpdateUserInfoPayload): Promise<User> {
-  return request.put<unknown>('/users/updateInfo', { username }).then(parseProfileResponse)
+  return request.put<unknown>('/users/updateInfo', { username }, { silentError: true }).then(parseUser)
 }
 
 export async function deleteUser(): Promise<{ id: number; deleted_images: number }> {

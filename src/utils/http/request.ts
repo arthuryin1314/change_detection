@@ -1,10 +1,10 @@
 import axios, { AxiosError, CanceledError, isCancel } from 'axios'
-import type { AxiosRequestConfig } from 'axios'
+import type { AxiosRequestConfig, AxiosResponse } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users'
 import router from '@/router'
-import type { ApiResponse } from '@/types/common'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError, markRequestErrorNotified, parseRequestErrorBody } from '@/utils/http/apiError'
+import { validateResponseFile } from '@/utils/file/responseFile'
 
 interface RequestClient {
   get<T>(url: string, config?: AxiosRequestConfig): Promise<T>
@@ -27,52 +27,81 @@ function isStaleRequest(config: AxiosRequestConfig | undefined): boolean {
   return config?.sessionVersion !== undefined && config.sessionVersion !== useUsersStore().sessionVersion
 }
 
+function assertCurrentRequest(config: AxiosRequestConfig | undefined): void {
+  if (config?.signal?.aborted || isStaleRequest(config)) throw new CanceledError()
+}
+
+async function readFileResponse(response: AxiosResponse<unknown>): Promise<Blob> {
+  const { data, config } = response
+  const isFile = data instanceof Blob && data.size > 0
+  if (isFile) {
+    const file = config.fileFormat === undefined ? data : await validateResponseFile(data, config.fileFormat)
+    assertCurrentRequest(config)
+    if (file !== null) return file
+  }
+  const message = config.errorSource === 'map'
+    ? '地图没有加载成功，请重新打开地图'
+    : !isFile
+      ? '没有收到文件，请稍后再试'
+      : '收到的文件无法打开，请稍后再试'
+  throw new AxiosError(message, AxiosError.ERR_BAD_RESPONSE, config, undefined, response)
+}
+
 // 添加请求拦截器
 axiosInstance.interceptors.request.use(function (config) {
   // 在发送请求之前做些什么
   if (config.anonymous) return config
   const users = useUsersStore()
   const token = users.token
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-    config.sessionVersion = users.sessionVersion
-  }
+  config.sessionVersion = users.sessionVersion
+  if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 }, undefined, { synchronous: true })
 
 // 添加响应拦截器
 axiosInstance.interceptors.response.use(function (response) {
-  if (isStaleRequest(response.config)) throw new CanceledError()
+  assertCurrentRequest(response.config)
   // 2xx 范围内的状态码都会触发该函数。
-  if (response.config.responseType === 'blob') return response.data
-  if (response.data == null) throw new AxiosError('接口响应缺少响应体', AxiosError.ERR_BAD_RESPONSE)
-  return (response.data as ApiResponse<unknown>).data as typeof response
-}, function (error: AxiosError) {
-  if (isStaleRequest(error.config)) throw new CanceledError()
-  if (isCancel(error)) return Promise.reject(error)
+  if (response.config.responseType === 'blob') return readFileResponse(response) as unknown as typeof response
+  const payload: unknown = response.data
+  if (typeof payload !== 'object' || payload === null || !('data' in payload) ||
+      ('code' in payload && typeof payload.code === 'number' && payload.code >= 400)) {
+    throw new AxiosError('暂时没有收到操作结果，请稍后再试', AxiosError.ERR_BAD_RESPONSE, response.config, undefined, response)
+  }
+  return payload.data as typeof response
+})
+
+axiosInstance.interceptors.response.use(undefined, async function (error: AxiosError) {
+  assertCurrentRequest(error.config)
+  if (isCancel(error)) throw error
   // 超出 2xx 范围的状态码都会触发该函数。
   // 对响应错误做点什么
   const status = error.response?.status
-  const message = getApiErrorMessage(error, '请求失败')
-  const isBlobRequest = error.config?.responseType === 'blob'
+  const parsing = status === 401 ? undefined : parseRequestErrorBody(error)
+  if (parsing !== undefined) {
+    await parsing
+    assertCurrentRequest(error.config)
+  }
+  const failure = getRequestError(error)
+  if (failure.kind === 'cancelled') throw error
 
-  if (!error.config?.anonymous && (status === 401 || (
-    !isBlobRequest && /token.*过期|过期.*token|登录过期|未登录|unauthorized/i.test(message)
-  ))) {
+  if (!error.config?.anonymous && (status === 401 || failure.kind === 'session-expired')) {
     const usersStore = useUsersStore()
     const sessionVersion = error.config?.sessionVersion
     if (usersStore.token && sessionVersion === usersStore.sessionVersion) {
       ElMessage.error('登录已过期，请重新登录')
+      markRequestErrorNotified(error)
       void redirectToLogin(sessionVersion)
     }
-    return Promise.reject(error)
+    throw error
   }
 
   const isSilentError = Boolean(error.config?.silentError)
   if (!isSilentError) {
-    ElMessage.error(message)
+    ElMessage.error(failure.message)
+    markRequestErrorNotified(error)
   }
-  return Promise.reject(error)
+  throw error
 })
 
 export default axiosInstance as unknown as RequestClient

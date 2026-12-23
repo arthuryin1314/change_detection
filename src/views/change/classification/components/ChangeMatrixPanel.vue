@@ -25,7 +25,6 @@ const canQuery = computed(() => (
   || (props.state.kind === 'confirming' && !isConfirmingSubmission.value && props.state.phase !== 'QUERYING')
 ))
 const detectLabel = computed(() => {
-  if (props.state.kind === 'query-paused') return '重新提交'
   if (props.state.kind === 'failed' && props.state.retryable) return '重试任务'
   if (props.state.kind === 'ready' || props.state.kind === 'failed') return '重新检测'
   return '开始检测'
@@ -106,17 +105,19 @@ const progress = computed(() => {
         <p>选择两期影像和共用模型后，系统会在一个任务中完成识别复用、缺失补算与变化矩阵。</p>
       </template>
       <template v-else-if="state.kind === 'confirming'">
-        <strong>正在确认服务端执行结果</strong>
         <p role="status">
           {{ state.reason }}
         </p>
       </template>
       <template v-else-if="state.kind === 'query-paused'">
-        <strong>已暂停自动查询</strong>
         <p role="status">
           {{ state.reason }}
         </p>
-        <p>旧任务可能仍在运行。重新提交会使用新的请求编号。</p>
+      </template>
+      <template v-else-if="state.kind === 'rejected'">
+        <p role="status">
+          {{ state.reason }}
+        </p>
       </template>
     </div>
 

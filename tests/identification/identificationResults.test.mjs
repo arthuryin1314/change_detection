@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import axios from 'axios'
 import { createTestServer } from '../support/vite.mjs'
+import { pngFile, zipFile } from '../support/responseFile.mjs'
 
 const requests = []
 let responseData
@@ -85,7 +86,7 @@ test('通过稳定结果标识读取识别状态', async () => {
 
 test('按当前视图和类别读取识别结果色块', async () => {
   requests.length = 0
-  responseData = new Blob(['png'], { type: 'image/png' })
+  responseData = pngFile
 
   const image = await identificationResults.renderIdentificationResult('result-1', {
     bbox: '100,30,102,31',
@@ -221,9 +222,11 @@ test('统一变化历史按模式分页，旧分类详情仍按稳定结果主�
 
 test('变化结果 artifact 和下载压缩包使用当前页与历史页路由', async () => {
   requests.length = 0
-  responseData = new Blob(['artifact'], { type: 'image/png' })
+  responseData = pngFile
   await changeResults.getChangeResultArtifact('90f0bdba-6b7e-4a45-a078-dce12340f6d2', 'visualization.png')
+  responseData = new Blob(['{"classes":[],"transitions":[]}'], { type: 'application/json' })
   await changeResults.getChangeHistoryArtifact(41, 'legend.json')
+  responseData = zipFile()
   await changeResults.getChangeResultDownloadZip('90f0bdba-6b7e-4a45-a078-dce12340f6d2')
   await changeResults.getChangeHistoryDownloadZip(41)
 

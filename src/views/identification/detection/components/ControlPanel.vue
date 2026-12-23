@@ -14,6 +14,7 @@ const props = defineProps<{
   isIdentifying: boolean
   identificationStatus: string
   identificationFailure: string | null
+  canContinueQuery: boolean
   hasResult: boolean
 }>()
 
@@ -105,7 +106,7 @@ function identify() {
           :disabled="!props.canIdentify"
           @click="identify"
         >
-          地物识别
+          {{ props.canContinueQuery ? '继续查询' : '地物识别' }}
         </el-button>
         <el-button
           v-if="props.hasResult"

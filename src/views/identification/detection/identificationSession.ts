@@ -1,17 +1,21 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
-import { isAxiosError } from 'axios'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
+import { unByKey } from 'ol/Observable.js'
+import type { EventsKey } from 'ol/events.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import {
   buildClassificationRenderParams,
+  classificationRenderError,
   createClassificationImageSource,
   type ClassificationRenderGrid,
 } from '@/utils/map/classificationRender'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import { imageLayerLoadError } from '@/utils/map/imageLayerError'
+import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
 import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image/catalog'
 import type {
   CreateIdentificationResultPayload,
@@ -45,6 +49,7 @@ export interface IdentificationSessionApi {
   renderIdentificationResult: (
     resultId: string,
     params: RenderIdentificationResultParams,
+    signal?: AbortSignal,
   ) => Promise<Blob>
 }
 
@@ -108,6 +113,10 @@ export interface IdentificationSessionView {
   isIdentifying: boolean
   identificationStatus: string
   identificationFailure: string | null
+  previewError: string | null
+  renderError: string | null
+  rendering: boolean
+  canContinueQuery: boolean
 }
 
 export interface IdentificationSession {
@@ -122,6 +131,8 @@ export interface IdentificationSession {
   setResultOpacity(value: number): void
   identify(): Promise<string | null>
   clearResult(): void
+  retryPreview(): void
+  retryRendering(): Promise<void>
   destroy(): void
 }
 
@@ -145,7 +156,7 @@ const RESULT_POLL_INTERVAL = 1000
 const STATUS_RECONNECT_TIMEOUT = 120_000
 const IDENTIFICATION_STAGE_LABELS: Record<IdentificationStage, string> = {
   submitting: '正在提交识别',
-  queued: '正在排队等待 GPU',
+  queued: '正在排队，轮到后会自动开始',
   processing: '正在识别',
   reconnecting: '连接暂时中断，正在重新连接',
   rendering: '识别完成，正在加载结果',
@@ -160,20 +171,9 @@ export class IdentificationSessionError extends Error {
 
 export class IdentificationStatusUnavailableError extends IdentificationSessionError {
   constructor() {
-    super('持续无法查询识别状态，任务可能仍在后台执行，请前往识别历史查看')
+    super('暂时无法获取最新进度。识别任务已提交，请检查网络后点“继续查询”。')
     this.name = 'IdentificationStatusUnavailableError'
   }
-}
-
-function isRetryableStatusError(error: unknown): boolean {
-  if (!isAxiosError(error)) return false
-  if (error.response !== undefined) {
-    return [500, 502, 503, 504].includes(error.response.status)
-  }
-  return error.code === 'ERR_NETWORK'
-    || error.code === 'ECONNABORTED'
-    || error.code === 'ETIMEDOUT'
-    || error.code === 'ECONNRESET'
 }
 
 function normalizeImageBbox(image: ImageRecord): ImageBbox | null {
@@ -254,6 +254,12 @@ export function createIdentificationSession(
   const imageZoom = shallowRef(DEFAULT_ZOOM)
   const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
+  const previewError = shallowRef<string | null>(null)
+  const renderError = shallowRef<string | null>(null)
+  const rendering = shallowRef(false)
+  const pendingLookupId = shallowRef<string | null>(null)
+  let renderController: AbortController | undefined
+  let previewErrorKey: EventsKey | undefined
   let currentMap: Map | null = null
   let requestSeq = 0
   let imageRequestSeq = 0
@@ -294,6 +300,10 @@ export function createIdentificationSession(
     isIdentifying: isIdentifying.value,
     identificationStatus: identificationStatus.value,
     identificationFailure: state.value.kind === 'ready' ? state.value.failureDetail : null,
+    previewError: previewError.value,
+    renderError: renderError.value,
+    rendering: rendering.value,
+    canContinueQuery: pendingLookupId.value !== null,
   }))
 
   function ensureActive(): void {
@@ -345,6 +355,9 @@ export function createIdentificationSession(
   }
 
   function removeSelectedImageLayer(): void {
+    if (previewErrorKey !== undefined) unByKey(previewErrorKey)
+    previewErrorKey = undefined
+    previewError.value = null
     const layer = selectedImageLayer.value
     if (layer === null) return
     if (currentMap !== null) currentMap.removeLayer(layer)
@@ -367,23 +380,76 @@ export function createIdentificationSession(
 
   function invalidate(): void {
     requestSeq += 1
+    renderController?.abort()
+    renderController = undefined
+    rendering.value = false
+    renderError.value = null
+    pendingLookupId.value = null
+  }
+
+  async function renderSavedClassification(
+    resultId: string,
+    grid: ClassificationRenderGrid,
+    size: InferenceSize,
+    classes: number[],
+  ): Promise<string | null> {
+    if (classes.length === 0) return null
+    const controller = new AbortController()
+    renderController = controller
+    rendering.value = true
+    try {
+      const blob = await api.renderIdentificationResult(
+        resultId, buildClassificationRenderParams(grid, size, classes), controller.signal,
+      )
+      return controller.signal.aborted ? null : runtime.createObjectUrl(blob)
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        const message = classificationRenderError(cause, '分类图')
+        if (message !== null) renderError.value = message
+      }
+      return null
+    } finally {
+      if (renderController === controller) {
+        renderController = undefined
+        rendering.value = false
+      }
+    }
+  }
+
+  async function retryRendering(): Promise<void> {
+    const current = state.value
+    if (current.kind !== 'result' || rendering.value || renderError.value === null) return
+    const imageUrl = await renderSavedClassification(
+      current.resultId, current.renderGrid, current.inferenceSize, selectedClassIds(checkedLegendState.value),
+    )
+    if (imageUrl === null) return
+    if (requestSeq !== current.requestSeq) {
+      runtime.revokeObjectUrl(imageUrl)
+      return
+    }
+    renderError.value = null
+    state.value = { ...current, imageUrl }
+    addResultLayer(imageUrl, current.renderGrid)
   }
 
   function addImagePreviewLayer(image: ImageRecord): void {
     if (currentMap === null) return
     const wmsConfig = parseWmsConfig(image)
     if (wmsConfig !== null) {
-      const layer = new ImageLayer<ImageWMS>({
-        source: new ImageWMS({
-          url: wmsConfig.serviceUrl,
-          params: { ...wmsConfig.params },
-          serverType: 'geoserver',
-          crossOrigin: 'anonymous',
-          ratio: 1,
-        }),
-        opacity: 0.9,
+      const source = new ImageWMS({
+        url: wmsConfig.serviceUrl,
+        params: { ...wmsConfig.params },
+        serverType: 'geoserver',
+        crossOrigin: 'anonymous',
+        ratio: 1,
       })
+      const layer = new ImageLayer<ImageWMS>({ source, opacity: 0.9 })
       selectedImageLayer.value = layer
+      previewErrorKey = source.on('imageloaderror', () => {
+        if (selectedImageLayer.value === layer && previewError.value === null) {
+          previewError.value = imageLayerLoadError('重试原图')
+        }
+      })
       currentMap.addLayer(layer)
     }
 
@@ -402,6 +468,13 @@ export function createIdentificationSession(
         if (zoom !== undefined) imageZoom.value = zoom
       },
     })
+  }
+
+  function retryPreview(): void {
+    const image = selectedImage()
+    if (image === null || sourceReplaced.value) return
+    removeSelectedImageLayer()
+    addImagePreviewLayer(image)
   }
 
   function addResultLayer(imageUrl: string, grid: ClassificationRenderGrid): void {
@@ -463,6 +536,10 @@ export function createIdentificationSession(
       catalogSelection.value = image
       if (sourceReplaced.value) removeSelectedImageLayer()
     } else {
+      const previous = catalogSelection.value
+      if (pendingLookupId.value !== null && (image?.id !== previous?.id || image?.layer_name !== previous?.layer_name)) {
+        invalidate()
+      }
       setSelection(image, selectedModel())
     }
   }
@@ -532,6 +609,7 @@ export function createIdentificationSession(
     if (imageBbox === null) throw new IdentificationSessionError('所选影像缺少有效范围')
     const size = calculateInferenceSize(imageBbox)
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
+    const previousLookup = pendingLookupId.value
     invalidate()
     const currentRequestSeq = requestSeq
     releaseResultImage()
@@ -549,7 +627,7 @@ export function createIdentificationSession(
         requestSeq: currentRequestSeq,
       }
     }
-    setWaitingStage('submitting')
+    setWaitingStage(previousLookup === null ? 'submitting' : 'processing')
 
     const renderGrid: ClassificationRenderGrid = { crs: 'EPSG:4326', bounds: imageBbox }
     const classes = selectedClassIds(checkedLegendState.value)
@@ -560,7 +638,7 @@ export function createIdentificationSession(
     }
 
     try {
-      const created = await api.createIdentificationResult(payload)
+      const resultId = previousLookup ?? (await api.createIdentificationResult(payload)).result_id
       if (currentRequestSeq !== requestSeq) return null
       failureDetail = null
 
@@ -569,11 +647,28 @@ export function createIdentificationSession(
       while (true) {
         if (currentRequestSeq !== requestSeq) return null
         try {
-          result = await api.getIdentificationResult(created.result_id)
+          result = await api.getIdentificationResult(resultId)
         } catch (error) {
           if (currentRequestSeq !== requestSeq) return null
-          if (!isRetryableStatusError(error)) throw error
-          if (currentTime() >= statusDeadline) throw new IdentificationStatusUnavailableError()
+          const failure = getRequestError(error)
+          if (failure.data?.error_code === 'RESOURCE_BUSY' && failure.data.status === 'SUCCEEDED') {
+            pendingLookupId.value = resultId
+            failureDetail = '识别结果已保存，分类图正在使用中，请稍后点“继续查询”。'
+            throw new IdentificationSessionError(failureDetail)
+          }
+          if (failure.kind === 'server') {
+            pendingLookupId.value = resultId
+            failureDetail = `${failure.message}。识别任务已提交，可以稍后点“继续查询”。`
+            throw new IdentificationSessionError(failureDetail)
+          }
+          if (failure.kind === 'cancelled' || failure.notified) pendingLookupId.value = resultId
+          if (!['network', 'timeout', 'gateway', 'invalid-response'].includes(failure.kind)) throw error
+          if (currentTime() >= statusDeadline) {
+            pendingLookupId.value = resultId
+            const unavailable = new IdentificationStatusUnavailableError()
+            failureDetail = unavailable.message
+            throw unavailable
+          }
           setWaitingStage('reconnecting')
           await runtime.waitForPoll()
           continue
@@ -582,7 +677,7 @@ export function createIdentificationSession(
         // Healthy processing has no time limit; only consecutive query failures time out.
         statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
         if (result.status === 'FAILED') {
-          failureDetail = result.failure_detail || '地物识别失败'
+          failureDetail = getPublicErrorMessage(result.failure_detail) ?? '识别未完成，请联系开发人员。'
           throw new IdentificationSessionError(failureDetail)
         }
         if (result.status === 'SUCCEEDED') break
@@ -594,10 +689,11 @@ export function createIdentificationSession(
       let imageUrl: string | null = null
       if (classes.length > 0) {
         setWaitingStage('rendering')
-        const params = buildClassificationRenderParams(renderGrid, size, classes)
-        const imageBlob = await api.renderIdentificationResult(created.result_id, params)
-        if (currentRequestSeq !== requestSeq) return null
-        imageUrl = runtime.createObjectUrl(imageBlob)
+        imageUrl = await renderSavedClassification(resultId, renderGrid, size, classes)
+        if (currentRequestSeq !== requestSeq) {
+          if (imageUrl !== null) runtime.revokeObjectUrl(imageUrl)
+          return null
+        }
       }
 
       state.value = {
@@ -606,13 +702,13 @@ export function createIdentificationSession(
         model,
         bbox: imageBbox,
         inferenceSize: size,
-        resultId: created.result_id,
+        resultId,
         imageUrl,
         renderGrid,
         requestSeq: currentRequestSeq,
       }
       if (imageUrl !== null) addResultLayer(imageUrl, renderGrid)
-      return created.result_id
+      return resultId
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
       if (state.value.kind === 'result') releaseResultImage()
@@ -652,6 +748,8 @@ export function createIdentificationSession(
     setResultOpacity,
     identify,
     clearResult,
+    retryPreview,
+    retryRendering,
     destroy,
   }
 }

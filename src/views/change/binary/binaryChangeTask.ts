@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, shallowRef } from 'vue'
 import { createBinaryChangeTask, getBinaryChangeTask } from '@/api/change/binary'
 import type { BinaryChangeInput, BinaryChangeTask } from '@/types/change/binary'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 
 const POLL_INTERVAL_MS = 2000
 
@@ -35,7 +35,12 @@ export function useBinaryChangeTask() {
         scheduleRefresh()
       }
     } catch (error) {
-      if (!signal.aborted) requestError.value = getApiErrorMessage(error, '未能刷新任务状态')
+      if (signal.aborted) return
+      const failure = getRequestError(error, '暂时无法获取最新进度')
+      if (failure.notified || failure.kind === 'cancelled') return
+      const reason = failure.kind === 'network' ? '请先检查网络，再' : ''
+      const server = failure.kind === 'server' ? `${failure.message}。` : ''
+      requestError.value = `${server}暂时无法获取最新进度，任务已提交。${reason}点“刷新任务状态”继续查看。`
     } finally {
       refreshing = false
     }
@@ -57,7 +62,14 @@ export function useBinaryChangeTask() {
         scheduleRefresh()
       }
     } catch (error) {
-      if (!signal.aborted) requestError.value = getApiErrorMessage(error, '未能提交二值变化检测任务')
+      if (signal.aborted) return
+      const failure = getRequestError(error, '暂时无法提交检测，请稍后再试。')
+      if (failure.notified || failure.kind === 'cancelled') return
+      const reason = failure.message.replace(/[。！]$/, '')
+      const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response'].includes(failure.kind)
+      requestError.value = unknown
+        ? `${reason}。所选影像和模型仍在，请先到“变化历史”查看。`
+        : `${reason}。所选影像和模型仍在本页。`
     } finally {
       if (!signal.aborted) submitting.value = false
     }

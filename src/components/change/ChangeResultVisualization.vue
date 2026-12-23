@@ -7,6 +7,7 @@ import { get as getProjection, transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import {
   buildClassificationRenderParams,
+  classificationRenderError,
   createClassificationImageSource,
   type ClassificationRenderGrid,
 } from '@/utils/map/classificationRender'
@@ -21,7 +22,7 @@ import {
 import { renderIdentificationResult } from '@/api/identification/results'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import { downloadBlob } from '@/utils/file/download'
-import { getDownloadError } from '@/utils/http/apiError'
+import { getDownloadError, getRequestError } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
 import type {
   ChangeArtifactDescriptor,
@@ -221,7 +222,7 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
   const classes = result.classes.map(item => item.id)
   const params = buildClassificationRenderParams(grid, size, classes)
   try {
-    const blob = await renderIdentificationResult(result[period].result_id, params)
+    const blob = await renderIdentificationResult(result[period].result_id, params, signal)
     if (revision !== requestRevision || signal.aborted) return
     const target = period === 'before' ? beforeUrl : afterUrl
     releaseUrl(target)
@@ -229,7 +230,7 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
     state.error = null
   } catch (reason) {
     if (revision === requestRevision && !signal.aborted) {
-      state.error = reason instanceof Error ? reason.message : '请稍后重试'
+      state.error = classificationRenderError(reason, `${classificationLabels[period]}图`)
     }
   } finally {
     if (revision === requestRevision) state.loading = false
@@ -264,22 +265,32 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
     loading.value = false
     return
   }
+  await Promise.all([
+    loadTransition(result, controller.signal, revision),
+    ...classificationPeriods.map(period => loadClassificationImage(period, result, controller.signal, revision)),
+  ])
+  if (revision === requestRevision) loading.value = false
+}
+
+async function loadTransition(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
   try {
-    const outcomes = await Promise.allSettled([
-      loadVisualization(result, controller.signal, revision),
-      ...classificationPeriods.map(period => loadClassificationImage(period, result, controller.signal, revision)),
-    ])
-    const visualization = outcomes[0]
-    if (visualization.status === 'rejected' && beforeUrl.value === null && afterUrl.value === null && revision === requestRevision) {
-      throw visualization.reason
-    }
+    await loadVisualization(result, signal, revision)
   } catch (reason) {
-    if (revision === requestRevision && !controller.signal.aborted) {
-      error.value = reason instanceof Error ? reason.message : '变化结果可视化加载失败'
+    if (revision !== requestRevision || signal.aborted) return
+    const failure = getRequestError(reason, '暂时无法加载变化结果图', 'map')
+    if (!failure.notified && failure.kind !== 'cancelled') {
+      error.value = `${failure.message.replace(/[。！]$/, '')}。变化统计仍可查看。`
     }
-  } finally {
-    if (revision === requestRevision) loading.value = false
   }
+}
+
+async function retryTransition(): Promise<void> {
+  if (abortController === null || loading.value) return
+  const revision = requestRevision
+  error.value = null
+  loading.value = true
+  await loadTransition(props.result, abortController.signal, revision)
+  if (revision === requestRevision) loading.value = false
 }
 
 function onMapReady(map: Map, restored: boolean): void {
@@ -420,7 +431,8 @@ async function download(name: ArtifactKey | 'zip'): Promise<void> {
       : fetchArtifact(result, filename, signal))
     if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    const failure = await getDownloadError(reason, name === 'zip' ? '下载变化结果压缩包失败' : '下载变化结果文件失败')
+    const fallback = name === 'zip' ? '下载变化结果压缩包失败' : '下载变化结果文件失败'
+    const failure = await getDownloadError(reason, fallback, undefined, 'download')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloadBusy.value = null
@@ -546,7 +558,7 @@ onBeforeUnmount(() => {
         class="classification-error"
         role="alert"
       >
-        <span>{{ classificationLabels[period] }}加载失败：{{ classificationState[period].error }}</span>
+        <span>{{ classificationState[period].error }}</span>
         <button
           type="button"
           :disabled="classificationState[period].loading"
@@ -564,10 +576,17 @@ onBeforeUnmount(() => {
       正在加载变化结果图层…
     </div>
     <div
-      v-else-if="error !== null"
+      v-if="error !== null"
       class="visualization-state error-state"
+      role="alert"
     >
       {{ error }}
+      <el-button
+        link
+        @click="retryTransition"
+      >
+        重试加载变化结果图
+      </el-button>
     </div>
     <div
       v-else-if="legacyMessage !== ''"
@@ -579,10 +598,10 @@ onBeforeUnmount(() => {
       v-else-if="legendUnavailable"
       class="visualization-state error-state"
     >
-      持久化转移图例不可用，无法复现该历史结果的有向转移统计
+      该结果缺少转移图例，仍可查看上方的变化统计。
     </div>
     <div
-      v-else
+      v-if="!loading && legacyMessage === ''"
       class="visualization-body"
     >
       <div class="map-frame">
@@ -596,7 +615,7 @@ onBeforeUnmount(() => {
         <span
           v-if="!hasVisualArtifact && activeMode === 'transition'"
           class="map-note"
-        >未找到转移可视化 artifact</span>
+        >暂无变化结果图</span>
         <span
           v-if="resultGrid === null && activeMode !== 'transition'"
           class="map-note"

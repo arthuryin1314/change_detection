@@ -83,6 +83,7 @@ export function calculateIdentificationResultAreas(
 export function renderIdentificationResult(
   resultId: string,
   render: RenderIdentificationResultParams,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const params = new URLSearchParams({
     bbox: render.bbox,
@@ -94,8 +95,11 @@ export function renderIdentificationResult(
 
   return request.get<Blob>(`/identification-results/${resultId}/render`, {
     params,
+    signal,
     responseType: 'blob',
     silentError: true,
+    errorSource: 'map',
+    fileFormat: 'png',
   })
 }
 

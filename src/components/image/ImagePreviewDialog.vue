@@ -5,6 +5,8 @@ import View from 'ol/View.js'
 import type { Coordinate } from 'ol/coordinate'
 import TileLayer from 'ol/layer/Tile'
 import TileWMS from 'ol/source/TileWMS'
+import { unByKey } from 'ol/Observable.js'
+import type { EventsKey } from 'ol/events.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import {
@@ -16,6 +18,7 @@ import {
 } from '@/utils/map/openlayers'
 import type { ImageRecord } from '@/types/image/catalog'
 import { useMapViewStore } from '@/stores/mapView'
+import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -41,6 +44,7 @@ const imageViewKey = computed(() => props.image === null ? null : previewViewKey
 const mapInstance = shallowRef<Map | null>(null)
 const mapViews = useMapViewStore()
 const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
+const layerError = shallowRef<string | null>(null)
 const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
@@ -48,12 +52,16 @@ const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
 
 let dialogOpened = false
 let fitRevision = 0
+let layerErrorKey: EventsKey | undefined
 
 function previewViewKey(image: ImageRecord): string {
   return `${image.id}:${image.bbox?.join(',') ?? ''}`
 }
 
 function removePreviewLayer(): void {
+  if (layerErrorKey !== undefined) unByKey(layerErrorKey)
+  layerErrorKey = undefined
+  layerError.value = null
   if (mapInstance.value && wmsLayer.value) mapInstance.value.removeLayer(wmsLayer.value)
   wmsLayer.value = null
 }
@@ -61,23 +69,32 @@ function removePreviewLayer(): void {
 function loadPreviewLayer(image: ImageRecord): void {
   removePreviewLayer()
   const map = mapInstance.value
+  if (map === null) return
   const config = parseWmsConfig(image)
-  if (!map || !config) {
-    console.warn('无法加载图层，缺少 wms_url 或 layer_name', image)
+  if (config === null) {
+    layerError.value = '这张影像暂时无法在地图上显示，影像记录仍在。请关闭预览，稍后再打开。'
     return
   }
 
-  wmsLayer.value = new TileLayer({
-    source: new TileWMS({
-      url: config.serviceUrl,
-      params: { ...config.params, TILED: true },
-      serverType: 'geoserver',
-      crossOrigin: 'anonymous',
-    }),
-    opacity: 0.8,
+  const source = new TileWMS({
+    url: config.serviceUrl,
+    params: { ...config.params, TILED: true },
+    serverType: 'geoserver',
+    crossOrigin: 'anonymous',
   })
-  map.addLayer(wmsLayer.value)
+  const layer = new TileLayer({ source, opacity: 0.8 })
+  wmsLayer.value = layer
+  layerErrorKey = source.on('tileloaderror', () => {
+    if (wmsLayer.value === layer && props.modelValue && props.image === image && layerError.value === null) {
+      layerError.value = imageLayerLoadError('重试预览')
+    }
+  })
+  map.addLayer(layer)
   if (dialogOpened) fitPreview(image)
+}
+
+function retryPreview(): void {
+  if (props.image !== null) loadPreviewLayer(props.image)
 }
 
 function fitPreview(image: ImageRecord): void {
@@ -183,15 +200,23 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
         @destroyed="handleMapDestroyed"
       />
       <div
-        v-if="error !== null"
+        v-if="error !== null || layerError !== null"
         class="preview-error"
       >
         <el-alert
-          :title="error"
+          :title="error ?? layerError ?? ''"
           type="error"
           :closable="false"
           show-icon
-        />
+        >
+          <el-button
+            v-if="error === null && wmsLayer !== null"
+            link
+            @click="retryPreview"
+          >
+            重试预览
+          </el-button>
+        </el-alert>
       </div>
     </div>
   </el-dialog>

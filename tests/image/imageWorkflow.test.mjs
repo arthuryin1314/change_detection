@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test, { after } from 'node:test'
-import { CanceledError } from 'axios'
+import { AxiosError, CanceledError } from 'axios'
 import { createTestServer } from '../support/vite.mjs'
 
 const calls = {
@@ -101,7 +101,7 @@ test('createImage resumes chunks with three workers and two retries', async () =
       maxActive = Math.max(maxActive, active)
       await new Promise(resolve => setTimeout(resolve, 5))
       active -= 1
-      if (index === 2 && attempts.get(index) < 3) throw new Error('retry')
+      if (index === 2 && attempts.get(index) < 3) throw new AxiosError('retry', AxiosError.ERR_NETWORK)
     },
     async create(data) {
       calls.create.push(data)
@@ -174,7 +174,7 @@ test('createImage stops after two chunk retries', async () => {
     },
     async chunk() {
       attempts += 1
-      throw new Error('chunk failed')
+      throw new AxiosError('chunk failed', AxiosError.ERR_NETWORK)
     },
     async create() {
       throw new Error('unexpected create')

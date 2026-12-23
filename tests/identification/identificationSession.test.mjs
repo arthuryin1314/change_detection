@@ -493,7 +493,7 @@ test('查询持续断连达到重连上限后提示查看历史记录', async ()
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
   await assert.rejects(
     context.session.identify(),
-    /持续无法查询识别状态，任务可能仍在后台执行，请前往识别历史查看/,
+    /暂时无法获取最新进度.*识别任务已提交.*继续查询/,
   )
   assert.ok(context.statusCalls.length > 3)
   assert.equal(context.getPollCount(), context.statusCalls.length - 1)

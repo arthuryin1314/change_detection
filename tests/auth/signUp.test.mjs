@@ -237,7 +237,7 @@ test('验证码输错时可用原请求纠正，已消费失败时须重新发�
       return firstAttempt
     }
     if (submissions.length === 2) {
-      throw registrationError(config, 409, '注册失败，请重新获取验证码', { error_code: 'reapply' })
+      throw registrationError(config, 500, '服务器出现问题，请联系开发人员', { error_code: 'reapply' })
     }
     return { token: 'registration-token', userInfo }
   })
@@ -259,7 +259,7 @@ test('验证码输错时可用原请求纠正，已消费失败时须重新发�
   await fillRegistrationCode(root, '222222')
   await clickButton(root, '注册完成')
   assert.deepEqual(submissions, [['sms-1', '111111'], ['sms-1', '222222']])
-  assert.match(textContent(root), /注册失败，请重新获取验证码/)
+  assert.match(textContent(root), /服务器出现问题，请联系开发人员.*重新获取验证码/)
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '')
   assert.doesNotMatch(textContent(root), /验证码已发送至/)
   await fillRegistrationCode(root, '222222')

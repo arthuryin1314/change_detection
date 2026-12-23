@@ -55,7 +55,7 @@ test('report errors show the specific missing source periods and resource catego
       status: 409,
       data: new Blob([JSON.stringify({
         message: '报告所需资源缺失',
-        data: { missing_items: [
+        data: { error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', actions: ['check_result'], missing_items: [
           { period: 'before', resource: 'area' },
           { period: 'after', resource: 'original' },
         ] },
@@ -66,7 +66,26 @@ test('report errors show the specific missing source periods and resource catego
   context.pending[0].reject(error)
   await promise
   assert.equal(context.report.status.value, 'error')
-  assert.equal(context.report.error.value, '报告所需资源缺失（第一期面积统计、第二期原始影像）')
+  assert.equal(context.report.error.value,
+    '检测结果已保存。报告所需资源缺失（第一期面积统计、第二期原始影像）。请关闭预览，在检测结果中检查这些内容。若仍缺少，请联系开发人员。')
+})
+
+test('报告内部异常且检测状态未知时，只说明本次未能打开报告', async () => {
+  const context = setup()
+  const promise = context.report.open(150, 'ha')
+  context.pending[0].reject({
+    isAxiosError: true,
+    response: {
+      status: 500,
+      data: {
+        code: 500, message: '服务器出现问题，请联系开发人员',
+        data: { error_code: 'INTERNAL_ERROR', trace_id: 'report-diagnostic' },
+      },
+    },
+  })
+  await promise
+  assert.equal(context.report.status.value, 'error')
+  assert.equal(context.report.error.value, '本次未能打开报告。服务器出现问题，请联系开发人员。')
 })
 
 test('new request clears old blob before the replacement arrives', async () => {

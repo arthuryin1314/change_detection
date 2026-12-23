@@ -52,12 +52,6 @@ watch(userId, () => {
   }
 }, { flush: 'sync' })
 
-watch(() => sessionView.value.change, state => {
-  if (state.kind === 'failed') {
-    ElMessage.error(state.reason)
-  }
-})
-
 const selectedModelId = computed<number | null>({
   get: () => sessionView.value.modelUnavailable ? null : sessionView.value.selectedModelId,
   set: modelId => {

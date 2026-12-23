@@ -262,10 +262,11 @@ test('提交被 503 拒绝后结束两期待处理状态，清除恢复记录且
   await context.session.detectChange()
 
   for (const period of ['before', 'after']) {
-    assert.equal(context.session.view.value[period].kind, 'failed')
-    assert.equal(context.session.view.value[period].reason, reason)
+    assert.equal(context.session.view.value[period].kind, 'empty')
     await context.session.refresh(period)
   }
+  assert.equal(context.session.view.value.change.kind, 'rejected')
+  assert.match(context.session.view.value.change.reason, new RegExp(`${reason}.*仍保留在本页`))
   assert.equal(context.scheduler.tasks.size, 0)
   assert.equal(context.storage.getItem('change-analysis:7'), null)
   assert.deepEqual(context.calls.get, [])
@@ -382,7 +383,7 @@ for (const error of [new AxiosError('timeout', 'ECONNABORTED'), new AxiosError('
 
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'confirming')
-    assert.match(context.session.view.value.change.reason, /受理状态未确认/)
+    assert.match(context.session.view.value.change.reason, /正在确认是否提交成功.*已保留原任务编号/)
     assert.deepEqual(context.scheduler.delays, [])
     confirmation.resolve()
     await submission
@@ -457,8 +458,8 @@ test('单次确认查到处理中后才按两秒间隔跟进原任务', async ()
   assert.equal(context.calls.create.length, 1)
 })
 
-test('服务端明确返回 409 输入冲突时显示原原因，不查询或重复提交', async () => {
-  const message = 'request_id 已用于另一组变化分析输入'
+test('服务端明确返回 409 输入冲突时保留输入，不查询或重复提交', async () => {
+  const message = '检测编号已用于另一组影像，请重新开始检测'
   const context = setup({ createImpl: async payload => {
     const error = queryHttpError(409)
     error.response.data = { message, data: { request_id: payload.request_id, error_code: 'REQUEST_ID_CONFLICT' } }
@@ -467,10 +468,9 @@ test('服务端明确返回 409 输入冲突时显示原原因，不查询或重
   await selectInputs(context.session)
   await context.session.detectChange()
 
-  assert.equal(context.session.view.value.change.kind, 'failed')
-  assert.equal(context.session.view.value.change.reason, message)
+  assert.equal(context.session.view.value.change.kind, 'rejected')
+  assert.match(context.session.view.value.change.reason, new RegExp(`${message}.*仍保留在本页`))
   assert.equal(context.session.view.value.change.errorCode, 'REQUEST_ID_CONFLICT')
-  assert.equal(context.session.view.value.change.retryable, false)
   assert.equal(context.calls.create.length, 1)
   assert.deepEqual(context.calls.get, [])
   assert.deepEqual(context.scheduler.delays, [])
@@ -524,6 +524,10 @@ test('持续查询失败按退避重试三次后暂停，继续查询使用原�
   for (let attempt = 0; attempt < 4; attempt += 1) await context.scheduler.runNext()
 
   assert.equal(context.session.view.value.change.kind, 'query-paused')
+  assert.match(context.session.view.value.change.reason, /暂时无法获取最新进度.*任务已提交.*继续查询/)
+  assert.equal(context.session.view.value.canDetectChange, false)
+  await context.session.detectChange()
+  assert.equal(context.calls.create.length, 1)
   assert.deepEqual(context.scheduler.delays, [2000, 2000, 4000, 8000])
   assert.equal(context.scheduler.tasks.size, 0)
   assert.equal(JSON.parse(context.storage.getItem('change-analysis:7')).requestId, requestId)

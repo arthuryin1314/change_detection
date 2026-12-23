@@ -35,6 +35,7 @@ const { default: Table } = await server.ssrLoadModule(
 const { default: Management } = await server.ssrLoadModule(
   '/src/views/image/components/ImageCatalog.vue',
 )
+const { default: ImageForm } = await server.ssrLoadModule('/src/views/image/components/ImageFormDialog.vue')
 
 after(async () => {
   axios.defaults.adapter = originalAdapter
@@ -54,6 +55,69 @@ function descendants(node, tag) {
     ...(child.tag === tag ? [child] : []), ...descendants(child, tag),
   ])
 }
+
+const imageFormRecord = {
+  id: 7, image_name: '原始影像', resolution: 5, capture_date: '2026-01-01',
+  img_path: 'sample.tif', shp_path: 'sample.shp', prj_path: 'sample.prj', dbf_path: 'sample.dbf',
+}
+
+function mountImageForm() {
+  const root = { children: [] }
+  const visible = shallowRef(true)
+  const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, { modelValue: visible.value, image: imageFormRecord }) }))
+  app.use(createPinia())
+  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress']) {
+    app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
+      if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
+      return () => h(name, attrs, name === 'ElDialog' && !attrs.modelValue ? [] : [slots.default?.(), slots.footer?.()])
+    } }))
+  }
+  app.mount(root)
+  return { app, root, visible }
+}
+
+test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不再提示', async () => {
+  const loading = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  respond = config => { loading.resolve(config); return pending.promise }
+  const { app, root, visible } = mountImageForm()
+  try {
+    const config = await loading.promise
+    assert.equal(config.silentError, true)
+    visible.value = false
+    await settle()
+    assert.equal(config.signal.aborted, true)
+    pending.reject(new axios.AxiosError('Network Error', 'ERR_NETWORK', config))
+    await settle()
+    assert.equal(descendants(root, 'p').length, 0)
+  } finally { app.unmount() }
+})
+
+test('影像保存回执不明或正忙时先查影像库，影像文件错误定位到原字段', async () => {
+  const failures = [
+    { data: { accepted: true }, status: 200 },
+    { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: false } }, status: 200 },
+    { data: { code: 422, message: '请选择有效的影像文件', data: { error_code: 'INVALID_FIELD', field: 'imageFile' } }, status: 200 },
+  ]
+  let saves = 0
+  respond = async config => config.method === 'get' ? reply(config, imageFormRecord) : { config, ...failures[saves++] }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const submit = () => descendants(root, 'ElButton').find(button => button.children.some(child => child.text?.includes('确认')))
+    await submit().onClick()
+    await settle()
+    assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, /保存结果还未确认.*先在影像库查看/)
+    await submit().onClick()
+    await settle()
+    assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, /不会自动重试.*影像库.*未保存.*重试/)
+    await submit().onClick()
+    await settle()
+    assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, '请选择有效的影像文件')
+    assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
+    assert.equal(saves, 3)
+  } finally { app.unmount() }
+})
 
 function mount({ management = false } = {}) {
   const showCached = shallowRef(true)

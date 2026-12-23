@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { mount, runtime, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
 function mockNavigator(context, navigator) {
@@ -10,6 +11,71 @@ function mockNavigator(context, navigator) {
     else Object.defineProperty(globalThis, 'navigator', original)
   })
 }
+
+test('模型包缺件时提示补齐哪个文件，保留目录填写并允许更换文件', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    const name = () => nodes(root).find(node => node['aria-label'] === '模型名称')
+    name()['onUpdate:modelValue']('分类模型')
+    const file = () => nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+    file().onChange({ target: { files: [new File(['first'], 'model.zip')] } })
+    const upload = runtime.upload
+    runtime.upload = async () => {
+      throw new AxiosError('Request failed with status code 422', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 422,
+        data: { code: 422, message: '模型包缺少必需文件', data: { field: 'file', missing_items: ['environment.yml'] } },
+      })
+    }
+    button(root, '开始上传').onClick()
+    await flush()
+    const alerts = nodes(root).filter(node => node.role === 'alert')
+    assert.equal(alerts.length, 1)
+    assert.match(textOf(alerts[0]), /缺少 environment\.yml.*补齐.*重新打包/)
+    assert.equal(name().modelValue, '分类模型')
+    assert.deepEqual(runtime.messages, [])
+
+    runtime.upload = upload
+    file().onChange({ target: { files: [new File(['fixed'], 'fixed.zip')] } })
+    await flush()
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.equal(runtime.uploads[0].payload.get('model_name'), '分类模型')
+    assert.equal(runtime.uploads[0].payload.get('file').name, 'fixed.zip')
+  } finally { app.unmount() }
+})
+
+test('模型上传回执不明时提示先查目录，业务 403 即刻核对权限', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '上传模型').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue']('模型 C')
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    for (const failure of [
+      new AxiosError('响应内容无效', 'ERR_BAD_RESPONSE'),
+      new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
+        status: 500, data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
+      }),
+    ]) {
+      runtime.upload = async () => { throw failure }
+      const submit = button(root, '开始上传') || button(root, '重试上传')
+      submit.onClick()
+      await flush()
+      assert.match(textOf(root), /请先查看模型目录.*是否已上传/)
+    }
+    runtime.upload = async () => {
+      throw new AxiosError('Forbidden', 'ERR_BAD_RESPONSE', undefined, undefined, {
+        status: 200, data: { code: 403, message: '你没有权限上传模型' },
+      })
+    }
+    button(root, '重试上传').onClick()
+    await flush()
+    assert.equal(runtime.queries.length, 2)
+    assert.match(textOf(root), /你没有权限上传模型/)
+  } finally { app.unmount() }
+})
 
 test('管理员上传新模型包，提交文件与目录信息并在完成后刷新目录', async () => {
   const { app, root } = await mount(true)
@@ -222,6 +288,10 @@ test('上传与编辑目录信息遵守一致的名称、描述和标签规则�
         submit.onClick()
         await flush()
         assert.ok(textOf(root).includes(invalid.message), `${mode}: ${invalid.message}`)
+        if (mode === 'upload') {
+          const field = invalid.message.includes('描述') ? description : invalid.message.includes('标签') ? tags : name
+          assert.equal(field['aria-invalid'], true)
+        }
         assert.equal(runtime.uploads.length + runtime.updates.length, 0)
         assert.equal(submit.disabled, false)
         assert.equal(submit.loading, false)

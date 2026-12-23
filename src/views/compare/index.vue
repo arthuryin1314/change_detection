@@ -81,7 +81,9 @@ function handleImageSelected(side: CompareSide, image: ImageRecord | null): void
   try {
     session.selectImage(side, image)
   } catch (error) {
-    showSessionError(error, '所选影像缺少有效的 WMS 配置')
+    if (error instanceof Error && error.name === 'CompareSessionError') {
+      ElMessage.error('这张影像还不能在地图上显示，原选择仍保留，请选择另一张影像。')
+    } else showSessionError(error, '暂时无法切换影像，请稍后再试。')
   }
 }
 
@@ -184,6 +186,24 @@ onBeforeUnmount(() => {
     </div>
   </div>
   <div
+    v-for="side in (['left', 'right'] as const)"
+    :key="side"
+  >
+    <div
+      v-if="sessionView[side].layerError !== null"
+      class="compare-error"
+      role="alert"
+    >
+      {{ side === 'left' ? '左图' : '右图' }}：{{ sessionView[side].layerError }}
+      <el-button
+        link
+        @click="session.retryLayer(side)"
+      >
+        重试影像
+      </el-button>
+    </div>
+  </div>
+  <div
     ref="main"
     class="main"
     :class="{ 'is-wipe': mode === 'wipe' }"
@@ -264,6 +284,7 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+.compare-error { padding: 4px 16px; color: var(--el-color-danger); }
 .header {
     display: flex;
     align-items: center;

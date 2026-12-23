@@ -157,6 +157,26 @@ test('无效 WMS 选择会报错并保留旧选中项与图层', () => {
   assert.deepEqual(map.layers, [oldLayer])
 })
 
+test('影像图层加载失败保留选中项，重试或换图后忽略旧图层的错误', () => {
+  const session = createCompareSession()
+  const map = fakeMap()
+  session.attachMap('left', map)
+  session.selectImage('left', image)
+
+  const source = map.layers[0].getSource()
+  source.dispatchEvent('tileloaderror')
+  source.dispatchEvent('tileloaderror')
+  assert.match(session.view.value.left.layerError, /影像暂时无法显示.*重试/)
+  assert.equal(session.view.value.left.selectedImage, image)
+  assert.equal(session.view.value.right.layerError, null)
+
+  session.retryLayer('left')
+  source.dispatchEvent('tileloaderror')
+  assert.equal(session.view.value.left.layerError, null)
+  assert.equal(session.view.value.left.selectedImage, image)
+  assert.notEqual(map.layers[0].getSource(), source)
+})
+
 test('地图重新挂载后会恢复该侧已选影像图层', () => {
   const session = createCompareSession()
   const firstMap = fakeMap()

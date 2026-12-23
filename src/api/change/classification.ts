@@ -1,4 +1,5 @@
 import type { AreaUnit } from '@/types/common'
+import type { AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
 import { exportResultVector } from '@/api/result/vectorExport'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
@@ -89,6 +90,8 @@ export function getChangeReport(resultId: number, unit: AreaUnit, signal?: Abort
   return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
     params: { unit },
     responseType: 'blob',
+    errorSource: 'preview',
+    fileFormat: 'pdf',
     timeout: 120000,
     signal,
     silentError: true,
@@ -102,7 +105,21 @@ export function getChangeResultArtifacts(
   return request.get<ChangeResultArtifacts | null>(`/change-results/${requestId}/artifacts`, {
     signal,
     silentError: true,
+    errorSource: 'map',
   })
+}
+
+function artifactFileConfig(artifactName: string, signal?: AbortSignal): AxiosRequestConfig {
+  switch (artifactName) {
+  case 'transition.tif':
+    return { responseType: 'blob', silentError: true, signal, errorSource: 'download', fileFormat: 'tiff' }
+  case 'visualization.png':
+    return { responseType: 'blob', silentError: true, signal, errorSource: 'map', fileFormat: 'png' }
+  case 'legend.json':
+    return { responseType: 'blob', silentError: true, signal, errorSource: 'map', fileFormat: 'legend' }
+  default:
+    throw new Error('找不到这个结果文件，请刷新结果后再试')
+  }
 }
 
 export function getChangeResultArtifact(
@@ -110,11 +127,7 @@ export function getChangeResultArtifact(
   artifactName: string,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  return request.get<Blob>(`/change-results/${requestId}/artifacts/${artifactName}`, {
-    responseType: 'blob',
-    signal,
-    silentError: true,
-  })
+  return request.get<Blob>(`/change-results/${requestId}/artifacts/${artifactName}`, artifactFileConfig(artifactName, signal))
 }
 
 export function getChangeResultDownloadZip(
@@ -125,6 +138,8 @@ export function getChangeResultDownloadZip(
     responseType: 'blob',
     signal,
     silentError: true,
+    errorSource: 'download',
+    fileFormat: 'zip',
   })
 }
 
@@ -133,11 +148,7 @@ export function getChangeHistoryArtifact(
   artifactName: string,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  return request.get<Blob>(`/change-results/history/${resultId}/artifacts/${artifactName}`, {
-    responseType: 'blob',
-    signal,
-    silentError: true,
-  })
+  return request.get<Blob>(`/change-results/history/${resultId}/artifacts/${artifactName}`, artifactFileConfig(artifactName, signal))
 }
 
 export function getChangeHistoryDownloadZip(
@@ -148,5 +159,7 @@ export function getChangeHistoryDownloadZip(
     responseType: 'blob',
     signal,
     silentError: true,
+    errorSource: 'download',
+    fileFormat: 'zip',
   })
 }

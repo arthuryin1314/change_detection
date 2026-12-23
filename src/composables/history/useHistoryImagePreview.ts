@@ -1,5 +1,6 @@
 import { computed, shallowRef, type ComputedRef } from 'vue'
 import type { ImageRecord } from '@/types/image/catalog'
+import { getRequestError } from '@/utils/http/apiError'
 
 export type ImagePreviewStatus = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -16,13 +17,8 @@ export interface HistoryImagePreview {
   close(): void
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : '源影像读取失败'
-}
-
 export function useHistoryImagePreview(
   getImage: (imageId: number, expectedSha256: string) => Promise<ImageRecord>,
-  formatError: (error: unknown) => string = errorMessage,
 ): HistoryImagePreview {
   const visible = shallowRef(false)
   const image = shallowRef<ImageRecord | null>(null)
@@ -50,8 +46,13 @@ export function useHistoryImagePreview(
       status.value = 'ready'
     } catch (cause) {
       if (requestRevision !== revision) return
+      const failure = getRequestError(cause, '暂时无法查看原影像，请关闭预览后再试。', 'preview')
+      if (failure.kind === 'cancelled' || failure.notified) {
+        close()
+        return
+      }
       status.value = 'error'
-      error.value = formatError(cause)
+      error.value = failure.message
     }
   }
 

@@ -272,7 +272,7 @@ test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
     state.zipError = null
   })
   await settle()
-  assert.match(textOf(root), /持久化转移图例不可用/)
+  assert.match(textOf(root), /该结果缺少转移图例/)
   await findButton(root, '下载全部 ZIP').onClick()
   await settle()
   assert.match(textOf(root), /变化结果文件不完整/)
@@ -436,7 +436,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
     const { app, root } = mount(baseResult())
     try {
       await settle()
-      assert.ok(textOf(root).includes(`${label}加载失败`))
+      assert.ok(textOf(root).includes(`暂时无法打开${label}图`))
       findButton(root, label).onClick()
       await nextTick()
       assert.equal(layers.length, 0)
@@ -444,7 +444,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
       assert.ok(retry)
       retry.onClick()
       await settle()
-      assert.ok(textOf(root).includes(`${label}加载失败`), '重试仍失败时保留恢复入口')
+      assert.ok(textOf(root).includes(`暂时无法打开${label}图`), '重试仍失败时保留恢复入口')
 
       let resolveRender
       globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { resolveRender = resolve })
@@ -457,7 +457,7 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
       resolveRender(new Blob(['recovered'], { type: 'image/png' }))
       await settle()
       assert.equal(layers.length, 1)
-      assert.ok(!textOf(root).includes(`${label}加载失败`))
+      assert.ok(!textOf(root).includes(`暂时无法打开${label}图`))
       assert.equal(findButton(root, `重试${label}`), null)
       assert.equal(calls.artifact.length, 2, '重试不重复加载转移图和图例')
       findButton(root, '前后叠加').onClick()
@@ -470,6 +470,32 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
     }
   })
 }
+
+test('已有分类图遇到资源占用时只提示一次，明确保留结果和如何重试', async () => {
+  const state = globalThis.__changeVisualizationTest
+  state.render = async id => {
+    if (id === 'before-1') throw new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      data: { code: 409, message: '识别资源暂时繁忙', data: { error_code: 'RESOURCE_BUSY', retryable: true, auto_retry: false } },
+    })
+    return new Blob(['class'], { type: 'image/png' })
+  }
+  const { app, root } = mount(baseResult())
+  try {
+    await settle()
+    const pageText = textOf(root)
+    assert.equal(pageText.match(/变化前分类图正在使用中/g)?.length, 1)
+    assert.match(pageText, /结果已保留.*稍后手动重试/)
+    assert.doesNotMatch(pageText, /Request failed|409/)
+    state.render = null
+    findButton(root, '重试变化前分类').onClick()
+    await settle()
+    assert.doesNotMatch(textOf(root), /变化前分类图正在使用中/)
+  } finally {
+    app.unmount()
+    state.render = null
+  }
+})
 
 test('切换结果后丢弃旧分类图重试响应，卸载后不创建图片 URL', async () => {
   globalThis.__changeVisualizationTest.failRender = 'before-1'

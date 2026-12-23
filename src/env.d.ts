@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 import 'axios'
+import type { ResponseFileFormat } from '@/utils/file/responseFile'
+import type { RequestErrorSource } from '@/utils/http/apiError'
 
 declare module 'axios' {
   // Must match AxiosRequestConfig's upstream generic declaration exactly.
@@ -9,5 +11,7 @@ declare module 'axios' {
     silentError?: boolean
     anonymous?: boolean
     sessionVersion?: number
+    errorSource?: RequestErrorSource
+    fileFormat?: ResponseFileFormat
   }
 }

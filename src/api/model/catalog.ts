@@ -2,11 +2,11 @@ import request from '@/utils/http/request'
 import type { ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
 
 export function getModelList(params: ModelListParams): Promise<ModelListData> {
-  return request.get<ModelListData>('/models/list', { params })
+  return request.get<ModelListData>('/models/list', { params, silentError: true })
 }
 
 export function updateModel(id: number, metadata: ModelMetadataUpdate): Promise<null> {
-  return request.put<null>(`/models/${id}`, metadata)
+  return request.put<null>(`/models/${id}`, metadata, { silentError: true })
 }
 
 export function deleteModel(id: number): Promise<{ cleanup_pending: boolean }> {
@@ -14,7 +14,9 @@ export function deleteModel(id: number): Promise<{ cleanup_pending: boolean }> {
 }
 
 export function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
-  return request.post<ModelUploadResult>('/models/upload', data, { timeout: 600000, silentError: true })
+  return request.post<ModelUploadResult>('/models/upload', data, {
+    timeout: 600000, silentError: true, errorSource: 'upload',
+  })
 }
 
 export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: ModelVersionSummary[] }> {

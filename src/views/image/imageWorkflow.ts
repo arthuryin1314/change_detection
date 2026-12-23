@@ -1,5 +1,4 @@
 import SparkMD5 from 'spark-md5'
-import { isCancel } from 'axios'
 import {
   beginImageUpload,
   createImage as createImageRequest,
@@ -14,6 +13,7 @@ import type {
   ImageUploadProgress,
   ImageUploadSession,
 } from '@/types/image/catalog'
+import { getRequestError } from '@/utils/http/apiError'
 
 export type {
   CreateImageInput,
@@ -60,10 +60,11 @@ async function uploadChunkWithRetry(uploadId: string, index: number, chunk: Blob
   for (let attempt = 0; attempt <= CHUNK_RETRIES; attempt += 1) {
     signal?.throwIfAborted()
     try {
-      await uploadImageChunk(uploadId, index, chunk)
+      await uploadImageChunk(uploadId, index, chunk, signal)
       return
     } catch (error) {
-      if (isCancel(error) || attempt === CHUNK_RETRIES) throw error
+      const { kind } = getRequestError(error, '', 'upload')
+      if (attempt === CHUNK_RETRIES || !['network', 'timeout', 'gateway'].includes(kind)) throw error
     }
   }
 }
@@ -109,7 +110,7 @@ async function uploadFile(
     chunkSize: CHUNK_SIZE,
     totalChunks,
     fileHash,
-  })
+  }, signal)
   signal?.throwIfAborted()
   const uploaded = new Set(session.uploadedChunks)
   let uploadedCount = uploaded.size
@@ -166,7 +167,7 @@ export async function createImage(
   appendBoundaryFiles(data, input.boundaryFiles)
   reportProgress(onProgress, 'saving', session.totalChunks, session.totalChunks)
   signal?.throwIfAborted()
-  return createImageRequest(data)
+  return createImageRequest(data, signal)
 }
 
 export async function editImage(
@@ -188,5 +189,5 @@ export async function editImage(
     session?.totalChunks ?? 0,
   )
   signal?.throwIfAborted()
-  return updateImageRequest(imageId, data)
+  return updateImageRequest(imageId, data, signal)
 }

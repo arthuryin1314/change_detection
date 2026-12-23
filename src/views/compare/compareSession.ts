@@ -12,6 +12,7 @@ import type { Coordinate } from 'ol/coordinate.js'
 import type { EventsKey } from 'ol/events.js'
 import { unByKey } from 'ol/Observable.js'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import type { ImageRecord } from '@/types/image/catalog'
 
 export type CompareSide = 'left' | 'right'
@@ -22,6 +23,7 @@ export interface CompareSideView {
   resetZoom: number
   map: Map | null
   selectedImage: ImageRecord | null
+  layerError: string | null
 }
 
 export interface CompareSessionView {
@@ -39,6 +41,7 @@ export interface CompareSession {
   attachMap(side: CompareSide, map: Map): void
   detachMap(side: CompareSide): void
   selectImage(side: CompareSide, image: ImageRecord | null): void
+  retryLayer(side: CompareSide): void
   setMode(mode: CompareMode): Promise<void>
   setSyncEnabled(enabled: boolean): void
   setWipeRatio(value: number): void
@@ -60,6 +63,8 @@ type Slot = {
   map: ShallowRef<Map | null>
   layer: ShallowRef<TileLayer<TileWMS> | null>
   selectedImage: ShallowRef<ImageRecord | null>
+  layerError: ShallowRef<string | null>
+  layerErrorKey?: EventsKey
   revision: number
 }
 
@@ -70,6 +75,7 @@ function createSlot(): Slot {
     map: shallowRef<Map | null>(null),
     layer: shallowRef<TileLayer<TileWMS> | null>(null),
     selectedImage: shallowRef<ImageRecord | null>(null),
+    layerError: shallowRef<string | null>(null),
     revision: 0,
   }
 }
@@ -98,12 +104,14 @@ export function createCompareSession(): CompareSession {
       resetZoom: slots.left.resetZoom.value,
       map: slots.left.map.value,
       selectedImage: slots.left.selectedImage.value,
+      layerError: slots.left.layerError.value,
     },
     right: {
       resetCenter: slots.right.resetCenter.value,
       resetZoom: slots.right.resetZoom.value,
       map: slots.right.map.value,
       selectedImage: slots.right.selectedImage.value,
+      layerError: slots.right.layerError.value,
     },
     comparisonCenter: comparisonCenter.value,
     comparisonZoom: comparisonZoom.value,
@@ -189,10 +197,29 @@ export function createCompareSession(): CompareSession {
   function removeLayer(side: CompareSide): void {
     const slot = slots[side]
     const layer = slot.layer.value
+    if (slot.layerErrorKey !== undefined) unByKey(slot.layerErrorKey)
+    slot.layerErrorKey = undefined
+    slot.layerError.value = null
     if (layer === null) return
     const map = slot.map.value
     if (map !== null) map.removeLayer(layer)
     slot.layer.value = null
+  }
+
+  function addLayer(slot: Slot, map: Map, layer: TileLayer<TileWMS>): void {
+    slot.layer.value = layer
+    slot.layerErrorKey = layer.getSource()?.on('tileloaderror', () => {
+      if (slot.layer.value === layer && slot.layerError.value === null) {
+        slot.layerError.value = imageLayerLoadError('重试影像')
+      }
+    })
+    map.addLayer(layer)
+  }
+
+  function retryLayer(side: CompareSide): void {
+    ensureActive()
+    removeLayer(side)
+    restoreLayer(side, false)
   }
 
   function createLayer(image: ImageRecord): TileLayer<TileWMS> {
@@ -248,8 +275,7 @@ export function createCompareSession(): CompareSession {
     if (map === null || image === null) return
     const layer = createLayer(image)
     const revision = slot.revision
-    map.addLayer(layer)
-    slot.layer.value = layer
+    addLayer(slot, map, layer)
     if (shouldFit) fitSelectedImage(slot, map, image, revision)
   }
 
@@ -296,13 +322,9 @@ export function createCompareSession(): CompareSession {
     cancelFit(side)
     slot.revision += 1
     const revision = slot.revision
-    const oldLayer = slot.layer.value
     const map = slot.map.value
-    if (map !== null) {
-      if (oldLayer !== null) map.removeLayer(oldLayer)
-      map.addLayer(layer)
-    }
-    slot.layer.value = map === null ? null : layer
+    removeLayer(side)
+    if (map !== null) addLayer(slot, map, layer)
     slot.selectedImage.value = image
     slot.resetCenter.value = [...DEFAULT_CENTER]
     slot.resetZoom.value = DEFAULT_ZOOM
@@ -366,8 +388,10 @@ export function createCompareSession(): CompareSession {
     slots.left.revision += 1
     slots.right.revision += 1
 
-    if (leftMap !== null && leftLayer !== null) leftMap.removeLayer(leftLayer)
-    if (rightMap !== null && rightLayer !== null) rightMap.removeLayer(rightLayer)
+    const leftError = slots.left.layerError.value
+    const rightError = slots.right.layerError.value
+    removeLayer('left')
+    removeLayer('right')
 
     const leftResetCenter = slots.left.resetCenter.value
     const leftResetZoom = slots.left.resetZoom.value
@@ -377,11 +401,14 @@ export function createCompareSession(): CompareSession {
     slots.right.resetZoom.value = leftResetZoom
     slots.left.selectedImage.value = rightImage
     slots.right.selectedImage.value = leftImage
-    slots.left.layer.value = nextLeftLayer
-    slots.right.layer.value = nextRightLayer
-
-    if (leftMap !== null && nextLeftLayer !== null) leftMap.addLayer(nextLeftLayer)
-    if (rightMap !== null && nextRightLayer !== null) rightMap.addLayer(nextRightLayer)
+    if (leftMap !== null && nextLeftLayer !== null) {
+      addLayer(slots.left, leftMap, nextLeftLayer)
+      slots.left.layerError.value = rightError
+    }
+    if (rightMap !== null && nextRightLayer !== null) {
+      addLayer(slots.right, rightMap, nextRightLayer)
+      slots.right.layerError.value = leftError
+    }
   }
 
   function reset(): void {
@@ -423,6 +450,7 @@ export function createCompareSession(): CompareSession {
     attachMap,
     detachMap,
     selectImage,
+    retryLayer,
     setMode,
     setSyncEnabled,
     setWipeRatio,

@@ -4,7 +4,6 @@ import { getImageDetails } from '@/api/image/catalog'
 import { exportClassificationChangeVector } from '@/api/change/classification'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/change/classification'
-import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ResultSourceSummary from '@/components/result/ResultSourceSummary.vue'
@@ -17,10 +16,7 @@ defineProps<{ result: ChangeHistoryDetail; unit: AreaUnit }>()
 const emit = defineEmits<{ close: []; refresh: [] }>()
 
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
-const imagePreview = useHistoryImagePreview(
-  getImageDetails,
-  error => getApiErrorMessage(error, '源影像不存在或无权访问'),
-)
+const imagePreview = useHistoryImagePreview(getImageDetails)
 const imagePreviewView = imagePreview.view
 onBeforeUnmount(imagePreview.close)
 

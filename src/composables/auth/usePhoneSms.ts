@@ -2,7 +2,7 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import type { SmsRequestResult } from '@/types/auth/authentication'
 import type { SmsProof } from '@/types/common'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 import type { ApiErrorPayload } from '@/utils/http/apiError'
 import { useAuthSubmit } from './useAuthSubmit'
 
@@ -72,9 +72,15 @@ export function usePhoneSms(
   function showError(cause: unknown, action: 'send' | 'submit', fallback: string) {
     if (!isAxiosError<SmsErrorPayload>(cause)) throw cause
     const details = cause.response?.data?.data
-    const errorCode = details?.error_code
     const retryAfter = details?.retry_after
-    const message = getApiErrorMessage(cause.response ? cause : null, fallback)
+    const failure = getRequestError(cause, fallback)
+    if (failure.notified || failure.kind === 'cancelled') return
+    const errorCode = failure.data?.error_code
+    let message = failure.message
+    if (action === 'send' && failure.kind === 'invalid-response') message = fallback
+    if (failure.kind === 'server' && errorCode === 'reapply') {
+      message = `${failure.message}。请重新获取验证码后再试。`
+    }
 
     if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
       startCountdown(Math.ceil(retryAfter))

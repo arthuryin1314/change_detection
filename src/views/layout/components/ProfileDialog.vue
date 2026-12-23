@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, reactive, useTemplateRef, watch } from 'vue'
-import { isAxiosError } from 'axios'
-import { ElMessage } from 'element-plus'
+import { computed, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { updateUserInfo } from '@/api/user/accounts'
 import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import type { UpdateUserInfoPayload } from '@/types/user/accounts'
+import { getRequestError } from '@/utils/http/apiError'
 
 const emit = defineEmits<{ close: []; retry: []; changePhone: [] }>()
 const users = useUsersStore()
 const form = reactive<UpdateUserInfoPayload>({ username: users.userInfo?.username ?? '' })
+const usernameError = shallowRef<string | null>(null)
+const saveError = shallowRef<string | null>(null)
 const formRef = useTemplateRef<FormInstance>('formRef')
 const { submitting, run } = useAuthSubmit(() => users.sessionVersion)
 const loading = computed(() => !users.profileLoaded && users.profileLoading)
@@ -22,6 +23,7 @@ const rules: FormRules<UpdateUserInfoPayload> = {
 watch(() => users.profileLoaded, loaded => {
   if (loaded && users.userInfo) form.username = users.userInfo.username
 })
+watch(() => form.username, () => { usernameError.value = null })
 
 async function submit() {
   if (!users.profileLoaded) return
@@ -29,15 +31,23 @@ async function submit() {
     const sessionVersion = users.sessionVersion
     const valid = await formRef.value?.validate(() => {})
     if (!isCurrent()) return
-    if (!valid) {
-      ElMessage.error('请填写完整信息')
-      return
-    }
+    if (!valid) return
+    usernameError.value = null
+    saveError.value = null
     try {
       const user = await updateUserInfo(form)
       if (isCurrent() && users.updateProfile(user, sessionVersion)) emit('close')
     } catch (cause) {
-      if (!isAxiosError(cause)) throw cause
+      if (!isCurrent()) return
+      const failure = getRequestError(cause, '暂时无法保存用户资料，请稍后再点“确认”。')
+      if (failure.notified || failure.kind === 'cancelled') return
+      if (failure.data?.field === 'username') {
+        usernameError.value = failure.data.error_code === 'DATA_CONFLICT'
+          ? '用户名已存在，请换一个用户名。'
+          : failure.message
+      } else {
+        saveError.value = `${failure.message}。你填写的内容仍在本页。`
+      }
     }
   })
 }
@@ -70,8 +80,18 @@ async function submit() {
       >
         <el-input
           v-model="form.username"
+          :aria-invalid="usernameError !== null"
+          :aria-describedby="usernameError === null ? undefined : 'profile-username-error'"
           autocomplete="off"
         />
+        <p
+          v-if="usernameError !== null"
+          id="profile-username-error"
+          role="alert"
+          class="profile-error"
+        >
+          {{ usernameError }}
+        </p>
       </el-form-item>
       <el-form-item
         label="手机号"
@@ -103,6 +123,13 @@ async function submit() {
         <span>{{ users.userInfo.is_admin ? '管理员' : '普通用户' }}</span>
       </el-form-item>
     </el-form>
+    <p
+      v-if="saveError !== null"
+      role="alert"
+      class="profile-error"
+    >
+      {{ saveError }}
+    </p>
     <template #footer>
       <div class="dialog-footer">
         <el-button
@@ -138,4 +165,5 @@ async function submit() {
 .change-phone-trigger {
   margin-left: 12px;
 }
+.profile-error { margin: 4px 0 0; color: var(--el-color-danger); width: 100%; }
 </style>

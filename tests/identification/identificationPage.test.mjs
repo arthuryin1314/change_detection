@@ -1,9 +1,11 @@
 /* eslint vue/one-component-per-file: "off" -- Only network, map and UI adapters are replaced. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError, CanceledError } from 'axios'
 import { setImmediate } from 'node:timers/promises'
 import { createPinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
+import { vectorFile } from '../support/responseFile.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
@@ -39,6 +41,7 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/identification/detection/index.vue')
 const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
+const { markRequestErrorNotified } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
 const sourceImage = {
   id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
 }
@@ -281,14 +284,14 @@ test('渲染中清空模型会停止加载，重新选择后旧结果也不会�
   } finally { app.unmount() }
 })
 
-test('GPU 队列等待在真实操作面板可见，期间禁止重复提交', async () => {
+test('排队时提示会自动开始，期间禁止重复提交', async () => {
   const context = await mount()
   runtime.result = async () => ({ result_id: 'queued-result', status: 'PROCESSING', task_status: 'QUEUED' })
   try {
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
-    assert.ok(textOf(context.root).includes('正在排队等待 GPU'))
+    assert.ok(textOf(context.root).includes('正在排队，轮到后会自动开始'))
     assert.equal(identifyButton(context.root).loading, true)
     assert.equal(identifyButton(context.root).disabled, true)
     assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }])
@@ -302,7 +305,7 @@ test('推理失败后显示后端原因、停止加载，并可使用同一逻�
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
-    assert.deepEqual(runtime.messages, ['推理任务超过时间限制'])
+    assert.deepEqual(runtime.messages, [])
     assert.equal(identifyButton(context.root).loading, false)
     assert.equal(identifyButton(context.root).disabled, false)
     assert.equal(nodes(context.root).some(node => node.role === 'status'), false)
@@ -314,6 +317,92 @@ test('推理失败后显示后端原因、停止加载，并可使用同一逻�
     await flush()
     assert.equal(runtime.submissions.length, 2)
     assert.doesNotMatch(textOf(context.root), /推理任务超过时间限制/)
+  } finally { context.app.unmount() }
+})
+
+test('单期重试只重新打开已保存的分类图，取消或已提示的登录过期不重复报警', async () => {
+  const context = await mount()
+  const expired = new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', undefined, undefined, { status: 401 })
+  markRequestErrorNotified(expired)
+  const oldGet = runtime.get
+  const renders = []
+  const errors = [
+    new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409, data: { code: 409, message: '当前资源繁忙', data: { error_code: 'RESOURCE_BUSY' } },
+    }),
+    new CanceledError(),
+    expired,
+  ]
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  runtime.get = async (url, config) => {
+    if (!url.endsWith('/render')) return oldGet(url, config)
+    renders.push(url)
+    throw errors.shift()
+  }
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.match(textOf(context.root), /分类图正在使用中，结果已保留/)
+    assert.equal(runtime.submissions.length, 1)
+    button(context.root, '重试分类图').onClick()
+    await flush()
+    assert.doesNotMatch(textOf(context.root), /网络连接|登录已过期/)
+    assert.ok(button(context.root, '清除结果'))
+    button(context.root, '重试分类图').onClick()
+    await flush()
+    assert.deepEqual(renders, Array(3).fill('/identification-results/queued-result/render'))
+    assert.equal(runtime.submissions.length, 1)
+    assert.deepEqual(runtime.messages, [])
+    assert.doesNotMatch(textOf(context.root), /网络连接|登录已过期/)
+  } finally { context.app.unmount() }
+})
+
+test('单期已提交的任务查询遇到服务器异常，继续查询沿用原任务', async () => {
+  const context = await mount()
+  runtime.result = async () => {
+    throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 500, data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
+    })
+  }
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.match(textOf(context.root), /服务器出现问题，请联系开发人员.*识别任务已提交/)
+    assert.deepEqual(runtime.messages, [])
+    runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+    button(context.root, '继续查询').onClick()
+    await flush()
+    assert.equal(runtime.submissions.length, 1)
+    assert.ok(button(context.root, '清除结果'))
+  } finally { context.app.unmount() }
+})
+
+test('单期结果已保存且查询时分类图正被使用，继续查询沿用原任务', async () => {
+  const context = await mount()
+  runtime.result = async () => {
+    throw new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      data: {
+        code: 409,
+        message: '分类图正在使用中',
+        data: { error_code: 'RESOURCE_BUSY', status: 'SUCCEEDED', retryable: true, auto_retry: false },
+      },
+    })
+  }
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.match(textOf(context.root), /识别结果已保存，分类图正在使用中，请稍后点“继续查询”/)
+    assert.deepEqual(runtime.messages, [])
+    runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+    button(context.root, '继续查询').onClick()
+    await flush()
+    assert.equal(runtime.submissions.length, 1)
+    assert.ok(button(context.root, '清除结果'))
+    assert.doesNotMatch(textOf(context.root), /分类图正在使用中/)
   } finally { context.app.unmount() }
 })
 
@@ -343,7 +432,11 @@ test('识别成功后可选两种矢量格式，下载失败后提示原文并�
     assert.equal(exportButton().disabled, true)
     rejectDownload({
       isAxiosError: true,
-      response: { data: new Blob([JSON.stringify({ message: '缺少原始结果栅格，无法导出矢量' })], { type: 'application/json' }) },
+      response: {
+        status: 409,
+        data: new Blob([JSON.stringify({ code: 409, message: '缺少原始结果栅格，无法导出矢量' })],
+          { type: 'application/json' }),
+      },
     })
     await flush()
     assert.match(textOf(context.root), /缺少原始结果栅格，无法导出矢量/)
@@ -352,7 +445,7 @@ test('识别成功后可选两种矢量格式，下载失败后提示原文并�
     formatSelect.onChange({ target: { value: 'shp' } })
     runtime.vector = async config => {
       assert.equal(config.params.format, 'shp')
-      return new Blob(['zip'])
+      return vectorFile('shp')
     }
     exportButton().onClick()
     await flush()
@@ -362,7 +455,7 @@ test('识别成功后可选两种矢量格式，下载失败后提示原文并�
     formatSelect.onChange({ target: { value: 'gpkg' } })
     runtime.vector = async config => {
       assert.equal(config.params.format, 'gpkg')
-      return new Blob(['gpkg'])
+      return vectorFile('gpkg')
     }
     exportButton().onClick()
     await flush()

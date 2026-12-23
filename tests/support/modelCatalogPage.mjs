@@ -94,7 +94,8 @@ async function mount(admin = false) {
   app.use(createPinia())
   for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
-      return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
+      return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : [],
+        name === 'el-form-item' && attrs.error ? h('p', { role: 'alert' }, String(attrs.error)) : null])
     } }))
   }
   app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['update:modelValue'], setup(props, { attrs, emit, slots }) {

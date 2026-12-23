@@ -15,7 +15,7 @@ import type {
   IdentificationAreaSummary,
   IdentificationClassDefinition,
 } from '@/types/identification/results'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorMessage, getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
 import { changeProcessingPhases, describeChangePeriods, type ChangePeriodFeedback } from './changeProgress'
 
 export type ChangePeriod = 'before' | 'after'
@@ -52,6 +52,7 @@ export type ChangeMatrixState =
     periods?: ChangePeriodFeedback
   }
   | { kind: 'query-paused'; requestId: string; reason: string }
+  | { kind: 'rejected'; requestId: string; reason: string; errorCode: string | null }
   | {
     kind: 'failed'
     requestId: string
@@ -148,16 +149,18 @@ type ActiveJob = ChangeInputs & {
   queryFailures: number
   polling: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
+  lastKnownProgress?: string
 }
 
 type StoredJob = ChangeInputs & {
   requestId: string
   pauseReason?: string
+  lastKnownProgress?: string
 }
 
 const POLL_INTERVAL_MS = 2000
 const MAX_QUERY_RETRIES = 3
-const MISMATCHED_RESPONSE = '返回的结果与当前任务编号或输入不一致。可点击“继续查询”。'
+const MISMATCHED_RESPONSE = '暂时无法核对这次检测。已保留原任务编号，请点击“继续查询”。'
 
 const defaultScheduler: ChangeSessionScheduler = {
   setTimeout(callback, delay) {
@@ -229,52 +232,37 @@ function validChangeResult(
 
 function parseFailure(error: unknown, fallback: string): {
   reason: string
+  kind: ReturnType<typeof getRequestError>['kind']
+  notified: boolean
   errorCode: string | null
   retryable: boolean
   periods: ChangeResultErrorData['periods']
   status: number | null
   taskFailed: boolean
   requestId: string | undefined
-  timedOut: boolean
   queryRetryable: boolean
   submissionUnconfirmed: boolean
 } {
-  if (!isAxiosError(error)) {
-    return {
-      reason: getApiErrorMessage(error, fallback),
-      errorCode: null,
-      retryable: false,
-      periods: undefined,
-      status: null,
-      taskFailed: false,
-      requestId: undefined,
-      timedOut: false,
-      queryRetryable: false,
-      submissionUnconfirmed: false,
-    }
-  }
-  const envelope = error.response?.data as {
-    message?: string
-    data?: ChangeResultErrorData
-  } | undefined
-  const errorCode = envelope?.data?.error_code || null
-  const status = error.response?.status ?? null
-  const taskFailed = envelope?.data?.status === 'FAILED'
-  const timedOut = error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || status === 504
-  const rejected = taskFailed || errorCode === 'CHANGE_DETECTION_DISABLED' || errorCode === 'INFERENCE_UNAVAILABLE'
+  const failure = getRequestError(error, fallback)
+  const { kind, data, notified } = failure
+  const errorCode = data?.error_code ?? null
+  const status = failure.status ?? null
+  const taskFailed = data?.status === 'FAILED'
+  const transient = ['network', 'timeout', 'server', 'gateway', 'invalid-response'].includes(kind)
+  const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
+  const progress = isAxiosError<{ data?: ChangeResultErrorData }>(error) ? error.response?.data?.data?.periods : undefined
   return {
-    reason: envelope?.message || getApiErrorMessage(error, fallback),
+    reason: failure.message,
+    kind,
+    notified,
     errorCode,
-    retryable: envelope?.data?.retryable === true,
-    periods: envelope?.data?.periods,
+    retryable: data?.retryable === true,
+    periods: progress,
     status,
     taskFailed,
-    requestId: envelope?.data?.request_id,
-    timedOut,
-    queryRetryable: status === null
-      ? timedOut || error.code === 'ERR_NETWORK' || error.code === 'ECONNRESET'
-      : [500, 502, 503, 504].includes(status),
-    submissionUnconfirmed: !rejected && (status === null || status >= 500),
+    requestId: data?.request_id,
+    queryRetryable: transient,
+    submissionUnconfirmed: !taskFailed && !rejected && (transient || kind === 'unknown'),
   }
 }
 
@@ -283,6 +271,7 @@ function isStoredJob(value: unknown): value is StoredJob {
   const job = value as Partial<StoredJob>
   return typeof job.requestId === 'string'
     && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
+    && (job.lastKnownProgress === undefined || typeof job.lastKnownProgress === 'string')
     && typeof job.modelId === 'number'
     && typeof job.beforeImage === 'object'
     && job.beforeImage !== null
@@ -332,7 +321,8 @@ export function createChangeSession(
     change: change.value,
     canDetectChange: api.modelCatalog().status === 'ready' && selectedModelAvailable.value
       && currentInputs() !== null && !sameImageSelected.value
-      && change.value.kind !== 'calculating' && change.value.kind !== 'confirming',
+      && change.value.kind !== 'calculating' && change.value.kind !== 'confirming'
+      && change.value.kind !== 'query-paused',
     sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
   }))
@@ -369,6 +359,7 @@ export function createChangeSession(
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
       pauseReason,
+      lastKnownProgress: job.lastKnownProgress,
     }
     storage.setItem(storageKey, JSON.stringify(stored))
   }
@@ -468,14 +459,14 @@ export function createChangeSession(
     }
     const knownProgress = { before: snapshot('before'), after: snapshot('after') }
     const periods = acceptPeriodFeedback(job, knownProgress)
-    const hasPeriodFailure = periods.before.failed || periods.after.failed
     for (const period of ['before', 'after'] as const) {
+      if (periods[period].reason === failure.reason) periods[period].reason = undefined
       updatePeriodProgress(period, knownProgress[period], job, periods[period])
       const state = slots[period].state.value
-      if (state.kind !== 'queued' && state.kind !== 'processing') continue
-      let reason = failure.reason
-      if (knownProgress[period].status === 'SUCCEEDED') reason = '本期分类结果已就绪，变化分析未完成。'
-      else if (hasPeriodFailure) reason = '变化分析未完成，本期面积暂不可用。'
+      if (state.kind !== 'queued' && state.kind !== 'processing' && state.kind !== 'failed') continue
+      const reason = knownProgress[period].status === 'SUCCEEDED'
+        ? '本期分类结果已就绪，检测未完成。'
+        : '本期面积暂不可用，请查看下方的检测进度。'
       slots[period].state.value = { ...state, kind: 'failed', reason }
     }
     change.value = {
@@ -574,11 +565,13 @@ export function createChangeSession(
       const periods = acceptPeriodFeedback(job, response.periods)
       updatePeriodProgress('before', response.periods.before, job, periods.before)
       updatePeriodProgress('after', response.periods.after, job, periods.after)
+      const reason = changeProcessingPhases.get(response.phase)?.message ?? '变化分析正在后台处理…'
+      job.lastKnownProgress = `上次更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}，${reason}`
       change.value = {
         kind: 'confirming',
         requestId: job.requestId,
         phase: response.phase,
-        reason: changeProcessingPhases.get(response.phase)?.message ?? '变化分析正在后台处理…',
+        reason,
         periods,
       }
       persist(job)
@@ -587,7 +580,7 @@ export function createChangeSession(
     }
     if (response.status === 'FAILED') {
       failJob(job, {
-        reason: response.error_message || '变化分析未完成',
+        reason: getPublicErrorMessage(response.error_message) ?? '检测未完成，请联系开发人员。',
         errorCode: response.error_code || response.error_data?.error_code || null,
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
@@ -596,12 +589,7 @@ export function createChangeSession(
       return
     }
     if (!validChangeResult(response as ChangeResultDetail, job)) {
-      failJob(job, {
-        reason: '变化分析结果与当前输入或分类身份不一致',
-        errorCode: null,
-        retryable: false,
-        periods: undefined,
-      })
+      pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
 
@@ -645,12 +633,22 @@ export function createChangeSession(
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
-      const failure = parseFailure(error, '查询变化分析结果失败')
+      const failure = parseFailure(error, '暂时无法查询检测进度')
+      if (failure.notified) return
       if (failure.taskFailed) {
         if (failure.requestId === undefined || failure.requestId === job.requestId) failJob(job, failure)
         else pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
+      const known = job.lastKnownProgress
+      const reason = known === undefined
+        ? '正在确认是否提交成功。已保留原任务编号。'
+        : `暂时无法获取最新进度，任务已提交。${known}`
+      const cause = failure.status === 404
+        ? '暂未查到任务，当前情况仍未确认。'
+        : failure.kind === 'timeout' ? '查询超时。' : ['server', 'session-expired'].includes(failure.kind)
+          ? `${failure.reason}。` : ''
+      const connection = failure.kind === 'network' ? '请检查网络，' : ''
       job.queryFailures += 1
       if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
@@ -658,15 +656,13 @@ export function createChangeSession(
           kind: 'confirming',
           requestId: job.requestId,
           phase: 'RECONNECTING',
-          reason: `暂时无法查询结果，${delay / 1000} 秒后自动重试，任务可能仍在后台执行…`,
+          reason: `${cause}${reason}${connection}系统将在 ${delay / 1000} 秒后自动查询。`,
         }
         schedulePoll(job, delay)
         return
       }
-      const reason = failure.status === 404
-        ? '暂未查到任务，受理和执行情况仍未确认。'
-        : failure.timedOut ? '查询超时，暂时无法确认任务状态。' : '暂时无法确认任务状态。'
-      pauseQuery(job, `${reason}可点击“继续查询”。`)
+      const next = connection === '' ? '请点击“继续查询”。' : '请检查网络，恢复后点击“继续查询”。'
+      pauseQuery(job, `${cause}${reason}${next}`)
     } finally {
       job.polling = false
     }
@@ -743,7 +739,7 @@ export function createChangeSession(
       modelId: inputs.modelId,
     }
     change.value = { kind: 'calculating', requestId: job.requestId }
-    persist(job, '上次提交的受理状态未确认。可点击“继续查询”。')
+    persist(job, '正在确认是否提交成功。已保留原任务编号，请点击“继续查询”。')
     return job
   }
 
@@ -771,23 +767,40 @@ export function createChangeSession(
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
-      const failure = parseFailure(error, '提交变化分析任务失败')
+      const failure = parseFailure(error, '暂时无法提交检测。请检查所选影像和模型后再试。')
+      if (failure.notified) return
+      if (failure.kind === 'cancelled') {
+        pauseQuery(job, '正在确认是否提交成功。已保留原任务编号，请点击“继续查询”。')
+        return
+      }
       if (failure.taskFailed && failure.requestId !== undefined && failure.requestId !== job.requestId) {
         pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
       if (failure.submissionUnconfirmed) {
-        const reason = failure.timedOut ? '提交超时，任务受理状态未确认' : '任务受理状态未确认'
+        const cause = failure.kind === 'network' ? '网络连接中断。' : failure.kind === 'server' ? `${failure.reason}。` : ''
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
           phase: 'CONFIRMING_SUBMISSION',
-          reason: `${reason}，正在按原请求编号查询一次…`,
+          reason: `${cause}正在确认是否提交成功。已保留原任务编号，请暂时留在本页。`,
         }
         await poll(job, true)
         return
       }
-      failJob(job, failure)
+      if (failure.taskFailed) {
+        failJob(job, failure)
+        return
+      }
+      slots.before.state.value = { kind: 'empty' }
+      slots.after.state.value = { kind: 'empty' }
+      removeStoredJob()
+      change.value = {
+        kind: 'rejected',
+        requestId: job.requestId,
+        errorCode: failure.errorCode,
+        reason: `${failure.reason.replace(/[。！]$/, '')}。所选影像和模型仍保留在本页。`,
+      }
     }
   }
 

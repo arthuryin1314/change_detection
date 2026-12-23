@@ -347,7 +347,7 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
     await nextTick()
     await button().onClick()
     await nextTick()
-    assert.match(textOf(root), /等待检测/)
+    assert.match(textOf(root), /正在排队，轮到后会自动开始/)
     t.mock.timers.tick(2000)
     await flush()
     assert.match(textOf(root), /没有共同有效区域，请重新选择影像/)

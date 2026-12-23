@@ -764,7 +764,7 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     assert.ok(nodes(root).some(node => node.tag === 'dialog'))
     pending.reject({ isAxiosError: true, response: { status: 500, data: { detail: '删除失败，请重试' } } })
     await flush()
-    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /删除失败，请重试/)
+    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /删除结果尚未确认.*刷新历史页面/)
     assert.deepEqual(api.messages, [])
     assert.doesNotMatch(textOf(root), /已删除|跳过/)
     assert.ok(nodes(root).some(node => node.tag === 'h2' && textOf(node).trim() === '识别影像 1'))
@@ -918,7 +918,7 @@ test('代理 5xx 返回的非公开错误不出现在二值结果详情', async 
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /服务暂时不可用，请稍后重试/)
+    assert.match(textOf(alert), /服务器暂时没有返回结果.*稍后再试/)
     assert.doesNotMatch(textOf(context.root), /upstream|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
   } finally { context.close() }

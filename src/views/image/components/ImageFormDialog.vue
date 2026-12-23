@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { isCancel } from 'axios'
 import { ElMessage } from 'element-plus'
 import type {
   FormInstance,
@@ -11,6 +10,7 @@ import type {
 import { getImageDetails } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
+import { getRequestError } from '@/utils/http/apiError'
 import {
   createImage,
   editImage,
@@ -43,6 +43,15 @@ const imageFileList = ref<UploadUserFile[]>([])
 const isPreparing = ref(false)
 const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
+type ImageFormField = keyof ImageMetadata | 'imageFile' | 'boundaryFiles'
+const formError = ref<{ field?: ImageFormField; message: string } | null>(null)
+const formFields: Readonly<Record<string, ImageFormField>> = {
+  imageName: 'imageName', resolution: 'resolution', captureDate: 'captureDate',
+  satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode',
+  boundaryFiles: 'boundaryFiles', imageFile: 'imageFile', uploadId: 'imageFile', fileName: 'imageFile',
+  fileSize: 'imageFile', chunkSize: 'imageFile', totalChunks: 'imageFile',
+  fileHash: 'imageFile', chunk: 'imageFile',
+}
 const form = ref<ImageMetadata>(emptyMetadata())
 let formLoadSequence = 0
 const users = useUsersStore()
@@ -52,13 +61,14 @@ watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' 
 onScopeDispose(() => dialogLifetime.abort())
 
 const uploadProgress = computed(() => progress.value?.percentage ?? 0)
+const saving = computed(() => progress.value?.phase === 'saving')
 const uploadProgressText = computed(() => {
   if (!progress.value) return '尚未开始上传'
-  if (progress.value.phase === 'hashing') return '计算文件指纹中...'
+  if (progress.value.phase === 'hashing') return '正在检查影像文件，请暂时留在本页。'
   if (progress.value.phase === 'uploading') {
-    return `分片上传中（${progress.value.uploadedChunks}/${progress.value.totalChunks}）`
+    return `正在上传影像（${progress.value.percentage}%），请暂时留在本页。`
   }
-  return props.image ? '保存中...' : '合并文件中...'
+  return '正在保存影像，请暂时留在本页。'
 })
 
 function emptyMetadata(): ImageMetadata {
@@ -114,37 +124,33 @@ function fillForm(image: Partial<ImageRecord>): void {
 function resetForm(): void {
   formLoadSequence += 1
   isPreparing.value = false
+  isSubmitting.value = false
   imgForm.value?.resetFields()
   form.value = emptyMetadata()
   boundaryFileList.value = []
   imageFileList.value = []
   progress.value = null
+  formError.value = null
 }
 
-async function prepareForm(image: ImageRecord | null): Promise<void> {
+async function prepareForm(image: ImageRecord | null, detailSignal: AbortSignal): Promise<void> {
   resetForm()
   const sequence = formLoadSequence
   if (!image) return
   fillForm(image)
   isPreparing.value = true
   try {
-    const detail = await getImageDetails(image.id)
+    const detail = await getImageDetails(image.id, undefined, { signal: detailSignal, silentError: true })
     if (
-      !signal.aborted
+      !detailSignal.aborted
       && sequence === formLoadSequence
       && props.modelValue
       && props.image?.id === image.id
     ) fillForm({ ...image, ...detail })
   } catch (error) {
-    if (signal.aborted || isCancel(error)) return
-    console.error(error)
-    if (
-      sequence === formLoadSequence
-      && props.modelValue
-      && props.image?.id === image.id
-    ) {
-      ElMessage.warning('影像详情获取失败')
-    }
+    if (detailSignal.aborted || sequence !== formLoadSequence || !props.modelValue) return
+    const failure = getRequestError(error, '暂时无法读取完整的影像资料，请关闭后重新打开。')
+    if (!failure.notified && failure.kind !== 'cancelled') formError.value = { message: failure.message }
   } finally {
     if (sequence === formLoadSequence) isPreparing.value = false
   }
@@ -195,31 +201,27 @@ function collectBoundaryFiles(): File[] {
     .filter((file): file is UploadRawFile => Boolean(file))
 }
 
+function showFieldError(field: ImageFormField, message: string): false {
+  formError.value = { field, message }
+  imgForm.value?.scrollToField(field)
+  return false
+}
+
+function errorFor(field: ImageFormField): string | undefined {
+  return formError.value?.field === field ? formError.value.message : undefined
+}
+
 function validateForm(): boolean {
-  if (!form.value.imageName || !form.value.resolution || !form.value.captureDate) {
-    ElMessage.warning('请先填写影像名称、分辨率和拍摄日期')
-    return false
-  }
-  if (!boundaryFileList.value.length) {
-    ElMessage.warning('请至少选择一个边界文件')
-    return false
-  }
-  if (!imageFileList.value.length) {
-    ElMessage.warning('请上传遥感影像文件（.tif）')
-    return false
-  }
+  if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
+  if (!form.value.resolution) return showFieldError('resolution', '请输入影像分辨率。')
+  if (!form.value.captureDate) return showFieldError('captureDate', '请选择拍摄日期。')
   if (imageFileList.value.length !== 1) {
-    ElMessage.warning('遥感影像仅支持上传 1 个 .tif 文件')
-    return false
-  }
-  if (boundaryFileList.value.length !== 3) {
-    ElMessage.warning('请上传且仅上传 3 个文件：.shp、.prj、.dbf')
-    return false
+    return showFieldError('imageFile', '请选择一个 .tif 或 .tiff 影像文件。')
   }
   const uploadedTypes = boundaryFileList.value.map(file => getFileExt(file.name))
-  if (!requiredBoundaryTypes.every(type => uploadedTypes.includes(type))) {
-    ElMessage.warning('文件类型不完整，必须包含 .shp、.prj、.dbf')
-    return false
+  const missing = requiredBoundaryTypes.filter(type => !uploadedTypes.includes(type))
+  if (missing.length > 0) {
+    return showFieldError('boundaryFiles', `缺少 ${missing.map(type => `.${type}`).join('、')}，请选择对应的边界文件。`)
   }
   return true
 }
@@ -229,14 +231,20 @@ function updateProgress(value: ImageUploadProgress): void {
 }
 
 async function submit(): Promise<void> {
-  if (signal.aborted || isPreparing.value || isSubmitting.value || !validateForm()) return
+  if (signal.aborted || isPreparing.value || isSubmitting.value) return
+  formError.value = null
+  if (!validateForm()) return
+  const sequence = formLoadSequence
+  const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
+  const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
   const boundaryFiles = collectBoundaryFiles()
   const imageFile = imageFileList.value[0]?.raw
   isSubmitting.value = true
+  progress.value = null
   try {
     if (props.image) {
       if (boundaryFiles.length > 0 && boundaryFiles.length !== 3) {
-        ElMessage.warning('替换边界文件时请重新选择完整的 .shp、.prj、.dbf 文件')
+        showFieldError('boundaryFiles', '替换边界文件时，请重新选择完整的 .shp、.prj、.dbf 文件。')
         return
       }
       const input: EditImageInput = {
@@ -246,12 +254,12 @@ async function submit(): Promise<void> {
           ? { boundaryFiles: boundaryFiles as [File, File, File] }
           : {}),
       }
-      await editImage(props.image.id, input, updateProgress, signal)
-      if (signal.aborted) return
+      await editImage(props.image.id, input, onProgress, signal)
+      if (!isCurrent()) return
       ElMessage.success('影像编辑成功')
     } else {
       if (!imageFile) {
-        ElMessage.warning('未读取到遥感影像文件，请重新选择')
+        showFieldError('imageFile', '未读取到影像文件，请重新选择。')
         return
       }
       const input: CreateImageInput = {
@@ -259,24 +267,52 @@ async function submit(): Promise<void> {
         imageFile,
         boundaryFiles: boundaryFiles as [File, File, File],
       }
-      await createImage(input, updateProgress, signal)
-      if (signal.aborted) return
+      await createImage(input, onProgress, signal)
+      if (!isCurrent()) return
       ElMessage.success('影像上传成功')
     }
     visible.value = false
   } catch (error) {
-    if (signal.aborted || isCancel(error)) return
-    console.error(error)
-    ElMessage.error(error instanceof Error ? error.message : '操作失败，请稍后重试')
+    if (!isCurrent()) return
+    const failure = getRequestError(error, '暂时无法保存影像，请稍后重试。', 'upload')
+    if (failure.notified || failure.kind === 'cancelled') return
+    const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
+    if (field !== undefined) {
+      showFieldError(field, failure.message)
+    } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
+      const next = failure.data.auto_retry === true
+        ? '系统会自动继续。'
+        : '本次不会自动重试。请先在影像库查看，确认未保存后再重试。'
+      formError.value = { message: `影像正在处理中，已保留资料和选中的文件。${next}` }
+    } else if (['network', 'timeout', 'gateway', 'server', 'invalid-response'].includes(failure.kind)
+      || failure.data?.status === 'UNCONFIRMED') {
+      const retained = '已保留资料和选中的文件。'
+      if (saving.value) {
+        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+        formError.value = { message: `${reason}保存结果还未确认。${retained}请先在影像库查看，再决定是否重试。` }
+      } else if (failure.kind === 'network') {
+        formError.value = { message: `上传中断。${retained}请检查网络，恢复后点“确认”继续上传。` }
+      } else {
+        formError.value = { message: `${failure.message.replace(/[。！]$/, '')}。${retained}稍后可点“确认”继续上传。` }
+      }
+    } else {
+      formError.value = { message: failure.message }
+    }
   } finally {
-    isSubmitting.value = false
+    if (sequence === formLoadSequence) {
+      isSubmitting.value = false
+      progress.value = null
+    }
   }
 }
 
 watch(
   [() => props.modelValue, () => props.image],
-  ([isOpen, image]) => {
-    if (isOpen) void prepareForm(image)
+  ([isOpen, image], _previous, onCleanup) => {
+    if (!isOpen) return
+    const detail = new AbortController()
+    onCleanup(() => detail.abort())
+    void prepareForm(image, AbortSignal.any([signal, detail.signal]))
   },
   { immediate: true },
 )
@@ -304,6 +340,7 @@ watch(
         label="影像名称"
         :label-width="formLabelWidth"
         prop="imageName"
+        :error="errorFor('imageName')"
       >
         <el-input
           v-model="form.imageName"
@@ -314,6 +351,7 @@ watch(
         label="影像分辨率"
         :label-width="formLabelWidth"
         prop="resolution"
+        :error="errorFor('resolution')"
       >
         <el-input
           v-model="form.resolution"
@@ -324,6 +362,7 @@ watch(
         label="拍摄日期"
         :label-width="formLabelWidth"
         prop="captureDate"
+        :error="errorFor('captureDate')"
       >
         <el-date-picker
           v-model="form.captureDate"
@@ -335,6 +374,7 @@ watch(
         label="卫星名称"
         :label-width="formLabelWidth"
         prop="satellite"
+        :error="errorFor('satellite')"
       >
         <el-input
           v-model="form.satellite"
@@ -345,6 +385,7 @@ watch(
         label="影像类型"
         :label-width="formLabelWidth"
         prop="imageType"
+        :error="errorFor('imageType')"
       >
         <el-input
           v-model="form.imageType"
@@ -355,6 +396,7 @@ watch(
         label="区域代码"
         :label-width="formLabelWidth"
         prop="regionCode"
+        :error="errorFor('regionCode')"
       >
         <el-input
           v-model="form.regionCode"
@@ -365,6 +407,8 @@ watch(
         label="遥感影像"
         :label-width="formLabelWidth"
         class="upload-item"
+        prop="imageFile"
+        :error="errorFor('imageFile')"
       >
         <el-upload
           v-model:file-list="imageFileList"
@@ -390,6 +434,8 @@ watch(
         label="边界文件"
         :label-width="formLabelWidth"
         class="upload-item"
+        prop="boundaryFiles"
+        :error="errorFor('boundaryFiles')"
       >
         <el-upload
           v-model:file-list="boundaryFileList"
@@ -413,6 +459,7 @@ watch(
         </div>
       </el-form-item>
       <el-form-item
+        v-if="isSubmitting && progress !== null"
         label="上传进度"
         :label-width="formLabelWidth"
       >
@@ -422,6 +469,13 @@ watch(
         </div>
       </el-form-item>
     </el-form>
+    <p
+      v-if="formError !== null && formError.field === undefined"
+      role="alert"
+      class="form-error"
+    >
+      {{ formError.message }}
+    </p>
     <template #footer>
       <div class="dialog-footer">
         <el-button
@@ -447,9 +501,15 @@ watch(
 .upload-form {
   padding-top: 4px;
 }
+.form-error { color: var(--el-color-danger); }
 
 .upload-form :deep(.el-form-item) {
   margin-bottom: 18px;
+}
+
+.upload-form :deep(.el-form-item__error) {
+  position: static;
+  width: 100%;
 }
 
 .upload-item {

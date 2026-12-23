@@ -13,9 +13,11 @@ export function queryImages(query: ImageQuery): Promise<ImagePage> {
   return request.get<ImagePage>('/images', { params: query })
 }
 
-export function beginImageUpload(data: BeginImageUploadInput): Promise<ImageUploadSession> {
+export function beginImageUpload(data: BeginImageUploadInput, signal?: AbortSignal): Promise<ImageUploadSession> {
   return request.post<ImageUploadSession>('/images/uploads', data, {
-    silentError: true
+    signal,
+    silentError: true,
+    errorSource: 'upload',
   })
 }
 
@@ -23,35 +25,40 @@ export function uploadImageChunk(
   uploadId: string,
   chunkIndex: number,
   chunk: Blob,
+  signal?: AbortSignal,
 ): Promise<ImageUploadSession> {
   const data = new FormData()
   data.append('chunk', chunk)
   return request.put<ImageUploadSession>(`/images/uploads/${uploadId}/chunks/${chunkIndex}`, data, {
-    silentError: true
+    signal,
+    silentError: true,
+    errorSource: 'upload',
   })
 }
 
-export function createImage(data: FormData): Promise<ImageRecord> {
+export function createImage(data: FormData, signal?: AbortSignal): Promise<ImageRecord> {
   return notifyAfterWrite('created', () =>
-    request.post<ImageRecord>('/images', data, { timeout: 300000 }))
+    request.post<ImageRecord>('/images', data, { signal, timeout: 300000, silentError: true, errorSource: 'upload' }))
 }
 
 export function getImageDetails(
   imageId: number,
   expectedSha256?: string,
+  options?: { silentError?: boolean; signal?: AbortSignal },
 ): Promise<ImageRecord> {
   if (expectedSha256 === undefined) {
-    return request.get<ImageRecord>(`/images/${imageId}`)
+    return request.get<ImageRecord>(`/images/${imageId}`, options)
   }
   return request.get<ImageRecord>(`/images/${imageId}`, {
     params: { expected_sha256: expectedSha256 },
     silentError: true,
+    ...options,
   })
 }
 
-export function updateImage(imageId: number, data: FormData): Promise<ImageRecord> {
+export function updateImage(imageId: number, data: FormData, signal?: AbortSignal): Promise<ImageRecord> {
   return notifyAfterWrite('updated', () =>
-    request.put<ImageRecord>(`/images/${imageId}`, data, { timeout: 300000 }))
+    request.put<ImageRecord>(`/images/${imageId}`, data, { signal, timeout: 300000, silentError: true, errorSource: 'upload' }))
 }
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {

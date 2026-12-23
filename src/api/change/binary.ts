@@ -27,6 +27,8 @@ export async function getBinaryChangePreview(taskId: string, signal: AbortSignal
     signal,
     responseType: 'blob',
     silentError: true,
+    errorSource: 'map',
+    fileFormat: 'png',
   })
 }
 
@@ -36,6 +38,8 @@ export async function getBinaryChangeRaster(taskId: string, signal: AbortSignal)
     responseType: 'blob',
     timeout: 120000,
     silentError: true,
+    errorSource: 'download',
+    fileFormat: 'tiff',
   })
 }
 
@@ -54,5 +58,7 @@ export async function getBinaryChangeReport(taskId: string, unit: AreaUnit, sign
     responseType: 'blob',
     timeout: 120000,
     silentError: true,
+    errorSource: 'preview',
+    fileFormat: 'pdf',
   })
 }

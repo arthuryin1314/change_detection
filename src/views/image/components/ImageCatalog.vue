@@ -7,6 +7,7 @@ import { deleteImage, queryImages } from '@/api/image/catalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
+import { getRequestError } from '@/utils/http/apiError'
 
 const emit = defineEmits<{
   create: []
@@ -77,9 +78,10 @@ function deleteCatalogImage(image: ImageRecord): void {
       await deleteImage(image.id)
       if (isCurrent()) ElMessage.success('影像删除成功')
     } catch (error) {
-      if (!isCurrent() || isCancel(error)) return
-      console.error(error)
-      ElMessage.error('影像删除失败，请稍后重试')
+      if (!isCurrent()) return
+      const failure = getRequestError(error, '暂时无法删除影像，请先刷新影像列表。')
+      if (failure.notified || failure.kind === 'cancelled') return
+      ElMessage.error(failure.message)
     }
   }).catch(() => undefined)
 }

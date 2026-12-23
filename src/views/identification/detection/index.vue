@@ -17,13 +17,10 @@ import {
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
-import {
-  createIdentificationSession,
-  IdentificationStatusUnavailableError,
-} from './identificationSession'
+import { createIdentificationSession, IdentificationStatusUnavailableError } from './identificationSession'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -88,12 +85,18 @@ function identify() {
   }
 
   session.identify().catch(error => {
-    const message = getApiErrorMessage(error, '地物识别失败')
+    if (sessionView.value.identificationFailure !== null) return
     if (error instanceof IdentificationStatusUnavailableError) {
-      ElMessage.warning(message)
+      ElMessage.warning(error.message)
       return
     }
-    ElMessage.error(message)
+    const failure = getRequestError(error, '暂时无法完成识别，请稍后再试。')
+    if (failure.notified || failure.kind === 'cancelled') return
+    if (['network', 'timeout', 'gateway'].includes(failure.kind)) {
+      ElMessage.warning(`${failure.message.replace(/[。！]$/, '')}。所选影像和模型仍在本页，可先到“识别历史”查看。`)
+    } else {
+      ElMessage.error(failure.message)
+    }
   })
 }
 
@@ -144,6 +147,33 @@ onBeforeUnmount(() => {
       @ready="handleMapReady"
       @destroyed="handleMapDestroyed"
     />
+    <div
+      v-if="sessionView.previewError !== null"
+      class="preview-error"
+      role="alert"
+    >
+      {{ sessionView.previewError }}
+      <el-button
+        link
+        @click="session.retryPreview"
+      >
+        重试原图
+      </el-button>
+    </div>
+    <div
+      v-if="sessionView.renderError !== null"
+      class="preview-error result-error"
+      role="alert"
+    >
+      {{ sessionView.renderError }}
+      <el-button
+        link
+        :loading="sessionView.rendering"
+        @click="session.retryRendering"
+      >
+        重试分类图
+      </el-button>
+    </div>
     <ControlPanel
       :images="sessionView.images"
       :images-ready="imagesReady"
@@ -155,6 +185,7 @@ onBeforeUnmount(() => {
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"
       :identification-failure="sessionView.identificationFailure"
+      :can-continue-query="sessionView.canContinueQuery"
       :has-result="sessionView.hasResult"
       @select-image="handleImageSelected"
       @select-model="handleModelSelected"
@@ -176,6 +207,17 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+.preview-error {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12;
+    padding: 8px 12px;
+    background: white;
+    color: var(--el-color-danger);
+}
+.result-error { bottom: 64px; }
 .map-wrap {
     position: relative;
     width: 100%;

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { reactive, shallowRef } from 'vue'
-import { isAxiosError } from 'axios'
+import { onScopeDispose, reactive, shallowRef } from 'vue'
 import { uploadModelPackage } from '@/api/model/catalog'
 import type { ModelRecord, ModelUploadResult } from '@/types/model/catalog'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 import { normalizeModelMetadata } from '../modelMetadata'
 import ModelPackagingGuide from './ModelPackagingGuide.vue'
 
@@ -12,9 +11,12 @@ const emit = defineEmits<{ close: []; uploaded: []; forbidden: []; status: [resu
 const draft = reactive({ name: '', description: '', tags: '' })
 const file = shallowRef<File | null>(null)
 const uploading = shallowRef(false)
-const error = shallowRef<string | null>(null)
+type UploadField = 'model_name' | 'description' | 'tags' | 'file'
+const error = shallowRef<{ field?: UploadField; message: string } | null>(null)
 const result = shallowRef<ModelUploadResult | null>(null)
 const showPackagingGuide = shallowRef(false)
+let active = true
+onScopeDispose(() => { active = false })
 
 function selectFile(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -26,10 +28,14 @@ function close(): void {
   if (!uploading.value) emit('close')
 }
 
+function fieldError(field: UploadField): string | undefined {
+  return error.value?.field === field ? error.value.message : undefined
+}
+
 async function upload(): Promise<void> {
   if (uploading.value || !props.canManage || result.value !== null) return
   if (file.value === null) {
-    error.value = '请选择模型 ZIP 文件'
+    error.value = { field: 'file', message: '请选择模型 ZIP 文件' }
     return
   }
   const data = new FormData()
@@ -37,7 +43,7 @@ async function upload(): Promise<void> {
   if (props.model === null) {
     const validation = normalizeModelMetadata(draft)
     if (!validation.valid) {
-      error.value = validation.error
+      error.value = { field: validation.field, message: validation.error }
       return
     }
     data.append('model_name', validation.metadata.model_name)
@@ -49,11 +55,28 @@ async function upload(): Promise<void> {
   uploading.value = true
   error.value = null
   try {
-    result.value = await uploadModelPackage(data)
+    const uploaded = await uploadModelPackage(data)
+    if (!active) return
+    result.value = uploaded
     emit('uploaded')
   } catch (cause) {
-    error.value = getApiErrorMessage(cause, '上传失败，请重试')
-    if (isAxiosError(cause) && cause.response !== undefined && cause.response.status === 403) emit('forbidden')
+    if (!active) return
+    const failure = getRequestError(cause, '暂时无法上传模型包，请稍后再试。', 'upload')
+    if (failure.notified || failure.kind === 'cancelled') return
+    const missing = failure.data?.missing_items?.filter(item => typeof item === 'string') ?? []
+    const field = failure.data?.field
+    if (missing.length > 0) {
+      error.value = { field: 'file', message: `模型包缺少 ${missing.join('、')}。名称等信息已保留，请补齐文件后重新打包，再选择 ZIP 上传。` }
+    } else if (['network', 'timeout', 'gateway', 'invalid-response', 'server'].includes(failure.kind) || (failure.status !== undefined && failure.status >= 500)) {
+      const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+      const network = failure.kind === 'network' ? '网络连接中断。' : ''
+      error.value = { message: `${reason}${network}上传结果还未确认，已保留填写内容和选中的模型包。请先查看模型目录确认是否已上传。` }
+    } else if (field === 'file' || (props.model === null && (field === 'model_name' || field === 'description' || field === 'tags'))) {
+      error.value = { field, message: failure.message }
+    } else {
+      error.value = { message: failure.message }
+    }
+    if (failure.status === 403) emit('forbidden')
   } finally {
     uploading.value = false
   }
@@ -82,34 +105,45 @@ async function upload(): Promise<void> {
     </div>
     <el-form
       v-else
+      class="model-upload-form"
       label-width="90px"
       @submit.prevent="upload"
     >
       <template v-if="model === null">
         <el-form-item
           label="名称"
+          :error="fieldError('model_name')"
           required
         >
           <el-input
             v-model="draft.name"
             aria-label="模型名称"
+            :aria-invalid="fieldError('model_name') !== undefined"
             :maxlength="40"
             :disabled="uploading || !canManage"
           />
         </el-form-item>
-        <el-form-item label="描述">
+        <el-form-item
+          label="描述"
+          :error="fieldError('description')"
+        >
           <el-input
             v-model="draft.description"
             aria-label="模型描述"
+            :aria-invalid="fieldError('description') !== undefined"
             type="textarea"
             :maxlength="200"
             :disabled="uploading || !canManage"
           />
         </el-form-item>
-        <el-form-item label="标签">
+        <el-form-item
+          label="标签"
+          :error="fieldError('tags')"
+        >
           <el-input
             v-model="draft.tags"
             aria-label="模型标签"
+            :aria-invalid="fieldError('tags') !== undefined"
             placeholder="多个标签以逗号分隔"
             :disabled="uploading || !canManage"
           />
@@ -120,6 +154,7 @@ async function upload(): Promise<void> {
       </p>
       <el-form-item
         label="模型包"
+        :error="fieldError('file')"
         required
       >
         <input
@@ -127,6 +162,7 @@ async function upload(): Promise<void> {
           type="file"
           accept=".zip,application/zip"
           aria-label="模型 ZIP 文件"
+          :aria-invalid="fieldError('file') !== undefined"
           :disabled="uploading || !canManage"
           @change="selectFile"
         >
@@ -151,11 +187,11 @@ async function upload(): Promise<void> {
       </p>
     </el-form>
     <p
-      v-if="error !== null"
+      v-if="error !== null && error.field === undefined"
       role="alert"
       class="upload-error"
     >
-      {{ error }}
+      {{ error.message }}
     </p>
     <template #footer>
       <el-button
@@ -178,6 +214,10 @@ async function upload(): Promise<void> {
 </template>
 
 <style scoped>
+.model-upload-form :deep(.el-form-item__error) {
+  position: static;
+  width: 100%;
+}
 .package-file { width: 260px; max-width: 100%; }
 .upload-hint { color: #667085; }
 .upload-error { color: #b42318; }

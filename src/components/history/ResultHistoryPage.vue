@@ -2,7 +2,7 @@
 import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getRequestError } from '@/utils/http/apiError'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type {
   HistoryDetailStatus,
@@ -87,7 +87,10 @@ async function requestDeletionPreview(): Promise<void> {
     deletionDialog.value = { status: 'preview', data, labels }
   } catch (error) {
     if (revision !== deletionRevision) return
-    deletionDialog.value = { status: 'error', message: getApiErrorMessage(error, '读取删除预览失败') }
+    const failure = getRequestError(error, '暂时无法预览删除，请关闭后再点“预览删除”。')
+    deletionDialog.value = failure.notified || failure.kind === 'cancelled'
+      ? { status: 'closed' }
+      : { status: 'error', message: failure.message }
   }
 }
 
@@ -120,7 +123,19 @@ async function submitDeletion(): Promise<void> {
     })
   } catch (error) {
     if (revision !== deletionRevision) return
-    deletionDialog.value = { status: 'error', message: getApiErrorMessage(error, '未能确认删除结果') }
+    const failure = getRequestError(error, '暂时无法确认删除结果')
+    if (failure.notified || failure.kind === 'cancelled') {
+      deletionDialog.value = { status: 'closed' }
+      return
+    }
+    const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response', 'unknown'].includes(failure.kind)
+    const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+    deletionDialog.value = {
+      status: 'error',
+      message: unknown
+        ? `${reason}删除结果尚未确认，请关闭此窗口并刷新历史页面查看。`
+        : failure.message,
+    }
   }
 }
 </script>

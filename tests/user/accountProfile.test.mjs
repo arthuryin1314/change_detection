@@ -103,7 +103,7 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
       throw registrationError(config, 400, '验证码错误，请重新输入', { error_code: 'incorrect_code' })
     }
     if (payload.request_id === 'proof-1') {
-      throw registrationError(config, 500, '更换失败，请重新获取验证码', { error_code: 'reapply' })
+      throw registrationError(config, 500, '服务器出现问题，请联系开发人员', { error_code: 'reapply' })
     }
     return updated
   }, { token: 'session-token', userInfo: account })
@@ -134,7 +134,8 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
 
   await fillInput(dialog, codeField, '012345')
   await clickButton(dialog, '确认更换')
-  assert.match(textContent(dialog), /更换失败，请重新获取验证码/)
+  assert.match(textContent(dialog), /服务器出现问题，请联系开发人员.*重新获取验证码/)
+  assert.equal(textContent(dialog).match(/重新获取验证码/g).length, 1)
   assert.doesNotMatch(textContent(dialog), /换号签名/)
   assert.equal(find(dialog, codeField).value, '')
   await clickButton(dialog, '确认更换')
@@ -591,7 +592,7 @@ test('资料提交防重，保存失败可重试，改密和资料各自清理�
     if (updates.length === 1) {
       await pending.promise
       throw new AxiosError('请求失败', undefined, config, undefined, {
-        status: 409, data: { detail: '用户名已存在' }, headers: {}, config,
+        status: 409, data: { code: 409, message: '此名称已有人使用', data: { field: 'username', error_code: 'DATA_CONFLICT' } }, headers: {}, config,
       })
     }
     return { ...account, ...updates.at(-1) }
@@ -621,7 +622,8 @@ test('资料提交防重，保存失败可重试，改密和资料各自清理�
   pending.resolve()
   await setImmediate()
 
-  assert.equal(errors.at(-1), '用户名已存在')
+  assert.match(textContent(dialog), /用户名已存在.*换一个用户名/)
+  assert.deepEqual(errors, [])
   assert.equal(nameInput.value, 'Taken')
   assert.equal(cancel.disabled, false)
   assert.equal(submit.disabled, false)
@@ -647,7 +649,7 @@ test('刷新资料完成前无法改名，首次读取失败后可在弹窗重�
     if (requests.length === 1) {
       await pending.promise
       throw new AxiosError('请求失败', undefined, config, undefined, {
-        status: 503, data: { detail: '暂时无法读取资料' }, headers: {}, config,
+        status: 503, data: '<html><title>Service Unavailable</title></html>', headers: {}, config,
       })
     }
     return current
@@ -661,7 +663,7 @@ test('刷新资料完成前无法改名，首次读取失败后可在弹窗重�
   pending.resolve()
   await setImmediate()
 
-  assert.equal(errors.at(-1), '暂时无法读取资料')
+  assert.equal(errors.at(-1), '服务器暂时没有返回结果，请稍后再试')
   assert.equal(username.disabled, true)
   await clickButton(dialog, '重试')
   assert.deepEqual(requests, ['/users/info', '/users/info'])

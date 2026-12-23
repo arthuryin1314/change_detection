@@ -85,7 +85,7 @@ test('找回密码先核验当前请求，输错可纠正，已消费的结果�
     checks.push(JSON.parse(config.data))
     if (checks.length === 1) throw registrationError(config, 400, '验证码错误', { error_code: 'incorrect_code' })
     if (checks.length === 2) {
-      throw registrationError(config, 400, '登录过期，请重新申请验证码', { error_code: 'reapply' })
+      throw registrationError(config, 500, '服务器出现问题，请联系开发人员', { error_code: 'reapply' })
     }
     return recoveryAuthorization
   }, { token: 'old-session', userInfo: { id: 1 } })
@@ -106,7 +106,7 @@ test('找回密码先核验当前请求，输错可纠正，已消费的结果�
   assert.match(textContent(root), /验证码错误/)
   await fillRegistrationCode(root, '000002')
   await clickButton(root, '下一步')
-  assert.match(textContent(root), /请重新申请验证码/)
+  assert.match(textContent(root), /服务器出现问题，请联系开发人员.*重新获取验证码/)
   assert.equal(store.token, 'old-session')
   assert.equal(router.currentRoute.value.path, '/forgot-password')
   assert.deepEqual(errors, [])
@@ -197,10 +197,10 @@ test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存�
   })
   const verifyAdapter = request.defaults.adapter
   const responses = [
-    { data: '<!doctype html><title>Proxy</title>', contentType: 'text/html' },
-    { data: { code: 200 }, contentType: 'application/json' },
-    { data: 'null', contentType: 'application/json' },
-    { data: { code: 200, data: false }, contentType: 'application/json' },
+    { data: '<!doctype html><title>Proxy</title>', contentType: 'text/html', hint: '服务器暂时没有返回结果，请先核对原操作' },
+    { data: { code: 200 }, contentType: 'application/json', hint: '暂时没有收到操作结果，请稍后再试' },
+    { data: 'null', contentType: 'application/json', hint: '暂时没有收到操作结果，请稍后再试' },
+    { data: { code: 200, data: false }, contentType: 'application/json', hint: '修改密码失败，请重试' },
     { data: { code: 200, message: '密码重置成功，请重新登录', data: null }, contentType: 'application/json' },
   ]
   let saves = 0
@@ -217,7 +217,7 @@ test('找回密码收到非契约的 HTTP 200 回包时可重试，收到保存�
     await clickButton(root, '确认修改')
     assert.equal(saves, attempt)
     assert.doesNotMatch(textContent(root), /密码修改成功/)
-    assert.match(textContent(root), /修改密码失败，请重试/)
+    assert.ok(textContent(root).includes(responses[attempt - 1].hint))
     assert.equal(find(root, node => node['aria-current'] === 'step').text.trim(), '修改密码')
   }
   await clickButton(root, '确认修改')

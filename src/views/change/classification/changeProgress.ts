@@ -1,4 +1,5 @@
 import type { ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
+import { getPublicErrorMessage } from '@/utils/http/apiError'
 
 interface PeriodFeedback {
   source?: string
@@ -10,7 +11,7 @@ interface PeriodFeedback {
 export type ChangePeriodFeedback = Record<keyof ChangeResultReference['periods'], PeriodFeedback>
 
 export const changeProcessingPhases = new Map<string, { step: number; message: string }>([
-  ['PREPARING', { step: 1, message: '正在冻结并核对提交时的输入版本…' }],
+  ['PREPARING', { step: 1, message: '正在检查所选影像和模型。' }],
   ['WAITING_BEFORE', { step: 2, message: '正在处理两期分类结果…' }],
   ['ENSURING_BEFORE', { step: 2, message: '正在处理两期分类结果…' }],
   ['ENSURING_AFTER', { step: 2, message: '正在处理两期分类结果…' }],
@@ -20,21 +21,21 @@ export const changeProcessingPhases = new Map<string, { step: number; message: s
 
 const sourceLabels = new Map<ChangePeriodSnapshot['source'], string>([
   ['REUSED', '复用已有结果'],
-  ['CREATED', '本次新建作业'],
-  ['WAITING', '等待已有作业'],
+  ['CREATED', '本次新算'],
+  ['WAITING', '等待已有分类完成'],
 ])
 
 function periodStatus(period: ChangePeriodSnapshot): string {
   if (period.status === 'SUCCEEDED') return '分类结果已就绪'
   switch (period.task_status) {
   case 'QUEUED':
-    return '作业排队中'
+    return '排队中，轮到后会自动开始'
   case 'RUNNING':
-    if (period.execution_stage === 'PREPARING') return '作业运行中，正在准备推理资源'
-    if (period.execution_stage === 'INFERENCING') return '作业运行中，推理中'
-    return '作业运行中'
+    if (period.execution_stage === 'PREPARING') return '正在准备分类'
+    if (period.execution_stage === 'INFERENCING') return '正在分类'
+    return '正在处理'
   case 'SUCCEEDED':
-    return '作业已完成，分类结果待确认'
+    return '正在确认分类结果'
   }
   return period.status === 'PROCESSING' ? '正在处理分类结果' : '暂无明确进度'
 }
@@ -51,7 +52,7 @@ function describePeriod(period: ChangePeriodSnapshot): PeriodFeedback {
       source,
       status: timedOut ? '分类超时' : '分类失败',
       failed,
-      reason: typeof message === 'string' && message !== '' ? message : legacyTimeoutReason ?? legacyReason,
+      reason: getPublicErrorMessage(message) ?? getPublicErrorMessage(legacyTimeoutReason ?? legacyReason),
     }
   }
   return { source, status: periodStatus(period), failed }
