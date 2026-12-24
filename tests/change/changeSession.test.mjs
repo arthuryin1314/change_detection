@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
+import { shallowReactive } from 'vue'
 import { createTestServer } from '../support/vite.mjs'
 
 const server = await createTestServer({
@@ -366,15 +367,15 @@ function queryHttpError(status) {
 }
 
 function submissionRejection(requestId, canResubmit) {
-  const error = queryHttpError(canResubmit ? 409 : 422)
+  const error = queryHttpError(409)
   error.response.data = {
     code: error.response.status,
     message: canResubmit
       ? '这次变化分析未受理。仍使用原影像、顺序和模型版本时，可以按原编号补交一次。'
-      : '原模型版本已变化，请重新选择模型',
+      : '原影像内容或模型版本已更新。请核对最新资料，再开始新的检测。',
     data: {
       request_id: requestId,
-      error_code: canResubmit ? 'CHANGE_SUBMISSION_TEMPORARILY_REJECTED' : 'MODEL_UNAVAILABLE',
+      error_code: canResubmit ? 'CHANGE_SUBMISSION_TEMPORARILY_REJECTED' : 'INPUT_VERSION_UNAVAILABLE',
       submission_status: 'not_accepted',
       can_resubmit: canResubmit,
     },
@@ -570,18 +571,41 @@ test('重试失败任务收到明确补交许可时，沿用原重试接口和�
   assert.equal(context.session.view.value.change.kind, 'ready')
 })
 
-test('查询明确未受理且版本不符合时保留有效选择，展示原因并停止查询', async () => {
+test('补交时服务端确认原资料或版本失效，保留有效选择并展示原因', async () => {
+  let first = true
   const context = setup({
-    createImpl: async () => { throw new AxiosError('timeout', 'ECONNABORTED') },
-    getImpl: async requestId => { throw submissionRejection(requestId, false) },
+    createImpl: async payload => {
+      const rejection = submissionRejection(payload.request_id, first)
+      first = false
+      throw rejection
+    },
   })
   await selectInputs(context.session)
   await context.session.detectChange()
 
   assert.equal(context.session.view.value.change.kind, 'rejected')
-  assert.match(context.session.view.value.change.reason, /原模型版本已变化/)
+  assert.match(context.session.view.value.change.reason, /原影像内容或模型版本已更新/)
   assert.equal(context.session.view.value.beforeImage.id, 1)
   assert.equal(context.session.view.value.afterImage.id, 2)
+  assert.equal(context.calls.create.length, 2)
+  assert.deepEqual(context.calls.get, [])
+  assert.equal(context.scheduler.tasks.size, 0)
+})
+
+test('核对期间已看到生产版本改变，即使服务端许可也不自动补交', async () => {
+  const models = shallowReactive([modelA])
+  const context = setup({
+    models,
+    createImpl: async () => { throw new AxiosError('timeout', 'ECONNABORTED') },
+    getImpl: async requestId => {
+      models[0] = { ...modelA, production_version_id: 2, version: { id: 2, status: 'AVAILABLE', version: 'v2' } }
+      throw submissionRejection(requestId, true)
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.change.kind, 'rejected')
   assert.equal(context.calls.create.length, 1)
   assert.equal(context.scheduler.tasks.size, 0)
 })
