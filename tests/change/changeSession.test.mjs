@@ -413,7 +413,7 @@ for (const error of [new AxiosError('timeout', 'ECONNABORTED'), new AxiosError('
 }
 
 for (const error of [queryHttpError(404), new AxiosError('timeout', 'ETIMEDOUT'), queryHttpError(503)]) {
-  test(`提交确认遇到 ${error.message} 立即暂停且不安排自动重试`, async () => {
+  test(`提交确认持续遇到 ${error.message} 时按原编号有限查询后暂停`, async () => {
     const context = setup({
       createImpl: async () => { throw queryHttpError(504) },
       getImpl: async () => { throw error },
@@ -423,12 +423,37 @@ for (const error of [queryHttpError(404), new AxiosError('timeout', 'ETIMEDOUT')
 
     const requestId = context.calls.create[0].request_id
     assert.deepEqual(context.calls.get, [requestId])
+    assert.equal(context.session.view.value.change.kind, 'confirming')
+    for (let attempt = 0; attempt < 3; attempt += 1) await context.scheduler.runNext()
     assert.equal(context.session.view.value.change.kind, 'query-paused')
     assert.equal(/暂未查到任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
-    assert.deepEqual(context.scheduler.delays, [])
+    assert.deepEqual(context.scheduler.delays, [2000, 4000, 8000])
+    assert.deepEqual(context.calls.get, [requestId, requestId, requestId, requestId])
+    assert.equal(context.calls.create.length, 1)
     assert.deepEqual(context.calls.retry, [])
   })
 }
+
+test('提交超时后首次查不到，自动查询同一个编号可找回已受理结果', async () => {
+  let firstQuery = true
+  const context = setup({
+    createImpl: async () => { throw queryHttpError(504) },
+    getImpl: async requestId => {
+      if (!firstQuery) return succeededChange(requestId)
+      firstQuery = false
+      throw queryHttpError(404)
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const requestId = context.calls.create[0].request_id
+
+  assert.equal(context.session.view.value.change.kind, 'confirming')
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.deepEqual(context.calls.get, [requestId, requestId])
+  assert.equal(context.calls.create.length, 1)
+})
 
 test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查原任务', async () => {
   const first = setup({ getImpl: async () => { throw queryHttpError(404) } })
@@ -496,13 +521,18 @@ test('服务端明确返回 409 输入冲突时保留输入，不查询或重复
 
 test('服务端明确允许补交时原样补交一次，补交未确认时只查询原编号', async () => {
   let first = true
+  let firstQuery = true
   const context = setup({
     createImpl: async payload => {
       if (!first) throw new AxiosError('timeout', 'ECONNABORTED')
       first = false
       throw submissionRejection(payload.request_id, true)
     },
-    getImpl: async () => { throw queryHttpError(404) },
+    getImpl: async requestId => {
+      if (!firstQuery) return succeededChange(requestId)
+      firstQuery = false
+      throw queryHttpError(404)
+    },
   })
   await selectInputs(context.session)
   await context.session.detectChange()
@@ -510,12 +540,37 @@ test('服务端明确允许补交时原样补交一次，补交未确认时只�
   const [firstSubmission, resubmission] = context.calls.create
   assert.deepEqual(resubmission, firstSubmission)
   assert.deepEqual(context.calls.get, [firstSubmission.request_id])
-  assert.equal(context.session.view.value.change.kind, 'query-paused')
+  assert.equal(context.session.view.value.change.kind, 'confirming')
 
-  await context.session.refreshChange()
+  await context.scheduler.runNext()
   assert.deepEqual(context.calls.get, [firstSubmission.request_id, firstSubmission.request_id])
+  assert.equal(context.session.view.value.change.kind, 'ready')
   assert.equal(context.calls.create.length, 2)
 })
+
+for (const [name, alter] of [
+  ['错误码不符', error => { error.response.data.data.error_code = 'INPUT_VERSION_UNAVAILABLE' }],
+  ['HTTP 状态不符', error => { error.response.status = 200 }],
+  ['响应码不符', error => { error.response.data.code = 422 }],
+  ['未受理标记缺失', error => { delete error.response.data.data.submission_status }],
+]) {
+  test(`补交许可的${name}时只核对原编号`, async () => {
+    const context = setup({
+      createImpl: async payload => {
+        const error = submissionRejection(payload.request_id, true)
+        alter(error)
+        throw error
+      },
+    })
+    await selectInputs(context.session)
+    await context.session.detectChange()
+
+    const [submitted] = context.calls.create
+    assert.equal(context.calls.create.length, 1)
+    assert.deepEqual(context.calls.get, [submitted.request_id])
+    assert.equal(context.session.view.value.change.kind, 'ready')
+  })
+}
 
 test('提交回执丢失后若查询明确允许补交，沿用原输入和编号', async () => {
   let first = true

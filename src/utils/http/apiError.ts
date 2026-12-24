@@ -81,12 +81,19 @@ const publicServerReasons = new Set([
   'IDENTIFICATION_VECTOR_EXPORT_INTERNAL_ERROR', 'CHANGE_ZIP_INTERNAL_ERROR',
 ])
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function errorDetails(value: unknown): ApiErrorDetails | undefined {
-  if (!isRecord(value)) return
+export function readApiErrorEnvelope(payload: unknown) {
+  if (!isRecord(payload)) return
+  return {
+    code: typeof payload.code === 'number' ? payload.code : undefined,
+    data: isRecord(payload.data) ? payload.data : undefined,
+  }
+}
+
+function errorDetails(value: Record<string, unknown>): ApiErrorDetails {
   return {
     error_code: typeof value.error_code === 'string' ? value.error_code : undefined,
     reason_code: typeof value.reason_code === 'string' ? value.reason_code : undefined,
@@ -154,8 +161,9 @@ export function getRequestError(
 
   const payload: unknown = httpError.response?.data
   const httpStatus = httpError.response?.status
-  const data = isRecord(payload) ? errorDetails(payload.data) : undefined
-  const envelopeStatus = isRecord(payload) && typeof payload.code === 'number' ? payload.code : undefined
+  const envelope = readApiErrorEnvelope(payload)
+  const envelopeStatus = envelope?.code
+  const data = envelope?.data === undefined ? undefined : errorDetails(envelope.data)
   const status = httpStatus !== undefined && httpStatus < 300 && envelopeStatus !== undefined &&
     envelopeStatus >= 400 && envelopeStatus < 600
     ? envelopeStatus

@@ -1,5 +1,5 @@
-import { isAxiosError } from 'axios'
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
+import { getChangeResultFailure } from '@/api/change/classificationFailure'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import type {
   ChangePeriodSnapshot,
@@ -237,47 +237,6 @@ function validChangeResult(
     && result.common_valid_area_m2 > 0
 }
 
-function parseFailure(error: unknown, fallback: string): {
-  reason: string
-  kind: ReturnType<typeof getRequestError>['kind']
-  notified: boolean
-  errorCode: string | null
-  retryable: boolean
-  periods: ChangeResultErrorData['periods']
-  status: number | null
-  taskFailed: boolean
-  requestId: string | undefined
-  queryRetryable: boolean
-  submissionUnconfirmed: boolean
-  notAccepted: boolean
-  canResubmit: boolean
-} {
-  const failure = getRequestError(error, fallback)
-  const { kind, data, notified } = failure
-  const errorCode = data?.error_code ?? null
-  const status = failure.status ?? null
-  const taskFailed = data?.status === 'FAILED'
-  const transient = ['network', 'timeout', 'server', 'gateway', 'invalid-response'].includes(kind)
-  const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
-  const details = isAxiosError<{ data?: ChangeResultErrorData }>(error) ? error.response?.data?.data : undefined
-  const notAccepted = details?.submission_status === 'not_accepted'
-  return {
-    reason: taskFailed && data?.reason_code === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.message,
-    kind,
-    notified,
-    errorCode,
-    retryable: data?.retryable === true,
-    periods: details?.periods,
-    status,
-    taskFailed,
-    requestId: data?.request_id,
-    queryRetryable: transient,
-    submissionUnconfirmed: !taskFailed && !rejected && !notAccepted && (transient || kind === 'unknown'),
-    notAccepted,
-    canResubmit: notAccepted && details?.can_resubmit === true,
-  }
-}
-
 function isStoredJob(value: unknown): value is StoredJob {
   if (typeof value !== 'object' || value === null) return false
   const job = value as Partial<StoredJob>
@@ -469,6 +428,7 @@ export function createChangeSession(
     job: ActiveJob,
     failure: {
       reason: string
+      reasonCode?: string
       errorCode: string | null
       retryable: boolean
       periods: ChangeResultErrorData['periods']
@@ -476,6 +436,7 @@ export function createChangeSession(
     },
   ): void {
     if (!current(job)) return
+    const failureReason = failure.reasonCode === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.reason
     cancelPoll()
     removeStoredJob()
     // GET 失败直接返回分期快照，POST 重放还会单独返回常规进度。
@@ -489,7 +450,7 @@ export function createChangeSession(
     const knownProgress = { before: snapshot('before'), after: snapshot('after') }
     const periods = acceptPeriodFeedback(job, knownProgress)
     for (const period of ['before', 'after'] as const) {
-      if (periods[period].reason === failure.reason) periods[period].reason = undefined
+      if (periods[period].reason === failureReason) periods[period].reason = undefined
       updatePeriodProgress(period, knownProgress[period], job, periods[period])
       const state = slots[period].state.value
       if (state.kind !== 'queued' && state.kind !== 'processing' && state.kind !== 'failed') continue
@@ -501,7 +462,7 @@ export function createChangeSession(
     change.value = {
       kind: 'failed',
       requestId: job.requestId,
-      reason: failure.reason,
+      reason: failureReason,
       errorCode: failure.errorCode,
       retryable: failure.retryable,
       periods,
@@ -626,8 +587,8 @@ export function createChangeSession(
     }
     if (response.status === 'FAILED') {
       failJob(job, {
-        reason: response.error_data?.reason_code === 'INVALID_CHANGE_AREA'
-          ? INVALID_CHANGE_AREA : getPublicErrorMessage(response.error_message) ?? '检测未完成，请联系开发人员。',
+        reason: getPublicErrorMessage(response.error_message) ?? '检测未完成，请联系开发人员。',
+        reasonCode: response.error_data?.reason_code,
         errorCode: response.error_code || response.error_data?.error_code || null,
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
@@ -670,7 +631,7 @@ export function createChangeSession(
     ])
   }
 
-  async function poll(job: ActiveJob, confirmSubmission = false): Promise<void> {
+  async function poll(job: ActiveJob): Promise<void> {
     if (!current(job) || job.polling) return
     job.polling = true
     try {
@@ -680,7 +641,7 @@ export function createChangeSession(
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
-      const failure = parseFailure(error, '暂时无法查询检测进度')
+      const failure = getChangeResultFailure(error, '暂时无法查询检测进度')
       if (failure.notified) return
       if (failure.errorCode === 'CHANGE_RESULT_DELETED' || failure.notAccepted) {
         if (failure.requestId !== job.requestId) {
@@ -702,10 +663,12 @@ export function createChangeSession(
         : ['server', 'session-expired'].includes(failure.kind) ? `${failure.reason.replace(/[。！]$/, '')}。` : ''
       const disconnected = failure.kind === 'network'
       job.queryFailures += 1
-      if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
+      const missingWhileUnconfirmed = known === undefined && failure.status === 404
+      if ((failure.queryRetryable || missingWhileUnconfirmed) && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
+        const missing = missingWhileUnconfirmed ? '暂未查到任务，' : ''
         const reason = known === undefined
-          ? '提交结果尚未确认，原任务编号已保留。请保留本页，勿重复提交。'
+          ? `${missing}提交结果尚未确认，原任务编号已保留。请保留本页，勿重复提交。`
           : `任务已提交，暂时查不到最新进度。${known}`
         const connection = disconnected ? '请检查网络，' : ''
         change.value = {
@@ -835,7 +798,7 @@ export function createChangeSession(
     await submit(job, send)
   }
 
-  async function handleSubmissionRejection(job: ActiveJob, failure: ReturnType<typeof parseFailure>): Promise<void> {
+  async function handleSubmissionRejection(job: ActiveJob, failure: ReturnType<typeof getChangeResultFailure>): Promise<void> {
     const resubmission = job.resubmission
     if (resubmission !== undefined && failure.canResubmit && failure.errorCode !== 'CHANGE_RESULT_DELETED') {
       const inputs = currentInputs()
@@ -857,7 +820,7 @@ export function createChangeSession(
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
-      const failure = parseFailure(error, '暂时无法提交检测。请检查所选影像和模型后再试。')
+      const failure = getChangeResultFailure(error, '暂时无法提交检测。请检查所选影像和模型后再试。')
       if (failure.notified) return
       if (failure.kind === 'cancelled') {
         pauseQuery(job, UNCONFIRMED_SUBMISSION)
@@ -877,7 +840,7 @@ export function createChangeSession(
           phase: 'CONFIRMING_SUBMISSION',
           reason: `${cause}正在核对检测任务是否已提交。原任务编号已保留，请暂时留在本页，勿重复提交。`,
         }
-        await poll(job, true)
+        await poll(job)
         return
       }
       if (failure.taskFailed) {

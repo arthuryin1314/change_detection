@@ -746,7 +746,7 @@ test('检测提交明确被拒绝时只在原操作旁提示一次并保留两�
   } finally { context.app.unmount() }
 })
 
-test('提交超时立即按原编号确认，404 后用户可以继续查询同一个任务', async t => {
+test('提交超时立即按原编号确认，持续 404 达到自动查询上限后可继续查询', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const confirmation = Promise.withResolvers()
   let submitted
@@ -768,6 +768,11 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
 
     confirmation.reject({ isAxiosError: true, response: { status: 404 } })
     await flush()
+    assert.match(text(status()), /系统将在 2 秒后自动查询/)
+    for (const delay of [2000, 4000, 8000]) {
+      t.mock.timers.tick(delay)
+      await flush()
+    }
     assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*继续查询.*不要重新提交.*请保留本页/)
     assert.notEqual(status().loading, true)
     const periods = nodes(context.root).filter(node => node.class === 'status-card')
@@ -786,18 +791,20 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
 
     t.mock.timers.tick(60_000)
     await flush()
-    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
+    const previousRequests = [['POST', '/change-results'], ...Array.from({ length: 4 }, () => ['GET', requestUrl])]
+    assert.deepEqual(requests(), previousRequests)
 
     runtime.query = async () => completedChange(submitted, 5000)
     const continueButton = nodes(context.root).find(node => node.tag === 'el-button' && text(node).trim() === '继续查询')
     continueButton.onClick()
     await flush()
-    assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl], ['GET', requestUrl]])
+    assert.deepEqual(requests(), [...previousRequests, ['GET', requestUrl]])
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
   } finally { context.app.unmount() }
 })
 
-test('查询暂停后保留原编号，换图才允许开启另一项检测', async () => {
+test('提交核对期间保留原编号，换图才允许开启另一项检测', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const context = await mount(async () => {
     throw { isAxiosError: true, response: { status: 504 } }
   }, { query: async () => { throw { isAxiosError: true, code: 'ECONNABORTED', message: 'timeout' } } })
@@ -810,6 +817,8 @@ test('查询暂停后保留原编号，换图才允许开启另一项检测', as
     runtime.create = async payload => completedChange(payload, 5000)
     assert.equal(runtime.requests.length, 2)
     runtime.selectors[1]({ id: 3, image_name: '新影像', capture_date: '2026-09-11' })
+    await flush()
+    t.mock.timers.tick(60_000)
     await flush()
     await context.detect()
     const { request_id: secondId, ...secondInputs } = runtime.requests[2].payload
