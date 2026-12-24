@@ -11,6 +11,7 @@ import {
   formField,
   clickButton,
   mountPage,
+  successes,
   Layout,
   profileAvatar,
   openProfileDialog,
@@ -218,6 +219,36 @@ test('管理员页面已打开时换成普通账号，会重新校验身份并�
   assert.deepEqual(listRequests, ['Bearer admin-token'])
 })
 
+test('管理员切换账号后，旧授权响应不会提示成功或改动当前列表', async context => {
+  const nextAdmin = { ...managingAdmin, id: 23, username: '新的管理员', telNum: '13800000023' }
+  const nextMember = { id: 24, username: '新的普通用户', is_admin: false }
+  const previousPromotion = Promise.withResolvers()
+  const promotions = []
+  const { root, store } = await mountPage(context, RouterView, '/userManagement', config => {
+    const nextSession = config.headers.Authorization === 'Bearer next-token'
+    if (config.url === '/users/info') return nextSession ? nextAdmin : managingAdmin
+    if (config.url === '/users/manage') return nextSession ? [nextMember] : [ordinaryAccount]
+    assert.equal(config.url, '/users/22/promote')
+    promotions.push(config.headers.Authorization)
+    return previousPromotion.promise
+  }, adminSession)
+
+  await setImmediate()
+  await clickButton(root, '升级为管理员')
+  await clickButton(root, '确认升级')
+  await clickButton(root, '确认升级')
+  assert.deepEqual(promotions, ['Bearer admin-token'])
+  store.startSession({ token: 'next-token', userInfo: nextAdmin }, store.sessionVersion)
+  await setImmediate()
+  assert.deepEqual(visibleAccounts(root), [['新的普通用户', '普通用户']])
+  assert.doesNotMatch(textContent(root), /待升级账号/)
+
+  previousPromotion.resolve(null)
+  await setImmediate()
+  assert.deepEqual(visibleAccounts(root), [['新的普通用户', '普通用户']])
+  assert.deepEqual(successes, [])
+})
+
 async function selectRole(root, label) {
   const option = find(root, node => node.tag === 'label' && textContent(node).trim() === label)
   find(option, node => node.type === 'radio').listeners.change()
@@ -278,6 +309,7 @@ test('取消或关闭升级确认不提交，确认后刷新列表并保留唯�
   const findDialog = () => [...descendants(root)].find(node => node.tag === 'el-dialog')
   await clickButton(root, '升级为管理员')
   assert.match(textContent(findDialog()), /确定允许“待升级账号”管理模型，并给其他用户开通同样的权限吗？/)
+  assert.match(textContent(findDialog()), /取消后返回用户列表/)
   await clickButton(findDialog(), '取消')
   assert.equal(findDialog(), undefined)
   assert.deepEqual(promotions, [])

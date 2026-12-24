@@ -252,6 +252,42 @@ test('数据管理影像变更后按当前关键词和页码重查', async () =>
   }
 })
 
+test('影像搜索保留超长原文，修正到 100 个字符可查询，清空恢复全部', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const queries = []
+  respond = async config => {
+    if (config.params.pageSize === 10) queries.push(config.params)
+    return reply(config, page(config.params, []))
+  }
+  const { app, root } = mount({ management: true })
+  try {
+    await settle()
+    const input = descendants(root, 'ElInput')[0]
+    const type = value => {
+      input['onUpdate:modelValue'](value)
+      input.onInput(value)
+    }
+    assert.match(descendants(root, 'p').map(node => node.text).join(' '), /搜索影像名称，最多 100 个字符/)
+    const oversize = '🌏'.repeat(101)
+    type(oversize)
+    context.mock.timers.tick(400)
+    await settle()
+    assert.equal(input.modelValue, oversize)
+    assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, /请将搜索词缩短到 100 个字符以内/)
+    assert.equal(queries.length, 1)
+    const limit = '🌏'.repeat(100)
+    type(` ${limit} `)
+    context.mock.timers.tick(400)
+    await settle()
+    assert.deepEqual(queries.at(-1), { page: 1, pageSize: 10, keyword: limit })
+    assert.equal(descendants(root, 'p').some(node => node.role === 'alert'), false)
+    type('')
+    context.mock.timers.tick(400)
+    await settle()
+    assert.deepEqual(queries.at(-1), { page: 1, pageSize: 10 })
+  } finally { app.unmount() }
+})
+
 test('切换账号后旧读取和旧写入回包不能覆盖新列表或触发重查', async () => {
   const oldRead = Promise.withResolvers()
   const oldWrite = Promise.withResolvers()

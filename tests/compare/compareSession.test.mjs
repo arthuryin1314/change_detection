@@ -164,17 +164,28 @@ test('影像图层加载失败保留选中项，重试或换图后忽略旧图�
   session.selectImage('left', image)
 
   const source = map.layers[0].getSource()
+  assert.equal(session.view.value.left.layerLoading, true)
+  assert.equal(session.view.value.right.layerLoading, false)
   source.dispatchEvent('tileloaderror')
   source.dispatchEvent('tileloaderror')
   assert.match(session.view.value.left.layerError, /影像暂时无法显示.*重试/)
   assert.equal(session.view.value.left.selectedImage, image)
   assert.equal(session.view.value.right.layerError, null)
+  assert.equal(session.view.value.left.layerLoading, false)
 
   session.retryLayer('left')
+  const retrySource = map.layers[0].getSource()
+  session.retryLayer('left')
   source.dispatchEvent('tileloaderror')
+  source.dispatchEvent('tileloadend')
   assert.equal(session.view.value.left.layerError, null)
+  assert.equal(session.view.value.left.layerLoading, true)
   assert.equal(session.view.value.left.selectedImage, image)
-  assert.notEqual(map.layers[0].getSource(), source)
+  assert.notEqual(retrySource, source)
+  assert.equal(map.layers[0].getSource(), retrySource)
+
+  retrySource.dispatchEvent('tileloadend')
+  assert.equal(session.view.value.left.layerLoading, false)
 })
 
 test('地图重新挂载后会恢复该侧已选影像图层', () => {

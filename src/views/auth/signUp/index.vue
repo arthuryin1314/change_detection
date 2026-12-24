@@ -2,14 +2,17 @@
 import { ref } from 'vue'
 import { Avatar, Key, Back, Cellphone } from '@element-plus/icons-vue'
 import { register, sendRegistrationSms } from '@/api/auth/authentication'
+import AccountFieldHint from '@/components/auth/AccountFieldHint.vue'
 import PasswordHint from '@/components/auth/PasswordHint.vue'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { RegisterPayload } from '@/types/auth/authentication'
 import { newPasswordRules } from '@/utils/auth/passwordRules'
-import { phoneFormatRule } from '@/utils/auth/phoneRules'
+import { phoneFormatHint, phoneFormatRule, smsCodeHint } from '@/utils/auth/phoneRules'
+import { normalizeUsername, usernameHint, usernameRules } from '@/utils/auth/usernameRules'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
+import { useAccountFieldError } from '@/composables/auth/useAccountFieldError'
 import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 
 interface SignUpForm extends Omit<RegisterPayload, 'request_id' | 'code'> {
@@ -29,17 +32,15 @@ const signForm = ref<FormInstance>()
 const phone = () => form.value.telNum
 const session = () => usersStore.sessionVersion
 const { submitting, run, invalidate } = useAuthSubmit(phone, session)
+const { fieldError, showFieldError, clearFieldError } = useAccountFieldError(() => form.value, ['name', 'telNum', 'password'])
 const { code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send, validateCode, showError, cancelSend } =
-  usePhoneSms(phone, sendRegistrationSms, session)
+  usePhoneSms(phone, sendRegistrationSms, session, showFieldError)
 const { leaving, leave } = useAuthPageNavigation(() => {
   invalidate()
   cancelSend()
 })
 const rules: FormRules<SignUpForm> = {
-  name: [
-    { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 2, max: 10, message: '用户名长度应为 2～10 个字符', trigger: 'blur' }
-  ],
+  name: usernameRules,
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
     phoneFormatRule,
@@ -57,13 +58,15 @@ const rules: FormRules<SignUpForm> = {
   ]
 }
 async function sendCode() {
-  if (submitting.value || leaving.value) return
+  if (submitting.value || leaving.value || sendDisabled.value) return
+  clearFieldError()
   await send(() => signForm.value?.validateField('telNum', () => {}))
 }
 //注册按钮功能
 async function btnOk() {
   if (sending.value || leaving.value) return
   await run(async isCurrent => {
+    clearFieldError()
     const sessionVersion = usersStore.sessionVersion
     const valid = await signForm.value?.validate(() => {})
     if (!isCurrent()) return
@@ -83,7 +86,7 @@ async function btnOk() {
       }
       if (!isCurrent()) return
     }
-    const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
+    const auth = await register({ name: normalizeUsername(name), telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
       if (isCurrent()) {
         showError(cause, 'submit', '注册失败，请再点“注册完成”提交', '暂时无法确认账号是否已注册。请先用填写的手机号和密码登录。')
       }
@@ -110,7 +113,7 @@ async function btnOk() {
           class="back-btn"
           @click="leave('/login')"
         >
-          返回
+          返回登录
         </el-button>
         <h2 class="form-title">
           用户注册
@@ -121,15 +124,21 @@ async function btnOk() {
           :model="form"
           :rules="rules"
           :disabled="submitting || leaving"
+          label-position="top"
+          @submit.prevent="btnOk"
         >
           <el-form-item
             class="form-item-wrap"
+            label="用户名"
             prop="name"
+            :error="fieldError('name')"
+            inline-message
           >
             <el-input
               v-model="form.name"
               class="form-item"
               placeholder="请输入用户名"
+              aria-describedby="signup-name-hint"
             >
               <template #prefix>
                 <el-icon>
@@ -137,16 +146,24 @@ async function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <AccountFieldHint id="signup-name-hint">
+              {{ usernameHint }}
+            </AccountFieldHint>
           </el-form-item>
           <el-form-item
             class="form-item-wrap"
+            label="登录手机号"
             prop="telNum"
+            :error="fieldError('telNum')"
+            inline-message
           >
             <el-input
               v-model="form.telNum"
               class="form-item"
               placeholder="请输入手机号"
               type="tel"
+              autocomplete="tel"
+              aria-describedby="signup-phone-hint"
             >
               <template #prefix>
                 <el-icon>
@@ -154,15 +171,22 @@ async function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <AccountFieldHint id="signup-phone-hint">
+              {{ phoneFormatHint }}
+            </AccountFieldHint>
           </el-form-item>
-          <el-form-item class="form-item-wrap">
+          <el-form-item
+            class="form-item-wrap"
+            label="短信验证码"
+            required
+          >
             <div class="sms-controls">
               <el-input
                 v-model="code"
                 class="sms-code-input"
                 aria-label="短信验证码"
                 :aria-invalid="Boolean(codeError)"
-                aria-describedby="signup-sms-status signup-sms-error"
+                aria-describedby="signup-code-hint signup-sms-status signup-sms-error"
                 placeholder="请输入验证码"
                 inputmode="numeric"
                 autocomplete="one-time-code"
@@ -176,6 +200,9 @@ async function btnOk() {
                 {{ sendLabel }}
               </el-button>
             </div>
+            <AccountFieldHint id="signup-code-hint">
+              {{ smsCodeHint }}
+            </AccountFieldHint>
             <p
               v-if="receipt"
               id="signup-sms-status"
@@ -195,7 +222,9 @@ async function btnOk() {
           </el-form-item>
           <el-form-item
             class="form-item-wrap"
+            label="密码"
             prop="password"
+            :error="fieldError('password')"
             inline-message
           >
             <el-input
@@ -204,6 +233,7 @@ async function btnOk() {
               placeholder="请输入密码"
               aria-describedby="signup-password-hint"
               type="password"
+              autocomplete="new-password"
               show-password
             >
               <template #prefix>
@@ -216,13 +246,17 @@ async function btnOk() {
           </el-form-item>
           <el-form-item
             class="form-item-wrap"
+            label="确认密码"
             prop="confirmPassword"
+            inline-message
           >
             <el-input
               v-model="form.confirmPassword"
               class="form-item"
               placeholder="请再次输入密码"
               type="password"
+              autocomplete="new-password"
+              aria-describedby="signup-confirm-password-hint"
               show-password
             >
               <template #prefix>
@@ -231,9 +265,12 @@ async function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <AccountFieldHint id="signup-confirm-password-hint">
+              须与填写的密码相同。
+            </AccountFieldHint>
           </el-form-item>
           <el-form-item
-            label="注册身份"
+            label="注册身份（默认普通用户）"
             prop="is_admin"
           >
             <el-radio-group v-model="form.is_admin">
@@ -245,13 +282,20 @@ async function btnOk() {
               </el-radio>
             </el-radio-group>
           </el-form-item>
+          <AccountFieldHint id="signup-result-hint">
+            <template v-if="form.is_admin">
+              管理员可管理模型，并为其他用户开通管理员权限。
+            </template>
+            注册成功后将自动登录并进入影像数据管理。
+          </AccountFieldHint>
           <div class="action-row single-action-row">
             <el-button
               type="primary"
               :loading="submitting"
               :disabled="sending"
               class="action-btn"
-              @click="btnOk()"
+              aria-describedby="signup-result-hint"
+              native-type="submit"
             >
               注册完成
             </el-button>
@@ -374,7 +418,7 @@ async function btnOk() {
 }
 
 .back-btn {
-  width: 84px;
+  align-self: flex-start;
 }
 
 @media (max-width: 992px) {

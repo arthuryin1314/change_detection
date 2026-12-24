@@ -3,13 +3,15 @@ import { ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { Key, Cellphone } from '@element-plus/icons-vue'
 import { login } from '@/api/auth/authentication'
+import AccountFieldHint from '@/components/auth/AccountFieldHint.vue'
+import { useAccountFieldError } from '@/composables/auth/useAccountFieldError'
 import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/auth/authentication'
-import { loginPasswordRules } from '@/utils/auth/passwordRules'
-import { phoneFormatRule } from '@/utils/auth/phoneRules'
+import { loginPasswordRules, passwordLengthHint } from '@/utils/auth/passwordRules'
+import { phoneFormatHint, phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/utils/auth/phonePrefill'
 import { getRequestError } from '@/utils/http/apiError'
 import { invalidLoginResponseMessage } from '@/utils/auth/sessionResponse'
@@ -29,6 +31,7 @@ const rules: FormRules<LoginPayload> = {
   password: loginPasswordRules,
 }
 const { submitting, run, invalidate } = useAuthSubmit(() => form.value.telNum, () => usersStore.sessionVersion)
+const { fieldError, showFieldError, clearFieldError } = useAccountFieldError(() => form.value, ['telNum', 'password'])
 const { leaving, leave } = useAuthPageNavigation(invalidate)
 
 function forgotPassword() {
@@ -40,6 +43,7 @@ function forgotPassword() {
 async function btnOk() {
   if (leaving.value) return
   await run(async isCurrent => {
+    clearFieldError()
     const sessionVersion = usersStore.sessionVersion
     const valid = await loginForm.value?.validate(() => {})
     if (!valid || !isCurrent()) return
@@ -47,7 +51,7 @@ async function btnOk() {
       if (!isAxiosError(error)) throw error
       if (isCurrent()) {
         const failure = getRequestError(error, '登录失败，请重新登录。')
-        if (failure.notified || failure.kind === 'cancelled') return
+        if (failure.notified || failure.kind === 'cancelled' || showFieldError(failure.data?.field, failure.message)) return
         if (failure.kind === 'network') {
           ElMessage.error('暂时无法登录，请检查网络后重新登录。')
         } else if (failure.kind === 'invalid-response' && error.response === undefined) {
@@ -84,15 +88,23 @@ async function btnOk() {
           class="login-form"
           :model="form"
           :rules="rules"
+          label-position="top"
+          @submit.prevent="btnOk"
         >
           <el-form-item
             class="form-item-wrap"
+            label="登录手机号"
             prop="telNum"
+            :error="fieldError('telNum')"
+            inline-message
           >
             <el-input
               v-model="form.telNum"
               class="form-item"
               placeholder="请输入手机号"
+              type="tel"
+              autocomplete="username"
+              aria-describedby="login-phone-hint"
             >
               <template #prefix>
                 <el-icon>
@@ -100,17 +112,26 @@ async function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <AccountFieldHint id="login-phone-hint">
+              {{ phoneFormatHint }}
+            </AccountFieldHint>
           </el-form-item>
 
           <el-form-item
             class="form-item-wrap"
+            label="密码"
             prop="password"
+            :error="fieldError('password')"
+            inline-message
           >
             <el-input
               v-model="form.password"
               class="form-item"
               placeholder="请输入密码"
               type="password"
+              autocomplete="current-password"
+              aria-describedby="login-password-hint"
+              :disabled="submitting || leaving"
               show-password
             >
               <template #prefix>
@@ -119,6 +140,9 @@ async function btnOk() {
                 </el-icon>
               </template>
             </el-input>
+            <AccountFieldHint id="login-password-hint">
+              {{ passwordLengthHint }}旧密码超出此范围时，可点“忘记密码？”用已验证的手机号重设。
+            </AccountFieldHint>
           </el-form-item>
           <el-button
             class="forgot-password"
@@ -134,7 +158,7 @@ async function btnOk() {
               class="action-btn"
               :loading="submitting"
               :disabled="leaving"
-              @click="btnOk"
+              native-type="submit"
             >
               登录
             </el-button>

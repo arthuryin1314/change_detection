@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { createPinia } from 'pinia'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import View from 'ol/View.js'
+import { createTestRouter } from '../support/router.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
@@ -82,6 +83,7 @@ async function mount() {
   const app = renderer.createApp(Page)
   const pinia = createPinia()
   app.use(pinia)
+  app.use(createTestRouter([{ path: '/database', component: { render: () => null } }]))
   for (const name of ['el-button', 'el-switch', 'el-radio-group', 'el-radio', 'el-divider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -96,6 +98,12 @@ async function mount() {
   }
 }
 const image = { id: 1, image_name: '影像一', bbox: [100, 30, 102, 31], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
+
+function selectionNames(root) {
+  return descendants(root, node => node.class === 'selection-help' && node.role !== 'status')
+    .map(node => node.text.split(' · ')[0].trim())
+}
+
 function finishFit(map, center, zoom) {
   map.view.setCenter(center)
   map.view.setZoom(zoom)
@@ -123,21 +131,20 @@ test('对比页独立更新已选影像和清除被删除的影像', async () =>
   const catalog = useImageCatalogStore(context.pinia)
   const left = { ...image, id: 5, image_name: '左图旧名' }
   const right = { ...image, id: 2, image_name: '右图原名' }
-  const title = () => descendants(context.root, node => node.tag === 'h1')[0].text
   try {
     selectors[0](left)
     selectors[1](right)
     await nextTick()
-    assert.match(title(), /左图旧名 vs 右图原名/)
+    assert.deepEqual(selectionNames(context.root), ['左图旧名', '右图原名'])
 
     editedImages.set('/images/5', { ...left, image_name: '左图新名' })
     catalog.notify(5, 'updated')
     await setImmediate()
-    assert.match(title(), /左图新名 vs 右图原名/)
+    assert.deepEqual(selectionNames(context.root), ['左图新名', '右图原名'])
 
     catalog.notify(2, 'deleted')
     await nextTick()
-    assert.match(title(), /左图新名 vs 请选择要比对的影像/)
+    assert.deepEqual(selectionNames(context.root), ['左图新名', '点击一行选择影像'])
   } finally {
     editedImages.clear()
     context.app.unmount()
@@ -229,7 +236,6 @@ test('目录编辑的详情未返回时交换，更新跟随影像且只读取�
   const context = await mount()
   const catalog = useImageCatalogStore(context.pinia)
   const pending = Promise.withResolvers()
-  const title = () => descendants(context.root, node => node.tag === 'h1')[0].text
   try {
     selectors[0](image)
     selectors[1]({ ...image, id: 2, image_name: '右图' })
@@ -240,11 +246,11 @@ test('目录编辑的详情未返回时交换，更新跟随影像且只读取�
 
     clickNamedButton(context.root, '交换左右')
     await nextTick()
-    assert.match(title(), /右图 vs 影像一/)
+    assert.deepEqual(selectionNames(context.root), ['右图', '影像一'])
     pending.resolve({ ...image, image_name: '编辑后左图' })
     await setImmediate()
 
-    assert.match(title(), /右图 vs 编辑后左图/)
+    assert.deepEqual(selectionNames(context.root), ['右图', '编辑后左图'])
     assert.deepEqual(detailRequests, ['/images/1'])
     assert.equal(context.left.fits.length, 1)
     assert.equal(context.right.fits.length, 2)
@@ -276,12 +282,16 @@ test('顶部重置对比清空影像后，地图复位回到默认视角', async
   try {
     selectors[0](image)
     finishFit(context.left, [100, 200], 8)
+    selectors[1]({ ...image, id: 2, image_name: '影像二' })
+    await nextTick()
+    assert.deepEqual(selectionNames(context.root), ['影像一', '影像二'])
     clickNamedButton(context.root, '重置对比')
     const center = [...context.left.view.getCenter()]
     const zoom = context.left.view.getZoom()
     context.left.view.setCenter([300, 400])
     context.left.view.setZoom(12)
     await nextTick()
+    assert.deepEqual(selectionNames(context.root), ['点击一行选择影像', '点击一行选择影像'])
     context.resetLeft()
     assert.deepEqual(context.left.view.getCenter(), center)
     assert.equal(context.left.view.getZoom(), zoom)

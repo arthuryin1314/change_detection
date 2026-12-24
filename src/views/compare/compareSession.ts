@@ -24,6 +24,7 @@ export interface CompareSideView {
   map: Map | null
   selectedImage: ImageRecord | null
   layerError: string | null
+  layerLoading: boolean
 }
 
 export interface CompareSessionView {
@@ -64,7 +65,8 @@ type Slot = {
   layer: ShallowRef<TileLayer<TileWMS> | null>
   selectedImage: ShallowRef<ImageRecord | null>
   layerError: ShallowRef<string | null>
-  layerErrorKey?: EventsKey
+  layerLoading: ShallowRef<boolean>
+  layerEvents: EventsKey[]
   revision: number
 }
 
@@ -76,6 +78,8 @@ function createSlot(): Slot {
     layer: shallowRef<TileLayer<TileWMS> | null>(null),
     selectedImage: shallowRef<ImageRecord | null>(null),
     layerError: shallowRef<string | null>(null),
+    layerLoading: shallowRef(false),
+    layerEvents: [],
     revision: 0,
   }
 }
@@ -105,6 +109,7 @@ export function createCompareSession(): CompareSession {
       map: slots.left.map.value,
       selectedImage: slots.left.selectedImage.value,
       layerError: slots.left.layerError.value,
+      layerLoading: slots.left.layerLoading.value,
     },
     right: {
       resetCenter: slots.right.resetCenter.value,
@@ -112,6 +117,7 @@ export function createCompareSession(): CompareSession {
       map: slots.right.map.value,
       selectedImage: slots.right.selectedImage.value,
       layerError: slots.right.layerError.value,
+      layerLoading: slots.right.layerLoading.value,
     },
     comparisonCenter: comparisonCenter.value,
     comparisonZoom: comparisonZoom.value,
@@ -197,27 +203,38 @@ export function createCompareSession(): CompareSession {
   function removeLayer(side: CompareSide): void {
     const slot = slots[side]
     const layer = slot.layer.value
-    if (slot.layerErrorKey !== undefined) unByKey(slot.layerErrorKey)
-    slot.layerErrorKey = undefined
+    unByKey(slot.layerEvents)
+    slot.layerEvents = []
     slot.layerError.value = null
+    slot.layerLoading.value = false
     if (layer === null) return
     const map = slot.map.value
     if (map !== null) map.removeLayer(layer)
     slot.layer.value = null
   }
 
-  function addLayer(slot: Slot, map: Map, layer: TileLayer<TileWMS>): void {
+  function addLayer(slot: Slot, map: Map, layer: TileLayer<TileWMS>, loading = true): void {
     slot.layer.value = layer
-    slot.layerErrorKey = layer.getSource()?.on('tileloaderror', () => {
-      if (slot.layer.value === layer && slot.layerError.value === null) {
-        slot.layerError.value = imageLayerLoadError('重试影像')
-      }
-    })
+    const source = layer.getSource()
+    if (source !== null) {
+      slot.layerLoading.value = loading
+      slot.layerEvents = [
+        source.once('tileloadend', () => {
+          if (slot.layer.value === layer) slot.layerLoading.value = false
+        }),
+        source.on('tileloaderror', () => {
+          if (slot.layer.value !== layer || slot.layerError.value !== null) return
+          slot.layerLoading.value = false
+          slot.layerError.value = imageLayerLoadError('重试影像')
+        }),
+      ]
+    }
     map.addLayer(layer)
   }
 
   function retryLayer(side: CompareSide): void {
     ensureActive()
+    if (slots[side].layerError.value === null) return
     removeLayer(side)
     restoreLayer(side, false)
   }
@@ -390,6 +407,8 @@ export function createCompareSession(): CompareSession {
 
     const leftError = slots.left.layerError.value
     const rightError = slots.right.layerError.value
+    const leftLoading = slots.left.layerLoading.value
+    const rightLoading = slots.right.layerLoading.value
     removeLayer('left')
     removeLayer('right')
 
@@ -402,11 +421,11 @@ export function createCompareSession(): CompareSession {
     slots.left.selectedImage.value = rightImage
     slots.right.selectedImage.value = leftImage
     if (leftMap !== null && nextLeftLayer !== null) {
-      addLayer(slots.left, leftMap, nextLeftLayer)
+      addLayer(slots.left, leftMap, nextLeftLayer, rightLayer === null || rightLoading)
       slots.left.layerError.value = rightError
     }
     if (rightMap !== null && nextRightLayer !== null) {
-      addLayer(slots.right, rightMap, nextRightLayer)
+      addLayer(slots.right, rightMap, nextRightLayer, leftLayer === null || leftLoading)
       slots.right.layerError.value = leftError
     }
   }

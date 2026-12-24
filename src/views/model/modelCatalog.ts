@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { getModelList } from '@/api/model/catalog'
+import { useUsersStore } from '@/stores/users'
 import type { ModelRecord, ModelType } from '@/types/model/catalog'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 
@@ -13,9 +14,14 @@ export function useModelCatalog() {
   const canManage = shallowRef(false)
   const loading = shallowRef(false)
   const error = shallowRef<string | null>(null)
+  const users = useUsersStore()
+  const sessionVersion = users.sessionVersion
+  let active = true
   let requestSequence = 0
+  const isCurrent = (sequence: number) => active && users.sessionVersion === sessionVersion && sequence === requestSequence
 
   async function refresh(): Promise<void> {
+    if (!isCurrent(requestSequence)) return
     const sequence = ++requestSequence
     loading.value = true
     error.value = null
@@ -24,23 +30,24 @@ export function useModelCatalog() {
         page: page.value, pageSize, keyword: keyword.value,
         ...(modelType.value === null ? {} : { modelType: modelType.value }),
       })
-      if (sequence !== requestSequence) return
+      if (!isCurrent(sequence)) return
       items.value = result.items
       total.value = result.total
       canManage.value = result.can_manage
     } catch (cause) {
-      if (sequence !== requestSequence) return
+      if (!isCurrent(sequence)) return
       items.value = []
       total.value = 0
       canManage.value = false
       error.value = getApiErrorMessage(cause, '读取模型目录失败')
     } finally {
-      if (sequence === requestSequence) loading.value = false
+      if (isCurrent(sequence)) loading.value = false
     }
   }
 
   function search(value: string): void {
-    keyword.value = value.trim()
+    if (loading.value && keyword.value === value && page.value === 1) return
+    keyword.value = value
     page.value = 1
     void refresh()
   }
@@ -57,6 +64,6 @@ export function useModelCatalog() {
   }
 
   onMounted(refresh)
-  onBeforeUnmount(() => { requestSequence += 1 })
+  onBeforeUnmount(() => { active = false })
   return { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage }
 }

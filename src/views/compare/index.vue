@@ -39,6 +39,9 @@ const mode = computed<CompareMode>({
 const modeLabel = computed(() =>
   mode.value === 'twoScreen' ? '双屏比对' : '卷帘比对',
 )
+const modeHelp = computed(() => mode.value === 'twoScreen'
+  ? '并排查看两张影像，开启同步缩放可一起移动和缩放。'
+  : '拖动地图上的分隔线对照两张影像，点击表格可随时换图。')
 const syncEnabled = computed({
   get: () => sessionView.value.syncEnabled,
   set: (enabled: boolean) => {
@@ -70,10 +73,6 @@ function selectedImageId(side: CompareSide): number | null {
   return sessionView.value[side].selectedImage?.id ?? null
 }
 
-function imageTitle(image: ImageRecord | null): string {
-  return image === null ? '请选择要比对的影像' : image.image_name
-}
-
 function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
   try {
     session.selectImage(side, image)
@@ -93,6 +92,7 @@ const acceptSelection = useImageCatalogSelection(
 )
 
 function selectImage(side: CompareSide, image: ImageRecord): void {
+  if (sessionView.value[side].selectedImage === image) return
   handleImageSelected(side, image)
   acceptSelection(image)
 }
@@ -153,6 +153,7 @@ onBeforeUnmount(() => {
         <el-switch
           v-model="syncEnabled"
           inline-prompt
+          aria-label="同步缩放"
           :disabled="mode === 'wipe'"
         />
         <el-radio-group v-model="mode">
@@ -171,8 +172,7 @@ onBeforeUnmount(() => {
         </el-radio-group>
       </div>
       <h1 class="header-title">
-        {{ modeLabel }}:{{ imageTitle(sessionView.left.selectedImage) }} vs
-        {{ imageTitle(sessionView.right.selectedImage) }}
+        {{ modeLabel }}
       </h1>
       <div class="header-actions">
         <el-button @click="session.reset">
@@ -183,6 +183,12 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
     </div>
+  </div>
+  <div class="compare-help">
+    <p>左右各选一张影像。{{ modeHelp }} 重置会清空两侧选择。</p>
+    <RouterLink to="/database">
+      返回影像仓库
+    </RouterLink>
   </div>
   <div
     v-for="side in (['left', 'right'] as const)"
@@ -224,8 +230,18 @@ onBeforeUnmount(() => {
       />
       <div class="table-panel">
         <div class="table-panel-title">
-          表格A（左图）
+          左侧影像
         </div>
+        <p class="selection-help">
+          {{ sessionView.left.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米
+        </p>
+        <p
+          v-if="sessionView.left.layerLoading"
+          class="selection-help"
+          role="status"
+        >
+          正在加载左图…
+        </p>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('left')"
           @select="(image) => selectImage('left', image)"
@@ -237,10 +253,7 @@ onBeforeUnmount(() => {
       class="map-divider"
       direction="vertical"
     />
-    <div
-      class="right"
-      :style="mode === 'wipe' ? { clipPath: `inset(0 0 0 ${100 - sessionView.wipeRatio}%)` } : undefined"
-    >
+    <div class="right">
       <MapTools
         v-show="mode === 'twoScreen'"
         :map-instance="sessionView.right.map"
@@ -249,6 +262,7 @@ onBeforeUnmount(() => {
       />
       <BaseOlMap
         class="compare-map"
+        :style="mode === 'wipe' ? { clipPath: `inset(0 0 0 ${100 - sessionView.wipeRatio}%)` } : undefined"
         scene="compareRight"
         :initial-center="DEFAULT_CENTER"
         :initial-zoom="DEFAULT_ZOOM"
@@ -260,8 +274,18 @@ onBeforeUnmount(() => {
         :class="{ 'table-panel-right': mode === 'wipe' }"
       >
         <div class="table-panel-title">
-          表格B（右图）
+          右侧影像
         </div>
+        <p class="selection-help">
+          {{ sessionView.right.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米
+        </p>
+        <p
+          v-if="sessionView.right.layerLoading"
+          class="selection-help"
+          role="status"
+        >
+          正在加载右图…
+        </p>
         <ImageSelectionTable
           :selected-image-id="selectedImageId('right')"
           @select="(image) => selectImage('right', image)"
@@ -284,6 +308,19 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .compare-error { padding: 4px 16px; color: var(--el-color-danger); }
+.compare-help {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+    padding: 8px 16px;
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+}
+.compare-help p { margin: 0; }
+.compare-help a { color: var(--el-color-primary); }
+.selection-help { margin: 0 0 8px; color: var(--el-text-color-secondary); font-size: 13px; }
 .header {
     display: flex;
     align-items: center;
@@ -338,7 +375,8 @@ onBeforeUnmount(() => {
 
 .main {
     display: flex;
-    height: calc(100vh - 50px);
+    height: calc(100vh - 158px);
+    min-height: 400px;
     gap: 0;
     position: relative;
 }
@@ -375,6 +413,12 @@ onBeforeUnmount(() => {
     width: 100%;
     overflow: visible;
     z-index: 2;
+    pointer-events: none;
+}
+
+.main.is-wipe .right .compare-map,
+.main.is-wipe .right .table-panel {
+    pointer-events: auto;
 }
 
 .main.is-wipe .map-divider {
@@ -404,6 +448,11 @@ onBeforeUnmount(() => {
 .table-panel-right {
     left: auto;
     right: 12px;
+}
+
+.is-wipe .table-panel {
+    box-sizing: border-box;
+    max-width: calc(50% - 24px);
 }
 
 .table-panel-title {

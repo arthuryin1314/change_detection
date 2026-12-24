@@ -97,7 +97,7 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
     const payload = JSON.parse(config.data)
     attempts.push(payload)
     if (payload.oldPassword !== legacyPassword) {
-      throw registrationError(config, 400, '当前密码不正确')
+      throw registrationError(config, 400, '当前密码错误', { field: 'oldPassword' })
     }
     if (payload.code !== '012345') {
       throw registrationError(config, 400, '验证码错误，请重新输入', { error_code: 'incorrect_code' })
@@ -115,7 +115,7 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
   const codeField = formField(dialog, '短信验证码')
 
   await fillInput(dialog, formField(dialog, '新手机号'), telNum)
-  await fillInput(dialog, passwordField, 'wrong')
+  await fillInput(dialog, passwordField, 'wrong1')
   await fillInput(dialog, codeField, '999999')
   await clickButton(dialog, '确认更换')
   assert.equal(attempts.length, 0)
@@ -124,14 +124,15 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
   await clickButton(dialog, '获取验证码')
   await fillInput(dialog, codeField, '999999')
   await clickButton(dialog, '确认更换')
-  assert.match(textContent(dialog), /当前密码不正确/)
+  const invalid = find(dialog, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, passwordField))
   assert.equal(find(dialog, codeField).value, '999999')
   assert.deepEqual(store.userInfo, account)
 
   await fillInput(dialog, passwordField, legacyPassword)
   await clickButton(dialog, '确认更换')
   assert.match(textContent(dialog), /验证码错误，请重新输入/)
-  assert.doesNotMatch(textContent(dialog), /当前密码不正确/)
+  assert.doesNotMatch(textContent(dialog), /当前密码错误/)
   assert.equal(find(dialog, codeField).value, '999999')
 
   await fillInput(dialog, codeField, '012345')
@@ -422,7 +423,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
 
   const dialog = await openPasswordDialog(root)
   const newInput = find(dialog, formField(dialog, '新密码'))
-  const hint = find(dialog, node => node.id === newInput['aria-describedby'])
+  const hint = find(dialog, node => newInput['aria-describedby'].split(' ').includes(node.id))
   assert.equal(textContent(hint), newPasswordHint)
 
   for (const [values, invalidField] of [
@@ -430,6 +431,7 @@ test('菜单改密要求原密码、检查新密码长度和确认值，关闭�
     [{ oldPassword: legacyPassword, password: 'Ab1!x' }, '新密码'],
     [{ oldPassword: legacyPassword, password: 'Ab1' + '!'.repeat(18) }, '新密码'],
     [{ oldPassword: legacyPassword, password: 'New!12', confirmPassword: 'New!13' }, '确认新密码'],
+    [{ oldPassword: 'Same!1', password: 'Same!1' }, '新密码'],
   ]) {
     await fillPasswordChange(dialog, values)
     await clickButton(dialog, '确认')
@@ -461,48 +463,38 @@ test('个人菜单改密被服务端拒绝后保留登录和表单，可修正�
     assert.equal(config.headers.Authorization, 'Bearer session-token')
     attempts++
     if (attempts === 1) await pending.promise
-    const { oldPassword, password } = JSON.parse(config.data)
-    if (oldPassword !== currentPassword || password === currentPassword) {
-      const [status, detail] = oldPassword !== currentPassword
-        ? [400, '旧密码错误']
-        : [422, '新密码不能与旧密码相同']
+    const { oldPassword } = JSON.parse(config.data)
+    if (oldPassword !== currentPassword) {
       throw new AxiosError('请求失败', undefined, config, undefined, {
-        status, data: { detail }, headers: {}, config,
+        status: 400, data: { code: 400, message: '原密码不正确', data: { field: 'oldPassword' } }, headers: {}, config,
       })
     }
     return null
   }, session)
 
   const dialog = await openPasswordDialog(root)
-  const invalidAttempts = [
-    ['Wrong!1', newPassword, '旧密码错误'],
-    [currentPassword, currentPassword, '新密码不能与旧密码相同'],
-  ]
-  for (const [oldPassword, password, message] of invalidAttempts) {
-    await fillPasswordChange(dialog, { oldPassword, password })
-    await clickButton(dialog, '确认')
-    const confirm = find(dialog, node => node.tag === 'button' && textContent(node).trim() === '确认')
-    if (attempts === 1) {
-      assert.equal(confirm.disabled, true)
-      await clickButton(dialog, '确认')
-      assert.equal(attempts, 1)
-      pending.resolve()
-      await setImmediate()
-    }
-    assert.equal(confirm.disabled, false)
-    assert.equal(errors.at(-1), message)
-    assert.equal(passwordDialog(root), dialog)
-    assert.ok(find(dialog, formField(dialog, '原密码')).value === oldPassword)
-    assert.ok(find(dialog, formField(dialog, '新密码')).value === password)
-    assert.equal(router.currentRoute.value.path, '/')
-    assert.deepEqual({ token: store.token, userInfo: store.userInfo }, session)
-    assert.deepEqual(JSON.parse(storage.get('users')), session)
-  }
+  await fillPasswordChange(dialog, { oldPassword: 'Wrong!1', password: newPassword })
+  await clickButton(dialog, '确认')
+  const confirm = find(dialog, node => node.tag === 'button' && textContent(node).trim() === '确认')
+  assert.equal(confirm.disabled, true)
+  await clickButton(dialog, '确认')
+  assert.equal(attempts, 1)
+  pending.resolve()
+  await setImmediate()
+  assert.equal(confirm.disabled, false)
+  const invalid = find(dialog, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, formField(dialog, '原密码')))
+  assert.equal(passwordDialog(root), dialog)
+  assert.equal(find(dialog, formField(dialog, '原密码')).value, 'Wrong!1')
+  assert.equal(find(dialog, formField(dialog, '新密码')).value, newPassword)
+  assert.equal(router.currentRoute.value.path, '/')
+  assert.deepEqual({ token: store.token, userInfo: store.userInfo }, session)
+  assert.deepEqual(JSON.parse(storage.get('users')), session)
 
   await fillPasswordChange(dialog, { oldPassword: currentPassword, password: newPassword })
   await clickButton(dialog, '确认')
-  assert.equal(attempts, 3)
-  assert.equal(errors.length, 2)
+  assert.equal(attempts, 2)
+  assert.deepEqual(errors, [])
   assert.equal(router.currentRoute.value.path, '/login')
 })
 
@@ -581,6 +573,31 @@ test('旧会话补全管理员身份和已验证状态，改名后采用服务�
     updatedAccount.telNum,
   ])
   assert.match(textContent(reopened), /未验证/)
+})
+
+test('修改个人资料会标出过长用户名，修正后提交去除首尾空格的名字', async context => {
+  const account = { id: 8, username: '原名', telNum: '13800000002', is_admin: false, phone_verified: false }
+  const updates = []
+  const { root, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return account
+    updates.push(JSON.parse(config.data))
+    return { ...account, ...updates.at(-1) }
+  }, { token: 'session-token', userInfo: account })
+  await setImmediate()
+
+  const dialog = await openProfileDialog(root)
+  const username = formField(dialog, '用户名')
+  await fillInput(dialog, username, '图'.repeat(51))
+  await clickButton(dialog, '确认')
+  assert.deepEqual(updates, [])
+  const invalid = find(dialog, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, username))
+
+  await fillInput(dialog, username, ' 图 ')
+  assert.match(textContent(dialog), /1～50 个字符/)
+  await clickButton(dialog, '确认')
+  assert.deepEqual(updates, [{ username: '图' }])
+  assert.equal(store.userInfo.username, '图')
 })
 
 test('资料提交防重，保存失败可重试，改密和资料各自清理自己的草稿', async context => {

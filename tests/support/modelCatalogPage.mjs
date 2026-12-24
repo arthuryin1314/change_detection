@@ -49,6 +49,7 @@ const server = await createTestServer({
   }],
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/model/index.vue')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const catalogRows = [
   { id: 15, model_name: '土地 A', model_type: 'land-cover', description: '土地分类', tags: ['RGB'],
     production_version_id: 20, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [],
@@ -90,8 +91,10 @@ async function mount(admin = false) {
     return { model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
   }
   const root = { children: [] }
-  const app = renderer.createApp(Page)
-  app.use(createPinia())
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  const app = renderer.createApp(defineComponent({ setup: () => () => h(Page, { key: users.sessionVersion }) }))
+  app.use(pinia)
   for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : [],
@@ -118,7 +121,7 @@ async function mount(admin = false) {
   })
   app.mount(root)
   await flush()
-  return { app, root }
+  return { app, root, users }
 }
 test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
 

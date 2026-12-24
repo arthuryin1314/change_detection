@@ -13,7 +13,8 @@ interface SmsErrorPayload extends ApiErrorPayload {
 export function usePhoneSms(
   phone: () => string,
   sendSms: (phone: string) => Promise<SmsRequestResult>,
-  session?: () => number,
+  session: () => number,
+  showFieldError: (field: string | undefined, message: string) => boolean,
 ) {
   const code = shallowRef('')
   const receipt = shallowRef<SmsRequestResult>()
@@ -59,7 +60,7 @@ export function usePhoneSms(
     stopCountdown()
   }
 
-  watch(() => [phone(), session?.()], reset, { flush: 'sync' })
+  watch(() => [phone(), session()], reset, { flush: 'sync' })
   watch(code, () => { codeError.value = '' }, { flush: 'sync' })
   onScopeDispose(reset)
 
@@ -94,7 +95,7 @@ export function usePhoneSms(
     if (errorCode === 'reapply' || (action === 'send' && errorCode !== 'wait')) clearReceipt()
     if (errorCode === 'incorrect_code') {
       codeError.value = message
-    } else {
+    } else if (!showFieldError(failure.data?.field, message)) {
       requestError.value = { message, onlyWhileWaiting: errorCode === 'wait' }
     }
   }

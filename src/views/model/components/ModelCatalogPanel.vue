@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue'
+import { onDeactivated, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { deleteModel } from '@/api/model/catalog'
@@ -99,6 +99,8 @@ async function saved(): Promise<void> {
   editingModel.value = null
   await refresh()
 }
+
+onDeactivated(() => { editingModel.value = null })
 </script>
 
 <template>
@@ -185,6 +187,7 @@ async function saved(): Promise<void> {
   />
   <ModelMetadataDialog
     v-if="editingModel !== null"
+    :key="editingModel.id"
     :model="editingModel"
     @close="editingModel = null"
     @saved="saved"

@@ -23,6 +23,32 @@ async function fillSignUp(root, { name, telNum, password, confirmPassword = pass
   await fillInput(root, node => node.placeholder === '请再次输入密码', confirmPassword)
 }
 
+test('注册在填完后仍显示用户名限制，可以修正并提交去除首尾空格的 50 字符用户名', async context => {
+  const telNum = '13800000001'
+  const name = '图'.repeat(49) + '🌏'
+  const requests = []
+  const { root } = await mountPage(context, SignUp, '/signup', config => {
+    if (config.url === '/users/register/sms') {
+      return { request_id: 'signup-code', masked_phone: '138****0001', sign: '测试签名', retry_after: 0 }
+    }
+    requests.push(JSON.parse(config.data))
+    return { token: 'register-token', userInfo: { id: 7, username: name, telNum, is_admin: false, phone_verified: true } }
+  })
+
+  await fillSignUp(root, { name: name + '甲', telNum, password })
+  await clickButton(root, '获取验证码')
+  await fillRegistrationCode(root, '123456')
+  await clickButton(root, '注册完成')
+  assert.deepEqual(requests, [])
+  const invalid = find(root, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, node => node.tag === 'input' && node.placeholder === '请输入用户名'))
+
+  await fillInput(root, node => node.placeholder === '请输入用户名', ' ' + name + ' ')
+  assert.match(textContent(root), /1～50 个字符/)
+  await clickButton(root, '注册完成')
+  assert.deepEqual(requests, [{ name, telNum, password, is_admin: false, request_id: 'signup-code', code: '123456' }])
+})
+
 test('注册发码校验手机号，显示响应中的脱敏号码和签名，并按服务端时间恢复重发', async context => {
   context.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const requests = []

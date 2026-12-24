@@ -22,6 +22,10 @@ const imageNumber = computed(() => totalCount.value)
 const pageForm = ref({ page: 1, pageSize: 10 })
 const searchQuery = ref('')
 const activeSearchKeyword = ref('')
+const keywordLimit = 100
+const keywordTooLong = computed(() => [...searchQuery.value.trim()].length > keywordLimit)
+const loading = ref(false)
+const loadFailed = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let refreshSequence = 0
 const users = useUsersStore()
@@ -32,6 +36,8 @@ const isCurrent = () => active && users.sessionVersion === sessionVersion
 async function refresh(): Promise<boolean> {
   if (!isCurrent()) return false
   const sequence = ++refreshSequence
+  loading.value = true
+  loadFailed.value = false
   try {
     const page = await queryImages({
       page: pageForm.value.page,
@@ -43,8 +49,10 @@ async function refresh(): Promise<boolean> {
     totalCount.value = page.total
     return true
   } catch (error) {
-    if (isCurrent() && sequence === refreshSequence && !isCancel(error)) console.error(error)
+    if (isCurrent() && sequence === refreshSequence && !isCancel(error)) loadFailed.value = true
     return false
+  } finally {
+    if (isCurrent() && sequence === refreshSequence) loading.value = false
   }
 }
 
@@ -56,10 +64,15 @@ function getFileNameFromPath(path: string | null | undefined = ''): string {
 
 function searchImage(value: string): void {
   if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(async () => {
-    activeSearchKeyword.value = String(value || '').trim()
+  searchTimer = null
+  const keyword = value.trim()
+  if ([...keyword].length > keywordLimit) return
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    if (!isCurrent() || (loading.value && keyword === activeSearchKeyword.value && pageForm.value.page === 1)) return
+    activeSearchKeyword.value = keyword
     pageForm.value.page = 1
-    await refresh()
+    void refresh()
   }, 400)
 }
 
@@ -112,7 +125,11 @@ onBeforeUnmount(() => {
           v-model="searchQuery"
           class="search-input"
           :prefix-icon="Search"
+          aria-label="搜索影像名称"
+          aria-describedby="image-search-help"
+          :aria-invalid="keywordTooLong"
           placeholder="搜索影像名称"
+          clearable
           @input="searchImage"
         />
         <div class="toolbar-actions">
@@ -125,6 +142,19 @@ onBeforeUnmount(() => {
           </el-button>
         </div>
       </div>
+      <p
+        id="image-search-help"
+        class="search-help"
+      >
+        搜索影像名称，最多 {{ keywordLimit }} 个字符，例如“南通湿地”。清空可查看全部影像。
+      </p>
+      <p
+        v-if="keywordTooLong"
+        role="alert"
+        class="search-error"
+      >
+        请将搜索词缩短到 {{ keywordLimit }} 个字符以内，当前仍显示上次查询结果。
+      </p>
     </el-card>
 
     <el-card
@@ -139,11 +169,26 @@ onBeforeUnmount(() => {
           </el-tag>
         </div>
       </template>
+      <p
+        v-if="loading"
+        role="status"
+        class="search-help"
+      >
+        正在查询影像…
+      </p>
+      <el-button
+        v-if="loadFailed"
+        link
+        @click="refresh"
+      >
+        重试查询影像
+      </el-button>
       <el-table
         :data="tableData"
         class="asset-table"
         table-layout="fixed"
         style="width: 100%"
+        :empty-text="activeSearchKeyword ? '没有匹配的影像，可以修改或清空搜索词' : '暂无影像'"
       >
         <el-table-column
           prop="image_name"
@@ -259,6 +304,14 @@ onBeforeUnmount(() => {
 .search-input {
   max-width: 520px;
 }
+
+.search-help, .search-error {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.search-help { color: var(--el-text-color-secondary); }
+.search-error { color: var(--el-color-danger); }
 
 .toolbar-actions {
   margin-left: auto;

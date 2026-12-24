@@ -45,6 +45,7 @@ const mapInstance = shallowRef<Map | null>(null)
 const mapViews = useMapViewStore()
 const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
 const layerError = shallowRef<string | null>(null)
+const layerLoading = shallowRef(false)
 const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
@@ -52,16 +53,17 @@ const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
 
 let dialogOpened = false
 let fitRevision = 0
-let layerErrorKey: EventsKey | undefined
+let layerEvents: EventsKey[] = []
 
 function previewViewKey(image: ImageRecord): string {
   return `${image.id}:${image.bbox?.join(',') ?? ''}`
 }
 
 function removePreviewLayer(): void {
-  if (layerErrorKey !== undefined) unByKey(layerErrorKey)
-  layerErrorKey = undefined
+  unByKey(layerEvents)
+  layerEvents = []
   layerError.value = null
+  layerLoading.value = false
   if (mapInstance.value && wmsLayer.value) mapInstance.value.removeLayer(wmsLayer.value)
   wmsLayer.value = null
 }
@@ -84,17 +86,22 @@ function loadPreviewLayer(image: ImageRecord): void {
   })
   const layer = new TileLayer({ source, opacity: 0.8 })
   wmsLayer.value = layer
-  layerErrorKey = source.on('tileloaderror', () => {
-    if (wmsLayer.value === layer && props.modelValue && props.image === image && layerError.value === null) {
+  layerLoading.value = true
+  const isCurrent = () => wmsLayer.value === layer && props.modelValue && props.image === image
+  layerEvents = [
+    source.once('tileloadend', () => { if (isCurrent()) layerLoading.value = false }),
+    source.on('tileloaderror', () => {
+      if (!isCurrent() || layerError.value !== null) return
+      layerLoading.value = false
       layerError.value = imageLayerLoadError('重试预览')
-    }
-  })
+    }),
+  ]
   map.addLayer(layer)
   if (dialogOpened) fitPreview(image)
 }
 
 function retryPreview(): void {
-  if (props.image !== null) loadPreviewLayer(props.image)
+  if (layerError.value !== null && props.image !== null) loadPreviewLayer(props.image)
 }
 
 function fitPreview(image: ImageRecord): void {
@@ -182,6 +189,17 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
     @opened="handleOpened"
     @close="handleClose"
   >
+    <p
+      v-if="image !== null"
+      class="preview-identity"
+    >
+      {{ image.image_name }}<template v-if="image.resolution !== null">
+        · 分辨率 {{ image.resolution }} 米
+      </template>
+    </p>
+    <p class="preview-help">
+      拖动地图查看位置，用右侧按钮缩放或恢复全图。关闭预览可返回原页面。
+    </p>
     <div
       v-loading="loading"
       class="preview-map-wrap"
@@ -199,6 +217,13 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
         @ready="handleMapReady"
         @destroyed="handleMapDestroyed"
       />
+      <p
+        v-if="layerLoading || loading"
+        role="status"
+        class="preview-status"
+      >
+        正在加载影像…
+      </p>
       <div
         v-if="error !== null || layerError !== null"
         class="preview-error"
@@ -219,10 +244,26 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
         </el-alert>
       </div>
     </div>
+    <template #footer>
+      <el-button @click="visible = false">
+        关闭预览
+      </el-button>
+    </template>
   </el-dialog>
 </template>
 
 <style scoped>
+.preview-identity { margin: 0; font-weight: 600; }
+.preview-help { margin: 6px 0 12px; color: var(--el-text-color-secondary); }
+.preview-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--el-bg-color);
+}
 .preview-map-wrap {
   position: relative;
   width: 100%;

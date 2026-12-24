@@ -255,14 +255,14 @@ async function mountPage(context, page, path, adapter, storedSession, additional
 
 const password = 'test!pass9+#'
 
-const legacyPassword = ' ' + 'legacy!'.repeat(4) + ' '
+const legacyPassword = ' legacy! '
 
 function registrationError(config, status, message, data) {
   const response = { status, data: { code: status, message, data }, config }
   return new AxiosError(message, undefined, config, undefined, response)
 }
 
-const newPasswordHint = '6～20 位，须包含英文字母和数字，字母大小写均可。'
+const newPasswordHint = '6～20 位，须包含英文字母和数字，可以使用特殊字符。'
 
 export {
   descendants,

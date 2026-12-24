@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
 test('删除需确认；取消不发请求，成功删除后刷新目录', async () => {
@@ -208,6 +209,47 @@ test('管理员仅编辑名称、描述和标签，保存成功后刷新目录',
   } finally { app.unmount() }
 })
 
+test('模型资料先显示填写限制，定位错误并用原输入完成一次保存', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '编辑').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(textOf(dialog), /去掉首尾空格后 2～40 个字符/)
+    assert.match(textOf(dialog), /选填，最多 200 个字符/)
+    assert.match(textOf(dialog), /最多 20 个，每个 1～40 个字符/)
+    assert.match(textOf(dialog), /保存后更新模型仓库中的资料/)
+    const [name, description, tags] = nodes(dialog).filter(node => node.tag === 'el-input')
+    assert.ok([name, description].every(node => node.maxlength === undefined))
+    name['onUpdate:modelValue'](' 🛰 ')
+    description['onUpdate:modelValue']('🌏'.repeat(200))
+    tags['onUpdate:modelValue']('🛰'.repeat(40))
+    button(root, '保存').onClick()
+    await flush()
+    const nameField = nodes(dialog).find(node => node.tag === 'el-form-item' && node.label === '名称')
+    assert.match(textOf(nameField), /模型名称长度为 2 到 40 个字符/)
+    assert.equal(runtime.updates.length, 0)
+
+    let finishSave
+    const save = runtime.save
+    runtime.save = async (...args) => {
+      await save(...args)
+      await new Promise(resolve => { finishSave = resolve })
+    }
+    nodes(dialog).find(node => node['aria-label'] === '模型名称')['onUpdate:modelValue'](` ${'🛰'.repeat(40)} `)
+    button(root, '保存').onClick()
+    button(root, '保存').onClick()
+    await flush()
+    assert.equal(button(root, '正在保存…').loading, true)
+    assert.deepEqual(runtime.updates, [{ id: 15, payload: {
+      model_name: '🛰'.repeat(40), description: '🌏'.repeat(200), tags: ['🛰'.repeat(40)],
+    } }])
+    finishSave()
+    await flush()
+    assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
+  } finally { app.unmount() }
+})
+
 test('切换类型和搜索会请求服务端筛选，并将分页重置为第一页', async () => {
   const { app, root } = await mount()
   try {
@@ -231,6 +273,38 @@ test('切换类型和搜索会请求服务端筛选，并将分页重置为第�
   } finally { app.unmount() }
 })
 
+test('模型名称搜索保留超长原文，修正到 255 个字符后查询，清空后恢复全部记录', async () => {
+  const { app, root } = await mount()
+  try {
+    const search = nodes(root).find(node => node['aria-label'] === '搜索模型名称')
+    assert.match(textOf(root), /搜索模型名称，最多 255 个字符/)
+    const oversize = '🛰'.repeat(256)
+    search['onUpdate:modelValue'](oversize)
+    await flush()
+    button(root, '搜索').onClick()
+    search.onKeyup({ key: 'Enter' })
+    await flush()
+    assert.equal(search.modelValue, oversize)
+    assert.match(textOf(root), /请将搜索词缩短到 255 个字符以内/)
+    assert.equal(runtime.queries.length, 1)
+    assert.match(textOf(root), /土地 A/)
+    const limit = '🛰'.repeat(255)
+    search['onUpdate:modelValue'](` ${limit} `)
+    await flush()
+    button(root, '搜索').onClick()
+    button(root, '搜索').onClick()
+    await flush()
+    assert.equal(runtime.queries.length, 2)
+    assert.equal(runtime.queries.at(-1).keyword, limit)
+    assert.doesNotMatch(textOf(root), /请将搜索词缩短/)
+    search['onUpdate:modelValue']('')
+    search.onClear()
+    await flush()
+    assert.equal(runtime.queries.at(-1).keyword, '')
+    assert.match(textOf(root), /土地 A/)
+  } finally { app.unmount() }
+})
+
 test('保存失败保留表单并恢复按钮，可以修改后再次保存', async () => {
   const { app, root } = await mount(true)
   try {
@@ -248,6 +322,64 @@ test('保存失败保留表单并恢复按钮，可以修改后再次保存', as
     await flush()
     assert.equal(nodes(root).some(node => node.tag === 'el-dialog'), false)
     assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('服务端标签错误显示在标签处，取消再打开时恢复该记录的原资料', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '编辑').onClick()
+    await flush()
+    const input = label => nodes(root).find(node => node['aria-label'] === label)
+    input('模型名称')['onUpdate:modelValue']('待保存名称')
+    input('模型描述')['onUpdate:modelValue']('待保存描述')
+    runtime.save = async () => {
+      throw new AxiosError('Bad response', 'ERR_BAD_RESPONSE', { method: 'put' }, undefined, {
+        status: 200,
+        data: { code: 422, message: '请调整标签内容', data: { error_code: 'INVALID_FIELD', field: 'tags.0' } },
+      })
+    }
+    button(root, '保存').onClick()
+    await flush()
+    const tags = nodes(root).find(node => node.tag === 'el-form-item' && node.label === '标签')
+    assert.match(textOf(tags), /请调整标签内容/)
+    assert.equal(input('模型名称').modelValue, '待保存名称')
+    assert.equal(input('模型描述').modelValue, '待保存描述')
+    assert.equal(button(root, '保存').disabled, false)
+    button(root, '取消').onClick()
+    await flush()
+    button(root, '编辑').onClick()
+    await flush()
+    assert.equal(input('模型名称').modelValue, '土地 A')
+    assert.equal(input('模型描述').modelValue, '土地分类')
+    assert.doesNotMatch(textOf(root), /请调整标签内容/)
+  } finally { app.unmount() }
+})
+
+test('切换账号后旧保存回包不会关闭新弹窗、提示成功或刷新目录', async () => {
+  const { app, root, users } = await mount(true)
+  try {
+    button(root, '编辑').onClick()
+    await flush()
+    const oldSave = Promise.withResolvers()
+    runtime.save = () => oldSave.promise
+    button(root, '保存').onClick()
+    await flush()
+    assert.equal(button(root, '正在保存…').loading, true)
+    users.startSession({ token: 'other', userInfo: { id: 2, username: '另一个管理员' } }, users.sessionVersion)
+    await flush()
+    nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '编辑')[1].onClick()
+    await flush()
+    const name = nodes(root).find(node => node['aria-label'] === '模型名称')
+    name['onUpdate:modelValue']('新账号的未保存名称')
+    await flush()
+    const beforeReply = runtime.queries.length
+    oldSave.resolve()
+    await flush()
+    assert.equal(name.modelValue, '新账号的未保存名称')
+    assert.ok(nodes(root).some(node => node.tag === 'el-dialog'))
+    assert.deepEqual(runtime.messages, [])
+    assert.equal(runtime.queries.length, beforeReply)
   } finally { app.unmount() }
 })
 

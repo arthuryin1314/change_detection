@@ -20,21 +20,21 @@ test('login and original-password validation accept punctuation without changing
 })
 
 test('login leaves existing-password complexity to the backend', async () => {
-  await assert.doesNotReject(existing.validate({ password: 'a' }))
-  await assert.doesNotReject(existing.validate({ password: 'a'.repeat(128) }))
+  await assert.doesNotReject(existing.validate({ password: 'a'.repeat(6) }))
+  await assert.doesNotReject(existing.validate({ password: '🌏'.repeat(20) }))
 })
 
 test('login rejects empty and oversized passwords', async () => {
-  for (const password of ['', 'a'.repeat(129)]) {
+  for (const password of ['', 'a'.repeat(5), 'a'.repeat(21)]) {
     await assert.rejects(existing.validate({ password }))
   }
 })
 
 test('original-password validation checks length without reapplying new-password complexity', async () => {
-  for (const password of ['a', 'abcde', 'a'.repeat(128)]) {
+  for (const password of ['abcdef', 'a'.repeat(20)]) {
     await assert.doesNotReject(old.validate({ password }))
   }
-  for (const password of ['', 'a'.repeat(129)]) {
+  for (const password of ['', 'a'.repeat(5), 'a'.repeat(21)]) {
     await assert.rejects(old.validate({ password }))
   }
 })

@@ -4,12 +4,35 @@ import { setImmediate } from 'node:timers/promises'
 import {
   fillInput,
   clickButton,
+  find,
+  textContent,
   errors,
   mountPage,
   legacyPassword,
   registrationError,
   Login,
 } from '../support/accountPage.mjs'
+
+test('登录会在密码字段提示长度，修正后可原样提交旧密码', async context => {
+  const telNum = '13800000002'
+  const requests = []
+  const { root } = await mountPage(context, Login, '/login', config => {
+    requests.push(JSON.parse(config.data))
+    return { token: 'login-token', userInfo: { id: 8, username: '员工', telNum, is_admin: false, phone_verified: false } }
+  })
+
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', '12345')
+  await clickButton(root, '登录')
+  assert.deepEqual(requests, [])
+  const invalid = find(root, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, node => node.tag === 'input' && node.placeholder === '请输入密码'))
+  assert.match(textContent(root), /6～20 位/)
+
+  await fillInput(root, node => node.placeholder === '请输入密码', '  !猫! ')
+  await clickButton(root, '登录')
+  assert.deepEqual(requests, [{ telNum, password: '  !猫! ' }])
+})
 
 test('未验证账号无需验证码，原样提交旧密码并保留登录身份和验证状态', async context => {
   const payload = { telNum: '13800000002', password: legacyPassword }
@@ -30,6 +53,23 @@ test('未验证账号无需验证码，原样提交旧密码并保留登录身�
   assert.equal(router.currentRoute.value.path, '/')
 })
 
+test('登录失败定位到接口指定的密码字段，修改时不清空手机号', async context => {
+  const telNum = '13800000002'
+  const { root } = await mountPage(context, Login, '/login', config => {
+    throw registrationError(config, 400, '密码错误', { field: 'password' })
+  })
+  const matchesPhone = node => node.tag === 'input' && node.placeholder === '请输入手机号'
+  await fillInput(root, matchesPhone, telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', 'Wrong!1')
+  await clickButton(root, '登录')
+
+  const invalid = find(root, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.ok(find(invalid, node => node.tag === 'input' && node.placeholder === '请输入密码'))
+  assert.deepEqual(errors, [])
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  assert.equal(find(root, matchesPhone).value, telNum)
+})
+
 test('登录请求进行中不会重复提交，失败后可以修正并重试', async context => {
   const telNum = '13800000002'
   const userInfo = { id: 8, username: '普通用户', telNum, is_admin: false, phone_verified: true }
@@ -45,12 +85,17 @@ test('登录请求进行中不会重复提交，失败后可以修正并重试',
   await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
   await fillInput(root, node => node.placeholder === '请输入密码', 'wrong-password')
   await clickButton(root, '登录')
+  const passwordField = find(root, node => node.tag === 'input' && node.placeholder === '请输入密码')
+  const phoneField = find(root, node => node.tag === 'input' && node.placeholder === '请输入手机号')
+  assert.equal(passwordField.disabled, true)
+  assert.equal(phoneField.disabled, false)
   await clickButton(root, '登录')
   assert.deepEqual(submissions, [{ telNum, password: 'wrong-password' }])
 
   pending.resolve()
   await setImmediate()
   assert.deepEqual(errors, ['手机号或密码错误'])
+  assert.equal(passwordField.disabled, false)
   await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
   await clickButton(root, '登录')
   assert.deepEqual(submissions[1], { telNum, password: legacyPassword })

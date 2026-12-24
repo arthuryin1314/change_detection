@@ -4,11 +4,14 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { sendChangePhoneSms } from '@/api/auth/authentication'
 import { changePhone } from '@/api/user/accounts'
+import AccountFieldHint from '@/components/auth/AccountFieldHint.vue'
+import PasswordHint from '@/components/auth/PasswordHint.vue'
+import { useAccountFieldError } from '@/composables/auth/useAccountFieldError'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
 import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import { oldPasswordRules } from '@/utils/auth/passwordRules'
-import { phoneFormatRule } from '@/utils/auth/phoneRules'
+import { phoneFormatHint, phoneFormatRule, smsCodeHint } from '@/utils/auth/phoneRules'
 
 const emit = defineEmits<{
   close: []
@@ -20,25 +23,29 @@ const formRef = useTemplateRef<FormInstance>('formRef')
 const phone = () => form.telNum
 const session = () => usersStore.sessionVersion
 const { submitting, run } = useAuthSubmit(phone, session)
+const { fieldError, showFieldError, clearFieldError } = useAccountFieldError(() => form, ['telNum', 'oldPassword'])
 const { code, receipt, sending, error, codeError, sendLabel, sendDisabled, send, validateCode, showError } =
-  usePhoneSms(phone, sendChangePhoneSms, session)
+  usePhoneSms(phone, sendChangePhoneSms, session, showFieldError)
 
 const rules: FormRules<typeof form> = {
   telNum: [
     { required: true, message: '请输入新手机号', trigger: 'blur' },
     phoneFormatRule,
+    { validator: (_rule, value) => value !== usersStore.userInfo?.telNum || new Error('请输入与当前手机号不同的新手机号'), trigger: 'blur' },
   ],
   oldPassword: oldPasswordRules,
 }
 
 async function sendCode() {
-  if (submitting.value) return
+  if (submitting.value || sendDisabled.value) return
+  clearFieldError()
   await send(() => formRef.value?.validateField('telNum', () => {}))
 }
 
 async function submit() {
   if (sending.value) return
   await run(async isCurrent => {
+    clearFieldError()
     const sessionVersion = usersStore.sessionVersion
     const valid = await formRef.value?.validate(() => {})
     if (!valid || !isCurrent()) return
@@ -69,7 +76,7 @@ async function submit() {
     @update:model-value="emit('close')"
   >
     <p class="change-phone-note">
-      输入当前密码，使用新手机号接收验证码。
+      输入当前密码和新手机号收到的验证码。更换后请用新手机号登录，本次仍可继续使用，关闭后返回个人资料。
     </p>
     <el-form
       ref="formRef"
@@ -82,30 +89,46 @@ async function submit() {
       <el-form-item
         label="新手机号"
         prop="telNum"
+        :error="fieldError('telNum')"
+        inline-message
       >
         <el-input
           v-model="form.telNum"
           type="tel"
           autocomplete="off"
+          aria-describedby="change-phone-number-hint"
         />
+        <AccountFieldHint id="change-phone-number-hint">
+          {{ phoneFormatHint }}须与当前手机号不同。
+        </AccountFieldHint>
       </el-form-item>
       <el-form-item
         label="当前密码"
         prop="oldPassword"
+        :error="fieldError('oldPassword')"
+        inline-message
       >
         <el-input
           v-model="form.oldPassword"
           type="password"
           autocomplete="current-password"
+          aria-describedby="change-phone-password-hint"
+        />
+        <PasswordHint
+          id="change-phone-password-hint"
+          existing
         />
       </el-form-item>
-      <el-form-item label="短信验证码">
+      <el-form-item
+        label="短信验证码"
+        required
+      >
         <div class="change-phone-code">
           <el-input
             v-model="code"
             aria-label="短信验证码"
             :aria-invalid="Boolean(codeError)"
-            aria-describedby="change-phone-sms-status change-phone-sms-error"
+            aria-describedby="change-phone-code-hint change-phone-sms-status change-phone-sms-error"
             inputmode="numeric"
             autocomplete="one-time-code"
             maxlength="6"
@@ -118,6 +141,9 @@ async function submit() {
             {{ sendLabel }}
           </el-button>
         </div>
+        <AccountFieldHint id="change-phone-code-hint">
+          {{ smsCodeHint }}
+        </AccountFieldHint>
       </el-form-item>
       <p
         v-if="receipt"

@@ -56,7 +56,7 @@ const renderer = createRenderer({
   remove(node) { node.parent.children.splice(node.parent.children.indexOf(node), 1) },
 })
 
-const image = { id: 1, bbox: [120.965508,32.001416,121.191854,32.207536], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
+const image = { id: 1, image_name: '南通河道', resolution: 5, bbox: [120.965508,32.001416,121.191854,32.207536], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
 function mapFixture() {
   const view = new View({ center: [0, 0], zoom: 16 })
   view.setViewportSize([0, 0])
@@ -86,14 +86,16 @@ async function mount() {
   const visible = shallowRef(true)
   const root = { children: [] }
   const app = renderer.createApp(defineComponent({ setup() {
-    return () => h(Preview, { modelValue: visible.value, image: selected.value })
+    return () => h(Preview, { modelValue: visible.value, image: selected.value,
+      'onUpdate:modelValue': value => { visible.value = value },
+    })
   } }))
   app.use(createPinia())
   app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['opened', 'close', 'update:modelValue'], setup(props, { emit, slots }) {
     runtime.dialog = event => emit(event)
-    return () => h('div', props.modelValue && slots.default ? slots.default() : [])
+    return () => h('div', props.modelValue ? [slots.default?.(), slots.footer?.()] : [])
   } }))
-  app.component('ElButton', defineComponent({ setup(_, { attrs }) { return () => h('button', attrs) } }))
+  app.component('ElButton', defineComponent({ setup(_, { attrs, slots }) { return () => h('button', attrs, slots.default?.()) } }))
   app.component('ElAlert', defineComponent({ setup() { return () => h('div') } }))
   app.directive('loading', {})
   app.mount(root)
@@ -248,5 +250,32 @@ test('切换到仍在加载的来源时移除原影像图层，仅显示新来�
     const [layer] = context.map.layers
     assert.equal(context.map.layers.size, 1)
     assert.equal(layer.getSource().getParams().LAYERS, 'change-detection:wetlands')
+  } finally { context.app.unmount() }
+})
+
+test('影像预览显示操作、分辨率和等待反馈，换图后旧图层不能结束新加载', async () => {
+  const context = await mount()
+  try {
+    runtime.dialog('opened')
+    const text = () => nodes(context.root).map(node => node.text ?? '').join(' ')
+    assert.match(text(), /南通河道.*5 米/s)
+    assert.match(text(), /拖动地图查看位置/)
+    assert.match(text(), /正在加载影像/)
+    const [oldLayer] = context.map.layers
+    context.selected.value = { ...image, id: 2, image_name: '南通湿地', layer_name: 'wetlands' }
+    await nextTick()
+    oldLayer.getSource().dispatchEvent('tileloadend')
+    await nextTick()
+    assert.match(text(), /南通湿地/)
+    assert.match(text(), /正在加载影像/)
+    const [currentLayer] = context.map.layers
+    currentLayer.getSource().dispatchEvent('tileloadend')
+    await nextTick()
+    assert.doesNotMatch(text(), /正在加载影像/)
+    const close = nodes(context.root).find(node => node.tag === 'button' && nodes(node).some(child => child.text?.trim() === '关闭预览'))
+    close.onClick()
+    await nextTick()
+    assert.equal(context.visible.value, false)
+    assert.equal(context.map.layers.size, 0)
   } finally { context.app.unmount() }
 })

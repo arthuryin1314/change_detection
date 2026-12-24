@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTestServer } from '../support/vite.mjs'
+import { createTestRouter } from '../support/router.mjs'
 
-test('T03-13 两种身份的菜单路径、标题、图标、顺序和分组与原侧栏一致', async context => {
+test('两种身份的侧栏均隐藏未开放的统计入口，其余菜单保留原样', async context => {
   const server = await createTestServer()
   context.after(() => server.close())
   const { default: layout } = await server.ssrLoadModule('/src/router/modules/layout.ts')
@@ -32,11 +33,15 @@ test('T03-13 两种身份的菜单路径、标题、图标、顺序和分组与�
         },
       ],
     },
-    { index: '/statistic', title: '变化检测结果统计分析', icon: 'PieChart' },
   ]
   assert.deepEqual(buildSidebarMenu([layout], false).map(entry), common)
   assert.deepEqual(buildSidebarMenu([layout], true).map(entry), [
     ...common,
     { index: '/userManagement', title: '用户管理', icon: 'UserFilled' },
   ])
+
+  const statistic = createTestRouter([layout]).resolve('/statistic')
+  assert.equal(statistic.name, 'Statistic')
+  assert.equal(statistic.meta.title, '检测结果分析')
+  assert.ok(statistic.matched.every(record => !record.meta.requiresAdmin && !record.meta.public))
 })

@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AccountFieldHint: typeof import('./src/components/auth/AccountFieldHint.vue')['default']
     AreaUnitSelect: typeof import('./src/components/result/AreaUnitSelect.vue')['default']
     BaseOlMap: typeof import('./src/components/map/BaseOlMap.vue')['default']
     BinaryChangeResultDetail: typeof import('./src/components/change/BinaryChangeResultDetail.vue')['default']

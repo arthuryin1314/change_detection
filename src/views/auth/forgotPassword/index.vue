@@ -3,15 +3,21 @@ import { reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import { CircleCheckFilled } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { sendPasswordResetSms, verifyPasswordResetSms } from '@/api/auth/authentication'
+import AccountFieldHint from '@/components/auth/AccountFieldHint.vue'
+import { useAccountFieldError } from '@/composables/auth/useAccountFieldError'
 import { usePhoneSms } from '@/composables/auth/usePhoneSms'
 import { useAuthPageNavigation, useAuthSubmit } from '@/composables/auth/useAuthSubmit'
-import { phoneFormatRule } from '@/utils/auth/phoneRules'
+import { useUsersStore } from '@/stores/users'
+import { phoneFormatHint, phoneFormatRule, smsCodeHint } from '@/utils/auth/phoneRules'
 import ResetPasswordForm from './components/ResetPasswordForm.vue'
 import { takeRecoveryPhone } from '@/utils/auth/phonePrefill'
 
 const phone = reactive({ telNum: takeRecoveryPhone() })
+const users = useUsersStore()
+const session = () => users.sessionVersion
 const verifyForm = useTemplateRef<FormInstance>('verifyForm')
-const { submitting: verifying, run, invalidate } = useAuthSubmit(() => phone.telNum)
+const { submitting: verifying, run, invalidate } = useAuthSubmit(() => phone.telNum, session)
+const { fieldError, showFieldError, clearFieldError } = useAccountFieldError(() => phone, ['telNum'])
 const authorization = shallowRef<{ token: string; expiresAt: number }>()
 const reverifyMessage = shallowRef('')
 const complete = shallowRef(false)
@@ -21,15 +27,22 @@ const phoneRules: FormRules<typeof phone> = {
 const {
   code, receipt, sending, error: smsError, codeError, sendLabel, sendDisabled, send,
   validateCode, showError, clearReceipt, cancelSend,
-} = usePhoneSms(() => phone.telNum, sendPasswordResetSms)
+} = usePhoneSms(() => phone.telNum, sendPasswordResetSms, session, showFieldError)
 watch(() => phone.telNum, () => { reverifyMessage.value = '' })
+watch(session, () => {
+  phone.telNum = ''
+  authorization.value = undefined
+  reverifyMessage.value = ''
+  complete.value = false
+}, { flush: 'sync' })
 const { leaving, leave } = useAuthPageNavigation(() => {
   invalidate()
   cancelSend()
 })
 
 async function sendCode() {
-  if (verifying.value || leaving.value) return
+  if (verifying.value || leaving.value || sendDisabled.value) return
+  clearFieldError()
   reverifyMessage.value = ''
   await send(() => verifyForm.value?.validateField('telNum', () => {}))
 }
@@ -37,6 +50,7 @@ async function sendCode() {
 async function verifyCode() {
   if (sending.value || leaving.value) return
   await run(async isCurrent => {
+    clearFieldError()
     const valid = await verifyForm.value?.validate(() => {})
     if (!valid || !isCurrent()) return
     const proof = validateCode()
@@ -123,6 +137,9 @@ function showSuccess() {
         label-position="top"
         @submit.prevent="verifyCode"
       >
+        <p class="recovery-note">
+          使用账号已绑定并验证的手机号接收验证码，再设置新密码。
+        </p>
         <p
           v-if="reverifyMessage"
           class="reverify-message"
@@ -133,6 +150,7 @@ function showSuccess() {
         <el-form-item
           label="手机号"
           prop="telNum"
+          :error="fieldError('telNum')"
           inline-message
         >
           <el-input
@@ -140,15 +158,22 @@ function showSuccess() {
             placeholder="请输入手机号"
             type="tel"
             autocomplete="tel"
+            aria-describedby="recovery-phone-hint"
           />
+          <AccountFieldHint id="recovery-phone-hint">
+            {{ phoneFormatHint }}
+          </AccountFieldHint>
         </el-form-item>
-        <el-form-item label="短信验证码">
+        <el-form-item
+          label="短信验证码"
+          required
+        >
           <div class="sms-controls">
             <el-input
               v-model="code"
               aria-label="短信验证码"
               :aria-invalid="Boolean(codeError)"
-              aria-describedby="recovery-sms-status recovery-sms-error"
+              aria-describedby="recovery-code-hint recovery-sms-status recovery-sms-error"
               placeholder="请输入验证码"
               inputmode="numeric"
               autocomplete="one-time-code"
@@ -162,6 +187,9 @@ function showSuccess() {
               {{ sendLabel }}
             </el-button>
           </div>
+          <AccountFieldHint id="recovery-code-hint">
+            {{ smsCodeHint }}
+          </AccountFieldHint>
           <p
             v-if="receipt"
             id="recovery-sms-status"
@@ -266,6 +294,12 @@ function showSuccess() {
   margin: 8px 0 0;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.recovery-note {
+  margin: 0 0 14px;
+  color: var(--el-text-color-regular);
+  line-height: 1.5;
 }
 
 .sms-status {

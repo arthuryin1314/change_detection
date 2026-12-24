@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef, useTemplateRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { updateUserInfo } from '@/api/user/accounts'
+import AccountFieldHint from '@/components/auth/AccountFieldHint.vue'
 import { useAuthSubmit } from '@/composables/auth/useAuthSubmit'
 import { useUsersStore } from '@/stores/users'
 import type { UpdateUserInfoPayload } from '@/types/user/accounts'
+import { normalizeUsername, usernameHint, usernameRules } from '@/utils/auth/usernameRules'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 const emit = defineEmits<{ close: []; retry: []; changePhone: [] }>()
@@ -17,7 +20,7 @@ const { submitting, run } = useAuthSubmit(() => users.sessionVersion)
 const loading = computed(() => !users.profileLoaded && users.profileLoading)
 const phoneVerified = computed(() => users.profileLoaded ? users.userInfo?.phone_verified : undefined)
 const rules: FormRules<UpdateUserInfoPayload> = {
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+  username: usernameRules,
 }
 
 watch(() => users.profileLoaded, loaded => {
@@ -35,8 +38,11 @@ async function submit() {
     usernameError.value = null
     saveError.value = null
     try {
-      const user = await updateUserInfo(form)
-      if (isCurrent() && users.updateProfile(user, sessionVersion)) emit('close')
+      const user = await updateUserInfo({ username: normalizeUsername(form.username) })
+      if (isCurrent() && users.updateProfile(user, sessionVersion)) {
+        ElMessage.success('用户名已保存')
+        emit('close')
+      }
     } catch (cause) {
       if (!isCurrent()) return
       const failure = getRequestError(cause, '暂时无法保存用户资料，请稍后再点“确认”。')
@@ -67,6 +73,9 @@ async function submit() {
     :close-on-press-escape="!submitting"
     @update:model-value="emit('close')"
   >
+    <p class="account-dialog-note">
+      在此修改本人用户名。手机号可单独更换，身份仅供查看。
+    </p>
     <el-form
       ref="formRef"
       :model="form"
@@ -80,13 +89,17 @@ async function submit() {
         label="用户名"
         prop="username"
         class="profile-form-item"
+        inline-message
       >
         <el-input
           v-model="form.username"
           :aria-invalid="usernameError !== null"
-          :aria-describedby="usernameError === null ? undefined : 'profile-username-error'"
+          :aria-describedby="usernameError === null ? 'profile-username-hint' : 'profile-username-hint profile-username-error'"
           autocomplete="off"
         />
+        <AccountFieldHint id="profile-username-hint">
+          {{ usernameHint }}
+        </AccountFieldHint>
         <p
           v-if="usernameError !== null"
           id="profile-username-error"
@@ -145,7 +158,7 @@ async function submit() {
         <el-button
           v-else
           type="primary"
-          :loading="loading"
+          :loading="loading || submitting"
           :disabled="!users.profileLoaded || submitting"
           @click="submit"
         >

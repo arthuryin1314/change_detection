@@ -5,6 +5,7 @@ import { AxiosError } from 'axios'
 import { setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import {
+  descendants,
   textContent,
   find,
   fillInput,
@@ -43,6 +44,9 @@ test('匿名用户从登录页打开找回密码，沿用可编辑号码并保�
   assert.equal(phone.value, '13800000021')
   assert.equal(phone.disabled, false)
   assert.match(textContent(root), /验证身份.*修改密码/)
+  assert.match(textContent(root), /已绑定并验证的手机号/)
+  assert.match(textContent(root), /11 位手机号/)
+  assert.match(textContent(root), /6 位数字验证码/)
 })
 
 test('找回密码只为格式正确的手机号发码，使用统一脱敏提示与服务端重发时间', async context => {
@@ -151,7 +155,8 @@ test('找回密码校验两次输入并防止重复提交，仅保存成功后�
 
   await verifyRecovery(root)
   assert.ok(textContent(root).includes(newPasswordHint))
-  assert.doesNotMatch(textContent(root), /原密码/)
+  assert.match(textContent(root), /须与原密码不同/)
+  assert.ok([...descendants(root)].every(node => node.placeholder !== '请输入原密码'))
   await fillResetPassword(root, 'abcde1', 'ABCDE1')
   await clickButton(root, '确认修改')
   assert.equal(requests.length, 0)
@@ -177,7 +182,7 @@ test('找回密码校验两次输入并防止重复提交，仅保存成功后�
   assert.deepEqual(requests, [
     ['put', '/users/resetPassword', { telNum: '13800000021', reset_token: 'test-authorization', password }],
   ])
-  assert.doesNotMatch(textContent(root), /请使用新密码重新登录/)
+  assert.doesNotMatch(textContent(root), /密码修改成功/)
   pending.resolve(null)
   await setImmediate()
   await nextTick()
@@ -300,7 +305,9 @@ test('旧密码及网络失败可重试，服务端拒绝过期授权后须重�
       return { ...recoveryAuthorization, reset_token: `test-authorization-${sends}` }
     }
     submitted.push(JSON.parse(config.data).reset_token)
-    if (submitted.length === 1) throw registrationError(config, 400, '新密码不能与旧密码相同')
+    if (submitted.length === 1) {
+      throw registrationError(config, 400, '新密码不能与旧密码相同', { error_code: 'INVALID_REQUEST', field: 'password' })
+    }
     if (submitted.length === 2) throw new AxiosError('Network Error', 'ERR_NETWORK', config)
     if (submitted.length === 3) {
       throw registrationError(config, 400, '请重新获取短信验证码', { error_code: 'reapply' })
@@ -311,7 +318,9 @@ test('旧密码及网络失败可重试，服务端拒绝过期授权后须重�
   await verifyRecovery(root)
   await fillResetPassword(root, 'PreviousExample1')
   await clickButton(root, '确认修改')
-  assert.match(textContent(root), /新密码不能与旧密码相同/)
+  const invalid = find(root, node => typeof node.class === 'string' && node.class.includes('is-error'))
+  assert.equal(find(invalid, node => node.tag === 'input' && node.placeholder === '请输入新密码').value, 'PreviousExample1')
+  assert.equal(find(root, node => node.tag === 'input' && node.placeholder === '请再次输入新密码').value, 'PreviousExample1')
   assert.doesNotMatch(textContent(root), /密码修改成功/)
   await fillResetPassword(root, 'NextExample2')
   await clickButton(root, '确认修改')
@@ -343,7 +352,7 @@ test('返回验证或重新进入找回密码页都不能使用上一次的授�
 
   await verifyRecovery(root)
   await fillResetPassword(root, 'Example1')
-  await clickButton(root, '返回')
+  await clickButton(root, '返回验证身份')
   assert.equal(find(root, node => node.tag === 'input' && node.placeholder === '请输入手机号').value, '13800000021')
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '')
   await clickButton(root, '下一步')
