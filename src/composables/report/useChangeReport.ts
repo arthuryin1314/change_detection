@@ -1,5 +1,6 @@
 import { computed, getCurrentInstance, onBeforeUnmount, shallowRef, readonly } from 'vue'
 import { downloadBlob } from '@/utils/file/download'
+import { isUnavailableBinaryRasterStatus } from '@/utils/change/binaryRasterStatus'
 import { getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import type { AreaUnit as ChangeReportUnit } from '@/types/common'
 
@@ -108,7 +109,13 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
         const data = failure.data
         const saved = data?.status === 'SUCCEEDED' ? '检测结果已保存。' : ''
         if (data?.error_code === 'REPORT_ITEMS_MISSING') {
-          error.value = saved + describeMissingResources(data.missing_items ?? [], typeof nextResultId === 'string')
+          const binary = typeof nextResultId === 'string'
+          const reason = failure.publicReason
+          if (binary && isUnavailableBinaryRasterStatus(data.raster_status) && reason !== undefined) {
+            error.value = `${saved}${reason.replace(/[。！]$/, '')}。请关闭预览后点“重新检查”。`
+          } else {
+            error.value = saved + describeMissingResources(data.missing_items ?? [], binary)
+          }
         } else if (data?.error_code === 'RESOURCE_BUSY') {
           error.value = `${saved}暂时读不到分类图，报告还没生成。请稍后点“重试”。`
         } else if (failure.kind === 'gateway' || failure.kind === 'invalid-response') {

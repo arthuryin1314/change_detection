@@ -164,24 +164,11 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
         <el-button @click="backToList">
           返回列表
         </el-button>
-        <el-button @click="session.refreshDetail">
-          刷新
-        </el-button>
       </div>
       <BinaryChangeResultDetail
         :key="sessionView.detail.taskId"
         :task-id="sessionView.detail.taskId"
-      >
-        <template #unavailable-actions>
-          <el-button
-            type="primary"
-            plain
-            @click="router.push({ name: 'BinaryChange' })"
-          >
-            重新分析
-          </el-button>
-        </template>
-      </BinaryChangeResultDetail>
+      />
     </div>
   </ResultHistoryPage>
 </template>

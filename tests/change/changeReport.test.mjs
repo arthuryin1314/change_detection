@@ -86,6 +86,40 @@ test('缺少用于生成报告的后台文件时，让开发人员检查具体�
     '检测结果已保存。变化前分类图或有效区域文件、变化图或图例暂时不可用，无法生成报告。请联系开发人员。')
 })
 
+test('生成已保存的二值报告时发现栅格损坏，说明原因并引导重新检查原结果', async () => {
+  const { report, calls, pending } = setup()
+  const request = report.open('0123456789abcdef0123456789abcdef', 'ha')
+  pending[0].reject({
+    isAxiosError: true,
+    response: { status: 409, data: new Blob([JSON.stringify({
+      code: 409,
+      message: '二值检测结果文件已损坏',
+      data: {
+        error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', raster_status: 'corrupt',
+        missing_items: [{ resource: 'raster' }], actions: ['check_result'],
+      },
+    })], { type: 'application/json' }) },
+  })
+  await request
+  assert.equal(report.status.value, 'error')
+  assert.equal(report.error.value, '检测结果已保存。二值检测结果文件已损坏。请关闭预览后点“重新检查”。')
+  assert.equal(report.blobUrl.value, null)
+  assert.equal(calls.length, 1)
+})
+
+test('二值报告缺原图时仍提示核对原图', async () => {
+  const { report, pending } = setup()
+  const request = report.open('0123456789abcdef0123456789abcdef', 'ha')
+  pending[0].reject({
+    isAxiosError: true,
+    response: { status: 409, data: { code: 409, message: '前期原图无法读取', data: {
+      error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', missing_items: [{ period: 'before', resource: 'original' }],
+    } } },
+  })
+  await request
+  assert.equal(report.error.value, '检测结果已保存。报告暂时无法生成。请关闭预览，核对前期原图是否可用。')
+})
+
 test('报告暂时读不到分类图时保留检测结果，只在员工重试后请求同一份报告', async () => {
   const context = setup()
   const request = context.report.open(150, 'ha')

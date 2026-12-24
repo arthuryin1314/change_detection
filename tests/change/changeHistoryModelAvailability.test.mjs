@@ -207,6 +207,7 @@ async function mount({
   classificationCount = 1,
   binaryStatistics = { changed_area_m2: 80_000, valid_area_m2: 1_000_000, change_ratio: 0.08 },
   binaryChangedPixels = 2,
+  binaryRaster = {},
   binaryResultError = null,
   binaryPreviewError = null,
 } = {}) {
@@ -273,6 +274,11 @@ async function mount({
         source: { ...binary.source, model: { ...binary.source.model, version: '旧版本 v1.0', threshold: 0.5 } },
         changed_pixels: binaryChangedPixels, ...binaryStatistics,
         artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
+        raster_status: 'available', raster_message: null,
+        raster_url: '/api' + binaryResultPath + '/raster',
+        preview_url: '/api' + binaryResultPath + '/preview',
+        report_url: '/api' + binaryResultPath + '/report.pdf',
+        ...binaryRaster,
       }
     }
     assert.equal(options.responseType, 'blob')
@@ -812,20 +818,24 @@ test('无效二值标识和非十进制分类标识均不打开详情，历史�
   }
 })
 
-test('本人零变化历史仍可下载两种矢量格式，导出失败会显示接口原因并恢复操作', async () => {
+test('零变化历史矢量导出保留接口原因，重新检查清除旧提示及在途错误', async () => {
   const context = await mount({
     url: '/change-history?mode=binary',
     binaryStatistics: { changed_area_m2: 0, valid_area_m2: 1_000_000, change_ratio: 0 },
     binaryChangedPixels: 0,
   })
   const requests = []
-  const message = '缺少原始结果栅格，无法导出矢量'
+  const message = '二值检测结果文件已确认丢失'
+  const delayedExport = Promise.withResolvers()
   api.binaryVector = async options => {
     requests.push(options.params.format)
     if (requests.length === 1) throw {
       isAxiosError: true,
-      response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) },
+      response: { status: 409, data: new Blob([JSON.stringify({
+        code: 409, message, data: { error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', raster_status: 'missing' },
+      })]) },
     }
+    if (requests.length === 2) return delayedExport.promise
     return new Blob([options.params.format])
   }
   const downloads = []
@@ -836,19 +846,34 @@ test('本人零变化历史仍可下载两种矢量格式，导出失败会显�
   try {
     await context.openRow('前期影像')
     assert.match(textOf(context.root), /检测完成，未发现变化（0 个图斑）/)
-    const format = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
-    const button = nodes(context.root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
-    assert.ok(format && button, '零变化历史应提供矢量导出')
-    await button.onClick()
+    const vectorButton = () => nodes(context.root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
+    await vectorButton().onClick()
     await flush()
     assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
-    assert.equal(button.disabled, false)
-    await button.onClick()
+    assert.equal(vectorButton().disabled, false)
+    await clickButton(context.root, '重新检查')
+    assert.ok(!textOf(context.root).includes(message), '重新检查后应移除上一次导出错误')
+
+    const lateMessage = '暂时无法读取二值检测结果文件，请稍后重新检查'
+    const oldRequest = vectorButton().onClick()
+    await clickButton(context.root, '重新检查')
+    delayedExport.reject({
+      isAxiosError: true,
+      response: { status: 409, data: { code: 409, message: lateMessage, data: {
+        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', raster_status: 'temporarily_unreadable',
+      } } },
+    })
+    await oldRequest
+    await flush()
+    assert.ok(!textOf(context.root).includes(lateMessage), '迟到的导出错误不应显示')
+
+    await vectorButton().onClick()
+    const format = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
     format.onChange({ target: { value: 'shp' } })
-    await button.onClick()
+    await vectorButton().onClick()
     await flush()
     assert.ok(!textOf(context.root).includes(message))
-    assert.deepEqual(requests, ['gpkg', 'gpkg', 'shp'])
+    assert.deepEqual(requests, ['gpkg', 'gpkg', 'gpkg', 'shp'])
     assert.deepEqual(downloads.map(record => record.filename), [
       `binary-change-${binaryTaskId}.gpkg`, `binary-change-${binaryTaskId}.zip`,
     ])
@@ -860,53 +885,61 @@ test('本人零变化历史仍可下载两种矢量格式，导出失败会显�
   }
 })
 
-test('打开原始栅格已缺失的历史时，详情显示缺失原因并结束加载', async () => {
+test('打开已确认丢失的二值历史时，保留原记录、任务资料和统计，可按权限删除后另交', async () => {
   const context = await mount({
     url: `/change-history?mode=binary&resultId=binary:${binaryTaskId}`,
-    binaryResultError: {
-      isAxiosError: true,
-      response: { status: 409, data: { code: 409, message: '文件暂不可读', data: {
-        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
-      } } },
+    binaryRaster: {
+      raster_status: 'missing', raster_message: '二值检测结果文件已确认丢失',
+      raster_url: null, preview_url: null, report_url: null,
     },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /检测结果文件缺失或无法读取.*重新分析/)
-    assert.doesNotMatch(textOf(alert), /损坏|无法导出矢量/)
-    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
+    assert.match(textOf(alert), /二值检测结果文件已确认丢失/)
+    assert.match(textOf(alert), /变化图、GeoTIFF 下载、矢量导出和 PDF 报告.*不可用/)
+    const visible = textOf(context.root)
+    assert.match(visible, /1 条.*已完成/)
+    assert.match(visible, new RegExp(`任务编号\\s+${binaryTaskId}`))
+    assert.match(visible, /前期影像\s+前期影像.*2026-07-02.*后期影像\s+后期影像.*2026-07-15.*旧版本 v1\.0.*判定阈值\s+0.5/)
+    assert.match(visible, /变化面积\s+8 公顷.*两期共同有效面积\s+100 公顷.*变化占比\s+8%/)
+    assert.match(visible, /删除这条记录.*再提交相同任务/)
+    assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
+    assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
 })
 
-test('无法确定缺失或损坏时保留接口原因，返回列表或选择重新分析均不自动提交', async () => {
+test('待核对的二值历史保持未知统计，返回列表和重新检查均不自动提交', async () => {
   const context = await mount({
     url: `/change-history?page=1&mode=binary&resultId=binary:${binaryTaskId}`,
-    binaryResultError: { isAxiosError: true, response: { status: 409, data: {
-      code: 409, message: '结果文件缺失或无法读取', data: {
-        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
-      },
-    } } },
+    binaryChangedPixels: null,
+    binaryStatistics: { changed_area_m2: null, valid_area_m2: null, change_ratio: null },
+    binaryRaster: {
+      raster_status: 'pending_verification', raster_message: '二值检测结果文件待核对，请重新检查',
+      raster_url: null, preview_url: null, report_url: null, artifact: null,
+    },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /结果文件缺失或无法读取/)
-    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
+    assert.match(textOf(alert), /二值检测结果文件待核对/)
+    const visible = textOf(context.root)
+    assert.match(visible, /变化面积\s+未知.*两期共同有效面积\s+未知.*变化占比\s+未知/)
+    assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|未发现变化|删除这条记录/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
     assert.deepEqual(api.binarySubmissions, [])
 
     await clickButton(context.root, '返回列表')
     assert.deepEqual(context.router.currentRoute.value.query, { page: '1', mode: 'binary' })
-    assert.doesNotMatch(textOf(context.root), /结果文件缺失或无法读取/)
+    assert.doesNotMatch(textOf(context.root), /二值检测结果文件待核对/)
     await context.openRow('前期影像')
-    await clickButton(context.root, '重新分析')
-    assert.equal(context.router.currentRoute.value.fullPath, '/binary-change')
-    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath])
+    await clickButton(context.root, '重新检查')
+    assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath, binaryResultPath])
     assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
 })
 
-test('二值详情遇到其他读取失败时可以刷新同一结果并恢复预览', async () => {
+test('重新检查二值详情时若断网，仍可看已读资料并在同一结果重试', async () => {
   const url = `/change-history?page=2&mode=binary&resultId=binary:${binaryTaskId}`
   const context = await mount({ url })
   const read = api.binary
@@ -918,13 +951,14 @@ test('二值详情遇到其他读取失败时可以刷新同一结果并恢复�
   }
   try {
     assert.match(textOf(context.root), /旧版本 v1.0/)
-    await clickButton(context.root, '刷新')
+    await clickButton(context.root, '重新检查')
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /网络已断开.*网络恢复后，请点“刷新”/)
+    assert.match(textOf(alert), /网络已断开.*网络恢复后，请点“重新检查”/)
+    assert.match(textOf(context.root), /旧版本 v1.0.*变化面积\s+8 公顷/)
     assert.doesNotMatch(textOf(context.root), /缺失|损坏|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(failedRequests, [binaryResultPath])
 
-    await clickButton(context.root, '刷新')
+    await clickButton(context.root, '重新检查')
     assert.match(textOf(context.root), /旧版本 v1.0/)
     assert.doesNotMatch(textOf(context.root), /网络连接失败|重新分析/)
     assert.equal(context.router.currentRoute.value.fullPath, url)
@@ -947,32 +981,66 @@ test('代理 5xx 返回的非公开错误不出现在二值结果详情', async 
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /暂时无法读取这次检测的结果.*刷新/)
+    assert.match(textOf(alert), /暂时无法读取这次检测的结果.*重新检查/)
     assert.doesNotMatch(textOf(context.root), /upstream|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
   } finally { context.close() }
 })
 
-test('结果信息读出后预览文件不可用时保留已读内容，并按公开原因提示', async () => {
+test('二值结果读出后变化图报告损坏，保留已读统计并禁用相关操作，重新检查可恢复', async () => {
   const context = await mount({
     url: `/change-history?resultId=binary:${binaryTaskId}`,
     binaryPreviewError: {
       isAxiosError: true,
       response: { status: 409, data: new Blob([JSON.stringify({
-        code: 409, message: '文件暂不可读', data: {
-          error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', missing_items: [{ resource: 'raster' }],
+        code: 409, message: '二值检测结果文件已损坏', data: {
+          error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', raster_status: 'corrupt',
+          missing_items: [{ resource: 'raster' }], actions: ['check_result'],
         },
       })]) },
     },
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /结果文件缺失或无法读取，变化图打不开.*重新分析/)
-    assert.match(textOf(context.root), /旧版本 v1.0/)
-    assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
+    assert.match(textOf(alert), /二值检测结果文件已损坏/)
+    const visible = textOf(context.root)
+    assert.match(visible, /旧版本 v1.0.*变化面积\s+8 公顷/)
+    assert.match(visible, /删除这条记录.*再提交相同任务/)
+    assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析|开始检测/)
+    for (const label of ['下载 GeoTIFF', '预览 PDF 报告', '导出矢量']) {
+      const button = nodes(context.root).find(node => ['button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
+      assert.equal(button.disabled, true, label)
+    }
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
-    await clickButton(context.root, '重新分析')
-    assert.equal(context.router.currentRoute.value.fullPath, '/binary-change')
+    const read = api.binary
+    api.binary = (path, options) => (path === binaryResultPath + '/preview'
+      ? Promise.resolve(new Blob(['restored-preview'], { type: 'image/png' })) : read(path, options))
+    await clickButton(context.root, '重新检查')
+    assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
+    const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
+    assert.equal(await resolveObjectURL(image.src).text(), 'restored-preview')
+    assert.deepEqual(api.binarySubmissions, [])
+  } finally { context.close() }
+})
+
+test('重新检查后只显示最新预览，迟到的旧预览不会覆盖', async () => {
+  const context = await mount()
+  const read = api.binary
+  const oldPreview = Promise.withResolvers()
+  let attempts = 0
+  api.binary = async (path, options) => {
+    if (path !== binaryResultPath + '/preview') return read(path, options)
+    attempts += 1
+    return attempts === 1 ? oldPreview.promise : new Blob(['latest-preview'], { type: 'image/png' })
+  }
+  try {
+    await context.openRow('前期影像')
+    assert.match(textOf(context.root), /正在加载二值变化图/)
+    await clickButton(context.root, '重新检查')
+    oldPreview.resolve(new Blob(['old-preview'], { type: 'image/png' }))
+    await flush()
+    const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
+    assert.equal(await resolveObjectURL(image.src).text(), 'latest-preview')
     assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
 })

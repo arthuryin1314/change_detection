@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, useSlots, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import {
   exportBinaryChangeVector,
   getBinaryChangePreview,
@@ -9,6 +9,7 @@ import {
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
 import { usePreferencesStore } from '@/stores/preferences'
+import { isUnavailableBinaryRasterStatus } from '@/utils/change/binaryRasterStatus'
 import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError, getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
@@ -18,22 +19,25 @@ const { taskId } = defineProps<{ taskId: string }>()
 
 interface ReadError {
   message: string
-  unavailable: boolean
   retryable: boolean
 }
 
-const slots = useSlots()
 const result = shallowRef<BinaryChangeResult | null>(null)
 const preview = shallowRef<string | null>(null)
 const resultError = shallowRef<ReadError | null>(null)
 const previewError = shallowRef<ReadError | null>(null)
 const retryCount = shallowRef(0)
+const checking = shallowRef(false)
 const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
 const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
 const formatter = new Intl.NumberFormat('zh-CN')
 const preferences = usePreferencesStore()
 const percentFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
+const resultReadProblem = '暂时无法读取这次检测的结果。'
+const previewReadProblem = '变化图暂时打不开。'
+const rasterAvailable = computed(() => result.value?.raster_status === 'available')
+const rasterLost = computed(() => result.value?.raster_status === 'missing' || result.value?.raster_status === 'corrupt')
 let controller: AbortController
 
 function formatArea(areaM2: number): string {
@@ -48,38 +52,50 @@ function formatChangeRatio(ratio: number): string {
   return ratio > 0 && ratio < 0.0001 ? '<0.01%' : percentFormatter.format(ratio)
 }
 
-function getPreviewWidth({ width, height }: BinaryChangeResult['artifact']): string {
+function getPreviewWidth({ width, height }: NonNullable<BinaryChangeResult['artifact']>): string {
   const longestSide = Math.max(width, height)
   const minPreviewSize = 420
   return longestSide < minPreviewSize ? `${minPreviewSize * width / longestSide}px` : 'auto'
 }
 
 function openReport(): void {
-  if (reportPreview.value !== null) void reportPreview.value.open()
+  if (rasterAvailable.value && !checking.value && reportPreview.value !== null) void reportPreview.value.open()
 }
 
-function describeReadError(error: unknown, isPreview: boolean): ReadError | null {
-  const problem = isPreview ? '变化图暂时打不开。' : '暂时无法读取这次检测的结果。'
-  const failure = getRequestError(error, problem, 'request')
-  if (failure.kind === 'cancelled' || failure.notified) return null
-  if (failure.data?.error_code === 'ARTIFACT_UNAVAILABLE') {
-    const next = slots['unavailable-actions']
-      ? '如需重新检测，请点“重新分析”，再选择影像和模型。'
-      : '如需重新检测，请核对影像和模型后点“开始检测”。'
-    const unavailable = isPreview
-      ? '结果文件缺失或无法读取，变化图打不开。已显示的信息仍可查看。'
-      : '检测结果文件缺失或无法读取。'
-    return {
-      message: unavailable + next,
-      unavailable: true,
-      retryable: false,
-    }
+function recheck(): void {
+  if (!checking.value) retryCount.value += 1
+}
+
+function releasePreview(): void {
+  if (preview.value === null) return
+  URL.revokeObjectURL(preview.value)
+  preview.value = null
+}
+
+function applyRasterFailure({ data, message }: Pick<ReturnType<typeof getRequestError>, 'data' | 'message'>): boolean {
+  if (data?.error_code !== 'ARTIFACT_UNAVAILABLE' || result.value === null) return false
+  const status = data.raster_status
+  if (!isUnavailableBinaryRasterStatus(status)) return false
+  result.value = {
+    ...result.value,
+    raster_status: status,
+    raster_message: message,
+    preview_url: null,
+    raster_url: null,
+    report_url: null,
   }
+  releasePreview()
+  return true
+}
+
+function describeReadError(failure: ReturnType<typeof getRequestError>, isPreview: boolean): ReadError | null {
+  const problem = isPreview ? previewReadProblem : resultReadProblem
+  if (failure.kind === 'cancelled' || failure.notified) return null
   if (['server', 'business', 'session-expired'].includes(failure.kind) && failure.message !== problem) {
     const reason = failure.message.replace(/[。！]$/, '')
-    return { message: `${problem}${reason}。`, unavailable: false, retryable: false }
+    return { message: `${problem}${reason}。`, retryable: false }
   }
-  const label = isPreview ? '重试变化图' : slots['unavailable-actions'] ? '刷新' : '重试读取结果'
+  const label = isPreview ? '重试变化图' : '重新检查'
   let message: string
   if (failure.kind === 'network') {
     message = isPreview
@@ -94,17 +110,19 @@ function describeReadError(error: unknown, isPreview: boolean): ReadError | null
       ? '变化图暂时打不开，其他检测信息仍可查看。请稍后点“重试变化图”。'
       : `${problem}请稍后点“${label}”。`
   }
-  return { message, unavailable: false, retryable: true }
+  return { message, retryable: true }
 }
 
 async function loadPreview(id: string, signal: AbortSignal): Promise<void> {
   previewError.value = null
   try {
     const image = await getBinaryChangePreview(id, signal)
-    if (!signal.aborted) preview.value = URL.createObjectURL(image)
+    if (!signal.aborted && rasterAvailable.value) preview.value = URL.createObjectURL(image)
   } catch (error) {
     await parseRequestErrorBody(error)
-    if (!signal.aborted) previewError.value = describeReadError(error, true)
+    if (signal.aborted) return
+    const failure = getRequestError(error, previewReadProblem, 'request')
+    if (!failure.notified && !applyRasterFailure(failure)) previewError.value = describeReadError(failure, true)
   }
 }
 
@@ -112,45 +130,47 @@ function retryPreview(): void {
   if (previewError.value?.retryable === true) void loadPreview(taskId, controller.signal)
 }
 
-watch([() => taskId, retryCount], async ([id], _previous, onCleanup) => {
+watch([() => taskId, retryCount], async ([id], [previousId], onCleanup) => {
   const taskController = new AbortController()
   controller = taskController
   const { signal } = taskController
   onCleanup(() => {
     taskController.abort()
-    if (preview.value !== null) URL.revokeObjectURL(preview.value)
+    releasePreview()
   })
-  result.value = null
-  preview.value = null
+  if (id !== previousId) result.value = null
   resultError.value = null
   previewError.value = null
   downloadError.value = null
   downloading.value = false
 
+  checking.value = true
   try {
     const detail = await getBinaryChangeResult(id, signal)
     if (signal.aborted) return
     result.value = detail
   } catch (error) {
-    if (!signal.aborted) resultError.value = describeReadError(error, false)
+    if (!signal.aborted) resultError.value = describeReadError(getRequestError(error, resultReadProblem, 'request'), false)
     return
+  } finally {
+    if (!signal.aborted) checking.value = false
   }
-  await loadPreview(id, signal)
+  if (rasterAvailable.value) await loadPreview(id, signal)
 }, { immediate: true })
 
 async function download(): Promise<void> {
-  if (downloading.value) return
+  if (!rasterAvailable.value || checking.value || downloading.value) return
   const { signal } = controller
   const id = taskId
   downloading.value = true
   downloadError.value = null
   try {
     const raster = await getBinaryChangeRaster(id, signal)
-    if (signal.aborted) return
+    if (signal.aborted || !rasterAvailable.value) return
     downloadBlob(raster, `binary-change-${id}.tif`)
   } catch (error) {
     const failure = await getDownloadError(error, '这次没有下载到 GeoTIFF，请稍后再点“下载 GeoTIFF”。')
-    if (!signal.aborted && failure !== null) downloadError.value = failure.message
+    if (!signal.aborted && failure !== null && !applyRasterFailure(failure)) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloading.value = false
   }
@@ -162,19 +182,15 @@ async function download(): Promise<void> {
     class="binary-result"
     aria-label="二值变化检测结果"
   >
-    <template v-if="resultError !== null">
+    <template v-if="result === null && resultError !== null">
       <p role="alert">
         {{ resultError.message }}
       </p>
-      <slot
-        v-if="resultError.unavailable"
-        name="unavailable-actions"
-      />
       <el-button
-        v-else-if="resultError.retryable && !$slots['unavailable-actions']"
-        @click="retryCount += 1"
+        v-if="resultError.retryable"
+        @click="recheck"
       >
-        重试读取结果
+        重新检查
       </el-button>
     </template>
     <p
@@ -188,8 +204,15 @@ async function download(): Promise<void> {
         <h2>二值变化检测结果</h2>
         <div class="result-actions">
           <el-button
+            :loading="checking"
+            @click="recheck"
+          >
+            重新检查
+          </el-button>
+          <el-button
             type="primary"
             plain
+            :disabled="!rasterAvailable || checking"
             @click="openReport"
           >
             预览 PDF 报告
@@ -197,19 +220,36 @@ async function download(): Promise<void> {
           <el-button
             type="primary"
             plain
+            :disabled="!rasterAvailable || checking"
             :loading="downloading"
             @click="download"
           >
             下载 GeoTIFF
           </el-button>
           <ResultVectorExport
-            :key="result.task_id"
+            :key="`${result.task_id}:${retryCount}`"
             :result-id="result.task_id"
             filename-prefix="binary-change"
+            :disabled="!rasterAvailable || checking"
             :download-file="exportBinaryChangeVector"
           />
         </div>
       </header>
+      <p
+        v-if="!rasterAvailable"
+        role="alert"
+      >
+        {{ result.raster_message }}。变化图、GeoTIFF 下载、矢量导出和 PDF 报告暂不可用，已保存的任务资料和统计仍可查看。
+      </p>
+      <p v-if="rasterLost">
+        如需重新检测，请先在“变化历史”中删除这条记录（需有权限），再提交相同任务。
+      </p>
+      <p
+        v-if="resultError !== null"
+        role="alert"
+      >
+        {{ resultError.message }}
+      </p>
       <p
         v-if="downloadError !== null"
         role="alert"
@@ -225,12 +265,22 @@ async function download(): Promise<void> {
       </p>
       <dl class="result-metadata">
         <div>
+          <dt>任务编号</dt>
+          <dd>{{ result.task_id }}</dd>
+        </div>
+        <div>
           <dt>前期影像</dt>
-          <dd>{{ result.source.before.name }}</dd>
+          <dd>
+            {{ result.source.before.name }}
+            <span class="capture-date">{{ result.source.before.capture_date ?? '拍摄日期未记录' }}</span>
+          </dd>
         </div>
         <div>
           <dt>后期影像</dt>
-          <dd>{{ result.source.after.name }}</dd>
+          <dd>
+            {{ result.source.after.name }}
+            <span class="capture-date">{{ result.source.after.capture_date ?? '拍摄日期未记录' }}</span>
+          </dd>
         </div>
         <div>
           <dt>检测模型</dt>
@@ -244,84 +294,84 @@ async function download(): Promise<void> {
           <dt>判定阈值</dt>
           <dd>{{ result.source.model.threshold }}</dd>
         </div>
-        <div>
-          <dt>两期共同有效范围</dt>
-          <dd>{{ formatter.format(result.artifact.valid_pixels) }} 个像素</dd>
-        </div>
-        <div>
-          <dt>栅格尺寸</dt>
-          <dd>{{ result.artifact.width }} × {{ result.artifact.height }}</dd>
-        </div>
-        <div>
-          <dt>坐标系与 NoData</dt>
-          <dd>{{ result.artifact.crs }} · {{ result.artifact.nodata }}</dd>
-        </div>
+        <template v-if="result.artifact !== null">
+          <div>
+            <dt>两期共同有效范围</dt>
+            <dd>{{ formatter.format(result.artifact.valid_pixels) }} 个像素</dd>
+          </div>
+          <div>
+            <dt>栅格尺寸</dt>
+            <dd>{{ result.artifact.width }} × {{ result.artifact.height }}</dd>
+          </div>
+          <div>
+            <dt>坐标系与 NoData</dt>
+            <dd>{{ result.artifact.crs }} · {{ result.artifact.nodata }}</dd>
+          </div>
+        </template>
       </dl>
       <p
-        v-if="result.changed_area_m2 === null"
+        v-if="rasterAvailable && result.changed_area_m2 === null"
         role="status"
       >
         检测已完成，影像坐标信息无法用于计算变化面积。请核对原影像的坐标系和分辨率。
       </p>
       <dl
-        v-else
         class="result-metadata"
         aria-label="变化统计"
       >
         <div>
           <dt>变化面积</dt>
-          <dd>{{ formatArea(result.changed_area_m2) }}</dd>
+          <dd>{{ result.changed_area_m2 === null ? '未知' : formatArea(result.changed_area_m2) }}</dd>
         </div>
         <div>
           <dt>两期共同有效面积</dt>
-          <dd>{{ formatArea(result.valid_area_m2) }}</dd>
+          <dd>{{ result.valid_area_m2 === null ? '未知' : formatArea(result.valid_area_m2) }}</dd>
         </div>
         <div>
           <dt>变化占比</dt>
-          <dd>{{ formatChangeRatio(result.change_ratio) }}</dd>
+          <dd>{{ result.change_ratio === null ? '未知' : formatChangeRatio(result.change_ratio) }}</dd>
         </div>
       </dl>
-      <ul
-        class="result-legend"
-        aria-label="二值变化图图例"
-      >
-        <li><span class="swatch unchanged" />黑色：未变化</li>
-        <li><span class="swatch changed" />白色：发生变化</li>
-        <li><span class="swatch nodata" />蓝色棋盘格：无有效数据</li>
-      </ul>
-      <template v-if="previewError !== null">
-        <p role="alert">
-          {{ previewError.message }}
+      <template v-if="rasterAvailable && (resultError === null || preview !== null)">
+        <ul
+          class="result-legend"
+          aria-label="二值变化图图例"
+        >
+          <li><span class="swatch unchanged" />黑色：未变化</li>
+          <li><span class="swatch changed" />白色：发生变化</li>
+          <li><span class="swatch nodata" />蓝色棋盘格：无有效数据</li>
+        </ul>
+        <template v-if="previewError !== null">
+          <p role="alert">
+            {{ previewError.message }}
+          </p>
+          <el-button
+            v-if="previewError.retryable"
+            @click="retryPreview"
+          >
+            重试变化图
+          </el-button>
+        </template>
+        <p
+          v-else-if="preview === null"
+          role="status"
+        >
+          正在加载二值变化图…
         </p>
-        <slot
-          v-if="previewError.unavailable"
-          name="unavailable-actions"
-        />
-        <el-button
-          v-else-if="previewError.retryable"
-          @click="retryPreview"
+        <div
+          v-else-if="result.artifact !== null"
+          class="result-image-wrap"
         >
-          重试变化图
-        </el-button>
+          <img
+            class="result-image"
+            :src="preview"
+            :style="{ width: getPreviewWidth(result.artifact) }"
+            alt="二值变化图，黑色表示未变化，白色表示发生变化，蓝色棋盘格表示无有效数据"
+          >
+        </div>
       </template>
-      <p
-        v-else-if="preview === null"
-        role="status"
-      >
-        正在加载二值变化图…
-      </p>
-      <div
-        v-else
-        class="result-image-wrap"
-      >
-        <img
-          class="result-image"
-          :src="preview"
-          :style="{ width: getPreviewWidth(result.artifact) }"
-          alt="二值变化图，黑色表示未变化，白色表示发生变化，蓝色棋盘格表示无有效数据"
-        >
-      </div>
       <ChangeReportPreview
+        v-if="rasterAvailable"
         :key="result.task_id"
         ref="reportPreview"
         :result-id="result.task_id"
@@ -385,6 +435,14 @@ async function download(): Promise<void> {
 .result-metadata dd {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
+}
+
+.capture-date {
+  display: block;
+  margin-top: 2px;
+  color: #475569;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .result-legend {

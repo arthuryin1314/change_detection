@@ -13,6 +13,7 @@ export interface ApiErrorDetails {
   field?: string
   missing_items?: unknown[]
   status?: string
+  raster_status?: string
   retryable?: boolean
   auto_retry?: boolean
   request_id?: string
@@ -92,6 +93,7 @@ function errorDetails(value: unknown): ApiErrorDetails | undefined {
     field: typeof value.field === 'string' ? value.field : undefined,
     missing_items: Array.isArray(value.missing_items) ? value.missing_items : undefined,
     status: typeof value.status === 'string' ? value.status : undefined,
+    raster_status: typeof value.raster_status === 'string' ? value.raster_status : undefined,
     retryable: typeof value.retryable === 'boolean' ? value.retryable : undefined,
     auto_retry: typeof value.auto_retry === 'boolean' ? value.auto_retry : undefined,
     request_id: typeof value.request_id === 'string' ? value.request_id : undefined,

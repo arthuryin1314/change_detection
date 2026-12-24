@@ -103,6 +103,8 @@ const taskPath = `/binary-change-tasks/${task.task_id}`
 const resultPath = taskPath + '/result'
 const detail = {
   ...task,
+  raster_status: 'available',
+  raster_message: null,
   changed_pixels: 0,
   changed_area_m2: 0,
   valid_area_m2: 1_000_000,
@@ -110,6 +112,7 @@ const detail = {
   artifact: { width: 5, height: 8, crs: 'EPSG:4528', valid_pixels: 31, nodata: 255 },
   raster_url: '/api' + resultPath + '/raster',
   preview_url: '/api' + resultPath + '/preview',
+  report_url: '/api' + resultPath + '/report.pdf',
 }
 
 const modelPage = {
@@ -122,6 +125,52 @@ const modelPage = {
   page: 1,
   pageSize: 100,
 }
+
+test('重复提交返回原任务时，检测页显示已知统计并可重新检查暂不可读的变化图', async (t) => {
+  const original = { ...detail, changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08 }
+  let readable = false
+  const reads = []
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    reads.push(path)
+    if (path === resultPath) return readable ? original : {
+      ...original,
+      raster_status: 'temporarily_unreadable',
+      raster_message: '暂时无法读取二值检测结果文件，请稍后重新检查',
+      preview_url: null, raster_url: null, report_url: null,
+    }
+    assert.equal(path, resultPath + '/preview')
+    return new Blob(['restored-preview'], { type: 'image/png' })
+  }
+  const submissions = []
+  runtime.post = async (path, payload) => { submissions.push([path, payload]); return task }
+  const { root, app } = await mountPage()
+  t.after(() => app.unmount())
+  nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
+  const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  before.onSelect({ id: 10, image_name: '前期样例' })
+  after.onSelect({ id: 11, image_name: '后期样例' })
+  const button = label => nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
+  await nextTick()
+  await button('开始检测').onClick()
+  await flush()
+  const visible = textOf(root)
+  assert.match(visible, /暂时无法读取二值检测结果文件/)
+  assert.match(visible, /前期影像\s+前期样例.*后期影像\s+后期样例.*实际版本\s+v1.3.2.*判定阈值\s+0.67/)
+  assert.match(visible, /变化面积\s+8 公顷.*两期共同有效面积\s+100 公顷.*变化占比\s+8%/)
+  for (const label of ['下载 GeoTIFF', '预览 PDF 报告', '导出矢量']) assert.equal(button(label).disabled, true, label)
+  assert.doesNotMatch(visible, /删除这条历史/)
+  assert.deepEqual(reads, [resultPath])
+
+  readable = true
+  await button('重新检查').onClick()
+  await flush()
+  assert.doesNotMatch(textOf(root), /暂时无法读取二值检测结果文件/)
+  assert.equal(button('下载 GeoTIFF').disabled, false)
+  assert.equal(await resolveObjectURL(nodes(root).find(node => node.tag === 'img').src).text(), 'restored-preview')
+  assert.deepEqual(reads, [resultPath, resultPath, resultPath + '/preview'])
+  assert.deepEqual(submissions, [['/binary-change-tasks', { before_image_id: 10, after_image_id: 11, model_id: 12 }]])
+})
 
 test('二值历史详情按任务读取原版本、阈值、有效范围和预览，并下载原 GeoTIFF', async () => {
   const { default: Detail } = await server.ssrLoadModule(fileURLToPath(
@@ -167,6 +216,35 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
     if (oldDocument === undefined) delete globalThis.document
     else globalThis.document = oldDocument
   }
+})
+
+test('详情打开后下载 GeoTIFF 遇到文件丢失，清除旧预览并保留已读统计', async (t) => {
+  const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
+  runtime.get = async path => {
+    if (path === resultPath) return detail
+    if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    assert.equal(path, resultPath + '/raster')
+    throw {
+      isAxiosError: true,
+      response: { status: 409, data: new Blob([JSON.stringify({
+        code: 409,
+        message: '二值检测结果文件已确认丢失',
+        data: { error_code: 'ARTIFACT_UNAVAILABLE', raster_status: 'missing', status: 'SUCCEEDED' },
+      })]) },
+    }
+  }
+  const { root, app } = mount(Detail, { taskId: task.task_id })
+  t.after(() => app.unmount())
+  await flush()
+  const preview = nodes(root).find(node => node.tag === 'img').src
+  const download = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '下载 GeoTIFF')
+  assert.equal(download().disabled, false)
+  await download().onClick()
+  await flush()
+  assert.match(textOf(root), /二值检测结果文件已确认丢失.*变化占比\s+0%/)
+  assert.equal(download().disabled, true)
+  assert.equal(resolveObjectURL(preview), undefined)
+  assert.ok(!nodes(root).some(node => node.tag === 'img'))
 })
 
 test('二值提交可选第二页的生产模型，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {

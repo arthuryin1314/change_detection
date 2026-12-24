@@ -7,6 +7,7 @@ import { getDownloadError } from '@/utils/http/apiError'
 const props = defineProps<{
   resultId: ResultId
   filenamePrefix: string
+  disabled?: boolean
   downloadFile: (resultId: ResultId, format: VectorExportFormat, signal: AbortSignal) => Promise<Blob>
 }>()
 const format = shallowRef<VectorExportFormat>('gpkg')
@@ -20,7 +21,7 @@ function selectFormat(event: Event): void {
 }
 
 async function download(): Promise<void> {
-  if (downloading.value) return
+  if (props.disabled || downloading.value) return
   const selected = format.value
   const resultId = props.resultId
   const { signal } = controller
@@ -51,7 +52,7 @@ onBeforeUnmount(() => controller.abort())
   <div class="vector-export">
     <select
       :value="format"
-      :disabled="downloading"
+      :disabled="disabled || downloading"
       aria-label="矢量格式"
       @change="selectFormat"
     >
@@ -64,7 +65,7 @@ onBeforeUnmount(() => controller.abort())
     </select>
     <button
       type="button"
-      :disabled="downloading"
+      :disabled="disabled || downloading"
       @click="download"
     >
       {{ downloading ? '正在导出…' : '导出矢量' }}
@@ -104,7 +105,7 @@ onBeforeUnmount(() => controller.abort())
 .vector-export button:disabled,
 .vector-export select:disabled {
   color: #667085;
-  cursor: wait;
+  cursor: not-allowed;
 }
 
 .export-error {

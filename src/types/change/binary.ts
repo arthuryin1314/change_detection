@@ -1,4 +1,5 @@
 export type BinaryChangeStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+export type BinaryChangeRasterStatus = 'available' | 'temporarily_unreadable' | 'pending_verification' | 'missing' | 'corrupt'
 
 export interface BinaryChangeInput {
   before_image_id: number
@@ -46,7 +47,9 @@ type BinaryChangeAreaStatistics = {
 
 export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics & {
   status: 'SUCCEEDED'
-  changed_pixels: number
+  raster_status: BinaryChangeRasterStatus
+  raster_message: string | null
+  changed_pixels: number | null
   artifact: {
     width: number
     height: number
@@ -54,5 +57,8 @@ export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics &
     transform: number[]
     nodata: number
     valid_pixels: number
-  }
+  } | null
+  raster_url: string | null
+  preview_url: string | null
+  report_url: string | null
 }
