@@ -365,6 +365,23 @@ function queryHttpError(status) {
   })
 }
 
+function submissionRejection(requestId, canResubmit) {
+  const error = queryHttpError(canResubmit ? 409 : 422)
+  error.response.data = {
+    code: error.response.status,
+    message: canResubmit
+      ? '这次变化分析未受理。仍使用原影像、顺序和模型版本时，可以按原编号补交一次。'
+      : '原模型版本已变化，请重新选择模型',
+    data: {
+      request_id: requestId,
+      error_code: canResubmit ? 'CHANGE_SUBMISSION_TEMPORARILY_REJECTED' : 'MODEL_UNAVAILABLE',
+      submission_status: 'not_accepted',
+      can_resubmit: canResubmit,
+    },
+  }
+  return error
+}
+
 for (const error of [new AxiosError('timeout', 'ECONNABORTED'), new AxiosError('Network Error', 'ERR_NETWORK'), queryHttpError(504)]) {
   test(`提交遇到 ${error.message} 时立即用原编号查询一次，不重发提交`, async () => {
     const confirmation = Promise.withResolvers()
@@ -474,6 +491,99 @@ test('服务端明确返回 409 输入冲突时保留输入，不查询或重复
   assert.equal(context.calls.create.length, 1)
   assert.deepEqual(context.calls.get, [])
   assert.deepEqual(context.scheduler.delays, [])
+})
+
+test('服务端明确允许补交时原样补交一次，补交未确认时只查询原编号', async () => {
+  let first = true
+  const context = setup({
+    createImpl: async payload => {
+      if (!first) throw new AxiosError('timeout', 'ECONNABORTED')
+      first = false
+      throw submissionRejection(payload.request_id, true)
+    },
+    getImpl: async () => { throw queryHttpError(404) },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  const [firstSubmission, resubmission] = context.calls.create
+  assert.deepEqual(resubmission, firstSubmission)
+  assert.deepEqual(context.calls.get, [firstSubmission.request_id])
+  assert.equal(context.session.view.value.change.kind, 'query-paused')
+
+  await context.session.refreshChange()
+  assert.deepEqual(context.calls.get, [firstSubmission.request_id, firstSubmission.request_id])
+  assert.equal(context.calls.create.length, 2)
+})
+
+test('提交回执丢失后若查询明确允许补交，沿用原输入和编号', async () => {
+  let first = true
+  const context = setup({
+    createImpl: async payload => {
+      if (!first) return succeededChange(payload.request_id)
+      first = false
+      throw new AxiosError('Network Error', 'ERR_NETWORK')
+    },
+    getImpl: async requestId => { throw submissionRejection(requestId, true) },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  const [firstSubmission, resubmission] = context.calls.create
+  assert.deepEqual(context.calls.get, [firstSubmission.request_id])
+  assert.deepEqual(resubmission, firstSubmission)
+  assert.equal(context.session.view.value.change.kind, 'ready')
+})
+
+test('已自动补交一次后再次收到补交通知，停止补交并提示可发起新检测', async () => {
+  const context = setup({
+    createImpl: async payload => { throw submissionRejection(payload.request_id, true) },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.calls.create.length, 2)
+  assert.equal(context.session.view.value.change.kind, 'rejected')
+  assert.match(context.session.view.value.change.reason, /未受理.*可重新检测/)
+  assert.deepEqual(context.calls.get, [])
+})
+
+test('重试失败任务收到明确补交许可时，沿用原重试接口和本次重试编号', async () => {
+  let firstRetry = true
+  const context = setup({
+    createImpl: async payload => { throw backendFailure({ requestId: payload.request_id }) },
+    retryImpl: async (_originalId, payload) => {
+      if (!firstRetry) return succeededChange(payload.request_id)
+      firstRetry = false
+      throw submissionRejection(payload.request_id, true)
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  await context.session.detectChange()
+
+  const [firstRetryRequest, repeatedRetryRequest] = context.calls.retry
+  assert.equal(firstRetryRequest.requestId, context.calls.create[0].request_id)
+  assert.notEqual(firstRetryRequest.payload.request_id, firstRetryRequest.requestId)
+  assert.deepEqual(repeatedRetryRequest, firstRetryRequest)
+  assert.equal(context.calls.create.length, 1)
+  assert.equal(context.session.view.value.change.kind, 'ready')
+})
+
+test('查询明确未受理且版本不符合时保留有效选择，展示原因并停止查询', async () => {
+  const context = setup({
+    createImpl: async () => { throw new AxiosError('timeout', 'ECONNABORTED') },
+    getImpl: async requestId => { throw submissionRejection(requestId, false) },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.change.kind, 'rejected')
+  assert.match(context.session.view.value.change.reason, /原模型版本已变化/)
+  assert.equal(context.session.view.value.beforeImage.id, 1)
+  assert.equal(context.session.view.value.afterImage.id, 2)
+  assert.equal(context.calls.create.length, 1)
+  assert.equal(context.scheduler.tasks.size, 0)
 })
 
 for (const error of [

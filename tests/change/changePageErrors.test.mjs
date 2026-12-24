@@ -326,13 +326,13 @@ test('按服务端阶段推进到计算矩阵、生成结果文件和完成，�
     await context.detect()
     const progress = matrixProgress(context.root)
     assert.match(progress, /检查输入.*准备任务.*两期分类.*计算转移矩阵.*生成结果文件.*完成/)
-    assert.match(progress, /正在提交变化分析任务/)
+    assert.match(progress, /正在提交变化分析任务.*请暂时留在本页/)
 
     submission.resolve(processingChange(submitted, 'PREPARING', {
       before: { status: 'PENDING' }, after: { status: 'PENDING' },
     }))
     await flush()
-    assert.match(matrixProgress(context.root), /正在检查所选影像和模型/)
+    assert.match(matrixProgress(context.root), /正在检查所选影像和模型.*完成后可在“变化历史”查看结果/)
 
     for (const [step, expected] of [[3, /正在计算变化矩阵/], [4, /正在生成结果文件/], [6, /变化分析已完成/]]) {
       t.mock.timers.tick(2000)
@@ -768,7 +768,7 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
 
     confirmation.reject({ isAxiosError: true, response: { status: 404 } })
     await flush()
-    assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*继续查询.*不要重新提交/)
+    assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*继续查询.*不要重新提交.*请保留本页/)
     assert.notEqual(status().loading, true)
     const periods = nodes(context.root).filter(node => node.class === 'status-card')
     assert.deepEqual(periods.map(card => card.loading), [false, false])
@@ -817,6 +817,47 @@ test('查询暂停后保留原编号，换图才允许开启另一项检测', as
     assert.equal(runtime.requests.length, 3)
     assert.deepEqual(secondInputs, { before_image_id: 1, after_image_id: 3, model_id: 10 })
     assert.equal(runtime.requests[2].url, '/change-results')
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
+test('旧编号已删除时停止查询，员工重新检测才用新编号提交原选择', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    throw new AxiosError('timeout', AxiosError.ECONNABORTED)
+  }, { query: async () => {
+    throw new AxiosError('Gone', undefined, undefined, undefined, {
+      status: 410,
+      data: {
+        code: 410,
+        message: '这次检测的结果已删除',
+        data: { request_id: submitted.request_id, error_code: 'CHANGE_RESULT_DELETED' },
+      },
+    })
+  } })
+  try {
+    await context.detect()
+    const first = submitted
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    const status = nodes(context.root).find(node => node.class === 'matrix-status')
+    assert.match(text(status), /结果已删除.*所选影像和模型仍保留/)
+    assert.match(text(context.detectButton()), /重新检测/)
+    assert.ok(!nodes(context.root).some(node => node.tag === 'el-button' && text(node).trim() === '继续查询'))
+    assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
+    assert.deepEqual(runtime.messages, [])
+
+    t.mock.timers.tick(60_000)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST', 'GET'])
+
+    runtime.create = async payload => completedChange(payload, 5000)
+    await context.detect()
+    const { request_id: newId, ...inputs } = runtime.requests[2].payload
+    assert.notEqual(newId, first.request_id)
+    assert.deepEqual(inputs, { before_image_id: 1, after_image_id: 2, model_id: 10 })
+    assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST', 'GET', 'POST'])
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
   } finally { context.app.unmount() }
 })

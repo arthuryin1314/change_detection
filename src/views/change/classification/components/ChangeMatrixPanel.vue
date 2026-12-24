@@ -26,17 +26,20 @@ const canQuery = computed(() => (
 ))
 const detectLabel = computed(() => {
   if (props.state.kind === 'failed' && props.state.retryable) return '重试任务'
-  if (props.state.kind === 'ready' || props.state.kind === 'failed') return '重新检测'
+  if (props.state.kind === 'ready' || props.state.kind === 'failed' || props.state.kind === 'deleted') return '重新检测'
   return '开始检测'
 })
 
 const progress = computed(() => {
   const state = props.state
   if (state.kind === 'calculating') {
-    return { phase: 'SUBMITTING', message: '正在提交变化分析任务…' }
+    return { phase: 'SUBMITTING', message: '正在提交变化分析任务，请暂时留在本页。' }
   }
   if (state.kind === 'confirming' && (state.periods !== undefined || state.phase === 'RESTORING')) {
-    return { phase: state.phase, message: state.reason, periods: state.periods }
+    const message = state.periods === undefined
+      ? state.reason
+      : `${state.reason}任务已受理，可离开本页，完成后可在“变化历史”查看结果。`
+    return { phase: state.phase, message, periods: state.periods }
   }
   if (state.kind === 'ready') {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
@@ -114,7 +117,7 @@ const progress = computed(() => {
           {{ state.reason }}
         </p>
       </template>
-      <template v-else-if="state.kind === 'rejected'">
+      <template v-else-if="state.kind === 'rejected' || state.kind === 'deleted'">
         <p role="status">
           {{ state.reason }}
         </p>

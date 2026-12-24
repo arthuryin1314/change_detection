@@ -52,7 +52,7 @@ export type ChangeMatrixState =
     periods?: ChangePeriodFeedback
   }
   | { kind: 'query-paused'; requestId: string; reason: string }
-  | { kind: 'rejected'; requestId: string; reason: string; errorCode: string | null }
+  | { kind: 'rejected' | 'deleted'; requestId: string; reason: string; errorCode: string | null }
   | {
     kind: 'failed'
     requestId: string
@@ -143,6 +143,8 @@ type ChangeInputs = {
   afterImage: ImageRecord
 }
 
+type SendSubmission = () => Promise<ChangeResultDetail | ChangeResultReference>
+
 type ActiveJob = ChangeInputs & {
   requestId: string
   revision: number
@@ -150,6 +152,7 @@ type ActiveJob = ChangeInputs & {
   polling: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
   lastKnownProgress?: string
+  resubmission?: { send: SendSubmission; versionId: number }
 }
 
 type StoredJob = ChangeInputs & {
@@ -161,7 +164,7 @@ type StoredJob = ChangeInputs & {
 const POLL_INTERVAL_MS = 2000
 const MAX_QUERY_RETRIES = 3
 const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“继续查询”，不用重新提交。'
-const UNCONFIRMED_SUBMISSION = '暂时无法确认检测任务是否已提交。原任务编号已保留，请点“继续查询”，不要重新提交。'
+const UNCONFIRMED_SUBMISSION = '暂时无法确认检测任务是否已提交。原任务编号已保留，请点“继续查询”，不要重新提交。请保留本页。'
 const RETRY_AREA = '请点“重试面积统计”，无需重新检测。'
 const AREA_UNAVAILABLE = `暂时无法显示这期的面积。${RETRY_AREA}`
 const INVALID_CHANGE_AREA = '系统算出的变化面积有误，无法生成面积统计。请联系开发人员。'
@@ -246,6 +249,8 @@ function parseFailure(error: unknown, fallback: string): {
   requestId: string | undefined
   queryRetryable: boolean
   submissionUnconfirmed: boolean
+  notAccepted: boolean
+  canResubmit: boolean
 } {
   const failure = getRequestError(error, fallback)
   const { kind, data, notified } = failure
@@ -254,19 +259,22 @@ function parseFailure(error: unknown, fallback: string): {
   const taskFailed = data?.status === 'FAILED'
   const transient = ['network', 'timeout', 'server', 'gateway', 'invalid-response'].includes(kind)
   const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
-  const progress = isAxiosError<{ data?: ChangeResultErrorData }>(error) ? error.response?.data?.data?.periods : undefined
+  const details = isAxiosError<{ data?: ChangeResultErrorData }>(error) ? error.response?.data?.data : undefined
+  const notAccepted = details?.submission_status === 'not_accepted'
   return {
     reason: taskFailed && data?.reason_code === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.message,
     kind,
     notified,
     errorCode,
     retryable: data?.retryable === true,
-    periods: progress,
+    periods: details?.periods,
     status,
     taskFailed,
     requestId: data?.request_id,
     queryRetryable: transient,
-    submissionUnconfirmed: !taskFailed && !rejected && (transient || kind === 'unknown'),
+    submissionUnconfirmed: !taskFailed && !rejected && !notAccepted && (transient || kind === 'unknown'),
+    notAccepted,
+    canResubmit: notAccepted && details?.can_resubmit === true,
   }
 }
 
@@ -311,7 +319,7 @@ export function createChangeSession(
     const after = slots.after.image.value
     return before !== null && after !== null && before.id === after.id
   })
-  const selectedModelAvailable = computed(() => api.modelCatalog().models.some(model => model.id === selectedModelId.value))
+  const selectedModel = computed(() => api.modelCatalog().models.find(model => model.id === selectedModelId.value))
 
   const view = computed<ChangeSessionView>(() => ({
     models: api.modelCatalog().models,
@@ -319,11 +327,11 @@ export function createChangeSession(
     beforeImage: slots.before.image.value,
     afterImage: slots.after.image.value,
     isLoadingModels: api.modelCatalog().status === 'loading',
-    modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && !selectedModelAvailable.value,
+    modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && selectedModel.value === undefined,
     before: slots.before.state.value,
     after: slots.after.state.value,
     change: change.value,
-    canDetectChange: api.modelCatalog().status === 'ready' && selectedModelAvailable.value
+    canDetectChange: api.modelCatalog().status === 'ready' && selectedModel.value !== undefined
       && currentInputs() !== null && !sameImageSelected.value
       && change.value.kind !== 'calculating' && change.value.kind !== 'confirming'
       && change.value.kind !== 'query-paused',
@@ -382,6 +390,23 @@ export function createChangeSession(
     cancelPoll()
     change.value = { kind: 'query-paused', requestId: job.requestId, reason }
     persist(job, reason)
+  }
+
+  function rejectSubmission(job: ActiveJob, reason: string, errorCode: string | null): void {
+    const deleted = errorCode === 'CHANGE_RESULT_DELETED'
+    cancelPoll()
+    activeJob = null
+    removeStoredJob()
+    slots.before.state.value = { kind: 'empty' }
+    slots.after.state.value = { kind: 'empty' }
+    change.value = {
+      kind: deleted ? 'deleted' : 'rejected',
+      requestId: job.requestId,
+      errorCode,
+      reason: deleted
+        ? '这次检测的结果已删除。所选影像和模型仍保留在本页，可点“重新检测”发起新任务。'
+        : `${reason.replace(/[。！]$/, '')}。所选影像和模型仍保留在本页。`,
+    }
   }
 
   function schedulePoll(job: ActiveJob, delay = POLL_INTERVAL_MS): void {
@@ -581,6 +606,7 @@ export function createChangeSession(
       pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
+    job.resubmission = undefined
     if (response.status === 'PROCESSING') {
       const periods = acceptPeriodFeedback(job, response.periods)
       updatePeriodProgress('before', response.periods.before, job, periods.before)
@@ -656,6 +682,16 @@ export function createChangeSession(
       if (!current(job)) return
       const failure = parseFailure(error, '暂时无法查询检测进度')
       if (failure.notified) return
+      if (failure.errorCode === 'CHANGE_RESULT_DELETED' || failure.notAccepted) {
+        if (failure.requestId !== job.requestId) {
+          pauseQuery(job, MISMATCHED_RESPONSE)
+          return
+        }
+        // 补交结果未知时，同一个编号要能立即再次查询。
+        job.polling = false
+        await handleSubmissionRejection(job, failure)
+        return
+      }
       if (failure.taskFailed) {
         if (failure.requestId === undefined || failure.requestId === job.requestId) failJob(job, failure)
         else pauseQuery(job, MISMATCHED_RESPONSE)
@@ -669,7 +705,7 @@ export function createChangeSession(
       if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
         const reason = known === undefined
-          ? '提交结果尚未确认，原任务编号已保留，请勿重复提交。'
+          ? '提交结果尚未确认，原任务编号已保留。请保留本页，勿重复提交。'
           : `任务已提交，暂时查不到最新进度。${known}`
         const connection = disconnected ? '请检查网络，' : ''
         change.value = {
@@ -695,7 +731,7 @@ export function createChangeSession(
           ? `任务已提交，网络中断，进度查询已暂停。网络恢复后请点“继续查询”，无需重新提交。${known}`
           : `任务已提交，进度查询已暂停。请点“继续查询”，无需重新提交。${known}`
       }
-      pauseQuery(job, `${cause}${reason}`)
+      pauseQuery(job, known === undefined ? `${cause}${reason}请保留本页。` : `${cause}${reason}`)
     } finally {
       job.polling = false
     }
@@ -779,24 +815,45 @@ export function createChangeSession(
   async function detectChange(): Promise<void> {
     if (destroyed || !view.value.canDetectChange) return
     const inputs = currentInputs()
-    if (inputs === null) return
+    const model = selectedModel.value
+    if (inputs === null || model === undefined) return
     const failed = change.value.kind === 'failed' && change.value.retryable
       && activeJob !== null && sameInputs(activeJob, inputs)
       ? activeJob
       : null
-    const originalRequestId = failed?.requestId
     const job = beginJob(inputs)
+    const payload: CreateChangeResultPayload = {
+      request_id: job.requestId,
+      before_image_id: inputs.beforeImage.id,
+      after_image_id: inputs.afterImage.id,
+      model_id: inputs.modelId,
+    }
+    const send = failed === null
+      ? () => api.createChangeResult(payload)
+      : () => api.retryChangeResult(failed.requestId, { request_id: payload.request_id })
+    job.resubmission = { send, versionId: model.version.id }
+    await submit(job, send)
+  }
+
+  async function handleSubmissionRejection(job: ActiveJob, failure: ReturnType<typeof parseFailure>): Promise<void> {
+    const resubmission = job.resubmission
+    if (resubmission !== undefined && failure.canResubmit && failure.errorCode !== 'CHANGE_RESULT_DELETED') {
+      const inputs = currentInputs()
+      if (inputs !== null && sameInputs(job, inputs) && api.modelCatalog().status === 'ready'
+        && selectedModel.value?.version.id === resubmission.versionId) {
+        job.resubmission = undefined
+        change.value = { kind: 'calculating', requestId: job.requestId }
+        await submit(job, resubmission.send)
+        return
+      }
+    }
+    const reason = failure.canResubmit ? '本次检测未受理。确认影像和模型后可重新检测' : failure.reason
+    rejectSubmission(job, reason, failure.errorCode)
+  }
+
+  async function submit(job: ActiveJob, send: SendSubmission): Promise<void> {
     try {
-      const response = originalRequestId === undefined
-        ? await api.createChangeResult({
-          request_id: job.requestId,
-          before_image_id: job.beforeImage.id,
-          after_image_id: job.afterImage.id,
-          model_id: job.modelId,
-        })
-        : await api.retryChangeResult(originalRequestId, {
-          request_id: job.requestId,
-        })
+      const response = await send()
       await acceptResponse(response, job)
     } catch (error) {
       if (!current(job)) return
@@ -806,7 +863,8 @@ export function createChangeSession(
         pauseQuery(job, UNCONFIRMED_SUBMISSION)
         return
       }
-      if (failure.taskFailed && failure.requestId !== undefined && failure.requestId !== job.requestId) {
+      const needsRequestId = failure.notAccepted || failure.errorCode === 'CHANGE_RESULT_DELETED'
+      if ((needsRequestId || failure.requestId !== undefined) && failure.requestId !== job.requestId) {
         pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
@@ -826,15 +884,7 @@ export function createChangeSession(
         failJob(job, failure)
         return
       }
-      slots.before.state.value = { kind: 'empty' }
-      slots.after.state.value = { kind: 'empty' }
-      removeStoredJob()
-      change.value = {
-        kind: 'rejected',
-        requestId: job.requestId,
-        errorCode: failure.errorCode,
-        reason: `${failure.reason.replace(/[。！]$/, '')}。所选影像和模型仍保留在本页。`,
-      }
+      await handleSubmissionRejection(job, failure)
     }
   }
 
@@ -849,7 +899,7 @@ export function createChangeSession(
         kind: 'confirming',
         requestId: job.requestId,
         phase: 'QUERYING',
-        reason: '正在查询变化分析结果…',
+        reason: job.lastKnownProgress === undefined ? '正在查询变化分析结果，请暂时留在本页。' : '正在查询变化分析结果…',
       }
     }
     await poll(job)
@@ -890,7 +940,11 @@ export function createChangeSession(
       modelId: value.modelId,
     }
     const job: ActiveJob = {
-      ...value,
+      requestId: value.requestId,
+      modelId: value.modelId,
+      beforeImage: value.beforeImage,
+      afterImage: value.afterImage,
+      lastKnownProgress: value.lastKnownProgress,
       revision,
       queryFailures: 0,
       polling: false,

@@ -177,5 +177,7 @@ export interface ChangeResultErrorData {
   error_code?: string
   reason_code?: string
   retryable?: boolean
+  submission_status?: 'not_accepted'
+  can_resubmit?: boolean
   periods?: Partial<Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>>
 }
