@@ -29,7 +29,7 @@ export function registerNavigationGuards(router: Router) {
     if (users.sessionVersion !== sessionVersion) return false
     if (hasAdminAccess(users)) return
     const title = to.matched.at(-1)?.meta.title ?? '该页面'
-    ElMessage.warning(`仅管理员可访问${title}`)
+    ElMessage.warning(`仅管理员可访问“${title}”，当前账号无此权限。`)
     return '/database'
   })
 }

@@ -42,11 +42,11 @@ export interface ResultHistoryOptions<Id> {
   initialPage?: number
   initialResultId?: Id | null
   pageSize?: number
-  formatError?: (error: unknown) => string
+  formatError?: (error: unknown, reading: 'list' | 'detail') => string
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : '读取历史结果失败'
+  return error instanceof Error ? error.message : '暂时无法读取历史记录，请稍后刷新页面。'
 }
 
 export function createResultHistorySession<Id, Item, Detail>(
@@ -101,7 +101,7 @@ export function createResultHistorySession<Id, Item, Detail>(
     } catch (error) {
       if (destroyed || requestRevision !== listRevision) return
       listStatus.value = 'error'
-      listError.value = formatError(error)
+      listError.value = formatError(error, 'list')
     }
   }
 
@@ -119,7 +119,7 @@ export function createResultHistorySession<Id, Item, Detail>(
     } catch (error) {
       if (destroyed || requestRevision !== detailRevision) return
       detailStatus.value = 'error'
-      detailError.value = formatError(error)
+      detailError.value = formatError(error, 'detail')
     }
   }
 

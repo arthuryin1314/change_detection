@@ -161,9 +161,10 @@ type StoredJob = ChangeInputs & {
 const POLL_INTERVAL_MS = 2000
 const MAX_QUERY_RETRIES = 3
 const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“继续查询”，不用重新提交。'
+const UNCONFIRMED_SUBMISSION = '暂时无法确认检测任务是否已提交。原任务编号已保留，请点“继续查询”，不要重新提交。'
 const RETRY_AREA = '请点“重试面积统计”，无需重新检测。'
 const AREA_UNAVAILABLE = `暂时无法显示这期的面积。${RETRY_AREA}`
-const INVALID_CHANGE_AREA = '本次变化面积计算异常，无法生成统计。服务器出现问题，请联系开发人员。'
+const INVALID_CHANGE_AREA = '系统算出的变化面积有误，无法生成面积统计。请联系开发人员。'
 
 const defaultScheduler: ChangeSessionScheduler = {
   setTimeout(callback, delay) {
@@ -513,18 +514,21 @@ export function createChangeSession(
       }
     } catch (error) {
       if (!current(job)) return
-      const failure = getRequestError(error, '暂时无法显示这期的面积，请联系管理员检查这期的分类结果')
-      let reason = AREA_UNAVAILABLE
+      const fallback = '暂时无法显示这期的面积，请点“重试面积统计”，无需重新检测'
+      const failure = getRequestError(error, fallback)
+      let reason = fallback
       if (failure.data?.error_code === 'RESOURCE_BUSY') {
-        reason = `${failure.message.replace(/[。！]$/, '')}。${RETRY_AREA}`
+        reason = '分类图已保存，暂时无法统计这期的面积。请稍后点“重试面积统计”，无需重新检测。'
       } else if (failure.kind === 'server') {
-        reason = `分类图已保存，暂时无法显示这期的面积。${failure.message}。`
-      } else if (failure.kind === 'business') {
+        reason = failure.publicReason === undefined
+          ? '分类图已保存，系统暂时无法显示这期的面积。无需重新检测，请联系开发人员。'
+          : `${failure.publicReason.replace(/[。！]$/, '')}。`
+      } else if (failure.kind === 'business' && failure.message !== fallback) {
         reason = `${failure.message.replace(/[。！]$/, '')}。`
       } else if (failure.kind === 'network') {
         reason = `网络连接中断，暂时无法显示这期的面积。网络恢复后，${RETRY_AREA}`
       } else if (failure.kind === 'session-expired') {
-        reason = `${failure.message}。`
+        reason = '登录已过期，请重新登录。'
       }
       slots[period].state.value = {
         kind: 'area-failed',
@@ -658,20 +662,16 @@ export function createChangeSession(
         return
       }
       const known = job.lastKnownProgress
-      let reason = known === undefined
-        ? '正在确认是否提交成功。已保留原任务编号。'
-        : `暂时无法获取最新进度，任务已提交。${known}`
-      if (failure.status === 404) {
-        reason = known === undefined
-          ? '暂时没查到这次任务。已保留原任务编号。'
-          : `暂时没查到这次任务，原任务已提交。${known}`
-      }
-      const cause = failure.kind === 'timeout' ? '查询超时。' : ['server', 'session-expired'].includes(failure.kind)
-        ? `${failure.reason}。` : ''
-      const connection = failure.kind === 'network' ? '请检查网络，' : ''
+      const cause = failure.kind === 'timeout' ? '查询超时。'
+        : ['server', 'session-expired'].includes(failure.kind) ? `${failure.reason.replace(/[。！]$/, '')}。` : ''
+      const disconnected = failure.kind === 'network'
       job.queryFailures += 1
       if (!confirmSubmission && failure.queryRetryable && job.queryFailures <= MAX_QUERY_RETRIES) {
         const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
+        const reason = known === undefined
+          ? '提交结果尚未确认，原任务编号已保留，请勿重复提交。'
+          : `任务已提交，暂时查不到最新进度。${known}`
+        const connection = disconnected ? '请检查网络，' : ''
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
@@ -681,8 +681,21 @@ export function createChangeSession(
         schedulePoll(job, delay)
         return
       }
-      const next = connection === '' ? '请点“继续查询”，先不要重新提交。' : '请检查网络，恢复后点“继续查询”，先不要重新提交。'
-      pauseQuery(job, `${cause}${reason}${next}`)
+      let reason: string
+      if (failure.status === 404) {
+        reason = known === undefined
+          ? '暂未查到任务，提交结果尚未确认。自动查询已暂停，原任务编号已保留。请点“继续查询”，不要重新提交。'
+          : `任务已提交，暂时查不到记录。自动查询已暂停，请点“继续查询”，无需重新提交。${known}`
+      } else if (known === undefined) {
+        reason = disconnected
+          ? '网络已断开，提交结果尚未确认，自动查询已暂停。原任务编号已保留，网络恢复后请点“继续查询”，不要重新提交。'
+          : '提交结果尚未确认，自动查询已暂停。原任务编号已保留，请点“继续查询”，不要重新提交。'
+      } else {
+        reason = disconnected
+          ? `任务已提交，网络中断，进度查询已暂停。网络恢复后请点“继续查询”，无需重新提交。${known}`
+          : `任务已提交，进度查询已暂停。请点“继续查询”，无需重新提交。${known}`
+      }
+      pauseQuery(job, `${cause}${reason}`)
     } finally {
       job.polling = false
     }
@@ -691,7 +704,7 @@ export function createChangeSession(
   async function selectModel(modelId: number | null): Promise<void> {
     if (modelId === selectedModelId.value) return
     if (modelId !== null && !api.modelCatalog().models.some(model => model.id === modelId)) {
-      throw new Error('所选模型不在当前目录中')
+      throw new Error('列表里已找不到这个模型，请重新选择。')
     }
     clearForSelectionChange()
     selectedModelId.value = modelId
@@ -759,7 +772,7 @@ export function createChangeSession(
       modelId: inputs.modelId,
     }
     change.value = { kind: 'calculating', requestId: job.requestId }
-    persist(job, '正在确认是否提交成功。已保留原任务编号，请点击“继续查询”。')
+    persist(job, UNCONFIRMED_SUBMISSION)
     return job
   }
 
@@ -790,7 +803,7 @@ export function createChangeSession(
       const failure = parseFailure(error, '暂时无法提交检测。请检查所选影像和模型后再试。')
       if (failure.notified) return
       if (failure.kind === 'cancelled') {
-        pauseQuery(job, '正在确认是否提交成功。已保留原任务编号，请点击“继续查询”。')
+        pauseQuery(job, UNCONFIRMED_SUBMISSION)
         return
       }
       if (failure.taskFailed && failure.requestId !== undefined && failure.requestId !== job.requestId) {
@@ -798,12 +811,13 @@ export function createChangeSession(
         return
       }
       if (failure.submissionUnconfirmed) {
-        const cause = failure.kind === 'network' ? '网络连接中断。' : failure.kind === 'server' ? `${failure.reason}。` : ''
+        const cause = failure.kind === 'network' ? '网络已断开。'
+          : failure.kind === 'server' ? `${failure.reason.replace(/[。！]$/, '')}。` : ''
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
           phase: 'CONFIRMING_SUBMISSION',
-          reason: `${cause}正在确认是否提交成功。已保留原任务编号，请暂时留在本页。`,
+          reason: `${cause}正在核对检测任务是否已提交。原任务编号已保留，请暂时留在本页，勿重复提交。`,
         }
         await poll(job, true)
         return

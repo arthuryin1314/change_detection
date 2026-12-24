@@ -432,8 +432,8 @@ async function download(name: ArtifactKey | 'zip'): Promise<void> {
       : fetchArtifact(result, filename, signal))
     if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    const fallback = name === 'zip' ? '这次没有下载到全部 ZIP，请稍后重新下载。' : '这次没有下载成功，请稍后重新下载。'
-    const failure = await getDownloadError(reason, fallback, '等候时间过长，这次没有下载成功。请稍后重新下载。', 'download')
+    const fallback = name === 'zip' ? 'ZIP 下载失败，请稍后再点“下载全部 ZIP”。' : '这次没有下载成功，请稍后重新下载。'
+    const failure = await getDownloadError(reason, fallback, '下载超时，请稍后重新下载。', 'download')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloadBusy.value = null
@@ -616,11 +616,11 @@ onBeforeUnmount(() => {
         <span
           v-if="projectionUnavailable"
           class="map-note"
-        >地图暂时不支持这张结果图的坐标系，无法在地图上显示。请联系管理员。</span>
+        >地图不支持这张结果图的坐标系，无法显示。请联系开发人员。</span>
         <span
           v-else-if="resultGrid === null && activeMode !== 'transition'"
           class="map-note"
-        >这条结果缺少地图定位信息，无法显示分类图。请先查看上方的变化统计，需要看图时请联系管理员。</span>
+        >缺少定位信息，分类图无法显示。仍可查看上方的变化统计，如需看图，请联系开发人员。</span>
         <span
           v-else-if="!hasVisualArtifact && activeMode === 'transition'"
           class="map-note"

@@ -24,8 +24,8 @@ function beforeClose(done: () => void): void {
     :before-close="beforeClose"
     @update:model-value="!changing && emit('close')"
   >
-    <p>系统先准备运行环境，再检查模型能否运行。检查通过后，可以到模型仓库的“业务能力”栏查看支持的任务。</p>
-    <p>生产版本供新任务使用；切换和下线保留已提交任务及历史结果。下线后不能再接收新任务。</p>
+    <p>系统会先准备运行环境，再验证模型。通过后，可在模型仓库的“业务能力”栏查看支持的任务。</p>
+    <p>新任务使用生产版本。下线的版本不再接收新任务。切换或下线均不影响已提交的任务和历史结果。</p>
     <p
       v-if="error !== null"
       role="alert"
@@ -101,7 +101,7 @@ function beforeClose(done: () => void): void {
           模型包已收到，正在排队。轮到后系统会自动开始准备运行环境。
         </p>
         <p v-if="diagnostics.status === 'BUILD_FAILED' || diagnostics.status === 'VALIDATION_FAILED'">
-          {{ canRetry ? '可以点“重新验证”再次检查。' : '暂时无法重新验证，请点“刷新状态”确认。' }}
+          {{ canRetry && !needsStatusCheck ? '可点“重新验证”再次检查原模型包。' : '暂时无法重新验证，请点“刷新状态”确认。' }}
         </p>
         <p v-if="diagnostics.image_digest !== null">
           已验证镜像：{{ diagnostics.image_digest }}

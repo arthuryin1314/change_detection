@@ -69,7 +69,7 @@ async function changePage(page: number): Promise<void> {
 }
 
 function deleteCatalogImage(image: ImageRecord): void {
-  ElMessageBox.confirm(`确定要删除影像 "${image.image_name}" 吗？`, '确认删除操作', {
+  ElMessageBox.confirm(`确定删除影像“${image.image_name}”吗？删除后，相关历史记录可能无法预览原图。`, '确认删除操作', {
     type: 'warning',
     confirmButtonText: '确认删除',
     cancelButtonText: '取消操作',
@@ -135,7 +135,7 @@ onBeforeUnmount(() => {
         <div class="table-header">
           <span class="table-title">影像储存仓库</span>
           <el-tag type="info">
-            共 {{ imageNumber }} 条数据
+            共 {{ imageNumber }} 张影像
           </el-tag>
         </div>
       </template>

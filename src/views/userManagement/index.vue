@@ -37,16 +37,16 @@ async function confirmPromotion() {
     await promoteUser(target.id)
     promotionTarget.value = null
     reload.value++
-    ElMessage.success(`已将“${target.username}”设为管理员。`)
+    ElMessage.success(`已为“${target.username}”开通管理员权限，可管理模型并给其他用户开通同样的权限。`)
   } catch (error) {
-    const failure = getRequestError(error, '暂时无法设为管理员，请稍后再试。')
+    const failure = getRequestError(error, '未能开通管理员权限，请稍后再点“升级为管理员”。')
     if (failure.notified || failure.kind === 'cancelled') return
     if (isWriteOutcomeUnconfirmed(failure)) {
       promotionTarget.value = null
       roleFilter.value = 'all'
       reload.value++
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-      ElMessage.warning(`${reason}暂时无法确认“${target.username}”是否已设为管理员。请先在用户管理列表核对该用户的身份。`)
+      ElMessage.warning(`${reason}暂时无法确认授权结果。请先在“用户管理”核对“${target.username}”的身份，避免重复授权。`)
     } else {
       ElMessage.error(failure.message)
     }
@@ -147,7 +147,7 @@ async function confirmPromotion() {
     :close-on-press-escape="!promoting"
     @update:model-value="promotionTarget = null"
   >
-    确定授予“{{ promotionTarget?.username }}”管理员权限吗？
+    确定允许“{{ promotionTarget?.username }}”管理模型，并给其他用户开通同样的权限吗？
     <template #footer>
       <el-button
         :disabled="promoting"

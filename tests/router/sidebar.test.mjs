@@ -54,7 +54,7 @@ test('T04-11 仅配置管理员权限的新增路由在普通账号的侧栏隐�
 
   assert.equal(router.currentRoute.value.path, '/database')
   assert.doesNotMatch(textContent(root), /新增管理页/)
-  assert.deepEqual([...warnings], ['仅管理员可访问新增管理页'])
+  assert.deepEqual([...warnings], ['仅管理员可访问“新增管理页”，当前账号无此权限。'])
 })
 
 test('T04-11 用户管理保留原提示，缺少页面标题的管理子路由使用通用提示', async context => {
@@ -71,8 +71,8 @@ test('T04-11 用户管理保留原提示，缺少页面标题的管理子路由�
     }],
   }])
 
-  assert.deepEqual([...warnings], ['仅管理员可访问用户管理'])
+  assert.deepEqual([...warnings], ['仅管理员可访问“用户管理”，当前账号无此权限。'])
   await router.push('/fixture-section/untitled')
   assert.equal(router.currentRoute.value.path, '/database')
-  assert.deepEqual([...warnings], ['仅管理员可访问用户管理', '仅管理员可访问该页面'])
+  assert.deepEqual([...warnings], ['仅管理员可访问“用户管理”，当前账号无此权限。', '仅管理员可访问“该页面”，当前账号无此权限。'])
 })

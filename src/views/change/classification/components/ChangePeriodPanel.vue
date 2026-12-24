@@ -46,7 +46,7 @@ const statusMessage = computed(() => {
   }
   switch (props.state.kind) {
   case 'empty':
-    return '选择两期影像后开始检测，系统会使用已有的分类结果，并补做缺少的分类。'
+    return '选好两期影像和共用模型后，点“开始检测”即可使用已有分类并补做缺少的分类。'
   case 'queued':
     return '等待本期分类结果。'
   case 'processing':

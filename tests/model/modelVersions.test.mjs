@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
 test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可再次排队', async () => {
@@ -10,12 +11,22 @@ test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可�
     assert.ok(textOf(root).includes('运行检查失败'))
     assert.ok(textOf(root).includes('private stack'))
     assert.ok(textOf(root).includes('TIMEOUT'))
+    assert.ok(textOf(root).includes('可点“重新验证”再次检查原模型包。'))
     runtime.retry = async () => { throw new Error('暂时无法排队') }
     button(root, '重新验证').onClick()
     await flush()
     assert.ok(textOf(root).includes('暂时无法排队'))
     assert.equal(button(root, '重新验证').disabled, false)
     assert.equal(button(root, '重新验证').loading, false)
+    runtime.retry = async () => { throw new AxiosError('timeout', AxiosError.ECONNABORTED) }
+    button(root, '重新验证').onClick()
+    await flush()
+    assert.ok(textOf(root).includes('暂时无法确认重新验证请求是否已提交，请先点“刷新状态”核对。'))
+    assert.ok(textOf(root).includes('暂时无法重新验证，请点“刷新状态”确认。'))
+    assert.equal(button(root, '重新验证').disabled, true)
+    button(root, '刷新状态').onClick()
+    await flush()
+    assert.equal(button(root, '重新验证').disabled, false)
     runtime.retry = async () => {
       runtime.versions = async url => url.endsWith('/diagnostics') ? {
         version_id: 20, version: 'v1', status: 'BUILDING', image_digest: null, identity: {}, attempts: [],

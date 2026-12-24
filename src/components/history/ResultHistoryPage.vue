@@ -136,11 +136,11 @@ async function submitDeletion(): Promise<void> {
       return
     }
     const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response', 'unknown'].includes(failure.kind)
-    const reason = failure.kind === 'server' ? `${failure.message}。` : ''
+    const reason = failure.kind === 'server' ? `${failure.message.replace(/[。！]$/, '')}。` : ''
     deletionDialog.value = {
       status: 'error',
       message: unknown
-        ? `${reason}删除结果尚未确认，请关闭此窗口并刷新历史页面查看。`
+        ? `${reason}暂时无法确认哪些记录已删除。请关闭窗口，刷新历史页面核对，先不要重复删除。`
         : failure.message,
     }
   }

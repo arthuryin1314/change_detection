@@ -22,7 +22,7 @@ const rules: FormRules<typeof form> = {
 }
 const { submitting: saving, run } = useAuthSubmit(() => leaving)
 const saveError = shallowRef('')
-const expiredMessage = '上次手机验证已过期。请重新获取验证码，验证后再设置新密码。'
+const expiredMessage = '验证码已过期，请重新获取验证码。'
 
 const expiration = setTimeout(() => {
   if (!saving.value) emit('reverify', expiredMessage)
@@ -50,7 +50,7 @@ async function savePassword() {
     } catch (cause) {
       if (!isAxiosError(cause)) throw cause
       if (!isCurrent()) return
-      const failure = getRequestError(cause, '修改密码失败，请重试。')
+      const failure = getRequestError(cause, '密码修改失败，请再点“确认修改”。')
       if (failure.notified || failure.kind === 'cancelled') return
       if (failure.data?.error_code === 'reapply') {
         emit('reverify', failure.message)
@@ -58,7 +58,7 @@ async function savePassword() {
         emit('reverify', expiredMessage)
       } else if (isWriteOutcomeUnconfirmed(failure)) {
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        saveError.value = `${reason}暂时无法确认新密码是否已保存。请先返回登录页，用新密码尝试登录。`
+        saveError.value = failure.publicReason ?? `${reason}暂时无法确认新密码是否已保存。请先返回登录页，用新密码尝试登录。`
       } else {
         saveError.value = failure.message
       }

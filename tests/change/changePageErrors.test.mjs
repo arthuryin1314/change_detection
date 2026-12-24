@@ -295,7 +295,7 @@ test('分别展示复用、排队和作业执行，只在明确上报后显示�
   try {
     await context.detect()
     assert.match(matrixProgress(context.root), /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.match(matrixProgress(context.root), /变化后\s+本次新做分类\s+排队中，轮到后会自动开始/)
+    assert.match(matrixProgress(context.root), /变化后\s+本次需要生成分类结果\s+排队中，轮到后会自动开始/)
 
     for (const expected of [/正在处理/, /正在准备分类/, /正在分类/]) {
       t.mock.timers.tick(2000)
@@ -360,7 +360,7 @@ test('超时后保留成功期次，只显示失败期次及其公开原因', as
     const progress = matrixProgress(context.root)
     assert.match(progress, /失败\s+识别执行失败/)
     assert.match(progress, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.match(progress, /变化后\s+本次新做分类\s+分类超时\s+推理容器超过运行时限/)
+    assert.match(progress, /变化后\s+本次需要生成分类结果\s+分类超时\s+推理容器超过运行时限/)
     assert.equal(nodes(context.root).filter(node => node.text?.includes('推理容器超过运行时限')).length, 1)
     assert.doesNotMatch(progress, /worker-internal-detail/)
     const cards = nodes(context.root).filter(node => node.class === 'status-card')
@@ -452,18 +452,18 @@ test('稀疏失败响应保留本请求确认的两期来源，重试时按新�
   })
   try {
     await context.detect()
-    assert.match(matrixProgress(context.root), /变化后\s+本次新做分类\s+正在分类/)
+    assert.match(matrixProgress(context.root), /变化后\s+本次需要生成分类结果\s+正在分类/)
     for (let attempt = 0; attempt < 2; attempt += 1) {
       t.mock.timers.tick(2000)
       await flush()
     }
     const failed = matrixProgress(context.root)
     assert.match(failed, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.match(failed, /变化后\s+本次新做分类\s+分类失败\s+推理未产生完整分类掩膜/)
+    assert.match(failed, /变化后\s+本次需要生成分类结果\s+分类失败\s+推理未产生完整分类掩膜/)
     assert.doesNotMatch(failed, /排队中，轮到后会自动开始|正在分类/)
 
     await context.detect()
-    assert.doesNotMatch(matrixProgress(context.root), /使用已有的分类结果|本次新做分类|推理未产生/)
+    assert.doesNotMatch(matrixProgress(context.root), /使用已有的分类结果|本次需要生成分类结果|推理未产生/)
     assert.notEqual(runtime.requests.at(-1).payload.request_id, submitted.request_id)
   } finally { context.app.unmount() }
 })
@@ -512,7 +512,7 @@ test('刷新后首次查询即超时，从 422 响应恢复前期就绪、两期
     ])
     const progress = matrixProgress(restored.root)
     assert.match(progress, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.match(progress, /变化后\s+本次新做分类\s+分类超时\s+推理容器超过运行时限/)
+    assert.match(progress, /变化后\s+本次需要生成分类结果\s+分类超时\s+推理容器超过运行时限/)
     const cards = nodes(restored.root).filter(node => node.class === 'status-card')
     assert.deepEqual(cards.map(card => card.loading), [false, false])
     assert.match(cards[0].children[0].text, /本期分类结果已就绪.*两期对比还没完成/)
@@ -556,7 +556,7 @@ test('刷新后按原编号恢复，两期可独立展示不同的作业执行�
     ])
     const progress = matrixProgress(restored.root)
     assert.match(progress, /变化前\s+正在等待之前的分类任务完成\s+正在准备分类/)
-    assert.match(progress, /变化后\s+本次新做分类\s+正在分类/)
+    assert.match(progress, /变化后\s+本次需要生成分类结果\s+正在分类/)
   } finally { restored.app.unmount() }
 })
 
@@ -583,19 +583,19 @@ test('暂缺来源时沿用本请求确认的来源，同一份分类结果在�
   })
   try {
     await context.detect()
-    assert.match(matrixProgress(context.root), /变化前\s+本次新做分类\s+分类结果已就绪/)
+    assert.match(matrixProgress(context.root), /变化前\s+本次需要生成分类结果\s+分类结果已就绪/)
 
     for (const phase of [/正在生成结果文件/, /变化分析已完成/]) {
       t.mock.timers.tick(2000)
       await flush()
       const progress = matrixProgress(context.root)
       assert.match(progress, phase)
-      assert.match(progress, /变化前\s+本次新做分类\s+分类结果已就绪/)
+      assert.match(progress, /变化前\s+本次需要生成分类结果\s+分类结果已就绪/)
     }
 
     await context.detect()
     assert.match(matrixProgress(context.root), /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.doesNotMatch(matrixProgress(context.root), /本次新做分类/)
+    assert.doesNotMatch(matrixProgress(context.root), /本次需要生成分类结果/)
     assert.notEqual(runtime.requests[0].payload.request_id, runtime.requests.at(-1).payload.request_id)
   } finally { context.app.unmount() }
 })
@@ -658,7 +658,7 @@ test('矢量导出超时显示中文提示并允许重试', async () => {
     const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
     await button.onClick()
     await flush()
-    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /这次没有下载到矢量文件.*稍后再点“导出矢量”/)
+    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /导出超时，未下载到矢量文件。大图处理可能较慢，请稍后再点“导出矢量”。/)
     assert.equal(button.disabled, false)
   } finally { context.app.unmount() }
 })
@@ -709,7 +709,7 @@ test('矢量导出断网时提供重试提示，主动取消时保持安静', as
     runtime.vector = async () => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK) }
     await button.onClick()
     await flush()
-    assert.deepEqual(alerts(), ['网络连接失败，请检查网络后重试'])
+    assert.deepEqual(alerts(), ['网络连接失败，请检查网络后重新查询'])
 
     runtime.vector = async () => { throw new CanceledError() }
     await button.onClick()
@@ -762,13 +762,13 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
     const text = root => nodes(root).map(node => node.text || '').join(' ')
     assert.equal(runtime.requests[0].config.timeout, 15_000)
     assert.deepEqual(requests(), [['POST', '/change-results'], ['GET', requestUrl]])
-    assert.match(text(status()), /正在确认是否提交成功.*已保留原任务编号/)
+    assert.match(text(status()), /正在核对检测任务是否已提交。原任务编号已保留.*勿重复提交/)
     assert.notEqual(status().loading, true, '查询提示须可见')
     assert.equal(context.detectButton().disabled, true)
 
     confirmation.reject({ isAxiosError: true, response: { status: 404 } })
     await flush()
-    assert.match(text(status()), /暂时没查到这次任务.*已保留原任务编号.*继续查询.*先不要重新提交/)
+    assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*继续查询.*不要重新提交/)
     assert.notEqual(status().loading, true)
     const periods = nodes(context.root).filter(node => node.class === 'status-card')
     assert.deepEqual(periods.map(card => card.loading), [false, false])
@@ -777,11 +777,11 @@ test('提交超时立即按原编号确认，404 后用户可以继续查询同�
 
     runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
-    assert.match(text(status()), /暂时没查到这次任务.*继续查询/)
+    assert.match(text(status()), /暂未查到任务.*继续查询/)
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
     modelSelect['onUpdate:modelValue'](10)
     await flush()
-    assert.match(text(status()), /暂时没查到这次任务.*继续查询/)
+    assert.match(text(status()), /暂未查到任务.*继续查询/)
     assert.equal(context.detectButton().disabled, true)
 
     t.mock.timers.tick(60_000)

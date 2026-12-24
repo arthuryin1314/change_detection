@@ -137,7 +137,7 @@ test('对比页独立更新已选影像和清除被删除的影像', async () =>
 
     catalog.notify(2, 'deleted')
     await nextTick()
-    assert.match(title(), /左图新名 vs 未选择图像/)
+    assert.match(title(), /左图新名 vs 请选择要比对的影像/)
   } finally {
     editedImages.clear()
     context.app.unmount()

@@ -98,7 +98,7 @@ function formatDate(value: string | null): string {
 
     <el-alert
       v-if="status === 'error'"
-      :title="error || '读取历史结果失败'"
+      :title="error || '暂时无法读取历史记录，请稍后刷新页面。'"
       type="error"
       :closable="false"
       show-icon

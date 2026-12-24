@@ -57,33 +57,37 @@ async function mountAccount(context, respond, initialProfile = account) {
   return { ...page, requests, choose: command => menu.onCommand(command) }
 }
 
-for (const [failure, timeout] of [
+const accountClosureInternalError = '系统故障，暂时无法确认账号是否已注销。请联系开发人员核实，先不要重复注销'
+for (const [failure, reject, warning = unconfirmedDeletion] of [
   ['超时', deletionTimeout],
   ['收到网关 504 响应', config => gatewayError(config, 504)],
+  ['收到专项故障提示', config => registrationError(config, 500, accountClosureInternalError, {
+    reason_code: 'ACCOUNT_CLOSURE_INTERNAL_ERROR',
+  }), accountClosureInternalError],
 ]) {
   test(`注销${failure}后立即提示，并发起一次新的用户资料请求，资料有效仍保持登录`, async context => {
     const verification = Promise.withResolvers()
     const { choose, requests, root, router, storage } = await mountAccount(context, config => {
-      if (config.method === 'delete') throw timeout(config)
-      assert.deepEqual(warnings, [unconfirmedDeletion])
+      if (config.method === 'delete') throw reject(config)
+      assert.deepEqual(warnings, [warning])
       return verification.promise
     })
 
     const operation = choose('deleteUser')
     await setImmediate()
-    assert.deepEqual(warnings, [unconfirmedDeletion])
+    assert.deepEqual(warnings, [warning])
     assert.deepEqual(errors, [])
     assert.deepEqual(requests, [profilePath, deletePath, profilePath])
     verification.resolve(account)
     await operation
     await nextTick()
 
-    assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
+    assert.match(textContent(root), /当前仍处于登录状态，无法确认账号是否已注销。请联系开发人员核实，先不要重复注销。/)
     assert.doesNotMatch(textContent(root), /重新核实/)
     assert.deepEqual(JSON.parse(storage.get('users')), session)
     assert.equal(router.currentRoute.value.path, '/')
     assert.deepEqual(requests, [profilePath, deletePath, profilePath])
-    assert.deepEqual(warnings, [unconfirmedDeletion])
+    assert.deepEqual(warnings, [warning])
   })
 }
 
@@ -109,7 +113,7 @@ test('自动核实遇网络错误可手动核实，连续点击只发送一次�
   await manualCheck
   await nextTick()
 
-  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
+  assert.match(textContent(root), /当前仍处于登录状态，无法确认账号是否已注销。请联系开发人员核实，先不要重复注销。/)
   assert.doesNotMatch(textContent(root), /重新核实/)
   assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.deepEqual(warnings, [unconfirmedDeletion])
@@ -135,7 +139,7 @@ test('再注销时发生网络错误仍可手动核实先前未确认的注销�
   await findRetry(root).onClick()
   await nextTick()
   assert.deepEqual(requests, [profilePath, deletePath, profilePath, deletePath, profilePath, profilePath])
-  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
+  assert.match(textContent(root), /当前仍处于登录状态，无法确认账号是否已注销。请联系开发人员核实，先不要重复注销。/)
   assert.deepEqual(JSON.parse(storage.get('users')), session)
   assert.equal(router.currentRoute.value.path, '/')
 })
@@ -294,7 +298,7 @@ test('有持久化资料和旧资料请求在途时，新请求仍绕过缓存�
   verification.resolve(account)
   await deletion
   await nextTick()
-  assert.match(textContent(root), /你目前仍处于登录状态，暂时无法确认账号是否已注销/)
+  assert.match(textContent(root), /当前仍处于登录状态，无法确认账号是否已注销。请联系开发人员核实，先不要重复注销。/)
   assert.deepEqual(requests, [profilePath, deletePath, profilePath])
   assert.deepEqual(warnings, [unconfirmedDeletion])
 })

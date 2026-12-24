@@ -23,7 +23,7 @@ export const changeProcessingPhases = new Map<string, { step: number; message: s
 
 const sourceLabels = new Map<ChangePeriodSnapshot['source'], string>([
   ['REUSED', '使用已有的分类结果'],
-  ['CREATED', '本次新做分类'],
+  ['CREATED', '本次需要生成分类结果'],
   ['WAITING', '正在等待之前的分类任务完成'],
 ])
 

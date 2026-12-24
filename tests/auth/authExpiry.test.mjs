@@ -239,13 +239,13 @@ test('已确认的内部异常使用统一文案，并保留已知状态和维�
   await assert.rejects(request.get('/change-results/known'), error => {
     const failure = getRequestError(error, '读取任务失败')
     assert.equal(failure.kind, 'server')
-    assert.equal(failure.message, '服务器出现问题，请联系开发人员')
+    assert.equal(failure.message, '系统出现故障，请联系开发人员')
     assert.equal(failure.data.status, 'PROCESSING')
     assert.equal(failure.data.trace_id, 'diag-test-1')
     assert.equal(failure.notified, true)
     return true
   })
-  assert.deepEqual(state.messages, ['服务器出现问题，请联系开发人员'])
+  assert.deepEqual(state.messages, ['系统出现故障，请联系开发人员'])
 })
 
 test('PDF 报告接口以 HTTP 200 返回 HTML 时拒绝交付文件，只由页面提示', async () => {
@@ -258,7 +258,7 @@ test('PDF 报告接口以 HTTP 200 返回 HTML 时拒绝交付文件，只由页
   const reports = await Promise.allSettled([getChangeReport(9, 'ha')])
   assert.equal(reports[0].status, 'rejected')
   const failure = await getDownloadError(reports[0].reason, '暂时无法打开报告，请重新打开')
-  assert.equal(failure.message, '报告暂时打不开')
+  assert.equal(failure.message, '报告暂时打不开，请稍后点“重试”')
   assert.deepEqual(state.messages, [])
 })
 
@@ -287,11 +287,11 @@ test('ZIP 下载收到空文件时拒绝交付文件', async () => {
 })
 
 for (const [name, load, type, content, message] of [
-  ['PDF', () => getChangeReport(9, 'ha'), 'application/pdf', ['%PDF-', pdfFile().slice(0, -9)], '报告暂时打不开'],
+  ['PDF', () => getChangeReport(9, 'ha'), 'application/pdf', ['%PDF-', pdfFile().slice(0, -9)], '报告暂时打不开，请稍后点“重试”'],
   ['ZIP', () => getChangeHistoryDownloadZip(9), 'application/zip', [zipFile().slice(0, 4), zipFile().slice(0, -12)], '这次没有下载成功，请稍后重新下载'],
   ['PNG', () => renderIdentificationResult('classification', {
     bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [],
-  }), 'image/png', [pngFile.slice(0, 8), pngFile.slice(0, -1)], '地图暂时显示不出来'],
+  }), 'image/png', [pngFile.slice(0, 8), pngFile.slice(0, -1)], '地图暂时无法显示，请稍后重新加载'],
 ]) {
   test(`HTTP 200 返回截断的 ${name} 时拒绝交付文件`, async () => {
     const state = globalThis.__authExpiryTest
@@ -320,7 +320,7 @@ test('ZIP 下载遇到确认的内部异常时说明已保存的结果和未下�
     throw new AxiosError('Request failed with status code 500', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
       status: 500, headers: {}, config,
       data: new CountedBlob([JSON.stringify({
-        code: 500, message: '服务器出现问题，请联系开发人员',
+        code: 500, message: '系统出现故障，请联系开发人员',
         data: { error_code: 'INTERNAL_ERROR', status: 'SUCCEEDED', trace_id: 'zip-diagnostic' },
       })], { type: 'application/json' }),
     })
@@ -328,9 +328,31 @@ test('ZIP 下载遇到确认的内部异常时说明已保存的结果和未下�
   const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
   assert.equal(outcome.status, 'rejected')
   const failure = await getDownloadError(outcome.reason, '下载失败')
-  assert.equal(failure.message, '结果已保存，本次文件未下载。服务器出现问题，请联系开发人员。')
+  assert.equal(failure.message, '结果已保存，系统暂时无法提供文件下载，请联系开发人员。')
   assert.equal(failure.data.trace_id, 'zip-diagnostic')
   assert.equal(textReads, 1)
+})
+
+test('文件接口只展示约定的业务故障说明，保留保存状态，未知错误不透出诊断', async () => {
+  const reason = '系统无法将变化结果打包为 ZIP，请联系开发人员'
+  for (const [reasonCode, message, expected] of [
+    ['CHANGE_ZIP_INTERNAL_ERROR', reason, '结果已保存，' + reason + '。'],
+    ['UNKNOWN', '内部数据库地址异常', '结果已保存，系统暂时无法提供文件下载，请联系开发人员。'],
+    ['CHANGE_ZIP_INTERNAL_ERROR', '内部路径 /srv/data/jobs', '结果已保存，系统暂时无法提供文件下载，请联系开发人员。'],
+  ]) {
+    request.defaults.adapter = async config => {
+      throw new AxiosError('error', AxiosError.ERR_BAD_RESPONSE, config, undefined, {
+        status: 500, headers: {}, config,
+        data: new Blob([JSON.stringify({
+          code: 500, message,
+          data: { error_code: 'INTERNAL_ERROR', reason_code: reasonCode, status: 'SUCCEEDED' },
+        })]),
+      })
+    }
+    const [outcome] = await Promise.allSettled([getChangeHistoryDownloadZip(9)])
+    assert.equal(outcome.status, 'rejected')
+    assert.equal((await getDownloadError(outcome.reason, '下载失败')).message, expected)
+  }
 })
 
 test('打开分类图收到英文网关页时只返回可执行的中文提示', async () => {
@@ -345,7 +367,7 @@ test('打开分类图收到英文网关页时只返回可执行的中文提示',
   const query = { bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [] }
   await assert.rejects(renderIdentificationResult('classification', query), error => {
     const failure = getRequestError(error)
-    assert.equal(failure.message, '暂时无法显示地图，请稍后重试')
+    assert.equal(failure.message, '地图暂时无法显示，请稍后重新加载')
     assert.equal(classificationRenderError(error, '前期分类图', '重试变化前分类'), '前期分类图暂时打不开。请稍后点“重试变化前分类”。')
     assert.equal(failure.notified, false)
     return true
@@ -459,7 +481,7 @@ for (const body of ['', '<html><body>Bad Gateway</body></html>']) {
     request.defaults.adapter = async config => ({ status: 200, headers: {}, config, data: body })
     await assert.rejects(request.get('/images', { silentError: true }), error => {
       const failure = getRequestError(error)
-      assert.match(failure.message, /请稍后再试/)
+      assert.equal(failure.message, body ? '暂时查不到结果，请稍后重新查询' : '暂时无法读取结果。如已提交操作，请先核对结果，避免重复提交')
       assert.equal(failure.notified, false)
       return true
     })
@@ -469,8 +491,8 @@ for (const body of ['', '<html><body>Bad Gateway</body></html>']) {
 
 for (const [status, message, expected] of [
   [403, '没有影像访问权限', '没有影像访问权限'],
-  [500, '<html><body>Bad Gateway</body></html>', '服务器暂时没有返回结果，请稍后再试'],
-  [null, 'Network Error', '网络连接失败，请检查网络后重试'],
+  [500, '<html><body>Bad Gateway</body></html>', '暂时查不到结果，请稍后重新查询'],
+  [null, 'Network Error', '网络连接失败，请检查网络后重新查询'],
 ]) {
   test(`影像目录遇到 ${status ?? '网络故障'} 保留真实提示并可重新加载`, async context => {
     const root = await mountCatalog(context, async config => {

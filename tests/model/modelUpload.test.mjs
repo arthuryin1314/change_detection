@@ -32,7 +32,7 @@ test('模型包缺件时提示补齐哪个文件，保留目录填写并允许�
     await flush()
     const alerts = nodes(root).filter(node => node.role === 'alert')
     assert.equal(alerts.length, 1)
-    assert.match(textOf(alerts[0]), /缺少 environment\.yml.*补齐.*重新打包/)
+    assert.match(textOf(alerts[0]), /模型包缺少 environment\.yml。已填信息仍保留，请按路径补齐后重新打包上传。manifest\.yml 和 environment\.yml 须放在 ZIP 最外层。/)
     assert.equal(name().modelValue, '分类模型')
     assert.deepEqual(runtime.messages, [])
 
@@ -46,13 +46,16 @@ test('模型包缺件时提示补齐哪个文件，保留目录填写并允许�
   } finally { app.unmount() }
 })
 
-for (const [name, respond] of [
-  ['成功回包缺少版本号', async () => ({ model_id: 15, version_id: 21, status: 'UPLOADING' })],
+for (const [name, respond, message] of [
+  ['成功回包缺少版本号', async () => ({ model_id: 15, version_id: 21, status: 'UPLOADING' }),
+    '暂时无法确认模型包是否已上传。填写的内容和模型包都还在，请先点“查看版本状态”核对。'],
   ['已确认的内部错误', async () => {
     throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
-      status: 500, data: { code: 500, message: '服务器出现问题，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
+      status: 500, data: { code: 500, message: '系统出现故障，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
     })
-  }],
+  }, '系统出现故障，请联系开发人员。暂时无法确认模型包是否已上传。填写的内容和模型包都还在，请先点“查看版本状态”核对。'],
+  ['上传时断网', async () => { throw new AxiosError('Network Error', 'ERR_NETWORK') },
+    '网络已断开，暂时无法确认模型包是否已上传。填写的内容和模型包都还在。网络恢复后，请先点“查看版本状态”核对。'],
 ]) {
   test(`模型上传结果待确认时只可核对版本，不会重复上传（${name}）`, async () => {
     const { app, root } = await mount(true)
@@ -65,7 +68,7 @@ for (const [name, respond] of [
       runtime.upload = async () => { attempts++; return respond() }
       button(root, '开始上传').onClick()
       await flush()
-      assert.match(textOf(root), /暂时无法确认是否上传成功.*填写内容和选中的模型包/)
+      assert.ok(textOf(root).includes(message))
       assert.equal(button(root, '重试上传'), undefined)
       assert.equal(button(root, '确认版本未保存，返回表单'), undefined)
       button(root, '查看版本状态').onClick()
@@ -100,7 +103,7 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.equal(config.timeout, 600_000)
     assert.equal(runtime.queries.length, 2)
     assert.ok(textOf(root).includes('已收到版本 v2'))
-    assert.ok(textOf(root).includes('系统会自动准备运行环境并检查模型'))
+    assert.ok(textOf(root).includes('系统会自动准备运行环境并验证模型。可以关闭窗口，稍后在模型仓库的“业务能力”栏查看支持的任务。'))
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
 })

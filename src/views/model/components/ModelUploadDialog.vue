@@ -59,7 +59,7 @@ async function checkUploadedVersion(page = 1): Promise<void> {
     if (active) verification.value = { status: 'ready', results, total: list.total, page }
   } catch (cause) {
     if (!active) return
-    const failure = getRequestError(cause, '暂时无法读取版本状态。请稍后再查看。')
+    const failure = getRequestError(cause, '暂时无法读取版本状态。')
     if (failure.notified || failure.kind === 'cancelled') return
     verification.value = { status: 'error', message: failure.message }
     if (failure.status === 403) emit('forbidden')
@@ -101,18 +101,21 @@ async function upload(): Promise<void> {
     emit('uploaded')
   } catch (cause) {
     if (!active) return
-    const failure = getRequestError(cause, '暂时无法上传模型包，请稍后再试。', 'upload')
+    const failure = getRequestError(cause, '模型包上传失败，请稍后点“重试上传”。', 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
     const missing = failure.data?.missing_items?.filter(item => typeof item === 'string') ?? []
     const field = failure.data?.field
     if (missing.length > 0) {
-      error.value = { field: 'file', message: `模型包缺少 ${missing.join('、')}。名称等信息已保留，请补齐文件后重新打包，再选择 ZIP 上传。` }
+      error.value = { field: 'file', message: `模型包缺少 ${missing.join('、')}。已填信息仍保留，请按路径补齐后重新打包上传。manifest.yml 和 environment.yml 须放在 ZIP 最外层。` }
     } else if (isWriteOutcomeUnconfirmed(failure) || (failure.status !== undefined && failure.status >= 500)) {
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-      const network = failure.kind === 'network' ? '网络连接中断。' : ''
       hadUncertainUpload = true
       verification.value = { status: 'pending' }
-      error.value = { message: `${reason}${network}暂时无法确认是否上传成功。填写内容和选中的模型包仍在本页，请先点“查看版本状态”核对。` }
+      error.value = {
+        message: failure.kind === 'network'
+          ? '网络已断开，暂时无法确认模型包是否已上传。填写的内容和模型包都还在。网络恢复后，请先点“查看版本状态”核对。'
+          : `${reason}暂时无法确认模型包是否已上传。填写的内容和模型包都还在，请先点“查看版本状态”核对。`,
+      }
     } else if (field === 'file' || (props.model === null && (field === 'model_name' || field === 'description' || field === 'tags'))) {
       error.value = { field, message: failure.message }
     } else {
@@ -140,7 +143,7 @@ async function upload(): Promise<void> {
       role="status"
     >
       <p>已收到版本 {{ result.version }}，请点“查看构建状态”了解进度。</p>
-      <p>系统会自动准备运行环境并检查模型。你可以关闭此窗口，之后在模型仓库的“业务能力”栏查看它支持哪些任务。</p>
+      <p>系统会自动准备运行环境并验证模型。可以关闭窗口，稍后在模型仓库的“业务能力”栏查看支持的任务。</p>
       <el-button @click="emit('status', result)">
         查看构建状态
       </el-button>
@@ -219,13 +222,13 @@ async function upload(): Promise<void> {
       </el-form-item>
       <ModelPackagingGuide v-if="showPackagingGuide" />
       <p class="upload-hint">
-        请选择包含 manifest.yml 和 environment.yml 的 ZIP 文件，模型类型和版本号以包内声明为准。
+        请选择最外层包含 manifest.yml 和 environment.yml 的 ZIP。模型类型和版本号以 manifest.yml 为准。
       </p>
       <p
         v-if="uploading"
         role="status"
       >
-        正在上传模型包，请稍候…
+        正在上传模型包，请暂时留在本页。
       </p>
     </el-form>
     <p
@@ -240,7 +243,7 @@ async function upload(): Promise<void> {
       role="alert"
       class="upload-error"
     >
-      {{ verification.message }} 填写内容和模型包仍在本页，可以再次点“查看版本状态”。
+      {{ verification.message }} 填写的内容和模型包都还在，稍后可再点“查看版本状态”。
     </p>
     <section
       v-if="verification?.status === 'ready'"
@@ -250,7 +253,7 @@ async function upload(): Promise<void> {
         匹配的模型较多，请逐页核对同名模型的版本。
       </p>
       <p v-else-if="verification.results.length === 0">
-        暂未查到同名模型。刚提交的版本可能还在处理，请稍后再查看。
+        暂未查到同名模型，刚提交的版本可能还在处理。请稍后再查，先不要重复上传。
       </p>
       <p v-else>
         以下是系统查到的版本，请与模型包的版本号核对。如果已经保存，直接关闭窗口即可。
@@ -269,7 +272,7 @@ async function upload(): Promise<void> {
           </li>
         </ul>
         <p v-else>
-          暂未查到版本，请稍后再查看。
+          暂未查到这个版本，请稍后再查，先不要重复上传。
         </p>
       </div>
       <el-pagination

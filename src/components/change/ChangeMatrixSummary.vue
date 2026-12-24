@@ -85,7 +85,7 @@ const gridDetails = computed(() => {
       <div v-if="gridDetails.reference !== null">
         <dt>参考网格</dt>
         <dd>
-          {{ gridDetails.reference }}{{ gridDetails.alignmentMode === 'WARPED' ? '（已自动统一网格）' : gridDetails.alignmentMode === 'DIRECT' ? '（同网格直接读取）' : '' }}
+          {{ gridDetails.reference }}{{ gridDetails.alignmentMode === 'WARPED' ? '（已自动统一网格）' : gridDetails.alignmentMode === 'DIRECT' ? '（两期网格一致，无需调整）' : '' }}
         </dd>
       </div>
       <div

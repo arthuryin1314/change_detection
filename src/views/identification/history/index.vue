@@ -21,6 +21,7 @@ defineOptions({
 
 const router = useRouter()
 const preferences = usePreferencesStore()
+const detailErrorFallback = '暂时无法读取这条识别记录的详情，请稍后重新打开。'
 
 const {
   session,
@@ -33,12 +34,13 @@ const {
   routeName: 'IdentificationHistory',
   api: { list: listIdentificationHistory, get: getIdentificationHistory },
   parseResultId: value => value === null || value.length === 0 ? null : value,
-  formatError: error => getApiErrorMessage(error, '读取识别历史失败'),
+  formatError: (error, reading) => getApiErrorMessage(error, reading === 'detail'
+    ? detailErrorFallback : '暂时无法读取识别历史，请稍后刷新页面。'),
 })
 
 function sourceName(item: IdentificationHistoryItem, field: 'image' | 'model'): string {
   const source = item.source
-  if (source === null || source[field].name === null) return '历史名称未记录'
+  if (source === null || source[field].name === null) return '未记录名称'
   return source[field].name
 }
 
@@ -48,7 +50,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
   title: sourceName(item, 'image'),
   subtitle: `模型：${sourceName(item, 'model')}${item.model_available ? '' : ' · 原模型不可用'}`,
   completedAt: item.completed_at,
-  statusLabel: item.area_status === 'SUCCEEDED' ? '面积已保存' : '识别结果已保存，面积统计未保存',
+  statusLabel: item.area_status === 'SUCCEEDED' ? '面积统计已保存' : '识别结果已保存，面积统计未保存',
   statusType: item.area_status === 'SUCCEEDED' ? 'success' : 'info',
 })))
 
@@ -71,7 +73,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
     :list-error="sessionView.listError"
     :detail-status="sessionView.detailStatus"
     :detail-error="sessionView.detailError"
-    detail-error-fallback="读取识别历史详情失败"
+    :detail-error-fallback="detailErrorFallback"
     empty-description="请从左侧选择一条识别结果"
     @back="router.push({ name: 'Identification' })"
     @open="openResult"

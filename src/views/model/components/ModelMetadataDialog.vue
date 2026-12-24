@@ -34,11 +34,11 @@ async function save(): Promise<void> {
     ElMessage.success('目录信息已更新')
     emit('saved')
   } catch (cause) {
-    const failure = getRequestError(cause, '暂时无法保存目录信息，请稍后再试。')
+    const failure = getRequestError(cause, '目录信息未能保存，请稍后再点“保存”。')
     if (failure.notified || failure.kind === 'cancelled') return
     const reason = failure.kind === 'server' ? `${failure.message}。` : ''
     error.value = isWriteOutcomeUnconfirmed(failure)
-      ? `${reason}暂时无法确认目录信息是否已保存。填写内容仍在本页，可以关闭窗口，到模型仓库按填写的名称核对。`
+      ? `${reason}暂时无法确认目录信息是否已保存。填写的内容还在，关闭窗口后请到模型仓库按名称核对。`
       : failure.message
   } finally {
     saving.value = false

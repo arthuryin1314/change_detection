@@ -788,9 +788,9 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     assert.ok(nodes(root).some(node => node.tag === 'dialog'))
     pending.reject({ isAxiosError: true, response: { status: 500, data: { detail: '删除失败，请重试' } } })
     await flush()
-    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /删除结果尚未确认.*刷新历史页面/)
+    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /暂时无法确认哪些记录已删除.*刷新历史页面核对.*先不要重复删除/)
     assert.deepEqual(api.messages, [])
-    assert.doesNotMatch(textOf(root), /已删除|跳过/)
+    assert.doesNotMatch(textOf(root), /已删除 \d+ 条|跳过/)
     assert.ok(nodes(root).some(node => node.tag === 'h2' && textOf(node).trim() === '识别影像 1'))
     assert.equal(router.currentRoute.value.query.resultId, 'result-1')
     assert.deepEqual(listRequests, [1])
@@ -872,7 +872,7 @@ test('打开原始栅格已缺失的历史时，详情显示缺失原因并结�
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /这次检测的结果文件缺失或无法读取.*重新分析/)
+    assert.match(textOf(alert), /检测结果文件缺失或无法读取.*重新分析/)
     assert.doesNotMatch(textOf(alert), /损坏|无法导出矢量/)
     assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
@@ -920,7 +920,7 @@ test('二值详情遇到其他读取失败时可以刷新同一结果并恢复�
     assert.match(textOf(context.root), /旧版本 v1.0/)
     await clickButton(context.root, '刷新')
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /网络连接失败.*请检查网络，恢复后点“刷新”/)
+    assert.match(textOf(alert), /网络已断开.*网络恢复后，请点“刷新”/)
     assert.doesNotMatch(textOf(context.root), /缺失|损坏|正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(failedRequests, [binaryResultPath])
 
@@ -967,7 +967,7 @@ test('结果信息读出后预览文件不可用时保留已读内容，并按�
   })
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /变化图暂时打不开.*结果文件缺失或无法读取.*重新分析/)
+    assert.match(textOf(alert), /结果文件缺失或无法读取，变化图打不开.*重新分析/)
     assert.match(textOf(context.root), /旧版本 v1.0/)
     assert.doesNotMatch(textOf(context.root), /正在读取检测结果|正在加载二值变化图/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
@@ -988,7 +988,7 @@ test('历史结果的坐标无法用于面积计算时仍可查看黑白图和�
     click() { downloads.push(resolveObjectURL(this.href)) },
   }) }
   try {
-    assert.match(textOf(context.root), /影像的坐标信息不完整或不适用.*暂时无法计算面积.*联系管理员/)
+    assert.match(textOf(context.root), /检测已完成，影像坐标信息无法用于计算变化面积。请核对原影像的坐标系和分辨率。/)
     assert.doesNotMatch(textOf(context.root), /变化占比\s+0%/)
     const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
     assert.ok(image, '面积不可用时应保留黑白图')
@@ -1020,7 +1020,7 @@ test('二值变化图暂时打不开时，重试只读取预览图，保留已�
     await context.openRow('前期影像')
     assert.match(textOf(context.root), /旧版本 v1\.0/)
     const alert = nodes(context.root).find(node => node.role === 'alert')
-    assert.match(textOf(alert), /变化图暂时打不开.*仍可查看.*重试变化图/)
+    assert.match(textOf(alert), /变化图加载超时.*仍可查看.*重试变化图/)
     await clickButton(context.root, '重试变化图')
     const image = nodes(context.root).find(node => node.tag === 'img' && node.alt.startsWith('二值变化图'))
     assert.equal(await resolveObjectURL(image.src).text(), 'preview')

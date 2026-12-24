@@ -63,7 +63,7 @@ for (const { title, page, path, send, submit } of paths) {
     for (let index = 1; index < responses.length - 1; index++) {
       await clickButton(form, '重新获取')
       assert.equal(sends, index + 1)
-      assert.match(textContent(form), /暂时无法确认短信是否已发出/)
+      assert.match(textContent(form), /暂时无法确认短信是否已发出。请核对手机号，仍未收到短信时点“重新获取”。/)
       assert.doesNotMatch(textContent(form), /验证签名|秒后重发/)
       await fillRegistrationCode(form, '012345')
       await clickButton(form, submit)

@@ -59,7 +59,7 @@ export async function deleteUser(): Promise<{ id: number; deleted_images: number
       !Number.isSafeInteger(result.id) || result.id <= 0 ||
       !('deleted_images' in result) || typeof result.deleted_images !== 'number' ||
       !Number.isSafeInteger(result.deleted_images) || result.deleted_images < 0) {
-    throw new AxiosError('暂时无法确认账号是否已注销。请先不要重复注销，如需核实请联系管理员。', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认账号是否已注销。请勿重复注销，如需核实，请联系开发人员。', AxiosError.ERR_BAD_RESPONSE)
   }
   return { id: result.id, deleted_images: result.deleted_images }
 }

@@ -6,7 +6,7 @@ import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 import request from '@/utils/http/request'
 
 function binaryTaskPath(taskId: string): string {
-  if (!isBinaryChangeTaskId(taskId)) throw new Error('二值变化检测任务 ID 无效')
+  if (!isBinaryChangeTaskId(taskId)) throw new Error('二值检测任务编号无效，无法读取任务。请到“变化历史”核对结果')
   return `/binary-change-tasks/${taskId}`
 }
 

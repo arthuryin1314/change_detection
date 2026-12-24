@@ -13,8 +13,7 @@ test('删除需确认；取消不发请求，成功删除后刷新目录', async
     runtime.confirm = async message => { runtime.confirmations.push(message) }
     button(root, '删除模型').onClick()
     await flush()
-    assert.match(runtime.confirmations[0], /土地 A/)
-    assert.match(runtime.confirmations[0], /全部版本.*永久删除/)
+    assert.equal(runtime.confirmations[0], '确定永久删除“土地 A”及其全部版本、构建记录和上传文件吗？删除后无法恢复。处理中或被历史结果引用的模型无法删除。')
     assert.deepEqual(runtime.deletes, [15])
     assert.deepEqual(runtime.messages, ['模型及全部版本已删除'])
     assert.equal(runtime.queries.length, 2)
@@ -44,7 +43,7 @@ test('删除中阻止重复请求；409 展示原因并恢复按钮，允许重�
     runtime.remove = async () => ({ cleanup_pending: true })
     button(root, '删除模型').onClick()
     await flush()
-    assert.match(runtime.messages[0], /还有部分文件未清理.*无需重复删除/)
+    assert.equal(runtime.messages[0], '模型已从模型库删除，无需重复删除。部分文件未能清理，请联系开发人员。')
     assert.equal(runtime.queries.length, 2)
   } finally { app.unmount() }
 })

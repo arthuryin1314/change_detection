@@ -78,13 +78,13 @@ export function usePhoneSms(
     const errorCode = failure.data?.error_code
     let message = failure.message
     if (failure.kind === 'server' && errorCode === 'reapply') {
-      message = `${failure.message}。请重新获取验证码后再试。`
+      message = failure.publicReason ?? '系统出现故障，请联系开发人员。如需再次提交，请重新获取短信验证码。'
     } else if (isWriteOutcomeUnconfirmed(failure)) {
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
       if (action === 'send') {
-        message = `${reason}暂时无法确认短信是否已发出。请核对手机号和短信；需要新的验证码时点“重新获取”。`
+        message = `${reason}暂时无法确认短信是否已发出。请核对手机号，仍未收到短信时点“重新获取”。`
       } else if (unconfirmed !== undefined) {
-        message = `${reason}${unconfirmed}`
+        message = failure.publicReason ?? `${reason}${unconfirmed}`
       }
     }
 
@@ -113,7 +113,7 @@ export function usePhoneSms(
         receipt.value = result
         startCountdown(result.retry_after)
       } catch (cause) {
-        if (isCurrent()) showError(cause, 'send', '短信发送失败，请重试')
+        if (isCurrent()) showError(cause, 'send', '短信发送失败，请重新获取验证码')
       } finally {
         if (isCurrent()) hasRequestedCode.value = true
       }

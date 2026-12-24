@@ -56,11 +56,11 @@ export function useHistoryImagePreview(
       if (failure.kind === 'server' || failure.kind === 'session-expired' || failure.kind === 'unknown') {
         error.value = failure.message
       } else if (failure.kind === 'network') {
-        error.value = '这张原图暂时打不开，请检查网络，关闭预览后再试。'
+        error.value = '网络已断开，原图暂时打不开。请关闭预览，网络恢复后再打开。'
+      } else if (failure.status === 403) {
+        error.value = '当前账号没有权限查看这张原图。'
       } else {
-        error.value = failure.publicReason ?? (failure.status === 403
-          ? '你没有权限查看这张原图，请联系管理员。'
-          : retry)
+        error.value = failure.publicReason ?? retry
       }
     }
   }

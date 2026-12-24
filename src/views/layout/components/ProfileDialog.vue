@@ -47,7 +47,7 @@ async function submit() {
           : failure.message
       } else if (isWriteOutcomeUnconfirmed(failure)) {
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        saveError.value = `${reason}暂时无法确认用户名是否已保存。你填写的内容仍在本页，可以刷新页面后在“修改用户资料”核对用户名。`
+        saveError.value = `${reason}暂时无法确认用户名是否已保存。填写的内容还在，请刷新页面后到“修改用户资料”核对。`
       } else {
         saveError.value = `${failure.message.replace(/[。！]$/, '')}。你填写的内容仍在本页。`
       }

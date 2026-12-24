@@ -21,7 +21,7 @@ const imagePreviewView = imagePreview.view
 onBeforeUnmount(imagePreview.close)
 
 function imageName(snapshot: ChangeResultSnapshot): string {
-  return snapshot.source?.image.name ?? '历史名称未记录'
+  return snapshot.source?.image.name ?? '未记录影像名称'
 }
 
 function formatDate(value: string | null): string {

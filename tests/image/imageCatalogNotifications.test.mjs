@@ -96,7 +96,9 @@ test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不�
 test('影像保存回执不明或正忙时先查影像库，影像文件错误定位到原字段', async () => {
   const failures = [
     { data: { accepted: true }, status: 200 },
+    'network',
     { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: false } }, status: 200 },
+    { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: true } }, status: 200 },
     { data: { code: 409, message: '这次上传已用于其他操作。请先核对影像列表。', data: { actions: ['check_upload'] } }, status: 200 },
     { data: { code: 422, message: '请选择有效的影像文件', data: { error_code: 'INVALID_FIELD', field: 'imageFile' } }, status: 200 },
   ]
@@ -104,13 +106,22 @@ test('影像保存回执不明或正忙时先查影像库，影像文件错误�
   const requests = []
   respond = async config => {
     requests.push(config.method)
-    return config.method === 'get' ? reply(config, imageFormRecord) : { config, ...failures[saves++] }
+    if (config.method === 'get') return reply(config, imageFormRecord)
+    const failure = failures[saves++]
+    if (failure === 'network') throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
+    return { config, ...failure }
   }
   const { app, root } = mountImageForm()
   try {
     await settle()
     const button = label => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === label))
-    for (const message of [/暂时无法确认影像是否已保存/, /系统还在处理上一次保存。.*本次不会自动重试/, /这次上传已用于其他操作/]) {
+    for (const message of [
+      /暂时无法确认影像是否已保存。资料和选中的文件都还在，请先点“查看影像列表”核对，避免重复提交。/,
+      /网络已断开，暂时无法确认影像是否已保存。资料和选中的文件都还在。网络恢复后，请先点“查看影像列表”核对，避免重复上传。/,
+      /上次保存仍在处理，系统不会自动重试。资料和文件都还在，请稍后点“查看影像列表”核对，先不要重复提交。/,
+      /上次保存仍在处理，系统会自动继续。资料和文件都还在，稍后可点“查看影像列表”核对，无需重复提交。/,
+      /这次上传已用于其他操作.*资料和文件都还在，可点“查看影像列表”核对。/,
+    ]) {
       await button('确认').onClick()
       await settle()
       assert.match(descendants(root, 'p').find(node => node.role === 'alert').text, message)
@@ -128,7 +139,7 @@ test('影像保存回执不明或正忙时先查影像库，影像文件错误�
     await settle()
     assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, '请选择有效的影像文件')
     assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
-    assert.equal(saves, 4)
+    assert.equal(saves, 6)
   } finally { app.unmount() }
 })
 

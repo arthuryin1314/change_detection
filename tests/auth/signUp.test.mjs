@@ -237,7 +237,7 @@ test('验证码输错时可用原请求纠正，已消费失败时须重新发�
       return firstAttempt
     }
     if (submissions.length === 2) {
-      throw registrationError(config, 500, '服务器出现问题，请联系开发人员', { error_code: 'reapply' })
+      throw registrationError(config, 500, '系统出现故障，请联系开发人员', { error_code: 'reapply' })
     }
     return { token: 'registration-token', userInfo }
   })
@@ -259,7 +259,7 @@ test('验证码输错时可用原请求纠正，已消费失败时须重新发�
   await fillRegistrationCode(root, '222222')
   await clickButton(root, '注册完成')
   assert.deepEqual(submissions, [['sms-1', '111111'], ['sms-1', '222222']])
-  assert.match(textContent(root), /服务器出现问题，请联系开发人员.*重新获取验证码/)
+  assert.match(textContent(root), /系统出现故障，请联系开发人员。如需再次提交，请重新获取短信验证码。/)
   assert.equal(find(root, node => node.tag === 'input' && node['aria-label'] === '短信验证码').value, '')
   assert.doesNotMatch(textContent(root), /验证码已发送至/)
   await fillRegistrationCode(root, '222222')
@@ -386,7 +386,7 @@ test('管理员注册取消或关闭后恢复普通用户并保留表单，重�
   await clickButton(root, '注册完成')
   assert.match(textContent(root), /59 秒后重发/)
   assert.equal(ElMessageBox.confirm.mock.callCount(), 3)
-  assert.equal(ElMessageBox.confirm.mock.calls.at(-1).arguments[0], '您即将注册成管理员，是否确认？')
+  assert.equal(ElMessageBox.confirm.mock.calls.at(-1).arguments[0], '确定注册为管理员吗？你将能管理模型，并能将普通用户升级为管理员。')
   assert.deepEqual(requests, [])
   decision.resolve('confirm')
   await setImmediate()

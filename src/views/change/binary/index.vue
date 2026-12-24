@@ -48,8 +48,8 @@ const taskStatus = computed(() => {
   if (task.value === null) return null
   if (task.value.cleanup_pending) {
     return requestError.value === null
-      ? '系统正在处理这次任务的收尾工作，请稍等。页面会自动更新状态。'
-      : '上次查询时，系统还在处理这次任务的收尾工作。'
+      ? '系统正在完成最后的处理，页面会自动更新，请稍候。'
+      : '上次查询时，系统还在做最后的处理。'
   }
   return statusText[task.value.status]
 })
@@ -58,7 +58,7 @@ const taskFailure = computed(() => {
   if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') {
     return '两张影像没有能同时用于检测的区域。请选两张覆盖同一地区、重叠处都有可用数据的影像。'
   }
-  return getPublicErrorMessage(task.value.failure.message) ?? '检测未完成，请联系开发人员。'
+  return getPublicErrorMessage(task.value.failure.message) ?? '检测未完成，原因不明，请联系开发人员。'
 })
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
@@ -162,7 +162,7 @@ function start(): Promise<void> | void {
         </el-button>
       </div>
       <p v-if="catalog.status === 'ready' && catalog.models.length === 0">
-        目前没有可用的检测模型。请联系管理员确认是否已启用模型。
+        目前没有可用的二值检测模型，模型启用后才能提交任务。
       </p>
       <p
         v-if="modelUnavailable"
@@ -182,7 +182,7 @@ function start(): Promise<void> | void {
       >
         <p>{{ taskStatus }} {{ task.source.model.name }} · {{ task.source.model.version }}</p>
         <p v-if="pending && !task.cleanup_pending">
-          可以离开此页，完成后可在变化历史查看。
+          检测任务已提交，可以离开本页。完成后可在“变化历史”查看结果。
         </p>
       </div>
       <p

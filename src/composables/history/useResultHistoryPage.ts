@@ -12,7 +12,7 @@ export interface ResultHistoryPageOptions<Id extends string | number, Item, Deta
   filterQueryKey?: string
   api: ResultHistoryApi<Id, Item, Detail>
   parseResultId(value: string | null): Id | null
-  formatError(error: unknown): string
+  formatError(error: unknown, reading: 'list' | 'detail'): string
 }
 
 export interface ResultHistoryPage<Id extends string | number, Item, Detail> {

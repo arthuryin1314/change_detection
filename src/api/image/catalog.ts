@@ -77,7 +77,7 @@ async function notifyAfterWrite<T extends { id: number }>(
   const authenticated = Boolean(users.token)
   const result = await write()
   if (result === null || typeof result !== 'object' || !Number.isSafeInteger(result.id) || result.id < 1) {
-    throw new AxiosError('暂时无法确认影像操作是否成功。', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认影像操作是否成功，请先在影像列表中核对，避免重复操作。', AxiosError.ERR_BAD_RESPONSE)
   }
   if (authenticated && session === users.sessionVersion) {
     useImageCatalogStore().notify(result.id, change)

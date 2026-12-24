@@ -56,7 +56,7 @@ const selectedModelId = computed<number | null>({
   get: () => sessionView.value.modelUnavailable ? null : sessionView.value.selectedModelId,
   set: modelId => {
     session.value.selectModel(modelId).catch(error => {
-      ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
+      ElMessage.error(error instanceof Error ? error.message : '未能选中模型，请重新选择。')
     })
   },
 })
@@ -124,7 +124,7 @@ const acceptSelection = useImageCatalogSelection(
         </p>
         <h1>地物分类对比</h1>
         <p class="subtitle">
-          选择两期影像和一个模型，系统会自动复用或生成分类结果并计算类别转移。
+          选择两期影像和一个共用模型。检测时，系统会沿用已有分类结果，补做缺少的分类，再统计地物变化。
         </p>
       </div>
       <div class="page-controls">
@@ -211,7 +211,7 @@ const acceptSelection = useImageCatalogSelection(
     >
       <div>
         <p class="report-kicker">
-          最近一次成功结果
+          最近一次成功的检测结果
         </p>
         <h2>{{ sessionView.lastSuccessfulReport.beforeImageName }} → {{ sessionView.lastSuccessfulReport.afterImageName }}</h2>
         <p>结果 #{{ sessionView.lastSuccessfulReport.changeResultId }} · 检测时间 {{ sessionView.lastSuccessfulReport.detectedAt }}</p>

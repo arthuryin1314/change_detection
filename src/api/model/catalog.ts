@@ -23,7 +23,7 @@ export async function uploadModelPackage(data: FormData): Promise<ModelUploadRes
     || !('version_id' in result) || typeof result.version_id !== 'number' || !Number.isSafeInteger(result.version_id) || result.version_id < 1
     || !('version' in result) || typeof result.version !== 'string' || !result.version
     || !('status' in result) || result.status !== 'UPLOADING') {
-    throw new AxiosError('暂时无法确认是否上传成功。', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认模型包是否已上传，请先点“查看版本状态”核对。', AxiosError.ERR_BAD_RESPONSE)
   }
   return { model_id: result.model_id, version_id: result.version_id, version: result.version, status: result.status }
 }

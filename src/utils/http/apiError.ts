@@ -35,33 +35,50 @@ interface RequestFailure {
 }
 
 const notifiedErrors = new WeakSet<object>()
-const internalErrorMessage = '服务器出现问题，请联系开发人员'
+const internalErrorMessage = '系统出现故障，请联系开发人员'
 const unconfirmedWriteMessage = '暂时无法确认操作是否成功。请先核对结果，避免重复提交。'
 
-const operations: Record<RequestErrorSource, string> = {
-  request: '完成操作',
-  upload: '上传',
-  map: '加载地图',
-  'image-preview': '查看原图',
-  'report-preview': '预览报告',
-  download: '下载文件',
+const permissionMessages = {
+  request: '当前账号无权执行此操作',
+  upload: '当前账号没有上传权限',
+  map: '当前账号无权加载这张地图',
+  'image-preview': '当前账号无权查看这张原图',
+  'report-preview': '当前账号无权预览这份报告',
+  download: '当前账号无权下载这个文件',
 }
 
-const gatewayMessages: Record<RequestErrorSource, string> = {
-  request: '服务器暂时没有返回结果，请稍后再试',
-  upload: '暂时没有收到上传结果，请保留当前页面，稍后查看上传结果',
-  map: '暂时无法显示地图，请稍后重试',
-  'image-preview': '这张原图暂时打不开',
-  'report-preview': '报告暂时打不开',
+const fileMessages = {
+  map: '地图暂时无法显示，请稍后重新加载',
+  'image-preview': '这张原图暂时打不开，请稍后重新打开预览',
+  'report-preview': '报告暂时打不开，请稍后点“重试”',
   download: '这次没有下载成功，请稍后重新下载',
 }
 
-const incompleteFileOperation = {
-  download: '本次文件未下载',
-  'image-preview': '这张原图暂时打不开',
-  'report-preview': '本次未能打开报告',
-  map: '本次未能打开地图',
+const gatewayMessages = {
+  ...fileMessages,
+  request: '暂时查不到结果，请稍后重新查询',
+  upload: '暂时无法确认上传是否成功。请保留当前页面，稍后核对上传结果，先不要重复上传',
 }
+
+export const invalidFileMessages = {
+  ...fileMessages,
+  request: '收到的文件无法打开，请稍后再试',
+  upload: '暂时无法确认上传是否成功，请先核对上传结果，避免重复上传',
+}
+
+const incompleteFileOperation = {
+  download: '系统暂时无法提供文件下载，请联系开发人员。',
+  'image-preview': '系统暂时无法打开这张原图，请联系开发人员。',
+  'report-preview': '系统暂时无法打开报告，请联系开发人员。',
+  map: '系统暂时无法加载地图，请联系开发人员。',
+}
+
+// Only these server failures carry a public, operation-specific explanation.
+const publicServerReasons = new Set([
+  'REGISTER_INTERNAL_ERROR', 'PHONE_CHANGE_INTERNAL_ERROR', 'PASSWORD_RESET_VERIFICATION_INTERNAL_ERROR',
+  'PASSWORD_RESET_INTERNAL_ERROR', 'ACCOUNT_CLOSURE_INTERNAL_ERROR', 'CLASSIFICATION_AREA_INTERNAL_ERROR',
+  'IDENTIFICATION_VECTOR_EXPORT_INTERNAL_ERROR', 'CHANGE_ZIP_INTERNAL_ERROR',
+])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -107,10 +124,9 @@ export function markRequestErrorNotified(error: object): void {
 }
 
 function businessFallback(status: number, source: RequestErrorSource, fallback: string): string {
-  const operation = operations[source]
-  if (status === 403) return `没有权限${operation}，请联系管理员`
+  if (status === 403) return permissionMessages[source]
   if ((status === 404 || status === 409) && source !== 'request' && source !== 'upload') return gatewayMessages[source]
-  if (status === 422 || status === 400) return '请检查填写的内容，再试一次'
+  if (status === 422 || status === 400) return '请核对必填项和填写格式后再提交'
   if (status === 429) return '操作过于频繁，请稍后再试'
   return fallback
 }
@@ -123,9 +139,8 @@ export function getRequestError(
   const notified = isRecord(error) && notifiedErrors.has(error)
   const httpError = isAxiosError(error) ? error : undefined
   const requestSource = source ?? httpError?.config?.errorSource ?? 'request'
-  const defaultMessage = fallback ?? (requestSource === 'request' || requestSource === 'upload'
-    ? `暂时无法${operations[requestSource]}，请稍后再试`
-    : gatewayMessages[requestSource])
+  const defaultMessage = fallback ?? (requestSource === 'request' ? '暂时无法完成操作，请稍后再试'
+    : requestSource === 'upload' ? '上传失败，请稍后重新上传' : gatewayMessages[requestSource])
   if (isCancel(error) || httpError?.code === AxiosError.ERR_CANCELED ||
       (error instanceof Error && error.name === 'AbortError')) {
     return { kind: 'cancelled', message: '', notified }
@@ -155,24 +170,27 @@ export function getRequestError(
   if (httpError.code === AxiosError.ERR_NETWORK || httpError.code === 'ECONNRESET') {
     const message = isWrite
       ? '网络连接中断，暂时无法确认操作是否成功。网络恢复后请先核对结果，避免重复提交。'
-      : '网络连接失败，请检查网络后重试'
+      : '网络连接失败，请检查网络后重新查询'
     return { ...result, kind: 'network', message }
   }
   if (httpError.code === AxiosError.ECONNABORTED || httpError.code === AxiosError.ETIMEDOUT ||
       (status === 504 && !data?.error_code && !hasBusinessReason)) {
-    const message = isWrite ? unconfirmedWriteMessage : '等待时间过长，请稍后再试'
+    const message = isWrite ? unconfirmedWriteMessage : '查询超时，请稍后重新查询'
     return { ...result, kind: 'timeout', message }
   }
-  if (data?.error_code === 'INTERNAL_ERROR' || (status === 500 &&
+  const serverReason = status === 500 && envelopeStatus === 500 && data?.reason_code &&
+    publicServerReasons.has(data.reason_code) ? publicReason : undefined
+  if (serverReason || data?.error_code === 'INTERNAL_ERROR' || (status === 500 &&
       (publicReason === internalErrorMessage || (envelopeStatus === 500 && !data?.error_code)))) {
     if (requestSource === 'request' || requestSource === 'upload') {
-      return { ...result, kind: 'server', message: internalErrorMessage }
+      return { ...result, kind: 'server', publicReason: serverReason, message: serverReason ?? internalErrorMessage }
     }
     const saved = data?.status === 'SUCCEEDED' ? '结果已保存，' : ''
     return {
       ...result,
       kind: 'server',
-      message: `${saved}${incompleteFileOperation[requestSource]}。${internalErrorMessage}。`,
+      publicReason: serverReason,
+      message: saved + (serverReason ? `${serverReason}。` : incompleteFileOperation[requestSource]),
     }
   }
   if ((status !== undefined && status >= 500 && !data?.error_code && !hasBusinessReason) ||
@@ -226,7 +244,7 @@ export function parseRequestErrorBody(error: unknown): Promise<void> | undefined
 export async function getDownloadError(
   error: unknown,
   fallback: string,
-  timeoutMessage = '请求超时，请稍后重试',
+  timeoutMessage = '下载超时，请稍后重新下载',
   source?: 'download' | 'report-preview' | 'image-preview' | 'map',
 ): Promise<{ message: string; data?: ApiErrorDetails } | null> {
   if ((isRecord(error) && notifiedErrors.has(error)) || isCancel(error)) return null

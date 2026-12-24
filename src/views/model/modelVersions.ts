@@ -4,6 +4,21 @@ import { useModelCatalogStore } from '@/stores/modelCatalog'
 import type { ModelBuildDiagnostics, ModelVersionSummary } from '@/types/model/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
+const writeMessages = {
+  retry: {
+    failure: '未能提交重新验证请求，请稍后再点“重新验证”。',
+    unconfirmed: '暂时无法确认重新验证请求是否已提交，请先点“刷新状态”核对。',
+  },
+  production: {
+    failure: '未能切换生产版本，请稍后再点“设为生产版本”。',
+    unconfirmed: '暂时无法确认切换生产版本是否成功，请先点“刷新状态”核对当前版本。',
+  },
+  offline: {
+    failure: '未能下线该版本，请稍后再点“下线版本”。',
+    unconfirmed: '暂时无法确认下线版本是否成功，请先点“刷新状态”核对当前版本。',
+  },
+}
+
 export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
   const modelCatalog = useModelCatalogStore()
   const productionVersionId = shallowRef<number | null>(null)
@@ -23,14 +38,15 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   let sequence = 0
   let stopped = false
 
-  function handleError(cause: unknown, action?: string): void {
-    const failure = getRequestError(cause, action === undefined ? '暂时无法读取模型版本状态。' : `暂时无法${action}。`)
+  function handleError(cause: unknown, action?: keyof typeof writeMessages): void {
+    const messages = action === undefined ? undefined : writeMessages[action]
+    const failure = getRequestError(cause, messages?.failure ?? '暂时无法读取模型版本状态。')
     if (failure.notified || failure.kind === 'cancelled') return
-    if (action !== undefined && isWriteOutcomeUnconfirmed(failure)) {
+    if (messages !== undefined && isWriteOutcomeUnconfirmed(failure)) {
       needsStatusCheck.value = true
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-      error.value = `${reason}暂时无法确认${action}是否成功，请先点“刷新状态”核对当前版本。`
-    } else if (action === undefined && failure.status !== 403) {
+      error.value = `${reason}${messages.unconfirmed}`
+    } else if (messages === undefined && failure.status !== 403) {
       const reason = failure.message.replace(/[。！]$/, '')
       error.value = `${reason}。请点“刷新状态”再查一次。`
     } else {
@@ -85,7 +101,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
       await retryModelValidation(modelId, selectedId.value)
       if (!stopped) await refresh()
     } catch (cause) {
-      if (!stopped) handleError(cause, '重新验证')
+      if (!stopped) handleError(cause, 'retry')
     } finally {
       if (!stopped) retrying.value = false
     }
@@ -104,7 +120,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
         await refresh()
       }
     } catch (cause) {
-      if (!stopped) handleError(cause, action === 'production' ? '切换生产版本' : '下线版本')
+      if (!stopped) handleError(cause, action)
     } finally {
       if (!stopped) changing.value = false
     }

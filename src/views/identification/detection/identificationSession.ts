@@ -155,7 +155,7 @@ const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
 const STATUS_RECONNECT_TIMEOUT = 120_000
 const IDENTIFICATION_STAGE_LABELS: Record<IdentificationStage, string> = {
-  submitting: '正在提交识别',
+  submitting: '正在提交识别任务',
   queued: '正在排队，轮到后会自动开始',
   processing: '正在识别',
   reconnecting: '连接暂时中断，正在重新连接',
@@ -171,7 +171,7 @@ export class IdentificationSessionError extends Error {
 
 export class IdentificationStatusUnavailableError extends IdentificationSessionError {
   constructor() {
-    super('暂时无法获取最新进度。识别任务已提交，请检查网络后点“继续查询”。')
+    super('识别任务已提交，暂时查不到最新进度。请检查网络后点“继续查询”，无需重新提交。')
     this.name = 'IdentificationStatusUnavailableError'
   }
 }
@@ -343,7 +343,7 @@ export function createIdentificationSession(
         kind: 'image-invalid',
         image,
         model,
-        reason: '系统无法确定这张影像在地图上的位置。请换一张影像，或请管理员检查坐标信息。',
+        reason: '无法在地图上定位这张影像。请核对原影像的坐标系和范围，或换一张影像。',
       }
       return
     }
@@ -603,10 +603,10 @@ export function createIdentificationSession(
     const image = selectedImage()
     if (image === null) throw new IdentificationSessionError('请先选择影像再进行地物识别')
     const productionModel = selectedProductionModel.value
-    if (productionModel === undefined) throw new IdentificationSessionError('暂时不能使用这个模型。请等列表更新后再选，仍不可用时换一个模型。')
+    if (productionModel === undefined) throw new IdentificationSessionError('这个模型暂时不可用，请等列表更新后再选，或换一个模型。')
     const model = productionModel
     const imageBbox = normalizeImageBbox(image)
-    if (imageBbox === null) throw new IdentificationSessionError('系统无法确定这张影像在地图上的位置。请换一张影像，或请管理员检查坐标信息。')
+    if (imageBbox === null) throw new IdentificationSessionError('无法在地图上定位这张影像。请核对原影像的坐标系和范围，或换一张影像。')
     const size = calculateInferenceSize(imageBbox)
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
     const previousLookup = pendingLookupId.value
@@ -658,7 +658,7 @@ export function createIdentificationSession(
           }
           if (failure.kind === 'server') {
             pendingLookupId.value = resultId
-            failureDetail = `${failure.message}。识别任务已提交，可以稍后点“继续查询”。`
+            failureDetail = `${failure.message.replace(/[。！]$/, '')}。识别任务已提交，暂时查不到最新进度。稍后可点“继续查询”，无需重新提交。`
             throw new IdentificationSessionError(failureDetail)
           }
           if (failure.kind === 'cancelled' || failure.notified) pendingLookupId.value = resultId
@@ -677,7 +677,7 @@ export function createIdentificationSession(
         // Healthy processing has no time limit; only consecutive query failures time out.
         statusDeadline = currentTime() + STATUS_RECONNECT_TIMEOUT
         if (result.status === 'FAILED') {
-          failureDetail = getPublicErrorMessage(result.failure_detail) ?? '识别未完成，请联系开发人员。'
+          failureDetail = getPublicErrorMessage(result.failure_detail) ?? '地物识别失败，系统未提供具体原因。请联系开发人员。'
           throw new IdentificationSessionError(failureDetail)
         }
         if (result.status === 'SUCCEEDED') break

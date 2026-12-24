@@ -485,7 +485,7 @@ test('已有分类图遇到资源占用时只提示一次，明确保留结果�
     await settle()
     const pageText = textOf(root)
     assert.equal(pageText.match(/变化前的分类图暂时打不开/g)?.length, 1)
-    assert.match(pageText, /识别结果已保存.*稍后点“重试变化前分类”/)
+    assert.match(pageText, /识别结果已保存。变化前的分类图暂时打不开，请稍后点“重试变化前分类”。/)
     assert.doesNotMatch(pageText, /Request failed|409/)
     state.render = null
     findButton(root, '重试变化前分类').onClick()

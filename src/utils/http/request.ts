@@ -3,7 +3,7 @@ import type { AxiosRequestConfig, AxiosResponse } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUsersStore } from '@/stores/users'
 import router from '@/router'
-import { getRequestError, markRequestErrorNotified, parseRequestErrorBody } from '@/utils/http/apiError'
+import { getRequestError, invalidFileMessages, markRequestErrorNotified, parseRequestErrorBody } from '@/utils/http/apiError'
 import { validateResponseFile } from '@/utils/file/responseFile'
 
 interface RequestClient {
@@ -39,15 +39,7 @@ async function readFileResponse(response: AxiosResponse<unknown>): Promise<Blob>
     assertCurrentRequest(config)
     if (file !== null) return file
   }
-  const fileFailure = {
-    map: '地图暂时显示不出来',
-    'report-preview': '报告暂时打不开',
-    'image-preview': '这张原图暂时打不开',
-    download: '这次没有下载成功，请稍后重新下载',
-    upload: '暂时无法读取上传结果',
-    request: '收到的文件无法打开，请稍后再试',
-  }
-  const message = fileFailure[config.errorSource ?? 'request']
+  const message = invalidFileMessages[config.errorSource ?? 'request']
   throw new AxiosError(message, AxiosError.ERR_BAD_RESPONSE, config, undefined, response)
 }
 
@@ -70,7 +62,7 @@ axiosInstance.interceptors.response.use(function (response) {
   const payload: unknown = response.data
   if (typeof payload !== 'object' || payload === null || !('data' in payload) ||
       ('code' in payload && typeof payload.code === 'number' && payload.code >= 400)) {
-    throw new AxiosError('暂时无法读取结果，请稍后再试', AxiosError.ERR_BAD_RESPONSE, response.config, undefined, response)
+    throw new AxiosError('暂时无法读取结果。如已提交操作，请先核对结果，避免重复提交', AxiosError.ERR_BAD_RESPONSE, response.config, undefined, response)
   }
   return payload.data as typeof response
 })

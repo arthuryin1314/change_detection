@@ -64,11 +64,13 @@ function describeReadError(error: unknown, isPreview: boolean): ReadError | null
   if (failure.kind === 'cancelled' || failure.notified) return null
   if (failure.data?.error_code === 'ARTIFACT_UNAVAILABLE') {
     const next = slots['unavailable-actions']
-      ? '如需重新检测，请点“重新分析”，回到检测页重新选择影像和模型。'
-      : '如需重新检测，请核对影像和模型，再点“开始检测”。'
-    const saved = isPreview ? '仍可查看已经显示的检测信息。' : ''
+      ? '如需重新检测，请点“重新分析”，再选择影像和模型。'
+      : '如需重新检测，请核对影像和模型后点“开始检测”。'
+    const unavailable = isPreview
+      ? '结果文件缺失或无法读取，变化图打不开。已显示的信息仍可查看。'
+      : '检测结果文件缺失或无法读取。'
     return {
-      message: `${problem}这次检测的结果文件缺失或无法读取。${saved}${next}`,
+      message: unavailable + next,
       unavailable: true,
       retryable: false,
     }
@@ -78,11 +80,21 @@ function describeReadError(error: unknown, isPreview: boolean): ReadError | null
     return { message: `${problem}${reason}。`, unavailable: false, retryable: false }
   }
   const label = isPreview ? '重试变化图' : slots['unavailable-actions'] ? '刷新' : '重试读取结果'
-  const reason = failure.kind === 'network'
-    ? '网络连接失败。' : failure.kind === 'timeout' ? '加载时间过长。' : ''
-  const next = failure.kind === 'network' ? '请检查网络，恢复后点' : '请稍后点'
-  const saved = isPreview ? '仍可查看已经显示的检测信息。' : ''
-  return { message: `${reason}${problem}${saved}${next}“${label}”。`, unavailable: false, retryable: true }
+  let message: string
+  if (failure.kind === 'network') {
+    message = isPreview
+      ? '网络已断开，变化图暂时打不开。已显示的信息仍可查看。网络恢复后，请点“重试变化图”。'
+      : `网络已断开，无法读取检测结果。网络恢复后，请点“${label}”。`
+  } else if (failure.kind === 'timeout') {
+    message = isPreview
+      ? '变化图加载超时，已显示的信息仍可查看。请稍后点“重试变化图”。'
+      : `读取检测结果超时，请稍后点“${label}”。`
+  } else {
+    message = isPreview
+      ? '变化图暂时打不开，其他检测信息仍可查看。请稍后点“重试变化图”。'
+      : `${problem}请稍后点“${label}”。`
+  }
+  return { message, unavailable: false, retryable: true }
 }
 
 async function loadPreview(id: string, signal: AbortSignal): Promise<void> {
@@ -249,7 +261,7 @@ async function download(): Promise<void> {
         v-if="result.changed_area_m2 === null"
         role="status"
       >
-        影像的坐标信息不完整或不适用，暂时无法计算面积。请联系管理员检查影像坐标。
+        检测已完成，影像坐标信息无法用于计算变化面积。请核对原影像的坐标系和分辨率。
       </p>
       <dl
         v-else

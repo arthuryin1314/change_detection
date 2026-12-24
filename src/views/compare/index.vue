@@ -46,10 +46,6 @@ const syncEnabled = computed({
   },
 })
 
-function showSessionError(error: unknown, fallback: string): void {
-  ElMessage.error(error instanceof Error ? error.message : fallback)
-}
-
 async function applyMode(nextMode: CompareMode): Promise<void> {
   if (nextMode === 'twoScreen') stopWipeDrag()
   try {
@@ -75,7 +71,7 @@ function selectedImageId(side: CompareSide): number | null {
 }
 
 function imageTitle(image: ImageRecord | null): string {
-  return image === null ? '未选择图像' : image.image_name
+  return image === null ? '请选择要比对的影像' : image.image_name
 }
 
 function handleImageSelected(side: CompareSide, image: ImageRecord | null): void {
@@ -84,7 +80,9 @@ function handleImageSelected(side: CompareSide, image: ImageRecord | null): void
   } catch (error) {
     if (error instanceof Error && error.name === 'CompareSessionError') {
       ElMessage.error('这张影像还不能在地图上显示，原选择仍保留，请选择另一张影像。')
-    } else showSessionError(error, '暂时无法切换影像，请稍后再试。')
+    } else {
+      ElMessage.error('暂时无法切换影像，请稍后再试。')
+    }
   }
 }
 

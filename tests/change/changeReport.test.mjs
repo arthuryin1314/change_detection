@@ -68,7 +68,7 @@ test('report errors show the specific missing source periods and resource catego
   await promise
   assert.equal(context.report.status.value, 'error')
   assert.equal(context.report.error.value,
-    '检测结果已保存。报告暂时无法生成。生成报告所需的变化前面积统计、变化后原图暂时无法使用。请关闭预览，核对这些资料。如需帮助，请联系管理员。')
+    '检测结果已保存。报告暂时无法生成。请关闭预览，核对变化前面积统计、变化后原图是否可用。')
 })
 
 test('缺少用于生成报告的后台文件时，让开发人员检查具体资料', async () => {
@@ -83,7 +83,7 @@ test('缺少用于生成报告的后台文件时，让开发人员检查具体�
   })
   await request
   assert.equal(context.report.error.value,
-    '检测结果已保存。报告暂时无法生成。请联系开发人员检查变化前分类图或有效区域文件、变化图或图例。')
+    '检测结果已保存。变化前分类图或有效区域文件、变化图或图例暂时不可用，无法生成报告。请联系开发人员。')
 })
 
 test('报告暂时读不到分类图时保留检测结果，只在员工重试后请求同一份报告', async () => {
@@ -121,7 +121,7 @@ test('报告内部异常且检测状态未知时，只说明本次未能打开�
   })
   await promise
   assert.equal(context.report.status.value, 'error')
-  assert.equal(context.report.error.value, '本次未能打开报告。服务器出现问题，请联系开发人员。')
+  assert.equal(context.report.error.value, '系统暂时无法打开报告，请联系开发人员。')
 })
 
 for (const [name, status, data] of [
@@ -156,7 +156,7 @@ for (const [name, status, data, expected] of [
   ['业务拒绝', 409, { code: 409, message: '报告使用的面积单位无效，请重新选择' },
     '报告使用的面积单位无效，请重新选择'],
   ['结果已保存但服务器出现问题', 500, { code: 500, data: { error_code: 'INTERNAL_ERROR', status: 'SUCCEEDED' } },
-    '结果已保存，本次未能打开报告。服务器出现问题，请联系开发人员。'],
+    '结果已保存，系统暂时无法打开报告，请联系开发人员。'],
 ]) {
   test(`报告预览保留${name}的专用提示`, async () => {
     const { report, pending } = setup()

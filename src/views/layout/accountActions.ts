@@ -41,7 +41,7 @@ export function accountActions() {
   async function confirmEndSession(deleting: boolean, sessionVersion: number) {
     try {
       await ElMessageBox.confirm(
-        deleting ? '确认注销账号？此操作不可恢复。' : '确定退出登录？',
+        deleting ? '确定注销账号吗？注销后，你的影像和历史记录也会被删除，无法恢复。' : '确定退出登录？',
         deleting ? '注销账号' : '退出登录',
         {
           confirmButtonText: deleting ? '确认注销' : '确认退出登录',
@@ -76,7 +76,7 @@ export function accountActions() {
         const unconfirmed = isWriteOutcomeUnconfirmed(failure)
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
         if (deleting && unconfirmed) {
-          ElMessage.warning(`${reason}暂时无法确认账号是否已注销，正在检查登录状态。请先不要重复注销。`)
+          ElMessage.warning(failure.publicReason ?? `${reason}暂时无法确认账号是否已注销，正在检查登录状态。请先不要重复注销。`)
           await verifySession(sessionVersion)
         } else if (!deleting && unconfirmed) {
           ElMessage.error(`${reason}暂时无法确认是否已退出。请刷新页面检查登录状态。`)

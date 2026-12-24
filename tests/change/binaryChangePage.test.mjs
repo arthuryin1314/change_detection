@@ -410,7 +410,7 @@ test('二值提交断网时保留所选内容，并告知历史暂时没记录�
     await button.onClick()
     await nextTick()
     assert.match(textOf(root), /前期保留.*后期保留/)
-    assert.match(textOf(root), /暂时无法确认是否提交成功.*已保留所选影像和模型.*变化历史.*暂时查不到也请勿连续提交/)
+    assert.match(textOf(root), /网络已断开，暂时无法确认检测任务是否已提交。已保留所选影像和模型。网络恢复后请查看“变化历史”，暂时查不到也不要重复提交。/)
     assert.equal(submissions, 1)
   } finally { app.unmount() }
 })
@@ -425,7 +425,7 @@ test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任
     (id, signal) => api.getBinaryChangeReport(id, 'ha', signal),
   ]) {
     for (const invalidId of ['..', '123/456', '123\\456', '%2e%2e', task.task_id + '\n']) {
-      await assert.rejects(() => get(invalidId, signal), /任务 ID 无效/)
+      await assert.rejects(() => get(invalidId, signal), /任务编号无效.*请到“变化历史”核对结果/)
     }
   }
   assert.deepEqual(requests, [])

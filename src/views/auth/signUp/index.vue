@@ -38,7 +38,7 @@ const { leaving, leave } = useAuthPageNavigation(() => {
 const rules: FormRules<SignUpForm> = {
   name: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 2, max: 10, message: '用户名长度应在 2-10 字符之间', trigger: 'blur' }
+    { min: 2, max: 10, message: '用户名长度应为 2～10 个字符', trigger: 'blur' }
   ],
   telNum: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
@@ -72,7 +72,7 @@ async function btnOk() {
     const { name, telNum, password, is_admin } = form.value
     if (is_admin) {
       try {
-        await ElMessageBox.confirm('您即将注册成管理员，是否确认？', '提示', {
+        await ElMessageBox.confirm('确定注册为管理员吗？你将能管理模型，并能将普通用户升级为管理员。', '提示', {
           confirmButtonText: '确认',
           cancelButtonText: '取消',
         })
@@ -85,7 +85,7 @@ async function btnOk() {
     }
     const auth = await register({ name, telNum, password, is_admin, ...proof }).catch((cause: unknown) => {
       if (isCurrent()) {
-        showError(cause, 'submit', '注册失败，请重试', '暂时无法确认账号是否已注册。请先用填写的手机号和密码登录。')
+        showError(cause, 'submit', '注册失败，请再点“注册完成”提交', '暂时无法确认账号是否已注册。请先用填写的手机号和密码登录。')
       }
     })
     if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return

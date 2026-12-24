@@ -138,7 +138,7 @@ async function copyPrompt(): Promise<void> {
     </h3>
     <div :id="`${guideId}-manual`">
       <template v-if="activeSection === 'manual'">
-        <p>打包的目的，是把模型运行时需要的文件放进一个 ZIP，让平台知道：用哪些文件、怎样运行、结果代表什么。</p>
+        <p>将模型运行所需的文件打成一个 ZIP，并说明如何运行模型、怎样解读结果。</p>
 
         <h4>第一步：新建一个打包文件夹</h4>
         <p>新建一个临时文件夹，比如「我的模型打包」。接下来把需要上传的文件复制进去，原模型工程留在原处。</p>
@@ -152,7 +152,7 @@ async function copyPrompt(): Promise<void> {
         <p>复制时保留这些文件的目录结构和文件名。训练数据、日志、缓存和用不到的权重留在原工程。</p>
 
         <h4>第三步：填写模型说明和环境依赖</h4>
-        <p>展开下方对应的单期或双时相示例，把两个 YAML 放到打包文件夹的最外层。</p>
+        <p>参照下方单期或双时相示例，将 <code>manifest.yml</code> 和 <code>environment.yml</code> 放到打包文件夹的最外层。</p>
         <ul>
           <li><code>manifest.yml</code> 告诉平台模型类型、版本、调用入口、权重位置、输入波段和输出类别。</li>
           <li><code>environment.yml</code> 告诉平台运行所需的 Python、模型框架和其他依赖。</li>
@@ -174,11 +174,11 @@ async function copyPrompt(): Promise<void> {
         </details>
 
         <h4>第四步：让平台能够调用模型</h4>
-        <p>添加 <code>adapter.py</code> 作为入口，按你的模型编写适配代码。<code>load()</code> 加载配置和权重，准备好模型。<code>predict()</code> 调用原来的预测逻辑，返回每个像元属于各类别的概率。</p>
-        <p>平台负责分块、合并和保存结果。平台会按 <code>manifest.yml</code> 做归一化，接上原预测代码时核对预处理，避免同一步归一化做两遍。</p>
+        <p>在 <code>adapter.py</code> 中实现 <code>entrypoint</code> 指定的入口类。<code>load()</code> 加载配置和权重，<code>predict()</code> 调用原预测逻辑，返回形状为（批量大小，类别数，切片高，切片宽）的浮点概率数组。每个像元的各类概率在 [0, 1] 内，合计为 1。</p>
+        <p>平台负责分块、合并、保存，并按 <code>manifest.yml</code> 的 <code>normalization</code> 归一化。请核对原预测代码，避免重复归一化。</p>
 
         <h4>第五步：双时相模型补充影像对齐</h4>
-        <p>单期模型跳过这一步。双时相模型按前期、后期顺序接收两幅影像，在适配器中提供 <code>align_pair()</code> 对齐入口。</p>
+        <p>单期模型跳过此步。双时相按前期、后期顺序输入。网格不一致时，须在 <code>manifest.yml</code> 中声明 <code>alignment</code> 为 <code>first-grid-nearest/v1</code>，并实现 <code>align_pair(inputs, outputs, bands)</code>。</p>
         <ul>
           <li>以前期影像的像素网格为准，用最近邻重采样调整后期影像。</li>
           <li>只保留两幅影像所选波段都有效的区域，将对齐后的两幅影像保存到平台指定位置。</li>
@@ -186,11 +186,11 @@ async function copyPrompt(): Promise<void> {
         <p>平台检查对齐结果，通过后才加载权重并预测。结果中 0 表示未变化，1 表示变化，255 表示无有效数据。</p>
 
         <h4>第六步：压缩文件夹里的内容</h4>
-        <p>进入打包文件夹，选中里面的文件和子文件夹，压缩成 ZIP。打开 ZIP，第一层应直接看到 <code>manifest.yml</code>、<code>environment.yml</code>、<code>adapter.py</code>、模型源码、所需的配置和权重文件夹。把「我的模型打包」留在 ZIP 外面。</p>
+        <p>选中打包文件夹里的内容压缩为 ZIP，外面不要再套一层文件夹。按示例打包时，ZIP 第一层应能看到 <code>manifest.yml</code>、<code>environment.yml</code>、<code>adapter.py</code>、模型源码、配置和权重目录。</p>
 
         <h4>第七步：检查后上传</h4>
         <ul>
-          <li>确认两个 YAML 都在 ZIP 第一层，入口源码和清单里填写的权重、配置都能找到。</li>
+          <li>确认 <code>manifest.yml</code> 和 <code>environment.yml</code> 位于 ZIP 最外层，<code>entrypoint</code> 对应的源码、<code>weights</code> 和 <code>configs</code> 中的路径都能在包内找到。</li>
           <li>确认权重是原预测程序实际使用的，输入波段、输出类别和编号准确，源码和运行依赖齐全。</li>
         </ul>
         <p>选择 ZIP 上传。平台先检查包结构，再构建运行环境并验证模型。上传成功后，到「版本状态」查看结果。</p>

@@ -115,6 +115,7 @@ test('登录接口返回无效身份时不保存会话', async context => {
   await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
   await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
   await clickButton(root, '登录')
+  assert.deepEqual(errors, ['未能获取完整的账号信息，请重新登录。如果仍然无法登录，请联系开发人员。'])
   assert.equal(router.currentRoute.value.name, 'Login')
   assert.equal(store.token, null)
   assert.equal(storage.get('users'), undefined)

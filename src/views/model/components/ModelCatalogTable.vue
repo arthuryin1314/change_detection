@@ -75,9 +75,9 @@ function productionLabel(model: ModelRecord): string {
       <template #default="{ row }">
         <template v-if="row.version !== null">
           <div>{{ row.version.input_description }}</div>
-          <small>{{ row.version.input_bands.length === 0 ? '模型包未说明所需波段' : `所需波段 ${row.version.input_bands.join('、')}` }}</small>
+          <small>{{ row.version.input_bands.length === 0 ? '模型包未声明 input_bands，无法确定所需波段' : `所需波段 ${row.version.input_bands.join('、')}` }}</small>
         </template>
-        <span v-else>暂无版本可查看输入说明</span>
+        <span v-else>暂无版本，无法查看输入要求</span>
       </template>
     </el-table-column>
     <el-table-column
@@ -99,7 +99,7 @@ function productionLabel(model: ModelRecord): string {
             模型包未说明所需资源
           </span>
         </template>
-        <span v-else>暂无版本可查看资源需求</span>
+        <span v-else>暂无版本，无法查看资源要求</span>
       </template>
     </el-table-column>
     <el-table-column

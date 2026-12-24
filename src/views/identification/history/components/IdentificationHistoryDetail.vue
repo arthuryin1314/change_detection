@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
           class="map-message"
         >
           <p v-if="detail.render_status === 'UNAVAILABLE'">
-            这条记录的分类图暂时打不开。请先查看其他已保存的信息，需要恢复图片时请联系管理员。
+            分类图暂时打不开，其他已保存的信息仍可查看。如需恢复分类图，请联系开发人员。
           </p>
           <p v-else-if="detail.grid === undefined">
             这条记录没有保存地图定位信息，无法在地图上显示分类图。

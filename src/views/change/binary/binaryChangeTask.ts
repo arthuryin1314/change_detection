@@ -38,9 +38,13 @@ export function useBinaryChangeTask() {
       if (signal.aborted) return
       const failure = getRequestError(error, '暂时无法获取最新进度')
       if (failure.notified || failure.kind === 'cancelled') return
-      const reason = failure.kind === 'network' ? '请先检查网络，再' : ''
-      const server = failure.kind === 'server' ? `${failure.message}。` : ''
-      requestError.value = `${server}暂时无法获取最新进度，任务已提交。${reason}点“刷新任务状态”继续查看。`
+      if (failure.kind === 'network') {
+        requestError.value = '任务已提交，网络中断，暂时查不到进度。网络恢复后，请点“刷新任务状态”。'
+      } else if (failure.kind === 'server') {
+        requestError.value = '任务已提交，系统暂时无法查询进度。请联系开发人员，恢复后点“刷新任务状态”。'
+      } else {
+        requestError.value = '任务已提交，暂时查不到进度。请点“刷新任务状态”，无需重新提交。'
+      }
     } finally {
       refreshing = false
     }
@@ -63,14 +67,16 @@ export function useBinaryChangeTask() {
       }
     } catch (error) {
       if (signal.aborted) return
-      const failure = getRequestError(error, '暂时无法提交检测，请稍后再试。')
+      const failure = getRequestError(error, '检测任务未能提交，请稍后再点“开始检测”。')
       if (failure.notified || failure.kind === 'cancelled') return
       const reason = failure.message.replace(/[。！]$/, '')
       const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response'].includes(failure.kind)
-      if (unknown) {
-        const cause = failure.kind === 'network' ? '网络连接中断。' : failure.kind === 'server' ? `${reason}。` : ''
-        const next = failure.kind === 'network' ? '请恢复网络后查看' : '请稍后查看'
-        requestError.value = `${cause}暂时无法确认是否提交成功。已保留所选影像和模型，${next}“变化历史”。暂时查不到也请勿连续提交。`
+      if (failure.kind === 'network') {
+        requestError.value = '网络已断开，暂时无法确认检测任务是否已提交。已保留所选影像和模型。网络恢复后请查看“变化历史”，暂时查不到也不要重复提交。'
+      } else if (failure.kind === 'server') {
+        requestError.value = '系统故障，暂时无法确认检测任务是否已提交。已保留所选影像和模型。请联系开发人员，稍后查看“变化历史”，勿重复提交。'
+      } else if (unknown) {
+        requestError.value = '暂时无法确认检测任务是否已提交。选好的影像和模型都还在。请稍后查看“变化历史”，暂时查不到也不要重复提交。'
       } else {
         requestError.value = `${reason}。所选影像和模型仍在本页。`
       }

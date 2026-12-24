@@ -25,7 +25,7 @@ const rules: FormRules<PasswordForm> = {
   oldPassword: oldPasswordRules,
   password: newPasswordRules,
   confirmPassword: [
-    { required: true, message: '请确认密码', trigger: 'blur' },
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
     { validator: (_rule, value) => value === form.password || new Error('两次输入的密码不一致'), trigger: 'blur' },
   ],
 }
@@ -36,7 +36,7 @@ async function submit() {
     const valid = await formRef.value?.validate(() => {})
     if (!isCurrent()) return
     if (!valid) {
-      ElMessage.error('请填写完整信息')
+      ElMessage.error('请输入原密码、新密码，并再次输入新密码')
       return
     }
     const { oldPassword, password } = form
@@ -45,7 +45,7 @@ async function submit() {
     } catch (cause) {
       if (!isAxiosError(cause)) throw cause
       if (!isCurrent()) return
-      const failure = getRequestError(cause, '修改密码失败，请重试。')
+      const failure = getRequestError(cause, '密码修改失败，请稍后再点“确认”。')
       if (failure.notified || failure.kind === 'cancelled') return
       const reason = failure.kind === 'server' ? `${failure.message}。` : ''
       ElMessage.error(isWriteOutcomeUnconfirmed(failure)
@@ -54,7 +54,7 @@ async function submit() {
       return
     }
     if (!isCurrent()) return
-    ElMessage.success('修改密码成功')
+    ElMessage.success('密码修改成功，请用新密码重新登录')
     emit('close')
     await redirectToLogin(sessionVersion)
   })

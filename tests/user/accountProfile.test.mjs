@@ -103,7 +103,9 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
       throw registrationError(config, 400, '验证码错误，请重新输入', { error_code: 'incorrect_code' })
     }
     if (payload.request_id === 'proof-1') {
-      throw registrationError(config, 500, '服务器出现问题，请联系开发人员', { error_code: 'reapply' })
+      throw registrationError(config, 500, '系统故障，暂时无法确认换号结果。请刷新页面，在“修改用户资料”核对手机号，并联系开发人员', {
+        error_code: 'reapply', reason_code: 'PHONE_CHANGE_INTERNAL_ERROR',
+      })
     }
     return updated
   }, { token: 'session-token', userInfo: account })
@@ -134,8 +136,8 @@ test('已验证账号换号失败时保留原绑定，错误密码和验证码�
 
   await fillInput(dialog, codeField, '012345')
   await clickButton(dialog, '确认更换')
-  assert.match(textContent(dialog), /服务器出现问题，请联系开发人员.*重新获取验证码/)
-  assert.equal(textContent(dialog).match(/重新获取验证码/g).length, 1)
+  assert.match(textContent(dialog), /系统故障，暂时无法确认换号结果。请刷新页面，在“修改用户资料”核对手机号，并联系开发人员/)
+  assert.equal(textContent(dialog).match(/暂时无法确认/g).length, 1)
   assert.doesNotMatch(textContent(dialog), /换号签名/)
   assert.equal(find(dialog, codeField).value, '')
   await clickButton(dialog, '确认更换')
@@ -663,7 +665,7 @@ test('刷新资料完成前无法改名，首次读取失败后可在弹窗重�
   pending.resolve()
   await setImmediate()
 
-  assert.equal(errors.at(-1), '服务器暂时没有返回结果，请稍后再试')
+  assert.equal(errors.at(-1), '暂时查不到结果，请稍后重新查询')
   assert.equal(username.disabled, true)
   await clickButton(dialog, '重试')
   assert.deepEqual(requests, ['/users/info', '/users/info'])

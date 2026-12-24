@@ -466,7 +466,7 @@ test('查询中断显示重连提示，恢复后重新显示处理中', async ()
   })
 
   const run = context.session.identify()
-  assert.equal(context.session.view.value.identificationStatus, '正在提交识别，已等待 0 秒')
+  assert.equal(context.session.view.value.identificationStatus, '正在提交识别任务，已等待 0 秒')
   assert.equal(await run, 'result-1')
   assert.deepEqual(messages, [
     '正在识别，已等待 0 秒',
@@ -493,7 +493,7 @@ test('查询持续断连达到重连上限后提示查看历史记录', async ()
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
   await assert.rejects(
     context.session.identify(),
-    /暂时无法获取最新进度.*识别任务已提交.*继续查询/,
+    /识别任务已提交，暂时查不到最新进度.*继续查询.*无需重新提交/,
   )
   assert.ok(context.statusCalls.length > 3)
   assert.equal(context.getPollCount(), context.statusCalls.length - 1)

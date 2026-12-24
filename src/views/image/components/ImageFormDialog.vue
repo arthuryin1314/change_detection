@@ -161,7 +161,7 @@ async function prepareForm(image: ImageRecord | null, detailSignal: AbortSignal)
     ) fillForm({ ...image, ...detail })
   } catch (error) {
     if (detailSignal.aborted || sequence !== formLoadSequence || !props.modelValue) return
-    const failure = getRequestError(error, '暂时无法读取完整的影像资料，请关闭后重新打开。')
+    const failure = getRequestError(error, '暂时无法读取完整的影像资料，请关闭编辑窗口后重新打开。')
     if (!failure.notified && failure.kind !== 'cancelled') formError.value = { message: failure.message }
   } finally {
     if (sequence === formLoadSequence) isPreparing.value = false
@@ -255,7 +255,7 @@ async function checkSavedImage(page = 1): Promise<void> {
     if (isCurrent()) verification.value = { status: 'ready', items: data.items, total: data.total, page }
   } catch (cause) {
     if (!isCurrent()) return
-    const failure = getRequestError(cause, '暂时无法读取影像列表。请稍后再查看。')
+    const failure = getRequestError(cause, '暂时无法读取影像列表。')
     if (!failure.notified && failure.kind !== 'cancelled') {
       verification.value = { status: 'error', message: failure.message }
     }
@@ -312,7 +312,7 @@ async function submit(): Promise<void> {
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return
-    const failure = getRequestError(error, '暂时无法保存影像，请稍后重试。', 'upload')
+    const failure = getRequestError(error, '暂时无法保存影像，请稍后再点“确认”。', 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
     const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
     if (field !== undefined) {
@@ -320,23 +320,28 @@ async function submit(): Promise<void> {
     } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
       hadUncertainSave = true
       verification.value = { status: 'pending' }
-      const continuation = failure.data.auto_retry === true ? '系统会自动继续。' : '本次不会自动重试。'
-      formError.value = { message: `系统还在处理上一次保存。${continuation}资料和文件仍在本页，请稍后点“查看影像列表”核对。` }
+      formError.value = {
+        message: failure.data.auto_retry === true
+          ? '上次保存仍在处理，系统会自动继续。资料和文件都还在，稍后可点“查看影像列表”核对，无需重复提交。'
+          : '上次保存仍在处理，系统不会自动重试。资料和文件都还在，请稍后点“查看影像列表”核对，先不要重复提交。',
+      }
     } else if (failure.data?.actions?.includes('check_upload') && failure.data.status !== 'UNCONFIRMED') {
       verification.value = { status: 'pending' }
-      formError.value = { message: `${failure.message} 资料和文件仍在本页，可以点“查看影像列表”。` }
+      formError.value = { message: `${failure.message} 资料和文件都还在，可点“查看影像列表”核对。` }
     } else if (isWriteOutcomeUnconfirmed(failure)) {
-      const retained = '已保留资料和选中的文件。'
       if (saving.value) {
         hadUncertainSave = true
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        const network = failure.kind === 'network' ? '网络恢复后，' : ''
         verification.value = { status: 'pending' }
-        formError.value = { message: `${reason}暂时无法确认影像是否已保存。${retained}${network}请先点“查看影像列表”核对。` }
+        formError.value = {
+          message: failure.kind === 'network'
+            ? '网络已断开，暂时无法确认影像是否已保存。资料和选中的文件都还在。网络恢复后，请先点“查看影像列表”核对，避免重复上传。'
+            : `${reason}暂时无法确认影像是否已保存。资料和选中的文件都还在，请先点“查看影像列表”核对，避免重复提交。`,
+        }
       } else if (failure.kind === 'network') {
-        formError.value = { message: `上传中断。${retained}请检查网络，恢复后点“确认”继续上传。` }
+        formError.value = { message: '网络中断，上传未完成。资料和选中的文件都还在。网络恢复后，点“确认”继续上传。' }
       } else {
-        formError.value = { message: `${failure.message.replace(/[。！]$/, '')}。${retained}稍后可点“确认”继续上传。` }
+        formError.value = { message: `${failure.message.replace(/[。！]$/, '')}。已保留资料和选中的文件。稍后可点“确认”继续上传。` }
       }
     } else {
       formError.value = { message: failure.message }
@@ -524,14 +529,14 @@ watch(
       role="alert"
       class="form-error"
     >
-      {{ verification.message }} 资料和文件仍在本页，可以再次点“查看影像列表”。
+      {{ verification.message }} 资料和文件都还在本页，请稍后再点“查看影像列表”核对。
     </p>
     <section
       v-if="verification?.status === 'ready'"
       aria-label="影像列表查询结果"
     >
       <p v-if="verification.total === 0">
-        暂未查到相关影像。刚提交的影像可能还在处理，请稍后再查看。
+        暂未查到影像，可能还在处理。请稍后再点“查看影像列表”，先不要重复上传。
       </p>
       <p v-else>
         以下是系统查到的影像，请与当前表单核对。如果已经保存，直接关闭窗口即可。

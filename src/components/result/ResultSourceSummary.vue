@@ -17,7 +17,7 @@ const emit = defineEmits<{
 }>()
 
 function sourceName(value: string | null): string {
-  return value === null ? '历史名称未记录' : value
+  return value === null ? '未记录名称' : value
 }
 
 const resolvedImageId = computed(() => (

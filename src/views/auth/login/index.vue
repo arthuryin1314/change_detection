@@ -12,6 +12,7 @@ import { loginPasswordRules } from '@/utils/auth/passwordRules'
 import { phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/utils/auth/phonePrefill'
 import { getRequestError } from '@/utils/http/apiError'
+import { invalidLoginResponseMessage } from '@/utils/auth/sessionResponse'
 
 //登录必备参数
 const loginForm = ref<FormInstance>()
@@ -45,12 +46,14 @@ async function btnOk() {
     const auth = await login(form.value).catch((error: unknown) => {
       if (!isAxiosError(error)) throw error
       if (isCurrent()) {
-        const failure = getRequestError(error, '登录失败，请重试。')
+        const failure = getRequestError(error, '登录失败，请重新登录。')
         if (failure.notified || failure.kind === 'cancelled') return
         if (failure.kind === 'network') {
           ElMessage.error('暂时无法登录，请检查网络后重新登录。')
+        } else if (failure.kind === 'invalid-response' && error.response === undefined) {
+          ElMessage.error(failure.message)
         } else if (failure.kind === 'gateway' || failure.kind === 'timeout' || failure.kind === 'invalid-response') {
-          ElMessage.error('这次没能正常登录，请重新登录。如果仍然失败，请联系管理员。')
+          ElMessage.error(invalidLoginResponseMessage)
         } else {
           ElMessage.error(failure.message)
         }

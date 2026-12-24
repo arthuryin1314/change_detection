@@ -37,15 +37,16 @@ export function classificationRenderError(error: unknown, name: string, retryLab
   const retry = `请稍后点“${retryLabel}”。`
   if (failure.data?.error_code === 'RESOURCE_BUSY') {
     const saved = failure.data.status === 'SUCCEEDED' ? '识别结果已保存。' : ''
-    const next = failure.data.auto_retry === true ? '系统会自动继续。' : retry
-    return `${name}暂时打不开。${saved}${next}`
+    if (failure.data.auto_retry === true) return `${saved}${name}暂时打不开，系统会自动重试，请稍候。`
+    if (saved) return `${saved}${name}暂时打不开，${retry}`
+    return `${name}暂时打不开。${retry}`
   }
-  if (failure.status === 403) return '你没有权限查看这张分类图，请联系管理员。'
+  if (failure.status === 403) return '当前账号没有权限查看这张分类图。'
   if (failure.status === 404) return `暂时找不到${name}。${retry}`
   const reason = failure.message.replace(/[。！]$/, '')
   if (failure.kind === 'server') return `${reason}。`
-  if (failure.kind === 'network') return `${name}未加载，请检查网络后点“${retryLabel}”。`
-  if (failure.kind === 'timeout') return `${name}加载时间过长，请点“${retryLabel}”再试一次。`
+  if (failure.kind === 'network') return `网络已断开，${name}暂时打不开。网络恢复后，请点“${retryLabel}”。`
+  if (failure.kind === 'timeout') return `${name}加载超时，请点“${retryLabel}”。`
   if (failure.kind === 'unknown' || failure.kind === 'invalid-response' || failure.kind === 'gateway'
     || (failure.status === 409 && failure.publicReason === undefined)) {
     return `${name}暂时打不开。${retry}`

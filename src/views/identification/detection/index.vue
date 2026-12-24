@@ -20,7 +20,7 @@ import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import LegendPanel from './components/LegendPanel.vue'
-import { createIdentificationSession, IdentificationStatusUnavailableError } from './identificationSession'
+import { createIdentificationSession, IdentificationSessionError, IdentificationStatusUnavailableError } from './identificationSession'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -65,7 +65,7 @@ function handleImageSelected(imageId: number | null) {
   try {
     session.selectImage(imageId)
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '选择影像失败')
+    ElMessage.error(error instanceof IdentificationSessionError ? error.message : '未能选中影像，请重新选择。')
   }
 }
 
@@ -73,7 +73,7 @@ function handleModelSelected(modelId: number | null) {
   try {
     session.selectModel(modelId)
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '选择模型失败')
+    ElMessage.error(error instanceof IdentificationSessionError ? error.message : '未能选中模型，请重新选择。')
   }
 }
 
@@ -90,11 +90,16 @@ function identify() {
       ElMessage.warning(error.message)
       return
     }
-    const failure = getRequestError(error, '暂时无法完成识别，请稍后再试。')
+    const failure = getRequestError(error, '暂时无法完成地物识别，请稍后再点“地物识别”。')
     if (failure.notified || failure.kind === 'cancelled') return
     if (isWriteOutcomeUnconfirmed(failure)) {
-      const reason = failure.kind === 'network' ? '请先恢复网络。' : failure.kind === 'server' ? `${failure.message}。` : ''
-      ElMessage.warning(`暂时无法确认是否提交成功。所选影像和模型仍在本页。${reason}请稍后查看“识别历史”，暂时查不到时请勿连续提交。`)
+      if (failure.kind === 'network') {
+        ElMessage.warning('网络已断开，暂时无法确认识别任务是否已提交。已保留所选影像和模型。网络恢复后请查看“识别历史”，暂时查不到也不要重复提交。')
+      } else if (failure.kind === 'server') {
+        ElMessage.warning('系统故障，暂时无法确认识别任务是否已提交。已保留所选影像和模型。请联系开发人员，稍后查看“识别历史”，勿重复提交。')
+      } else {
+        ElMessage.warning('暂时无法确认识别任务是否已提交。选好的影像和模型都还在。请稍后查看“识别历史”，暂时查不到也不要重复提交。')
+      }
     } else {
       ElMessage.error(failure.message)
     }

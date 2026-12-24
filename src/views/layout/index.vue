@@ -157,7 +157,7 @@ async function handleUserCommand(command: UserCommand) {
           role="status"
         >
           <span v-if="verification === 'checking'">正在核实当前登录状态…</span>
-          <span v-else-if="verification === 'valid'">你目前仍处于登录状态，暂时无法确认账号是否已注销。请先不要重复注销，如需核实请联系管理员。</span>
+          <span v-else-if="verification === 'valid'">当前仍处于登录状态，无法确认账号是否已注销。请联系开发人员核实，先不要重复注销。</span>
           <template v-else>
             <span>暂时无法核实登录状态。请先不要重复注销，可以检查网络后点“重新核实”。</span>
             <button

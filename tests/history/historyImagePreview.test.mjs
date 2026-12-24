@@ -58,7 +58,7 @@ test('打开历史原图遇服务器内部错误时说明原图打不开，保�
 
   await preview.open(2, 'b'.repeat(64))
   assert.equal(preview.view.value.status, 'error')
-  assert.equal(preview.view.value.error, '这张原图暂时打不开。服务器出现问题，请联系开发人员。')
+  assert.equal(preview.view.value.error, '系统暂时无法打开这张原图，请联系开发人员。')
 })
 
 test('快速切换两期影像时忽略先发后到的旧响应', async () => {

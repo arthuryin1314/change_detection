@@ -33,7 +33,7 @@ function parseSmsReceipt(result: unknown): SmsRequestResult {
       !('sign' in result) || typeof result.sign !== 'string' ||
       !('retry_after' in result) || typeof result.retry_after !== 'number' ||
       !Number.isSafeInteger(result.retry_after) || result.retry_after < 0) {
-    throw new AxiosError('短信回执无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认短信是否已发出。请核对手机号，仍未收到短信时点“重新获取”。', AxiosError.ERR_BAD_RESPONSE)
   }
   const { request_id, masked_phone, sign, retry_after } = result
   return { request_id, masked_phone, sign, retry_after }
@@ -45,7 +45,7 @@ export async function verifyPasswordResetSms(telNum: string, proof: SmsProof): P
       !('reset_token' in result) || typeof result.reset_token !== 'string' || !result.reset_token ||
       !('expires_in' in result) || typeof result.expires_in !== 'number' ||
       !Number.isSafeInteger(result.expires_in) || result.expires_in <= 0) {
-    throw new AxiosError('重置授权无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认手机验证是否通过，请稍后再点“下一步”验证。', AxiosError.ERR_BAD_RESPONSE)
   }
   const { reset_token, expires_in } = result
   return { reset_token, expires_in }
@@ -54,7 +54,7 @@ export async function verifyPasswordResetSms(telNum: string, proof: SmsProof): P
 export async function resetPassword(data: ResetPasswordPayload): Promise<null> {
   const result = await request.put<unknown>('/users/resetPassword', data, passwordRecoveryRequest)
   if (result !== null) {
-    throw new AxiosError('密码重置回执无效', AxiosError.ERR_BAD_RESPONSE)
+    throw new AxiosError('暂时无法确认新密码是否已保存。请先返回登录页，用新密码尝试登录。', AxiosError.ERR_BAD_RESPONSE)
   }
   return result
 }

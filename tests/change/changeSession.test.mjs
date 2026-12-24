@@ -383,7 +383,7 @@ for (const error of [new AxiosError('timeout', 'ECONNABORTED'), new AxiosError('
 
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'confirming')
-    assert.match(context.session.view.value.change.reason, /正在确认是否提交成功.*已保留原任务编号/)
+    assert.match(context.session.view.value.change.reason, /正在核对检测任务是否已提交。原任务编号已保留.*勿重复提交/)
     assert.deepEqual(context.scheduler.delays, [])
     confirmation.resolve()
     await submission
@@ -406,7 +406,7 @@ for (const error of [queryHttpError(404), new AxiosError('timeout', 'ETIMEDOUT')
     const requestId = context.calls.create[0].request_id
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'query-paused')
-    assert.equal(/暂时没查到这次任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
+    assert.equal(/暂未查到任务/.test(context.session.view.value.change.reason), error.response?.status === 404)
     assert.deepEqual(context.scheduler.delays, [])
     assert.deepEqual(context.calls.retry, [])
   })
@@ -420,7 +420,7 @@ test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查
   await first.scheduler.runNext()
   const paused = first.session.view.value.change
   assert.equal(paused.kind, 'query-paused')
-  assert.match(paused.reason, /暂时没查到这次任务.*原任务已提交.*继续查询.*先不要重新提交/)
+  assert.match(paused.reason, /任务已提交，暂时查不到记录.*继续查询.*无需重新提交/)
   assert.deepEqual(first.calls.get, [requestId])
   assert.equal(first.scheduler.tasks.size, 0)
   first.session.destroy()
@@ -524,7 +524,7 @@ test('持续查询失败按退避重试三次后暂停，继续查询使用原�
   for (let attempt = 0; attempt < 4; attempt += 1) await context.scheduler.runNext()
 
   assert.equal(context.session.view.value.change.kind, 'query-paused')
-  assert.match(context.session.view.value.change.reason, /暂时无法获取最新进度.*任务已提交.*继续查询/)
+  assert.match(context.session.view.value.change.reason, /任务已提交，进度查询已暂停.*继续查询.*无需重新提交/)
   assert.equal(context.session.view.value.canDetectChange, false)
   await context.session.detectChange()
   assert.equal(context.calls.create.length, 1)
@@ -603,7 +603,7 @@ test('变化面积异常的查询和重放都说明影响，不暴露服务器�
   for (const context of [query, replay]) {
     const result = context.session.view.value.change
     assert.equal(result.kind, 'failed')
-    assert.equal(result.reason, '本次变化面积计算异常，无法生成统计。服务器出现问题，请联系开发人员。')
+    assert.equal(result.reason, '系统算出的变化面积有误，无法生成面积统计。请联系开发人员。')
     assert.equal(context.scheduler.tasks.size, 0)
   }
 })
@@ -878,13 +878,35 @@ test('面积统计失败可单期重试', async () => {
   await context.session.detectChange()
 
   assert.equal(context.session.view.value.before.kind, 'area-failed')
-  assert.match(context.session.view.value.before.reason, /暂时无法显示这期的面积.*重试面积统计.*无需重新检测/)
+  assert.equal(context.session.view.value.before.reason, '暂时无法显示这期的面积，请点“重试面积统计”，无需重新检测')
   assert.equal(context.session.view.value.after.kind, 'ready')
   failArea = false
   await context.session.retryAreas('before')
   assert.equal(context.session.view.value.before.kind, 'ready')
 
   assert.equal(context.calls.area.length, 3)
+})
+
+test('面积接口的专用系统故障说明保留分类图，无需重新检测', async () => {
+  const reason = '分类图已保存，面积统计失败。无需重新识别，请联系开发人员'
+  const context = setup({
+    createImpl: async payload => succeededChange(payload.request_id),
+    areaImpl: async () => {
+      throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
+        status: 500,
+        data: { code: 500, message: reason, data: {
+          error_code: 'INTERNAL_ERROR', reason_code: 'CLASSIFICATION_AREA_INTERNAL_ERROR', status: 'SUCCEEDED',
+        } },
+      })
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  const period = context.session.view.value.before
+  assert.equal(period.kind, 'area-failed')
+  assert.equal(period.reason, `${reason}。`)
 })
 
 test('成功结果在切换表单选择后保留稳定报告身份', async () => {

@@ -22,12 +22,14 @@ export function parseUser(value: unknown, invalidMessage = '暂时无法读取�
   return { id, username, telNum, is_admin, phone_verified }
 }
 
+export const invalidLoginResponseMessage = '未能正常登录，请重新登录。若仍失败，请联系开发人员。'
+
 export function parseAuthResult(value: unknown): AuthResult {
-  const invalidMessage = '这次没能正常登录，请重新登录。如果仍然失败，请联系管理员。'
   if (!value || typeof value !== 'object' ||
-      !('token' in value) || typeof value.token !== 'string' || !value.token ||
-      !('userInfo' in value)) {
-    throw new AxiosError(invalidMessage, AxiosError.ERR_BAD_RESPONSE)
+      !('token' in value) || typeof value.token !== 'string' || !value.token) {
+    throw new AxiosError(invalidLoginResponseMessage, AxiosError.ERR_BAD_RESPONSE)
   }
-  return { token: value.token, userInfo: parseUser(value.userInfo, invalidMessage) }
+  const userInfo = parseUser('userInfo' in value ? value.userInfo : undefined,
+    '未能获取完整的账号信息，请重新登录。如果仍然无法登录，请联系开发人员。')
+  return { token: value.token, userInfo }
 }

@@ -59,6 +59,7 @@ async function loadDetail(id: string): Promise<HistoryDetail> {
   return { mode: 'classification', result: await getChangeHistory(Number(id)) }
 }
 
+const detailErrorFallback = '暂时无法读取这条变化记录的详情，请稍后重新打开。'
 const {
   session,
   view: sessionView,
@@ -74,7 +75,8 @@ const {
     get: loadDetail,
   },
   parseResultId,
-  formatError: error => getApiErrorMessage(error, '读取变化历史失败'),
+  formatError: (error, reading) => getApiErrorMessage(error, reading === 'detail'
+    ? detailErrorFallback : '暂时无法读取变化历史，请稍后刷新页面。'),
 })
 
 const isBinaryView = computed(() => {
@@ -93,8 +95,8 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
   return {
     id: String(deleteId),
     deleteId,
-    title: `${before.name ?? '历史名称未记录'} → ${after.name ?? '历史名称未记录'}`,
-    subtitle: `${modeLabels[item.mode]} · ${model.name ?? '历史模型未记录'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
+    title: `${before.name ?? '未记录影像名称'} → ${after.name ?? '未记录影像名称'}`,
+    subtitle: `${modeLabels[item.mode]} · ${model.name ?? '未记录模型名称'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
     completedAt: item.completed_at,
     statusLabel,
     statusType: binary || item.result_status === 'AVAILABLE' ? 'success' : 'warning',
@@ -120,7 +122,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     :list-error="sessionView.listError"
     :detail-status="sessionView.detailStatus"
     :detail-error="sessionView.detailError"
-    detail-error-fallback="读取变化历史详情失败"
+    :detail-error-fallback="detailErrorFallback"
     empty-description="请从左侧选择一条变化结果"
     @back="router.push({ name: isBinaryView ? 'BinaryChange' : 'Change' })"
     @open="openResult"

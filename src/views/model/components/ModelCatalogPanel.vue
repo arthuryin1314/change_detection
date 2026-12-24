@@ -33,7 +33,7 @@ async function remove(model: ModelRecord): Promise<void> {
   try {
     try {
       await ElMessageBox.confirm(
-        `确定彻底删除“${model.model_name}”吗？该模型的全部版本、构建记录及上传文件将永久删除，无法恢复。正在处理或被历史结果引用时不能删除。`,
+        `确定永久删除“${model.model_name}”及其全部版本、构建记录和上传文件吗？删除后无法恢复。处理中或被历史结果引用的模型无法删除。`,
         '删除模型',
         { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
       )
@@ -43,7 +43,7 @@ async function remove(model: ModelRecord): Promise<void> {
     }
     const result = await deleteModel(model.id)
     if (result.cleanup_pending) {
-      ElMessage.warning('模型已从仓库删除，还有部分文件未清理。请联系运维人员处理，无需重复删除。')
+      ElMessage.warning('模型已从模型库删除，无需重复删除。部分文件未能清理，请联系开发人员。')
     } else {
       ElMessage.success('模型及全部版本已删除')
     }

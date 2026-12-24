@@ -40,15 +40,12 @@ function describeMissingResources(items: unknown[], binary: boolean): string {
     const details = resource.needsSupport ? support : visible
     details.push(label)
   }
-  const instructions: string[] = []
-  if (visible.length > 0) {
-    instructions.push(`生成报告所需的${visible.join('、')}暂时无法使用。请关闭预览，核对这些资料。如需帮助，请联系管理员。`)
+  if (visible.length > 0 && support.length > 0) {
+    return `报告暂时无法生成。请关闭预览，核对${visible.join('、')}。${support.join('、')}暂时不可用，请联系开发人员。`
   }
-  if (support.length > 0) {
-    instructions.push(`请联系开发人员检查${support.join('、')}。`)
-  }
-  if (instructions.length === 0) instructions.push('请联系开发人员检查报告所需的资料。')
-  return `报告暂时无法生成。${instructions.join('')}`
+  if (visible.length > 0) return `报告暂时无法生成。请关闭预览，核对${visible.join('、')}是否可用。`
+  if (support.length > 0) return `${support.join('、')}暂时不可用，无法生成报告。请联系开发人员。`
+  return '报告资料不全，暂时无法生成报告。请联系开发人员核实。'
 }
 
 export function useChangeReport<Id extends number | string>(options: ChangeReportOptions<Id>) {
@@ -117,7 +114,7 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
         } else if (failure.kind === 'gateway' || failure.kind === 'invalid-response') {
           error.value = saved + reportUnavailable
         } else if (failure.kind === 'timeout') {
-          error.value = `${saved}生成报告的等候时间过长，请稍后点“重试”。`
+          error.value = `${saved}生成报告超时，请稍后点“重试”。`
         } else {
           error.value = failure.message
         }
