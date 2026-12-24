@@ -258,7 +258,7 @@ test('影像预览显示操作、分辨率和等待反馈，换图后旧图层�
   try {
     runtime.dialog('opened')
     const text = () => nodes(context.root).map(node => node.text ?? '').join(' ')
-    assert.match(text(), /南通河道.*5 米/s)
+    assert.match(text(), /南通河道.*5 米\/像素/s)
     assert.match(text(), /拖动地图查看位置/)
     assert.match(text(), /正在加载影像/)
     const [oldLayer] = context.map.layers

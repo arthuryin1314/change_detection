@@ -194,7 +194,7 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
       class="preview-identity"
     >
       {{ image.image_name }}<template v-if="image.resolution !== null">
-        · 分辨率 {{ image.resolution }} 米
+        · 分辨率 {{ image.resolution }} 米/像素
       </template>
     </p>
     <p class="preview-help">

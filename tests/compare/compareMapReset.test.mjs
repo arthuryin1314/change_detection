@@ -99,10 +99,12 @@ async function mount() {
 }
 const image = { id: 1, image_name: '影像一', bbox: [100, 30, 102, 31], layer_name: 'river', wms_url: 'http://localhost/geoserver/wms' }
 
-function selectionNames(root) {
+function selectionLabels(root) {
   return descendants(root, node => node.class === 'selection-help' && node.role !== 'status')
-    .map(node => node.text.split(' · ')[0].trim())
+    .map(node => node.text.trim())
 }
+
+const selectionNames = root => selectionLabels(root).map(label => label.split(' · ')[0])
 
 function finishFit(map, center, zoom) {
   map.view.setCenter(center)
@@ -126,6 +128,23 @@ test('对比页实际复位按钮在移动缩放后回到选中影像定位视�
   } finally { context.app.unmount() }
 })
 
+test('影像加载时重复点击不重新加载，已加载后再次点击同一行会重新定位', async () => {
+  const context = await mount()
+  try {
+    selectors[0](image)
+    const [layer] = context.left.layers
+    selectors[0](image)
+    assert.deepEqual([...context.left.layers], [layer])
+    assert.equal(context.left.fits.length, 1)
+
+    layer.getSource().dispatchEvent('tileloadend')
+    context.left.view.setCenter([300, 400])
+    context.left.view.setZoom(12)
+    selectors[0](image)
+    assert.equal(context.left.fits.length, 2)
+  } finally { context.app.unmount() }
+})
+
 test('对比页独立更新已选影像和清除被删除的影像', async () => {
   const context = await mount()
   const catalog = useImageCatalogStore(context.pinia)
@@ -135,7 +154,7 @@ test('对比页独立更新已选影像和清除被删除的影像', async () =>
     selectors[0](left)
     selectors[1](right)
     await nextTick()
-    assert.deepEqual(selectionNames(context.root), ['左图旧名', '右图原名'])
+    assert.deepEqual(selectionLabels(context.root), ['左图旧名 · 分辨率单位为米/像素', '右图原名 · 分辨率单位为米/像素'])
 
     editedImages.set('/images/5', { ...left, image_name: '左图新名' })
     catalog.notify(5, 'updated')

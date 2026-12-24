@@ -278,6 +278,8 @@ test('上传与编辑目录信息遵守一致的名称、描述和标签规则�
       const name = nodes(root).find(node => node['aria-label'] === '模型名称')
       const description = nodes(root).find(node => node['aria-label'] === '模型描述')
       const tags = nodes(root).find(node => node['aria-label'] === '模型标签')
+      assert.equal(name.maxlength, undefined)
+      assert.equal(description.maxlength, undefined)
       if (mode === 'upload') {
         nodes(root).find(node => node.tag === 'input' && node.type === 'file').onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
       }
@@ -303,8 +305,10 @@ test('上传与编辑目录信息遵守一致的名称、描述和标签规则�
         assert.equal(submit.disabled, false)
         assert.equal(submit.loading, false)
       }
-      name['onUpdate:modelValue']('  模型 C  ')
-      description['onUpdate:modelValue']('保留描述')
+      const legalName = '🛰'.repeat(40)
+      const legalDescription = '保留描述' + '🌏'.repeat(196)
+      name['onUpdate:modelValue'](`  ${legalName}  `)
+      description['onUpdate:modelValue'](legalDescription)
       tags['onUpdate:modelValue'](' RGB, 生产，RGB, ,')
       button(root, mode === 'upload' ? '重试上传' : '保存').onClick()
       await flush()
@@ -313,7 +317,7 @@ test('上传与编辑目录信息遵守一致的名称、描述和标签规则�
         description: runtime.uploads[0].payload.get('description'),
         tags: JSON.parse(runtime.uploads[0].payload.get('tags')),
       } : runtime.updates[0].payload
-      assert.deepEqual(payload, { model_name: '模型 C', description: '保留描述', tags: ['RGB', '生产'] })
+      assert.deepEqual(payload, { model_name: legalName, description: legalDescription, tags: ['RGB', '生产'] })
       assert.equal(runtime.queries.length, 2)
     } finally { app.unmount() }
   }

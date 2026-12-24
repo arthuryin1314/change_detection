@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import { transformWithEsbuild } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { createPinia } from 'pinia'
-import { defineComponent, h, inject, nextTick, provide } from 'vue'
+import { defineComponent, h, inject, KeepAlive, nextTick, provide, shallowRef } from 'vue'
 import { createTestServer } from './vite.mjs'
 import { renderer } from './vueRenderer.mjs'
 
@@ -93,7 +93,12 @@ async function mount(admin = false) {
   const root = { children: [] }
   const pinia = createPinia()
   const users = useUsersStore(pinia)
-  const app = renderer.createApp(defineComponent({ setup: () => () => h(Page, { key: users.sessionVersion }) }))
+  const showCatalog = shallowRef(true)
+  const OtherPage = defineComponent({ setup: () => () => h('div', '其他页面') })
+  const CatalogRoutes = defineComponent({ setup: () => () => h(KeepAlive, null, {
+    default: () => showCatalog.value ? h(Page) : h(OtherPage),
+  }) })
+  const app = renderer.createApp(defineComponent({ setup: () => () => h(CatalogRoutes, { key: users.sessionVersion }) }))
   app.use(pinia)
   for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
@@ -121,7 +126,7 @@ async function mount(admin = false) {
   })
   app.mount(root)
   await flush()
-  return { app, root, users }
+  return { app, root, users, showCatalog }
 }
 test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
 

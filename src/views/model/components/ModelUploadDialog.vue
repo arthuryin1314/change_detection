@@ -164,7 +164,6 @@ async function upload(): Promise<void> {
             v-model="draft.name"
             aria-label="模型名称"
             :aria-invalid="fieldError('model_name') !== undefined"
-            :maxlength="40"
             :disabled="uploading || !canManage || verification !== null"
           />
         </el-form-item>
@@ -177,7 +176,6 @@ async function upload(): Promise<void> {
             aria-label="模型描述"
             :aria-invalid="fieldError('description') !== undefined"
             type="textarea"
-            :maxlength="200"
             :disabled="uploading || !canManage || verification !== null"
           />
         </el-form-item>

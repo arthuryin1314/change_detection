@@ -2,9 +2,9 @@
 import { onDeactivated, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
-import { deleteModel } from '@/api/model/catalog'
+import { deleteModel, updateModel } from '@/api/model/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
-import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelRecord, ModelUploadResult } from '@/types/model/catalog'
+import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelMetadataUpdate, ModelRecord, ModelUploadResult } from '@/types/model/catalog'
 import { useModelCatalog } from '../modelCatalog'
 import ModelCatalogFilters from './ModelCatalogFilters.vue'
 import ModelCatalogTable from './ModelCatalogTable.vue'
@@ -15,6 +15,7 @@ import ModelVersionsDialog from './ModelVersionsDialog.vue'
 
 const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
 const editingModel = shallowRef<ModelRecord | null>(null)
+const savingMetadata = shallowRef(false)
 const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
 const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
 const deletingId = shallowRef<number | null>(null)
@@ -92,12 +93,17 @@ async function syncPermission(): Promise<void> {
 }
 
 function edit(model: ModelRecord): void {
-  if (canManage.value) editingModel.value = model
+  if (canManage.value && !savingMetadata.value && !loading.value) editingModel.value = model
 }
 
-async function saved(): Promise<void> {
-  editingModel.value = null
-  await refresh()
+async function saveMetadata(id: number, metadata: ModelMetadataUpdate): Promise<void> {
+  savingMetadata.value = true
+  try {
+    await updateModel(id, metadata)
+    await refresh()
+  } finally {
+    savingMetadata.value = false
+  }
 }
 
 onDeactivated(() => { editingModel.value = null })
@@ -144,6 +150,12 @@ onDeactivated(() => { editingModel.value = null })
     >
       {{ deleteError }}
     </p>
+    <p
+      v-if="savingMetadata && editingModel === null"
+      role="status"
+    >
+      正在保存目录信息并更新模型列表…
+    </p>
     <div
       v-if="error !== null"
       role="alert"
@@ -162,6 +174,7 @@ onDeactivated(() => { editingModel.value = null })
         :items="items"
         :can-manage="canManage"
         :deleting-id="deletingId"
+        :edit-disabled="savingMetadata || loading"
         @edit="edit"
         @upload="startUpload"
         @versions="showVersions"
@@ -189,8 +202,8 @@ onDeactivated(() => { editingModel.value = null })
     v-if="editingModel !== null"
     :key="editingModel.id"
     :model="editingModel"
+    :save-metadata="saveMetadata"
     @close="editingModel = null"
-    @saved="saved"
   />
   <ModelUploadDialog
     v-if="uploadSession !== null"

@@ -92,7 +92,8 @@ const acceptSelection = useImageCatalogSelection(
 )
 
 function selectImage(side: CompareSide, image: ImageRecord): void {
-  if (sessionView.value[side].selectedImage === image) return
+  const { selectedImage, layerLoading } = sessionView.value[side]
+  if (layerLoading && selectedImage === image) return
   handleImageSelected(side, image)
   acceptSelection(image)
 }
@@ -233,7 +234,7 @@ onBeforeUnmount(() => {
           左侧影像
         </div>
         <p class="selection-help">
-          {{ sessionView.left.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米
+          {{ sessionView.left.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米/像素
         </p>
         <p
           v-if="sessionView.left.layerLoading"
@@ -277,7 +278,7 @@ onBeforeUnmount(() => {
           右侧影像
         </div>
         <p class="selection-help">
-          {{ sessionView.right.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米
+          {{ sessionView.right.selectedImage?.image_name ?? '点击一行选择影像' }} · 分辨率单位为米/像素
         </p>
         <p
           v-if="sessionView.right.layerLoading"

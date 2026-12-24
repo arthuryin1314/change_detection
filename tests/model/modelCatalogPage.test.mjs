@@ -356,6 +356,72 @@ test('服务端标签错误显示在标签处，取消再打开时恢复该记�
   } finally { app.unmount() }
 })
 
+test('离开模型仓库会关闭弹窗，返回时等已提交的保存刷新后再编辑', async () => {
+  const { app, root, showCatalog } = await mount(true)
+  try {
+    const findName = () => nodes(root).find(node => node['aria-label'] === '模型名称')
+    const deferredSave = Promise.withResolvers()
+    const deferredList = Promise.withResolvers()
+    let savedName = '土地 A'
+    const save = runtime.save
+    const list = runtime.list
+    runtime.save = async (id, metadata) => {
+      await save(id, metadata)
+      await deferredSave.promise
+      savedName = metadata.model_name
+    }
+    runtime.list = async params => {
+      const result = await list(params)
+      await deferredList.promise
+      return { ...result, items: result.items.map(row => row.id === 15 ? { ...row, model_name: savedName } : row) }
+    }
+
+    button(root, '编辑').onClick()
+    await flush()
+    findName()['onUpdate:modelValue']('离开前提交的名称')
+    button(root, '保存').onClick()
+    await flush()
+    assert.equal(runtime.updates.length, 1)
+
+    showCatalog.value = false
+    await flush()
+    assert.equal(textOf(root), '其他页面')
+    showCatalog.value = true
+    await flush()
+    assert.equal(findName(), undefined)
+    assert.equal(runtime.queries.length, 1)
+    assert.equal(button(root, '编辑').disabled, true)
+
+    showCatalog.value = false
+    await flush()
+    deferredSave.resolve()
+    await flush()
+    assert.equal(runtime.queries.length, 2)
+    assert.equal(textOf(root), '其他页面')
+
+    showCatalog.value = true
+    await flush()
+    assert.equal(button(root, '编辑').disabled, true)
+    deferredList.resolve()
+    await flush()
+    assert.match(textOf(root), /离开前提交的名称/)
+    assert.equal(runtime.queries.length, 2)
+    button(root, '编辑').onClick()
+    await flush()
+    assert.equal(findName().modelValue, '离开前提交的名称')
+
+    findName()['onUpdate:modelValue']('没有保存的内容')
+    showCatalog.value = false
+    await flush()
+    assert.equal(textOf(root), '其他页面')
+    showCatalog.value = true
+    await flush()
+    assert.equal(findName(), undefined)
+    assert.equal(runtime.queries.length, 2)
+    assert.equal(runtime.updates.length, 1)
+  } finally { app.unmount() }
+})
+
 test('切换账号后旧保存回包不会关闭新弹窗、提示成功或刷新目录', async () => {
   const { app, root, users } = await mount(true)
   try {

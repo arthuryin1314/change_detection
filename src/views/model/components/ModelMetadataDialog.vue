@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, reactive, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { updateModel } from '@/api/model/catalog'
-import type { ModelRecord } from '@/types/model/catalog'
+import type { ModelMetadataUpdate, ModelRecord } from '@/types/model/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { useUsersStore } from '@/stores/users'
 import { modelMetadataLimits, normalizeModelMetadata, type ModelMetadataField } from '../modelMetadata'
 
-const props = defineProps<{ model: ModelRecord }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const props = defineProps<{ model: ModelRecord; saveMetadata: (id: number, metadata: ModelMetadataUpdate) => Promise<void> }>()
+const emit = defineEmits<{ close: [] }>()
 const draft = reactive({
   name: props.model.model_name,
   description: props.model.description === null ? '' : props.model.description,
@@ -48,10 +47,10 @@ async function save(): Promise<void> {
   if (!result.valid) return
   saving.value = true
   try {
-    await updateModel(props.model.id, result.metadata)
+    await props.saveMetadata(props.model.id, result.metadata)
     if (!isCurrent()) return
     ElMessage.success('目录信息已更新')
-    emit('saved')
+    emit('close')
   } catch (cause) {
     if (!isCurrent()) return
     const failure = getRequestError(cause, '目录信息未能保存，请稍后再点“保存”。')

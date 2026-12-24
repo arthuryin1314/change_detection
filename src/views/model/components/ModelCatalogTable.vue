@@ -2,7 +2,7 @@
 import type { ModelBusiness, ModelRecord, ModelVersionStatus } from '@/types/model/catalog'
 import { modelVersionStatus } from '../modelVersionStatus'
 
-defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null }>()
+defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null; editDisabled: boolean }>()
 const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord]; delete: [model: ModelRecord] }>()
 
 const businessLabels: Record<ModelBusiness, string> = {
@@ -138,6 +138,7 @@ function productionLabel(model: ModelRecord): string {
       <template #default="{ row }">
         <el-button
           size="small"
+          :disabled="editDisabled"
           @click="emit('edit', row)"
         >
           编辑
