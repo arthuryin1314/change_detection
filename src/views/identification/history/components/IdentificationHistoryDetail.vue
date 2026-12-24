@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
         <p class="eyebrow">
           CLASSIFICATION RESULT
         </p>
-        <h2>{{ detail.source?.image.name || '历史名称未记录' }}</h2>
+        <h2>{{ detail.source?.image.name || '未记录名称' }}</h2>
         <p>完成于 {{ formatDate(detail.completed_at) }}</p>
       </div>
       <div class="actions">

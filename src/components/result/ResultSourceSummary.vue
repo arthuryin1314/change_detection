@@ -45,7 +45,7 @@ const resolvedImageId = computed(() => (
       </div>
     </dl>
     <p v-else>
-      历史名称未记录
+      未记录名称
     </p>
     <el-button
       v-if="resolvedImageId !== null"
