@@ -13,7 +13,9 @@ import type {
 import type { ImageRecord } from '@/types/image/catalog'
 import type {
   IdentificationAreaSummary,
+  IdentificationArtifactCheck,
   IdentificationClassDefinition,
+  ResultSourceSnapshot,
 } from '@/types/identification/results'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
 import { changeProcessingPhases, describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from './changeProgress'
@@ -114,10 +116,13 @@ export interface ChangeSessionView {
   modelUnavailable: boolean
   before: ChangePeriodState
   after: ChangePeriodState
+  beforeFacts: PeriodFacts
+  afterFacts: PeriodFacts
   change: ChangeMatrixState
   canDetectChange: boolean
   sameImageSelected: boolean
   lastSuccessfulReport: ChangeReportReference | null
+  verification: 'idle' | 'checking' | 'failed'
 }
 
 export interface ChangeSession {
@@ -125,7 +130,7 @@ export interface ChangeSession {
   selectModel(modelId: number | null): Promise<void>
   selectImage(period: ChangePeriod, image: ImageRecord | null): Promise<void>
   updateSelectedImage(period: ChangePeriod, image: ImageRecord | null): void
-  refresh(period: ChangePeriod): Promise<void>
+  refresh(): Promise<void>
   retryAreas(period: ChangePeriod): Promise<void>
   detectChange(): Promise<void>
   refreshChange(): Promise<void>
@@ -135,7 +140,10 @@ export interface ChangeSession {
 type PeriodSlot = {
   image: ShallowRef<ImageRecord | null>
   state: ShallowRef<ChangePeriodState>
+  facts: ShallowRef<PeriodFacts>
 }
+
+type PeriodFacts = { source?: ResultSourceSnapshot | null; artifactCheck?: IdentificationArtifactCheck }
 
 type ChangeInputs = {
   modelId: number
@@ -188,6 +196,7 @@ function createSlot(): PeriodSlot {
   return {
     image: shallowRef<ImageRecord | null>(null),
     state: shallowRef<ChangePeriodState>({ kind: 'empty' }),
+    facts: shallowRef<PeriodFacts>({}),
   }
 }
 
@@ -222,6 +231,10 @@ function validChangeResult(
 ): boolean {
   return result.status === 'SUCCEEDED'
     && responseMatchesInputs(result, inputs)
+    && result.before.source_image_id === inputs.beforeImage.id
+    && result.after.source_image_id === inputs.afterImage.id
+    && (result.before.source == null || result.before.source.image.id === inputs.beforeImage.id)
+    && (result.after.source == null || result.after.source.image.id === inputs.afterImage.id)
     && validClassDefinitions(result.classes)
     && result.periods.before.status === 'SUCCEEDED'
     && result.periods.after.status === 'SUCCEEDED'
@@ -258,6 +271,7 @@ export function createChangeSession(
 ): ChangeSession {
   const selectedModelId = shallowRef<number | null>(null)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
+  const verification = shallowRef<ChangeSessionView['verification']>('idle')
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
   const slots: Record<ChangePeriod, PeriodSlot> = {
     before: createSlot(),
@@ -289,6 +303,8 @@ export function createChangeSession(
     modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && selectedModel.value === undefined,
     before: slots.before.state.value,
     after: slots.after.state.value,
+    beforeFacts: slots.before.facts.value,
+    afterFacts: slots.after.facts.value,
     change: change.value,
     canDetectChange: api.modelCatalog().status === 'ready' && selectedModel.value !== undefined
       && currentInputs() !== null && !sameImageSelected.value
@@ -296,6 +312,7 @@ export function createChangeSession(
       && change.value.kind !== 'query-paused',
     sameImageSelected: sameImageSelected.value,
     lastSuccessfulReport: lastSuccessfulReport.value,
+    verification: verification.value,
   }))
 
   function currentInputs(): ChangeInputs | null {
@@ -336,12 +353,15 @@ export function createChangeSession(
   }
 
   function clearForSelectionChange(): void {
+    verification.value = 'idle'
     revision += 1
     activeJob = null
     cancelPoll()
     removeStoredJob()
     slots.before.state.value = { kind: 'empty' }
     slots.after.state.value = { kind: 'empty' }
+    slots.before.facts.value = {}
+    slots.after.facts.value = {}
     change.value = { kind: 'idle' }
   }
 
@@ -358,6 +378,8 @@ export function createChangeSession(
     removeStoredJob()
     slots.before.state.value = { kind: 'empty' }
     slots.after.state.value = { kind: 'empty' }
+    slots.before.facts.value = {}
+    slots.after.facts.value = {}
     change.value = {
       kind: deleted ? 'deleted' : 'rejected',
       requestId: job.requestId,
@@ -396,16 +418,27 @@ export function createChangeSession(
     job: ActiveJob,
     feedback: ChangePeriodFeedback[ChangePeriod],
   ): void {
+    const slot = slots[period]
+    const previous = slot.state.value
     const selection: Selection = {
       image: period === 'before' ? job.beforeImage : job.afterImage,
       modelId: job.modelId,
     }
+    const source = progress.result_source
+    const sameResult = 'resultId' in previous && previous.resultId === progress.result_id
+      && previous.identitySha256 === progress.identity_sha256
+    if (source != null && (source.image.id !== selection.image.id || source.model.id !== selection.modelId)) return
+    const previousFacts = sameResult ? slot.facts.value : {}
+    slot.facts.value = {
+      source: source === undefined ? previousFacts.source : source,
+      artifactCheck: progress.artifact_check ?? previousFacts.artifactCheck,
+    }
     if (feedback.failed) {
-      slots[period].state.value = { kind: 'failed', ...selection, reason: feedback.reason ?? feedback.status }
+      slot.state.value = { kind: 'failed', ...selection, reason: feedback.reason ?? feedback.status }
       return
     }
     if (progress.status === 'PROCESSING') {
-      slots[period].state.value = { kind: 'processing', ...selection }
+      slot.state.value = { kind: 'processing', ...selection }
       return
     }
     if (
@@ -413,15 +446,21 @@ export function createChangeSession(
       && progress.result_id !== undefined
       && progress.identity_sha256 !== undefined
     ) {
-      slots[period].state.value = {
-        kind: 'prepared',
+      const result = {
         ...selection,
         resultId: progress.result_id,
         identitySha256: progress.identity_sha256,
       }
+      const area = progress.class_area_m2 ?? null
+      if (progress.area_status === 'SUCCEEDED' && progress.classes !== undefined
+        && validAreaValues(area) && validClassDefinitions(progress.classes)) {
+        slot.state.value = { kind: 'ready', ...result, classAreaM2: area, classes: progress.classes }
+      } else if (!sameResult || previous.kind !== 'ready') {
+        slot.state.value = { kind: 'prepared', ...result }
+      }
       return
     }
-    slots[period].state.value = { kind: 'queued', ...selection }
+    slot.state.value = { kind: 'queued', ...selection }
   }
 
   function failJob(
@@ -442,7 +481,7 @@ export function createChangeSession(
     // GET 失败直接返回分期快照，POST 重放还会单独返回常规进度。
     function snapshot(period: ChangePeriod): ChangePeriodSnapshot {
       const state = slots[period].state.value
-      const prepared = state.kind === 'prepared'
+      const prepared = state.kind === 'prepared' || state.kind === 'ready'
         ? { status: 'SUCCEEDED' as const, result_id: state.resultId, identity_sha256: state.identitySha256 }
         : undefined
       return { ...prepared, ...failure.progress?.[period], ...failure.periods?.[period] }
@@ -529,30 +568,26 @@ export function createChangeSession(
     job: ActiveJob,
     matched: MatchedResult,
     snapshot: ChangeResultSnapshot,
+    calculateMissing: boolean,
   ): Promise<void> {
-    if (snapshot.area_status === 'SUCCEEDED') {
-      const values = snapshot.class_area_m2 ?? null
-      if (validAreaValues(values)) {
-        slots[period].state.value = {
-          kind: 'ready',
-          ...matched,
-          classAreaM2: values,
-        }
-      } else {
-        slots[period].state.value = {
-          kind: 'area-failed',
-          ...matched,
-          reason: AREA_UNAVAILABLE,
-        }
-      }
+    const slot = slots[period]
+    const previous = slot.state.value
+    const sameResult = 'resultId' in previous && previous.resultId === matched.resultId && previous.identitySha256 === matched.identitySha256
+    const previousFacts = sameResult ? slot.facts.value : {}
+    slot.facts.value = {
+      source: snapshot.source === undefined ? previousFacts.source : snapshot.source,
+      artifactCheck: snapshot.artifact_check ?? previousFacts.artifactCheck,
+    }
+    const values = snapshot.class_area_m2 ?? null
+    if (snapshot.area_status === 'SUCCEEDED' && validAreaValues(values)) {
+      slot.state.value = { kind: 'ready', ...matched, classAreaM2: values }
       return
     }
-    if (snapshot.area_status === 'FAILED') {
-      slots[period].state.value = {
-        kind: 'area-failed',
-        ...matched,
-        reason: AREA_UNAVAILABLE,
-      }
+    if (sameResult && (previous.kind === 'ready' || previous.kind === 'calculating')) return
+    // 当前服务在显式对比任务中补面积，只有旧响应保留前端补算路径。
+    if (!calculateMissing || slot.facts.value.artifactCheck !== undefined
+      || snapshot.area_status === 'FAILED' || snapshot.area_status === 'SUCCEEDED') {
+      slot.state.value = { kind: 'area-failed', ...matched, reason: AREA_UNAVAILABLE }
       return
     }
     await calculateAreas(period, job, matched)
@@ -561,6 +596,7 @@ export function createChangeSession(
   async function acceptResponse(
     response: ChangeResultDetail | ChangeResultReference,
     job: ActiveJob,
+    calculateMissing = true,
   ): Promise<void> {
     if (!current(job)) return
     if (response.request_id !== job.requestId || !responseMatchesInputs(response, job)) {
@@ -607,8 +643,8 @@ export function createChangeSession(
     change.value = { kind: 'ready', requestId: job.requestId, result, periods: acceptPeriodFeedback(job, result.periods) }
     lastSuccessfulReport.value = {
       changeResultId: result.result_id,
-      beforeImageName: job.beforeImage.image_name,
-      afterImageName: job.afterImage.image_name,
+      beforeImageName: result.before.source == null ? job.beforeImage.image_name : result.before.source.image.name ?? '未记录名称',
+      afterImageName: result.after.source == null ? job.afterImage.image_name : result.after.source.image.name ?? '未记录名称',
       detectedAt: result.calculated_at,
     }
     const before: MatchedResult = {
@@ -626,8 +662,8 @@ export function createChangeSession(
       classes: result.classes,
     }
     await Promise.all([
-      acceptAreaSnapshot('before', job, before, result.before),
-      acceptAreaSnapshot('after', job, after, result.after),
+      acceptAreaSnapshot('before', job, before, result.before, calculateMissing),
+      acceptAreaSnapshot('after', job, after, result.after, calculateMissing),
     ])
   }
 
@@ -722,20 +758,50 @@ export function createChangeSession(
     slots[period].image.value = image
   }
 
-  async function refresh(period: ChangePeriod): Promise<void> {
-    if (
-      slots[period].state.value.kind === 'area-failed'
-      || slots[period].state.value.kind === 'ready'
-    ) {
-      await retryAreas(period)
-      return
+  async function refresh(): Promise<void> {
+    const previous = change.value
+    if (previous.kind !== 'ready' && previous.kind !== 'failed') return refreshChange()
+    const job = activeJob
+    if (job === null || !current(job) || verification.value === 'checking') return
+    verification.value = 'checking'
+    try {
+      const response = await api.getChangeResult(job.requestId)
+      if (!current(job)) return
+      const matches = response.request_id === job.requestId && responseMatchesInputs(response, job)
+      const sameTerminalResult = previous.kind === 'failed'
+        ? response.status === 'FAILED'
+        : response.status === 'SUCCEEDED' && 'before' in response && validChangeResult(response, job)
+          && response.result_id === previous.result.result_id
+          && response.before.result_id === previous.result.before.result_id
+          && response.before.identity_sha256 === previous.result.before.identity_sha256
+          && response.after.result_id === previous.result.after.result_id
+          && response.after.identity_sha256 === previous.result.after.identity_sha256
+      if (!matches || !sameTerminalResult) {
+        verification.value = 'failed'
+        return
+      }
+      await acceptResponse(response, job, false)
+      if (current(job)) verification.value = 'idle'
+    } catch (error) {
+      if (!current(job)) return
+      const failure = getChangeResultFailure(error, '暂时无法核对文件状态')
+      if (failure.errorCode === 'CHANGE_RESULT_DELETED' && failure.requestId === job.requestId) {
+        verification.value = 'idle'
+        rejectSubmission(job, failure.reason, failure.errorCode)
+      } else if (previous.kind === 'failed' && failure.taskFailed && failure.requestId === job.requestId) {
+        verification.value = 'idle'
+        failJob(job, failure)
+      } else {
+        verification.value = 'failed'
+      }
     }
-    await refreshChange()
   }
 
   async function retryAreas(period: ChangePeriod): Promise<void> {
     const state = slots[period].state.value
-    if (state.kind !== 'area-failed' && state.kind !== 'ready') return
+    if (state.kind !== 'area-failed') return
+    const status = slots[period].facts.value.artifactCheck?.status
+    if (status !== undefined && status !== 'AVAILABLE') return
     const job = activeJob
     if (job === null || !current(job)) return
     const matched: MatchedResult = {
@@ -749,6 +815,7 @@ export function createChangeSession(
   }
 
   function beginJob(inputs: ChangeInputs): ActiveJob {
+    verification.value = 'idle'
     revision += 1
     cancelPoll()
     const job: ActiveJob = {
@@ -760,6 +827,8 @@ export function createChangeSession(
       periodSources: {},
     }
     activeJob = job
+    slots.before.facts.value = {}
+    slots.after.facts.value = {}
     slots.before.state.value = {
       kind: 'queued',
       image: inputs.beforeImage,

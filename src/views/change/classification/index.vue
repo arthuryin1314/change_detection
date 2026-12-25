@@ -66,8 +66,8 @@ function selectImage(period: ChangePeriod, image: ImageRecord): void {
   acceptSelection(image)
 }
 
-function refresh(period: ChangePeriod): void {
-  void session.value.refresh(period)
+function refresh(): void {
+  void session.value.refresh()
 }
 
 function retryAreas(period: ChangePeriod): void {
@@ -161,27 +161,42 @@ const acceptSelection = useImageCatalogSelection(
         title="变化前"
         :state="sessionView.before"
         :selected-image="sessionView.beforeImage"
+        :source="sessionView.beforeFacts.source"
+        :artifact-check="sessionView.beforeFacts.artifactCheck"
         :model-selected="sessionView.selectedModelId !== null"
         :query-paused="sessionView.change.kind === 'query-paused'"
-        :can-query-result="sessionView.change.kind === 'confirming'"
+        :can-query-result="sessionView.change.kind === 'confirming' || (sessionView.change.kind === 'failed' && sessionView.beforeFacts.artifactCheck !== undefined)"
+        :can-detect="sessionView.canDetectChange"
+        :verifying="sessionView.verification === 'checking'"
         :unit="preferences.areaUnit"
         @select="selectImage('before', $event)"
-        @refresh="refresh('before')"
+        @refresh="refresh"
         @retry-areas="retryAreas('before')"
       />
       <ChangePeriodPanel
         title="变化后"
         :state="sessionView.after"
         :selected-image="sessionView.afterImage"
+        :source="sessionView.afterFacts.source"
+        :artifact-check="sessionView.afterFacts.artifactCheck"
         :model-selected="sessionView.selectedModelId !== null"
         :query-paused="sessionView.change.kind === 'query-paused'"
-        :can-query-result="sessionView.change.kind === 'confirming'"
+        :can-query-result="sessionView.change.kind === 'confirming' || (sessionView.change.kind === 'failed' && sessionView.afterFacts.artifactCheck !== undefined)"
+        :can-detect="sessionView.canDetectChange"
+        :verifying="sessionView.verification === 'checking'"
         :unit="preferences.areaUnit"
         @select="selectImage('after', $event)"
-        @refresh="refresh('after')"
+        @refresh="refresh"
         @retry-areas="retryAreas('after')"
       />
     </div>
+
+    <p
+      v-if="sessionView.verification === 'failed'"
+      role="status"
+    >
+      暂时无法核对文件状态。已显示的面积仍可查看，请稍后点“重新查询”。
+    </p>
 
     <p
       v-if="sessionView.sameImageSelected"

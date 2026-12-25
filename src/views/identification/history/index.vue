@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   confirmIdentificationHistoryDeletion,
@@ -13,7 +13,9 @@ import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
 import { usePreferencesStore } from '@/stores/preferences'
+import { useUsersStore } from '@/stores/users'
 import IdentificationHistoryDetail from './components/IdentificationHistoryDetail.vue'
+import { useIdentificationRepair } from './identificationRepair'
 
 defineOptions({
   name: 'IdentificationHistoryView',
@@ -21,6 +23,7 @@ defineOptions({
 
 const router = useRouter()
 const preferences = usePreferencesStore()
+const users = useUsersStore()
 const detailErrorFallback = '暂时无法读取这条识别记录的详情，请稍后重新打开。'
 
 const {
@@ -38,21 +41,66 @@ const {
     ? detailErrorFallback : '暂时无法读取识别历史，请稍后刷新页面。'),
 })
 
+const repair = useIdentificationRepair(computed(() => ({
+  id: sessionView.value.selectedId,
+  sessionVersion: users.sessionVersion,
+  detail: sessionView.value.detail,
+})))
+const refreshInFlight = shallowRef<symbol | null>(null)
+const repairView = computed(() => {
+  const state = repair.view.value
+  const refreshing = refreshInFlight.value !== null
+  return { ...state, busy: state.busy || refreshing, disabled: state.disabled || refreshing }
+})
+
+function resetRefresh(): void {
+  refreshInFlight.value = null
+}
+
+watch([() => sessionView.value.selectedId, () => users.sessionVersion], resetRefresh, { flush: 'sync' })
+onBeforeUnmount(resetRefresh)
+
+async function refreshDetail(): Promise<void> {
+  if (repairView.value.busy) return
+  const pending = Symbol()
+  refreshInFlight.value = pending
+  try {
+    // 两条记录可能共用同一套文件，按顺序核对避免争用文件锁。
+    await repair.verify()
+    if (refreshInFlight.value === pending) await session.refreshDetail()
+  } finally {
+    if (refreshInFlight.value === pending) resetRefresh()
+  }
+}
+
+function submitRepair(): void {
+  if (!repairView.value.disabled) void repair.submit()
+}
+
 function sourceName(item: IdentificationHistoryItem, field: 'image' | 'model'): string {
   const source = item.source
   if (source === null || source[field].name === null) return '未记录名称'
   return source[field].name
 }
 
-const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.items.map(item => ({
-  id: item.result_id,
-  deleteId: item.result_id,
-  title: sourceName(item, 'image'),
-  subtitle: `模型：${sourceName(item, 'model')}${item.model_available ? '' : ' · 原模型不可用'}`,
-  completedAt: item.completed_at,
-  statusLabel: item.area_status === 'SUCCEEDED' ? '面积统计已保存' : '识别结果已保存，面积统计未保存',
-  statusType: item.area_status === 'SUCCEEDED' ? 'success' : 'info',
-})))
+const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.items.map(item => {
+  const hasSavedArea = item.area_status === 'SUCCEEDED'
+  const areaStatus = hasSavedArea ? '面积统计已保存' : '识别结果已保存，面积统计未保存'
+  return {
+    id: item.result_id,
+    deleteId: item.result_id,
+    title: sourceName(item, 'image'),
+    subtitle: [
+      item.source === null ? '影像编号待核实' : `影像编号：${item.source.image.id}`,
+      `拍摄日期：${item.source?.image.capture_date ?? '未记录'}`,
+      `模型：${sourceName(item, 'model')}`,
+      ...(item.model_available ? [] : ['原模型不可用']),
+    ].join(' · '),
+    completedAt: item.completed_at,
+    statusLabel: areaStatus,
+    statusType: hasSavedArea ? 'success' : 'info',
+  }
+}))
 
 </script>
 
@@ -79,15 +127,17 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
     @open="openResult"
     @page-change="changePage"
     @retry-list="session.loadList()"
-    @refresh-detail="session.refreshDetail"
+    @refresh-detail="refreshDetail"
     @deletion-completed="refreshAfterDeletion"
   >
     <IdentificationHistoryDetail
       v-if="sessionView.detail !== null"
       :detail="sessionView.detail"
       :unit="preferences.areaUnit"
+      :repair="repairView"
       @back="backToList"
-      @refresh="session.refreshDetail"
+      @refresh="refreshDetail"
+      @repair="submitRepair"
     />
   </ResultHistoryPage>
 </template>

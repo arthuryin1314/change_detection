@@ -1,9 +1,16 @@
 export type IdentificationResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 export type IdentificationAreaStatus = 'NOT_COMPUTED' | 'SUCCEEDED' | 'FAILED'
+export type IdentificationArtifactStatus = 'AVAILABLE' | 'BUSY' | 'UNVERIFIED' | 'UNREADABLE' | 'MISSING'
+
+export interface IdentificationArtifactCheck {
+  status: IdentificationArtifactStatus
+  missing: Array<'classes.tif' | 'valid_mask.tif'>
+}
 
 export interface CreateIdentificationResultPayload {
   image_id: number
   model_id: number
+  repair_result_id?: string
 }
 
 export interface IdentificationResultReference {
@@ -22,6 +29,9 @@ export interface ResultSourceSnapshot {
   image: {
     id: number
     name: string | null
+    capture_date?: string | null
+    satellite?: string | null
+    resolution?: number | string | null
   }
   model: {
     id: number
@@ -64,12 +74,13 @@ export interface IdentificationResultDetail extends IdentificationResultReferenc
   class_area_m2: number[] | null
   area_completed_at: string | null
   area_failure_detail: string | null
+  artifact_check?: IdentificationArtifactCheck
   grid?: IdentificationResultGrid
 }
 
 export interface IdentificationHistoryDetail extends IdentificationResultDetail {
   crs_label: string
-  render_status: 'AVAILABLE' | 'UNAVAILABLE'
+  render_status: IdentificationArtifactStatus | 'UNAVAILABLE'
   render_grid: {
     crs: 'EPSG:3857'
     bounds: [number, number, number, number]

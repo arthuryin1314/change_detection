@@ -14,6 +14,7 @@ const summaryPath = fileURLToPath(new URL('../../src/components/result/ResultSou
 const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVectorExport.vue', import.meta.url))
 const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
 const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
+const identificationArtifactsPath = fileURLToPath(new URL('../../src/utils/result/identificationArtifacts.ts', import.meta.url))
 const calls = []
 const vectorCalls = []
 const layers = []
@@ -36,6 +37,7 @@ const server = await createTestServer({
       if (id === '@/components/result/ResultVectorExport.vue') return exportPath
       if (id === '@/utils/file/download') return downloadPath
       if (id === '@/utils/http/apiError') return apiErrorPath
+      if (id === '@/utils/result/identificationArtifacts') return identificationArtifactsPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {

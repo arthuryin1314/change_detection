@@ -2,18 +2,24 @@
 import { computed } from 'vue'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import type { ImageRecord } from '@/types/image/catalog'
+import type { IdentificationArtifactCheck, ResultSourceSnapshot } from '@/types/identification/results'
 import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangePeriodState } from '../changeSession'
 import { PERIOD_CLASSIFICATION_READY } from '../changeProgress'
+import { identificationArtifactNotice } from '@/utils/result/identificationArtifacts'
 
 const props = defineProps<{
   title: string
   state: ChangePeriodState
   selectedImage: ImageRecord | null
+  source?: ResultSourceSnapshot | null
+  artifactCheck?: IdentificationArtifactCheck
   modelSelected: boolean
   queryPaused: boolean
   canQueryResult: boolean
+  canDetect: boolean
+  verifying: boolean
   unit: AreaUnit
 }>()
 
@@ -29,14 +35,20 @@ const isBusy = computed(() => (
 ))
 const canRefresh = computed(() => {
   const { kind } = props.state
-  return kind === 'ready' || kind === 'area-failed' || (kind === 'prepared' && props.canQueryResult)
+  return kind === 'ready' || kind === 'area-failed'
+    || (props.canQueryResult && (kind === 'prepared' || props.artifactCheck !== undefined))
 })
 const selectedImageId = computed(() => (
   props.selectedImage === null ? null : props.selectedImage.id
 ))
 const selectedImageName = computed(() => (
-  props.selectedImage === null ? '尚未选择影像' : props.selectedImage.image_name
+  props.source != null ? (props.source.image.name ?? '未记录名称') : (displayImage.value?.image_name ?? '尚未选择影像')
 ))
+const displayImage = computed(() => props.state.kind === 'empty' ? props.selectedImage : props.state.image)
+const captureDate = computed(() => (
+  props.source != null ? props.source.image.capture_date : displayImage.value?.capture_date
+))
+const artifactNotice = computed(() => identificationArtifactNotice(props.artifactCheck))
 
 const statusMessage = computed(() => {
   if (props.selectedImage === null) return '请选择本期影像。'
@@ -74,11 +86,24 @@ const statusMessage = computed(() => {
           {{ title }}
         </p>
         <h2>{{ selectedImageName }}</h2>
+        <p
+          v-if="displayImage !== null"
+          class="period-source"
+        >
+          影像编号：{{ displayImage.id }} · 拍摄日期：{{ captureDate ?? '未记录' }}
+        </p>
+        <p
+          v-if="source != null"
+          class="period-source"
+        >
+          模型：{{ source.model.name ?? '未记录名称' }}{{ source.model.version === undefined ? '' : ` · ${source.model.version}` }}
+        </p>
       </div>
       <el-button
         text
         type="primary"
         :disabled="!canRefresh"
+        :loading="verifying"
         @click="emit('refresh')"
       >
         重新查询
@@ -90,6 +115,17 @@ const statusMessage = computed(() => {
       @select="emit('select', $event)"
     />
 
+    <div
+      v-if="artifactNotice !== null"
+      class="artifact-notice"
+      role="status"
+    >
+      <p>{{ artifactNotice }}</p>
+      <p v-if="artifactCheck?.status === 'MISSING' && canDetect">
+        可用下方的检测按钮重新检测。系统会核对所选影像与模型并补做缺失的成果。
+      </p>
+    </div>
+
     <ClassAreaSummary
       v-if="state.kind === 'ready'"
       class="area-section"
@@ -100,7 +136,7 @@ const statusMessage = computed(() => {
     />
 
     <div
-      v-else
+      v-else-if="artifactNotice === null"
       class="area-section"
     >
       <div class="area-heading">
@@ -159,6 +195,17 @@ const statusMessage = computed(() => {
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.08em;
+}
+
+.period-source {
+  color: #667085;
+  font-size: 13px;
+}
+
+.artifact-notice {
+  margin-top: 16px;
+  color: #92400e;
+  font-size: 14px;
 }
 
 h2,

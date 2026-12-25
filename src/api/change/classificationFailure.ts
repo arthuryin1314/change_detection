@@ -1,8 +1,31 @@
 import { isAxiosError } from 'axios'
 import type { ChangePeriodSnapshot } from '@/types/change/classification'
+import type { IdentificationArtifactCheck, ResultSourceSnapshot } from '@/types/identification/results'
 import { getRequestError, isRecord, readApiErrorEnvelope } from '@/utils/http/apiError'
 
 const TEMPORARY_REJECTION = 'CHANGE_SUBMISSION_TEMPORARILY_REJECTED'
+
+function readArtifactCheck(value: unknown): IdentificationArtifactCheck | undefined {
+  if (!isRecord(value)) return
+  const { status, missing } = value
+  if (status !== 'AVAILABLE' && status !== 'BUSY' && status !== 'UNVERIFIED' && status !== 'UNREADABLE' && status !== 'MISSING') return
+  if (!Array.isArray(missing)) return
+  return { status, missing: missing.filter(file => file === 'classes.tif' || file === 'valid_mask.tif') }
+}
+
+function readResultSource(value: unknown): ResultSourceSnapshot | null | undefined {
+  if (value === null) return null
+  if (!isRecord(value) || !isRecord(value.image) || !isRecord(value.model)) return
+  const { id: imageId, name: imageName, capture_date: captureDate } = value.image
+  const { id: modelId, name: modelName, version } = value.model
+  if (typeof imageId !== 'number' || typeof modelId !== 'number'
+    || (imageName !== null && typeof imageName !== 'string')
+    || (modelName !== null && typeof modelName !== 'string')) return
+  return {
+    image: { id: imageId, name: imageName, capture_date: typeof captureDate === 'string' ? captureDate : null },
+    model: { id: modelId, name: modelName, version: typeof version === 'string' ? version : undefined },
+  }
+}
 
 function readPeriod(value: unknown): ChangePeriodSnapshot | undefined {
   if (!isRecord(value)) return
@@ -19,6 +42,16 @@ function readPeriod(value: unknown): ChangePeriodSnapshot | undefined {
   if (source === 'REUSED' || source === 'CREATED' || source === 'WAITING') period.source = source
   if (execution_stage === 'PREPARING' || execution_stage === 'INFERENCING') period.execution_stage = execution_stage
   if (typeof reason === 'string') period.reason = reason
+  const artifactCheck = readArtifactCheck(value.artifact_check)
+  if (artifactCheck !== undefined) period.artifact_check = artifactCheck
+  const resultSource = readResultSource(value.result_source)
+  if (resultSource !== undefined) period.result_source = resultSource
+  const { area_status: areaStatus, class_area_m2: areas, classes } = value
+  if (areaStatus === 'SUCCEEDED' || areaStatus === 'FAILED' || areaStatus === 'NOT_COMPUTED') period.area_status = areaStatus
+  if (Array.isArray(areas) && areas.every(area => typeof area === 'number')) period.class_area_m2 = areas
+  if (Array.isArray(classes) && classes.every(item => isRecord(item) && typeof item.id === 'number' && typeof item.name === 'string')) {
+    period.classes = classes
+  }
   if (failure === null) period.failure = null
   else if (isRecord(failure) && typeof failure.code === 'string' && typeof failure.message === 'string') {
     period.failure = { code: failure.code, message: failure.message }

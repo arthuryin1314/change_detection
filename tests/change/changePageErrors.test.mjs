@@ -193,15 +193,16 @@ test('分类对比显示模型生产版本，同日的不同影像可按模型 I
 
 function completedChange(payload, swappedArea) {
   const classes = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地'].map((name, id) => ({ id, name }))
-  const snapshot = period => ({
+  const snapshot = (period, imageId) => ({
     status: 'SUCCEEDED', result_id: period, identity_sha256: `${period}-identity`,
+    source_image_id: imageId,
     area_status: 'SUCCEEDED', class_area_m2: [10000, 10000, 10000, 10000, 10000, 10000],
   })
-  const before = snapshot('before')
-  const after = snapshot('after')
+  const before = snapshot('before', payload.before_image_id)
+  const after = snapshot('after', payload.after_image_id)
   return {
     status: 'SUCCEEDED', request_id: payload.request_id, result_id: 181,
-    inputs: payload, periods: { before, after }, before, after, classes,
+    inputs: payload, periods: { before: { ...before }, after: { ...after } }, before, after, classes,
     calculated_at: '2026-09-10T00:00:05Z', common_valid_area_m2: 60000,
     matrix_m2: [
       [10000 - swappedArea, swappedArea, 0, 0, 0, 0],
@@ -213,6 +214,126 @@ function completedChange(payload, swappedArea) {
     ],
   }
 }
+
+test('对比按员工的前后选择显示各期影像编号和提交时的资料，即使拍摄日期逆序', async () => {
+  const context = await mount(async payload => {
+    const result = completedChange(payload, 5000)
+    const model = { id: 10, name: '提交时的模型', version: '1.4' }
+    result.before.source = { image: { id: 2, name: '提交时乙登记', capture_date: '2026-09-10' }, model }
+    result.after.source = { image: { id: 1, name: '提交时甲登记', capture_date: '2025-01-02' }, model }
+    return result
+  })
+  try {
+    runtime.selectors[0]({ id: 2, image_name: '乙登记', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 1, image_name: '甲登记', capture_date: '2025-01-02' })
+    await flush()
+    const [before, after] = nodes(context.root).filter(node => node.class === 'period-panel')
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    assert.match(text(before), /变化前.*乙登记.*影像编号：2.*2026-09-10/s)
+    assert.match(text(after), /变化后.*甲登记.*影像编号：1.*2025-01-02/s)
+
+    await context.detect()
+    assert.deepEqual(runtime.requests.map(({ payload }) => [payload.before_image_id, payload.after_image_id]), [[2, 1]])
+    assert.match(text(before), /提交时乙登记.*影像编号：2.*2026-09-10.*提交时的模型.*1\.4/s)
+    assert.match(text(after), /提交时甲登记.*影像编号：1.*2025-01-02.*提交时的模型.*1\.4/s)
+    assert.match(text(context.root), /提交时乙登记 → 提交时甲登记/)
+  } finally { context.app.unmount() }
+})
+
+test('重新查询对比期次时保留已知面积，文件异常不会触发写入', async () => {
+  let submitted
+  let status = 'UNREADABLE'
+  const context = await mount(async payload => {
+    submitted = payload
+    return completedChange(payload, 5000)
+  }, {
+    query: async () => {
+      const result = completedChange(submitted, 5000)
+      result.before.area_status = 'NOT_COMPUTED'
+      result.before.class_area_m2 = null
+      result.before.artifact_check = { status, missing: status === 'MISSING' ? ['classes.tif'] : [] }
+      return result
+    },
+  })
+  try {
+    await context.detect()
+    const [before, after] = nodes(context.root).filter(node => node.class === 'period-panel')
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    const recheck = () => nodes(before).find(node => node.tag === 'el-button' && text(node).trim() === '重新查询')
+    recheck().onClick()
+    await flush()
+    assert.match(text(before), /暂时无法读取.*核对文件状态/s)
+    assert.match(text(before), /耕地\s+1\s+公顷/)
+    assert.match(text(after), /耕地\s+1\s+公顷/)
+    assert.doesNotMatch(text(before), /重试面积统计|已确认缺失/)
+
+    status = 'MISSING'
+    recheck().onClick()
+    await flush()
+    assert.match(text(before), /已确认缺失分类栅格.*重新检测/s)
+    assert.match(text(before), /耕地\s+1\s+公顷/)
+    assert.deepEqual(runtime.requests.map(request => request.method), ['POST', 'GET', 'GET'])
+  } finally { context.app.unmount() }
+})
+
+test('切换账号后，迟到的已完成期次核对不会显示旧影像、缺件或面积', async () => {
+  let submitted
+  const oldQuery = Promise.withResolvers()
+  const context = await mount(async payload => {
+    submitted = payload
+    return completedChange(payload, 5000)
+  }, { query: () => oldQuery.promise })
+  try {
+    await context.detect()
+    const label = node => nodes(node).map(child => child.text || '').join(' ').trim()
+    const recheck = nodes(context.root).find(node => node.tag === 'el-button' && label(node) === '重新查询')
+    assert.ok(recheck)
+    recheck.onClick()
+    await flush()
+    assert.equal(runtime.requests.at(-1).method, 'GET')
+    runtime.user.userInfo = { id: 8 }
+    await flush()
+    const result = completedChange(submitted, 5000)
+    result.before.artifact_check = { status: 'MISSING', missing: ['classes.tif'] }
+    oldQuery.resolve(result)
+    await flush()
+    const text = label(context.root)
+    assert.match(text, /尚未选择影像/)
+    assert.doesNotMatch(text, /影像编号：1|已确认缺失|耕地\s+1\s+公顷/)
+  } finally { context.app.unmount() }
+})
+
+test('对比任务失败后仍显示已完成期次的影像资料和已知面积', async () => {
+  const context = await mount(async payload => {
+    const finished = completedChange(payload, 5000)
+    throw new AxiosError('检测失败', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 422,
+      data: { code: 422, message: '后期识别失败', data: {
+        request_id: payload.request_id, status: 'FAILED', phase: 'FAILED',
+        error_code: 'IDENTIFICATION_EXECUTION_FAILED', retryable: true,
+        periods: {
+          before: {
+            ...finished.periods.before, classes: finished.classes,
+            result_source: {
+              image: { id: 1, name: '提交时的前期影像', capture_date: '2025-03-06' },
+              model: { id: 10, name: '提交时的模型', version: '1.4' },
+            },
+            artifact_check: { status: 'BUSY', missing: [] },
+          },
+          after: { status: 'FAILED', reason: '原影像已失效' },
+        },
+      } },
+    })
+  })
+  try {
+    await context.detect()
+    const [before, after] = nodes(context.root).filter(node => node.class === 'period-panel')
+    const text = node => nodes(node).map(child => child.text || '').join(' ')
+    assert.match(text(before), /提交时的前期影像.*2025-03-06.*提交时的模型.*暂时被占用.*耕地\s+1\s+公顷/s)
+    assert.doesNotMatch(text(after), /提交时的前期影像|耕地\s+1\s+公顷/)
+    assert.deepEqual(runtime.requests.map(request => request.method), ['POST'])
+  } finally { context.app.unmount() }
+})
 
 test('分类对比切换全局面积偏好后即时更新两期面积与转移矩阵，无需重新计算', async () => {
   const context = await mount(async payload => completedChange(payload, 5000))

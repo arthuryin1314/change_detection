@@ -29,6 +29,7 @@ const server = await createTestServer({
           const { params } = options
           if (url === '/identification-results/history') return api.identificationList(params)
           if (url.startsWith('/identification-results/history/')) return api.identificationDetail(url.split('/').at(-1))
+          if (url.startsWith('/identification-results/')) return api.identificationTask(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
           if (url === '/change-results/history/178/vector') return api.classificationVector(options)
@@ -40,6 +41,7 @@ const server = await createTestServer({
         }, post(url, body) {
           const api = globalThis.__changeHistoryTest
           if (url === '/binary-change-tasks') api.binarySubmissions.push(body)
+          if (url === '/identification-results') return api.repairIdentification(body)
           if (url === '/identification-results/history/delete-preview') return api.identificationDeletePreview(body)
           if (url === '/identification-results/history/delete-confirm') return api.identificationDeleteConfirm(body)
           if (url === '/change-results/history/delete-preview') return api.deletePreview(body)
@@ -161,6 +163,95 @@ function identificationDetail(row) {
     classes: [{ id: 0, name: '耕地' }], class_area_m2: [12_000],
   }
 }
+
+test('同内容的两条单期识别记录各自显示影像编号、拍摄日期和办理时的模型资料', async () => {
+  const first = identificationRow(1)
+  const second = identificationRow(2)
+  first.source.image.capture_date = '2025-04-15'
+  second.source.image.capture_date = '2026-02-03'
+  second.source.image.satellite = '高分二号'
+  second.source.image.resolution = 0.8
+  second.source.model.version = '2.1.0'
+  api.identificationList = async () => ({ items: [first, second], total: 2, page: 1, page_size: 20 })
+  api.identificationDetail = async id => identificationDetail(id === first.result_id ? first : second)
+  const context = await mountIdentification()
+  try {
+    assert.match(textOf(context.root), /识别影像 1.*影像编号：1.*2025-04-15/s)
+    assert.match(textOf(context.root), /识别影像 2.*影像编号：2.*2026-02-03/s)
+    const row = nodes(context.root).find(node => node.tag === 'button' && /识别影像 2/.test(textOf(node)))
+    assert.ok(row)
+    row.onClick()
+    await flush()
+    assert.equal(context.router.currentRoute.value.query.resultId, 'result-2')
+    const detail = nodes(context.root).find(node => node.tag === 'article' && node.class === 'detail-panel')
+    assert.match(textOf(detail), /识别影像 2.*影像编号\s+2.*拍摄日期\s+2026-02-03/s)
+    assert.match(textOf(detail), /识别模型.*2\.1\.0/s)
+    assert.match(textOf(detail), /高分二号/)
+    assert.match(textOf(detail), /0\.8 米/)
+    assert.doesNotMatch(textOf(detail), /2025-04-15/)
+  } finally { context.close() }
+})
+
+test('单期历史保留已知面积，只在确认缺件后提供识别处理入口', async () => {
+  const row = identificationRow(3)
+  row.source.model.version_id = 16
+  const requests = []
+  const repairs = []
+  const repairChecks = []
+  const reads = []
+  const repairReply = Promise.withResolvers()
+  let artifactCheck = { status: 'BUSY', missing: [] }
+  api.identificationList = async () => ({ items: [row], total: 1, page: 1, page_size: 20 })
+  api.repairIdentification = async body => {
+    repairs.push(body)
+    return { result_id: 'repair-1', status: 'PROCESSING', task_status: 'QUEUED' }
+  }
+  api.identificationTask = async id => {
+    repairChecks.push(id)
+    reads.push(['repair', id])
+    await repairReply.promise
+    return { result_id: id, status: 'FAILED', failure: { message: '原模型版本暂时不可用' } }
+  }
+  api.identificationDetail = async id => {
+    requests.push(id)
+    reads.push(['history', id])
+    return { ...identificationDetail(row), render_status: artifactCheck.status, artifact_check: artifactCheck }
+  }
+  const context = await mountIdentification('/identification-history?resultId=result-3')
+  try {
+    assert.match(textOf(context.root), /暂时.*请.*核对/s)
+    assert.match(textOf(context.root), /1\.2 公顷/)
+    assert.doesNotMatch(textOf(context.root), /已确认缺失|补回缺失文件/)
+
+    artifactCheck = { status: 'UNVERIFIED', missing: [] }
+    await clickButton(context.root, '刷新')
+    assert.match(textOf(context.root), /待核实.*1\.2 公顷/s)
+    assert.doesNotMatch(textOf(context.root), /已确认缺失|补回缺失文件/)
+
+    artifactCheck = { status: 'MISSING', missing: ['valid_mask.tif'] }
+    await clickButton(context.root, '刷新')
+    assert.match(textOf(context.root), /已确认缺失.*有效范围掩膜.*1\.2 公顷/s)
+    assert.deepEqual(repairs, [])
+    await clickButton(context.root, '补回缺失文件')
+    assert.match(textOf(context.root), /补件任务已提交.*1\.2 公顷/s)
+    assert.equal(context.router.currentRoute.value.query.resultId, 'result-3')
+    assert.deepEqual(repairs, [{ image_id: 3, model_id: 145, repair_result_id: 'result-3' }])
+    assert.deepEqual(requests, ['result-3', 'result-3', 'result-3'])
+    await clickButton(context.root, '刷新')
+    const refresh = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '刷新')
+    assert.ok(refresh?.disabled)
+    refresh.onClick()
+    await flush()
+    assert.deepEqual(repairChecks, ['repair-1'])
+    assert.equal(reads.at(-1)[0], 'repair')
+    repairReply.resolve()
+    await flush()
+    assert.deepEqual(reads.slice(-2), [['repair', 'repair-1'], ['history', 'result-3']])
+    assert.match(textOf(context.root), /原模型版本暂时不可用.*1\.2 公顷/s)
+    await clickButton(context.root, '补回缺失文件')
+    assert.equal(repairs.length, 2)
+  } finally { context.close() }
+})
 
 test('同一账号在识别历史选择的面积单位用于分类变化和二值变化历史', async () => {
   const row = identificationRow(1)

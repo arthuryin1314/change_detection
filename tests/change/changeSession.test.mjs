@@ -145,10 +145,12 @@ function succeededChange(requestId) {
     before: {
       result_id: 'before-result',
       identity_sha256: 'before-identity',
+      source_image_id: 1,
     },
     after: {
       result_id: 'after-result',
       identity_sha256: 'after-identity',
+      source_image_id: 2,
     },
     matrix_m2: matrix,
     common_valid_area_m2: 60_000,
@@ -357,6 +359,26 @@ test('复用结果已有面积时直接展示，仅对缺失面积的一期调�
   assert.deepEqual(context.calls.area, [
     { resultId: 'after-result', identitySha256: 'after-identity' },
   ])
+})
+
+test('新对比响应查询期次文件状态时不发起面积写入', async () => {
+  const context = setup({
+    getImpl: async requestId => {
+      const result = succeededChange(requestId)
+      result.before.artifact_check = { status: 'AVAILABLE', missing: [] }
+      result.before.area_status = 'NOT_COMPUTED'
+      result.after.artifact_check = { status: 'UNREADABLE', missing: [] }
+      result.after.area_status = 'SUCCEEDED'
+      result.after.class_area_m2 = [2, 3, 4, 5, 6, 7]
+      return result
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.area, [])
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.deepEqual(context.session.view.value.after.classAreaM2, [2, 3, 4, 5, 6, 7])
 })
 
 function queryHttpError(status) {
@@ -899,6 +921,11 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
 for (const [name, getImpl] of [
   ['任务编号不符', async () => succeededChange('old-request')],
   ['输入不符', async requestId => ({ ...succeededChange(requestId), inputs: { before_image_id: 1, after_image_id: 3, model_id: 10 } })],
+  ['前期成果属于另一影像', async requestId => {
+    const result = succeededChange(requestId)
+    result.before.source_image_id = 2
+    return result
+  }],
   ['失败信息属于另一个任务', async () => { throw backendFailure({ requestId: 'old-request' }) }],
 ]) {
   test(`确认查询发现${name}时暂停，保留原任务供继续查询`, async () => {

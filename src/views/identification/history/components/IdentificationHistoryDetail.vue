@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import ImageLayer from 'ol/layer/Image.js'
 import type ImageStatic from 'ol/source/ImageStatic.js'
 import type Map from 'ol/Map.js'
@@ -18,15 +18,19 @@ import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
 import ResultSourceSummary from '@/components/result/ResultSourceSummary.vue'
 import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePreview'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
+import { identificationArtifactLabel, identificationArtifactNotice } from '@/utils/result/identificationArtifacts'
+import type { IdentificationRepairView } from '../identificationRepair'
 
 const props = defineProps<{
   detail: IdentificationHistoryDetail
   unit: AreaUnit
+  repair?: IdentificationRepairView
 }>()
 
 const emit = defineEmits<{
   back: []
   refresh: []
+  repair: []
 }>()
 
 const map = shallowRef<Map | null>(null)
@@ -35,6 +39,12 @@ const renderStatus = shallowRef<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const renderError = shallowRef<string | null>(null)
 const imagePreview = useHistoryImagePreview(getImageDetails)
 const imagePreviewView = imagePreview.view
+const artifactNotice = computed(() => identificationArtifactNotice(props.detail.artifact_check))
+const mapLabel = computed(() => {
+  if (renderStatus.value === 'error') return '显示失败'
+  const status = props.detail.render_status
+  return status === 'UNAVAILABLE' ? '分类图不可用' : identificationArtifactLabel(status)
+})
 let imageUrl: string | null = null
 let renderRevision = 0
 let mapPositioned = false
@@ -165,6 +175,7 @@ onBeforeUnmount(() => {
         <el-button
           type="primary"
           plain
+          :disabled="repair?.busy"
           @click="emit('refresh')"
         >
           刷新
@@ -200,7 +211,7 @@ onBeforeUnmount(() => {
           :type="renderStatus === 'error' ? 'danger' : detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
           effect="plain"
         >
-          {{ renderStatus === 'error' ? '显示失败' : detail.render_status === 'AVAILABLE' ? '可读取' : '分类图不可用' }}
+          {{ mapLabel }}
         </el-tag>
       </div>
       <div class="map-frame">
@@ -216,7 +227,33 @@ onBeforeUnmount(() => {
           v-loading="renderStatus === 'loading'"
           class="map-message"
         >
-          <p v-if="detail.render_status === 'UNAVAILABLE'">
+          <div
+            v-if="artifactNotice !== null"
+            role="status"
+          >
+            <p>{{ artifactNotice }}</p>
+            <template v-if="detail.artifact_check?.status === 'MISSING'">
+              <template v-if="repair?.available">
+                <p>系统会核对原影像和模型版本，再补回缺失文件。</p>
+                <el-button
+                  link
+                  type="primary"
+                  :loading="repair.busy"
+                  :disabled="repair.disabled"
+                  @click="emit('repair')"
+                >
+                  补回缺失文件
+                </el-button>
+                <p v-if="repair.message !== null">
+                  {{ repair.message }}
+                </p>
+              </template>
+              <p v-else>
+                请联系开发人员处理这条记录的缺件。
+              </p>
+            </template>
+          </div>
+          <p v-else-if="detail.render_status === 'UNAVAILABLE'">
             分类图暂时打不开，其他已保存的信息仍可查看。如需恢复分类图，请联系开发人员。
           </p>
           <p v-else-if="detail.grid === undefined">

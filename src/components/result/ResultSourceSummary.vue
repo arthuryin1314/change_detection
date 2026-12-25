@@ -30,10 +30,26 @@ const resolvedImageId = computed(() => (
 <template>
   <section class="source-summary">
     <h3>{{ title }}</h3>
-    <dl v-if="source !== null && source !== undefined">
+    <dl v-if="source != null">
       <div>
         <dt>影像</dt>
         <dd>{{ sourceName(source.image.name) }}</dd>
+      </div>
+      <div>
+        <dt>影像编号</dt>
+        <dd>{{ source.image.id }}</dd>
+      </div>
+      <div>
+        <dt>拍摄日期</dt>
+        <dd>{{ source.image.capture_date ?? '未记录' }}</dd>
+      </div>
+      <div v-if="source.image.satellite != null">
+        <dt>卫星</dt>
+        <dd>{{ source.image.satellite }}</dd>
+      </div>
+      <div v-if="source.image.resolution != null">
+        <dt>影像分辨率</dt>
+        <dd>{{ source.image.resolution }} 米</dd>
       </div>
       <div>
         <dt>模型</dt>
@@ -59,8 +75,8 @@ const resolvedImageId = computed(() => (
     <details class="technical-details">
       <summary>技术详情（供排查问题使用）</summary>
       <dl class="version-list">
-        <div v-if="resolvedImageId !== null">
-          <dt>影像 ID</dt>
+        <div v-if="source == null && resolvedImageId !== null">
+          <dt>影像编号</dt>
           <dd>{{ resolvedImageId }}</dd>
         </div>
         <template v-if="source !== null && source !== undefined">

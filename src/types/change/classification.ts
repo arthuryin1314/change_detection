@@ -2,6 +2,8 @@ export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 
 import type {
   IdentificationAreaStatus,
+  IdentificationArtifactCheck,
+  IdentificationClassDefinition,
   IdentificationResultReference,
   ResultSourceSnapshot,
 } from '@/types/identification/results'
@@ -29,6 +31,11 @@ export interface ChangePeriodProgress extends Pick<IdentificationResultReference
   identity_sha256?: string
   source?: 'REUSED' | 'CREATED' | 'WAITING'
   execution_stage?: 'PREPARING' | 'INFERENCING'
+  artifact_check?: IdentificationArtifactCheck
+  area_status?: IdentificationAreaStatus
+  class_area_m2?: number[] | null
+  classes?: IdentificationClassDefinition[]
+  result_source?: ResultSourceSnapshot | null
 }
 
 // 查询失败时也会返回已就绪期次的完整信息，旧记录可能只有失败原因。
@@ -71,6 +78,7 @@ export interface ChangeResultSnapshot {
   class_area_m2?: number[] | null
   area_completed_at?: string | null
   area_failure_detail?: string | null
+  artifact_check?: IdentificationArtifactCheck
 }
 
 export interface ChangeResultDetail extends ChangeResultReference {
