@@ -142,8 +142,8 @@ async function upload(): Promise<void> {
       v-if="result !== null"
       role="status"
     >
-      <p>已收到版本 {{ result.version }}，请点“查看构建状态”了解进度。</p>
-      <p>系统会自动准备运行环境并验证模型。可以关闭窗口，稍后在模型仓库的“业务能力”栏查看支持的任务。</p>
+      <p>已收到版本 {{ result.version }}。系统会在后台准备运行环境并验证模型。</p>
+      <p>现在可以关闭窗口。验证结束后，右上角铃铛会收到结果，也可以点“查看构建状态”了解进度。</p>
       <el-button @click="emit('status', result)">
         查看构建状态
       </el-button>

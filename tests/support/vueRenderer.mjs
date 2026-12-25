@@ -1,7 +1,7 @@
 import { createRenderer } from 'vue'
 
 export const renderer = createRenderer({
-  createElement: tag => ({ tag, children: [] }),
+  createElement: tag => ({ tag, children: [], style: {}, clientHeight: 0 }),
   createText: text => ({ text }), createComment: text => ({ text }),
   setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
   parentNode: node => node.parent,

@@ -30,7 +30,7 @@ const lifecycleRequests = {
   restore: restoreModelVersion,
 }
 
-export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void) {
+export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void, initialVersionId?: number) {
   const modelCatalog = useModelCatalogStore()
   const users = useUsersStore()
   const session = users.sessionVersion
@@ -39,7 +39,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   const versions = shallowRef<(ModelVersionSummary | ManagedModelVersionSummary)[]>([])
   const visibleVersions = computed(() => canManage() ? versions.value : versions.value.filter(version => version.id === productionVersionId.value))
   const showManagement = computed(() => canManage() && versions.value.every(version => 'allowed_actions' in version))
-  const selectedId = shallowRef<number | null>(null)
+  const selectedId = shallowRef<number | null>(initialVersionId ?? null)
   const validationCheck = shallowRef<{ failureCode: string | null; attemptsFinished: boolean } | null>(null)
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)

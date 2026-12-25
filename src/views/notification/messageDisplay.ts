@@ -1,0 +1,46 @@
+import { CircleCheckFilled, CircleCloseFilled, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
+import type { NotificationItem, NotificationOutcome, OpenedNotification } from '@/types/notification/messages'
+import type { RouteLocationRaw } from 'vue-router'
+
+export const outcomeDisplay = {
+  success: { label: '成功', icon: CircleCheckFilled },
+  failed: { label: '失败', icon: CircleCloseFilled },
+  partial: { label: '部分完成', icon: WarningFilled },
+  cancelled: { label: '已取消', icon: InfoFilled },
+  stopped: { label: '已停止', icon: InfoFilled },
+} satisfies Record<NotificationOutcome, { label: string; icon: typeof InfoFilled }>
+
+export function messageAction(outcome: NotificationOutcome | null): string {
+  return outcome === 'failed' ? '查看原因' : '查看结果'
+}
+
+export function reminderTitle({ operation_type, outcome }: NotificationItem): string {
+  if (operation_type === 'model_validation' && outcome === 'success') return '模型验证通过'
+  if (operation_type === 'model_validation' && outcome === 'failed') return '模型验证失败'
+  return outcome === null ? '新消息' : outcomeDisplay[outcome].label
+}
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+export function formatMessageTime(time: string): string {
+  return dateFormat.format(new Date(time))
+}
+
+interface TargetAction {
+  label: string
+  location: RouteLocationRaw
+}
+
+const targetActions = new Map<string, (target: OpenedNotification['target']) => TargetAction | null>([
+  ['model_validation', ({ model_id, version_id }) => {
+    if (model_id === null || version_id === null) return null
+    return {
+      label: '查看模型版本',
+      location: { name: 'modelDatabase', query: { modelId: model_id, versionId: version_id } },
+    }
+  }],
+])
+
+export function notificationTarget({ item, target }: OpenedNotification): TargetAction | null {
+  return target.status === 'available' ? targetActions.get(item.operation_type)?.(target) ?? null : null
+}

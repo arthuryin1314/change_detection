@@ -193,7 +193,7 @@ async function copyPrompt(): Promise<void> {
           <li>确认 <code>manifest.yml</code> 和 <code>environment.yml</code> 位于 ZIP 最外层，<code>entrypoint</code> 对应的源码、<code>weights</code> 和 <code>configs</code> 中的路径都能在包内找到。</li>
           <li>确认权重是原预测程序实际使用的，输入波段、输出类别和编号准确，源码和运行依赖齐全。</li>
         </ul>
-        <p>选择 ZIP 上传。平台先检查包结构，再构建运行环境并验证模型。上传成功后，到「版本状态」查看结果。</p>
+        <p>选择 ZIP 上传。平台先检查包结构，再在后台构建运行环境并验证模型。上传成功后可以离开，验证结果会发到右上角铃铛，也可以在「版本状态」查看进度。</p>
         <p class="package-download">
           <span>LCD-Net 1.1.0 完整示例（约 9.2 MiB）</span>
           <a

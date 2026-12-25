@@ -103,7 +103,7 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.equal(config.timeout, 600_000)
     assert.equal(runtime.queries.length, 2)
     assert.ok(textOf(root).includes('已收到版本 v2'))
-    assert.ok(textOf(root).includes('系统会自动准备运行环境并验证模型。可以关闭窗口，稍后在模型仓库的“业务能力”栏查看支持的任务。'))
+    assert.match(textOf(root), /系统会在后台准备运行环境并验证模型.*现在可以关闭窗口.*右上角铃铛会收到结果/)
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
 })

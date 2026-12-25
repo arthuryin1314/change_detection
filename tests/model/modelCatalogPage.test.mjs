@@ -1,7 +1,54 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
-import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+import { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+
+test('消息跳转直接打开并选中指定模型版本，不受模型列表当前页限制', async () => {
+  const { app, root, router } = await mount(true)
+  const requests = []
+  try {
+    runtime.versions = async url => {
+      requests.push(url)
+      return {
+        production_version_id: 20,
+        items: [
+          managedVersion({ ...catalogRows[0].version, version: 'v1' }, 'CURRENT', []),
+          managedVersion({ ...catalogRows[0].version, id: 25, version: 'v3' }, 'INACTIVE', []),
+        ],
+      }
+    }
+    await router.push({ name: 'modelDatabase', query: { modelId: '75', versionId: '25' } })
+    await flush()
+    assert.deepEqual(requests, ['/models/75/versions'])
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(textOf(dialog), /正在查看.*版本 v3/)
+  } finally { app.unmount() }
+})
+
+test('模型验证结果到达时用当前筛选和页码刷新目录，关闭提醒不触发第二次刷新', async () => {
+  const { app, root, notifications } = await mount(true)
+  try {
+    await notifications.refresh()
+    const select = nodes(root).find(node => node.tag === 'el-select')
+    select['onUpdate:modelValue']('land-cover')
+    nodes(root).find(node => node.tag === 'el-pagination').onCurrentChange(2)
+    await flush()
+    const activeQuery = runtime.queries.at(-1)
+    const queryCount = runtime.queries.length
+    assert.equal(activeQuery.page, 2)
+    runtime.notice = {
+      id: 1, operation_type: 'model_validation', outcome: 'success', title: '土地 A v2 验证通过，尚未启用',
+      reason: null, created_at: '2026-12-25T00:00:00Z', read_at: null,
+    }
+    await notifications.refresh()
+    await flush()
+    assert.equal(runtime.queries.length, queryCount + 1)
+    assert.deepEqual(runtime.queries.at(-1), activeQuery)
+    notifications.dismiss(1)
+    await flush()
+    assert.equal(runtime.queries.length, queryCount + 1)
+  } finally { app.unmount() }
+})
 
 test('员工模型库展示用途、当前版本及输入要求，无当前版本时提供可用性提示', async () => {
   const { app, root } = await mount()

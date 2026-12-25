@@ -7,8 +7,9 @@ import ProfileDialog from './components/ProfileDialog.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
 import SidebarMenu from './components/SidebarMenu.vue'
 import Breadcrumb from './components/Breadcrumb.vue'
+import NotificationCenter from '@/views/notification/NotificationCenter.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { QuestionFilled, Setting } from '@element-plus/icons-vue'
+import { Setting } from '@element-plus/icons-vue'
 import { useUsersStore } from '@/stores/users'
 import { useCurrentRouteAccess } from '@/router/guards'
 import { storeToRefs } from 'pinia'
@@ -80,9 +81,7 @@ async function handleUserCommand(command: UserCommand) {
         </div>
 
         <div class="header-right">
-          <el-icon class="header-icon">
-            <QuestionFilled />
-          </el-icon>
+          <NotificationCenter :key="userStore.sessionVersion" />
           <button
             type="button"
             class="user-avatar-trigger"
@@ -229,12 +228,6 @@ async function handleUserCommand(command: UserCommand) {
   gap: 14px;
 }
 
-.header-icon {
-  font-size: 36px;
-  color: #70829b;
-  cursor: pointer;
-}
-
 .user-avatar-trigger {
   position: relative;
   display: inline-flex;
@@ -351,8 +344,7 @@ async function handleUserCommand(command: UserCommand) {
     padding-inline: 8px;
   }
 
-  .header-left,
-  .header-icon {
+  .header-left {
     display: none;
   }
 

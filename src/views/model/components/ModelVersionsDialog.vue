@@ -6,10 +6,10 @@ import type { ManagedModelVersionSummary, ModelLifecycleAction, ModelValidationS
 import { useModelVersions } from '../modelVersions'
 import { modelVersionStatus, usageStatusLabel, validationStatusLabel } from '../modelVersionStatus'
 
-const props = defineProps<{ modelId: number; modelName: string; canManage: boolean }>()
+const props = defineProps<{ modelId: number; modelName: string; canManage: boolean; initialVersionId?: number | undefined }>()
 const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
 const { productionVersionId, changing, changeProduction, versions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
-  useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'))
+  useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'), props.initialVersionId)
 const selectedVersion = computed(() => selected.value !== undefined && 'usage_status' in selected.value ? selected.value : null)
 const internalFailures = ['WORKER_ERROR', 'CLEANUP_FAILED', 'ENGINE_ERROR', 'ENGINE_TIMEOUT', 'BUILD_POLICY']
 const internalFailure = computed(() => validationFailureCode.value !== null && internalFailures.includes(validationFailureCode.value))
@@ -82,7 +82,7 @@ function beforeClose(done: () => void): void {
 <template>
   <el-dialog
     :model-value="true"
-    :title="`${modelName} · 版本状态`"
+    :title="modelName ? `${modelName} · 版本状态` : '模型版本状态'"
     width="800px"
     :show-close="!lockClose"
     :close-on-click-modal="!lockClose"

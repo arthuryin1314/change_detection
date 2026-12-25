@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onDeactivated, shallowRef } from 'vue'
+import { onActivated, onDeactivated, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { deleteModel, updateModel } from '@/api/model/catalog'
+import { useNotificationStore } from '@/stores/notification'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import type { ModelDeletionConflict, ModelDeletionVersionReferences, ModelMetadataUpdate, ModelRecord, ModelUploadResult } from '@/types/model/catalog'
 import { useModelCatalog } from '../modelCatalog'
@@ -13,11 +14,14 @@ import ModelMetadataDialog from './ModelMetadataDialog.vue'
 import ModelUploadDialog from './ModelUploadDialog.vue'
 import ModelVersionsDialog from './ModelVersionsDialog.vue'
 
+const { messageVersion } = defineProps<{ messageVersion: { modelId: number; versionId: number } | null }>()
+const emit = defineEmits<{ messageVersionOpened: [] }>()
 const { items, total, page, pageSize, modelType, canManage, loading, error, refresh, search, filter, changePage } = useModelCatalog()
+const notifications = useNotificationStore()
 const editingModel = shallowRef<ModelRecord | null>(null)
 const savingMetadata = shallowRef(false)
 const uploadSession = shallowRef<{ model: ModelRecord | null } | null>(null)
-const versionsSession = shallowRef<{ id: number; name: string } | null>(null)
+const versionsSession = shallowRef<{ id: number; name: string; initialVersionId?: number } | null>(null)
 const deletingId = shallowRef<number | null>(null)
 const deleteError = shallowRef<string | null>(null)
 const deleteConflict = shallowRef<{
@@ -25,6 +29,39 @@ const deleteConflict = shallowRef<{
   message: string
   versions: ModelDeletionVersionReferences[]
 } | null>(null)
+
+const latestValidationId = () => notifications.reminders.filter(item => item.operation_type === 'model_validation').at(-1)?.id ?? 0
+let seenValidationId = latestValidationId()
+let visible = true
+let waitingForRefresh = false
+
+function refreshWhenReady(): void {
+  if (!visible || !waitingForRefresh || loading.value) return
+  waitingForRefresh = false
+  void refresh()
+}
+
+watch(latestValidationId, id => {
+  if (id <= seenValidationId) return
+  seenValidationId = id
+  waitingForRefresh = true
+  refreshWhenReady()
+})
+watch(loading, refreshWhenReady)
+
+watch(() => messageVersion, (target, previous) => {
+  if (target === null) return
+  versionsSession.value = {
+    id: target.modelId,
+    name: items.value.find(item => item.id === target.modelId)?.model_name ?? '',
+    initialVersionId: target.versionId,
+  }
+  emit('messageVersionOpened')
+  if (previous !== undefined) {
+    waitingForRefresh = true
+    refreshWhenReady()
+  }
+}, { immediate: true })
 
 async function remove(model: ModelRecord): Promise<void> {
   if (!canManage.value || deletingId.value !== null) return
@@ -106,7 +143,11 @@ async function saveMetadata(id: number, metadata: ModelMetadataUpdate): Promise<
   }
 }
 
-onDeactivated(() => { editingModel.value = null })
+onActivated(() => { visible = true; refreshWhenReady() })
+onDeactivated(() => {
+  visible = false
+  editingModel.value = null
+})
 </script>
 
 <template>
@@ -217,8 +258,10 @@ onDeactivated(() => { editingModel.value = null })
   />
   <ModelVersionsDialog
     v-if="versionsSession !== null"
+    :key="`${versionsSession.id}:${versionsSession.initialVersionId ?? ''}`"
     :model-id="versionsSession.id"
     :model-name="versionsSession.name"
+    :initial-version-id="versionsSession.initialVersionId"
     :can-manage="canManage"
     @close="versionsSession = null; refresh()"
     @forbidden="syncPermission"

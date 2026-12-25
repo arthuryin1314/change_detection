@@ -6,6 +6,7 @@ import { transformWithEsbuild } from 'vite'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { createPinia } from 'pinia'
 import { defineComponent, h, inject, KeepAlive, nextTick, provide, shallowRef } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { createTestServer } from './vite.mjs'
 import { renderer } from './vueRenderer.mjs'
 
@@ -25,10 +26,12 @@ const server = await createTestServer({
       if (id.endsWith('/utils/http/request.ts')) return `
         export default {
           get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
+            : url === '/notifications/unread' ? { unread_count: 0, latest_id: globalThis.__modelCatalogTest.notice?.id ?? 0 }
             : globalThis.__modelCatalogTest.versions(url),
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
           delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
-          post: (url, data, config) => url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
+          post: (url, data, config) => url === '/notifications/reminders' ? globalThis.__modelCatalogTest.remind(data.mode)
+            : url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
             : ['production', 'offline', 'restore'].includes(url.split('/').at(-1)) ? globalThis.__modelCatalogTest.manage(url)
             : globalThis.__modelCatalogTest.upload(url, data, config),
         }
@@ -50,6 +53,7 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/model/index.vue')
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { useNotificationStore } = await server.ssrLoadModule('/src/stores/notification.ts')
 const catalogRows = [
   { id: 15, model_name: '土地 A', model_type: 'land-cover', description: '土地分类', tags: ['RGB'],
     production_version_id: 20, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [], availability: 'UNAVAILABLE',
@@ -72,6 +76,13 @@ function button(root, label) {
 
 async function mount(admin = false) {
   runtime.queries = []; runtime.updates = []; runtime.uploads = []; runtime.messages = []; runtime.admin = admin
+  runtime.notice = null
+  runtime.remind = mode => ({
+    cursor: runtime.notice?.id ?? 0,
+    items: mode === 'online' && runtime.notice ? [runtime.notice] : [],
+    counts: { success: 0, failed: 0, partial: 0, cancelled: 0, stopped: 0 },
+    has_more: false,
+  })
   runtime.list = async params => {
     runtime.queries.push(params)
     const items = catalogRows.filter(row => (!params.modelType || row.model_type === params.modelType)
@@ -99,13 +110,20 @@ async function mount(admin = false) {
   const root = { children: [] }
   const pinia = createPinia()
   const users = useUsersStore(pinia)
+  const notifications = useNotificationStore(pinia)
   const showCatalog = shallowRef(true)
   const OtherPage = defineComponent({ setup: () => () => h('div', '其他页面') })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/modelDatabase', name: 'modelDatabase', component: Page }],
+  })
+  await router.push({ name: 'modelDatabase' })
   const CatalogRoutes = defineComponent({ setup: () => () => h(KeepAlive, null, {
     default: () => showCatalog.value ? h(Page) : h(OtherPage),
   }) })
   const app = renderer.createApp(defineComponent({ setup: () => () => h(CatalogRoutes, { key: users.sessionVersion }) }))
   app.use(pinia)
+  app.use(router)
   for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : [],
@@ -132,7 +150,7 @@ async function mount(admin = false) {
   })
   app.mount(root)
   await flush()
-  return { app, root, users, showCatalog }
+  return { app, root, users, showCatalog, router, notifications }
 }
 test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
 

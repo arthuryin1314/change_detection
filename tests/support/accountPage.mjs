@@ -19,6 +19,7 @@ test.after(() => {
 })
 
 const boundaryModules = {
+  '\0account-role-notifications': 'export default { render: () => null }',
   '\0account-role-messages': `
     export const errors = []
     export const warnings = []
@@ -70,6 +71,7 @@ const server = await createTestServer({
       { find: /^async-validator$/, replacement: 'async-validator/dist-web/index.js' },
       { find: /^@\/router$/, replacement: '\0account-role-request-router' },
       { find: /^@\/utils\/map\/openlayers$/, replacement: '\0account-role-openlayers' },
+      { find: /^@\/views\/notification\/NotificationCenter\.vue$/, replacement: '\0account-role-notifications' },
       { find: '@', replacement: sourceRoot },
     ],
   },
