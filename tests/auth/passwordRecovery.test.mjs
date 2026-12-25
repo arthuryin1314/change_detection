@@ -45,7 +45,7 @@ test('匿名用户从登录页打开找回密码，沿用可编辑号码并保�
   assert.equal(phone.disabled, false)
   assert.match(textContent(root), /验证身份.*修改密码/)
   assert.match(textContent(root), /已绑定并验证的手机号/)
-  assert.match(textContent(root), /11 位手机号/)
+  assert.match(textContent(root), /11 位中国大陆手机号/)
   assert.match(textContent(root), /6 位数字验证码/)
 })
 
