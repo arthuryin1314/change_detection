@@ -8,8 +8,22 @@ import { modelVersionStatus, usageStatusLabel, validationStatusLabel } from '../
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean }>()
 const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
-const { productionVersionId, changing, changeProduction, versions, showManagement, selectedId, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
+const { productionVersionId, changing, changeProduction, versions, showManagement, selected, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
   useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'))
+const selectedVersion = computed(() => selected.value !== undefined && 'usage_status' in selected.value ? selected.value : null)
+const validationFailure = computed(() => selectedVersion.value?.validation_status === 'FAILED'
+  ? diagnostics.value?.attempts[0]?.failure ?? null : null)
+const internalFailure = computed(() => validationFailure.value?.code === 'WORKER_ERROR' || validationFailure.value?.code === 'CLEANUP_FAILED')
+const failureReason = computed(() => {
+  if (internalFailure.value) return '服务器出现问题，请联系开发人员。'
+  switch (validationFailure.value?.code) {
+  case 'TIMEOUT': return '模型验证超时。'
+  case 'OOM': return '验证时内存不足。'
+  case 'NONZERO_EXIT': return '模型验证中途退出。可展开排查信息查看错误详情。'
+  case 'OUTPUT_INVALID': return '验证生成的分类图无法读取或格式不符合要求。请核对输出文件。'
+  default: return validationFailure.value?.message ?? null
+  }
+})
 const confirming = shallowRef(false)
 const lockClose = computed(() => changing.value || confirming.value)
 const actionDisabled = computed(() => loading.value || retrying.value || lockClose.value || needsStatusCheck.value)
@@ -144,45 +158,70 @@ function beforeClose(done: () => void): void {
         </el-table-column>
         <el-table-column
           v-if="showManagement"
-          label="管理员诊断"
+          label="进度查看"
         >
           <template #default="{ row }">
             <el-button
               :disabled="loading || retrying || lockClose"
               @click="select(row.id)"
             >
-              {{ selectedId === row.id ? '正在查看' : '查看诊断' }}
+              {{ selectedVersion?.id === row.id ? '正在查看' : '查看进度' }}
             </el-button>
           </template>
         </el-table-column>
       </el-table>
       <section
-        v-if="showManagement && diagnostics !== null"
-        class="version-diagnostics"
+        v-if="showManagement && selectedVersion !== null"
+        class="version-overview"
       >
-        <h3>版本 {{ diagnostics.version }} · {{ modelVersionStatus[diagnostics.status] }}</h3>
-        <p v-if="diagnostics.status === 'UPLOADING' && diagnostics.attempts.length === 0">
+        <h3>版本 {{ selectedVersion.version }}</h3>
+        <p v-if="selectedVersion.validation_status === 'PASSED'">
+          已用测试影像通过运行验证。识别精度需另行评估。
+        </p>
+        <p v-else-if="selectedVersion.status === 'UPLOADING'">
           模型包已收到，正在排队。轮到后系统会自动开始准备运行环境。
         </p>
-        <p v-if="diagnostics.status === 'BUILD_FAILED' || diagnostics.status === 'VALIDATION_FAILED'">
+        <p v-else-if="selectedVersion.status === 'VALIDATING'">
+          正在用测试影像检查模型能否正常运行。
+        </p>
+        <p v-else>
+          {{ modelVersionStatus[selectedVersion.status] }}。
+        </p>
+        <p v-if="selectedVersion.usage_status === 'CURRENT'">
+          {{ selectedVersion.availability === 'AVAILABLE' ? '当前使用，新任务将使用此版本。' : '这是当前版本，暂时无法接收新任务。请联系开发人员。' }}
+        </p>
+        <p v-else-if="selectedVersion.usage_status === 'OFFLINE'">
+          此版本已停用。需要再次使用时，可点“恢复为当前版本”。
+        </p>
+        <p v-else-if="selectedVersion.validation_status === 'PASSED'">
+          此版本尚未启用。需要用于新任务时，可点“设为当前版本”。
+        </p>
+        <p
+          v-if="failureReason !== null"
+          class="version-error"
+        >
+          {{ failureReason }}
+        </p>
+        <p v-if="selectedVersion.validation_status === 'FAILED' && !internalFailure">
           {{ canRetry && !needsStatusCheck ? '可点“重新验证”再次检查原模型包。' : '暂时无法重新验证，请点“刷新状态”确认。' }}
         </p>
-        <p v-if="diagnostics.image_digest !== null">
-          已验证镜像：{{ diagnostics.image_digest }}
-        </p>
-        <details>
-          <summary>本版本的文件与校验信息（供排查问题使用）</summary>
-          <pre>{{ JSON.stringify(diagnostics.identity, null, 2) }}</pre>
-        </details>
-        <article
-          v-for="attempt in diagnostics.attempts"
-          :key="attempt.id"
+        <details
+          v-if="diagnostics !== null"
+          :key="diagnostics.version_id"
+          class="version-details"
         >
-          <h4>尝试 {{ attempt.id }} · {{ attempt.stage }}</h4>
-          <p>开始时间 {{ attempt.started_at }} · {{ attempt.finished_at === null ? '尚未结束' : `结束时间 ${attempt.finished_at}` }}</p>
-          <details>
-            <summary>查看排查信息</summary>
-            <p v-if="attempt.image_digest !== null">
+          <summary>查看排查信息（供开发人员使用）</summary>
+          <p v-if="diagnostics.image_digest !== null">
+            已验证镜像：{{ diagnostics.image_digest }}
+          </p>
+          <pre>{{ JSON.stringify(diagnostics.identity, null, 2) }}</pre>
+          <article
+            v-for="attempt in diagnostics.attempts"
+            :key="attempt.id"
+          >
+            <h4>尝试 {{ attempt.id }} · {{ attempt.stage }}</h4>
+            <p>开始时间 {{ attempt.started_at }} · {{ attempt.finished_at === null ? '尚未结束' : `结束时间 ${attempt.finished_at}` }}</p>
+            <p v-if="attempt.image_digest !== null && attempt.image_digest !== diagnostics.image_digest">
               运行镜像 {{ attempt.image_digest }}
             </p>
             <p
@@ -192,9 +231,9 @@ function beforeClose(done: () => void): void {
               {{ attempt.failure.code }} · {{ attempt.failure.message }}
             </p>
             <pre v-if="attempt.result !== null">{{ JSON.stringify(attempt.result, null, 2) }}</pre>
-            <pre>{{ attempt.logs }}</pre>
-          </details>
-        </article>
+            <pre v-if="attempt.logs">{{ attempt.logs }}</pre>
+          </article>
+        </details>
       </section>
     </div>
     <template #footer>
@@ -227,7 +266,8 @@ function beforeClose(done: () => void): void {
 .version-error { color: #b42318; }
 .version-actions { display: flex; gap: 8px; }
 .version-actions .el-button { margin-left: 0; }
-.version-diagnostics { margin-top: 20px; }
+.version-overview { margin-top: 20px; }
+.version-details summary { cursor: pointer; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; background: #f6f8fa; padding: 12px; }
 article { border-top: 1px solid #d0d5dd; margin-top: 16px; }
 </style>

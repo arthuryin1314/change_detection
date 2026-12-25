@@ -96,7 +96,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
       if (!result.items.some(version => version.id === selectedId.value)) {
         selectedId.value = result.items.length === 0 ? null : result.items[0]!.id
       }
-      diagnostics.value = null
+      if (diagnostics.value?.version_id !== selectedId.value) diagnostics.value = null
       if (showManagement.value && selected.value !== undefined) {
         const detail = await getModelBuildDiagnostics(modelId, selected.value.id)
         if (current !== sequence || stopped) return
@@ -113,6 +113,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   function select(id: number): void {
+    if (selectedId.value !== id) diagnostics.value = null
     selectedId.value = id
     void refresh()
   }
@@ -154,5 +155,5 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
 
   onMounted(refresh)
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
-  return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selectedId, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
+  return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selected, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
 }

@@ -3,6 +3,11 @@ import test from 'node:test'
 import { AxiosError } from 'axios'
 import { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
+function visibleText(node) {
+  if (node.tag === 'details' && !node.open) return textOf(node.children.find(child => child.tag === 'summary'))
+  return (node.text || '') + (node.children || []).map(visibleText).join('')
+}
+
 test('管理员可区分验证结果和使用状态，验证通过但没有当前版本时等待手动启用', async () => {
   const { app, root } = await mount(true)
   try {
@@ -29,15 +34,48 @@ test('管理员可区分验证结果和使用状态，验证通过但没有当�
   } finally { app.unmount() }
 })
 
+test('已停用版本显示验证结论和恢复方式，镜像、尝试编号与日志收在同一处排查详情', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const version = managedVersion({ ...catalogRows[0].version, status: 'OFFLINE' }, 'OFFLINE', ['restore'])
+    const unavailableCurrent = managedVersion({ ...catalogRows[0].version, id: 21, version: 'v2', availability: 'UNAVAILABLE' }, 'CURRENT', ['offline'])
+    runtime.versions = async url => {
+      if (url.endsWith('/21/diagnostics')) return {
+        version_id: 21, version: 'v2', status: 'AVAILABLE', image_digest: null, identity: {}, attempts: [],
+      }
+      if (url.endsWith('/20/diagnostics')) return {
+        version_id: version.id, version: version.version, status: 'OFFLINE', image_digest: 'sha256:verified-image',
+        identity: { package_sha256: 'package-hash' }, attempts: [{ id: 40, stage: 'AVAILABLE', image_digest: 'sha256:verified-image',
+          logs: 'raw worker log', failure: null, result: null, started_at: '2026-10-25T02:03:04Z', finished_at: '2026-10-25T02:03:05Z' }],
+      }
+      return { production_version_id: 21, items: [version, unavailableCurrent] }
+    }
+    button(root, '版本状态').onClick()
+    await flush()
+    const details = nodes(root).find(node => node.tag === 'section')
+    assert.match(visibleText(details), /通过运行验证.*识别精度需另行评估/)
+    assert.match(visibleText(details), /已停用.*恢复为当前版本/)
+    assert.doesNotMatch(visibleText(details), /sha256:|尝试 40|AVAILABLE|2026-10-25|raw worker log/)
+    const technical = nodes(details).filter(node => node.tag === 'details')
+    assert.equal(technical.length, 1)
+    assert.match(textOf(technical[0]), /查看排查信息.*sha256:verified-image.*package-hash.*尝试 40.*AVAILABLE.*2026-10-25.*raw worker log/s)
+
+    button(root, '查看进度').onClick()
+    await flush()
+    assert.match(visibleText(details), /版本 v2.*当前版本，暂时无法接收新任务/)
+    assert.doesNotMatch(textOf(details), /v1|sha256:verified-image|恢复为当前版本|新任务将使用/)
+  } finally { app.unmount() }
+})
+
 test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可再次排队', async () => {
   const { app, root } = await mount(true)
   try {
     button(root, '版本状态').onClick()
     await flush()
-    assert.ok(textOf(root).includes('运行检查失败'))
-    assert.ok(textOf(root).includes('private stack'))
-    assert.ok(textOf(root).includes('TIMEOUT'))
-    assert.ok(textOf(root).includes('可点“重新验证”再次检查原模型包。'))
+    const overview = nodes(root).find(node => node.tag === 'section')
+    assert.match(visibleText(overview), /运行检查失败.*验证超时.*可点“重新验证”再次检查原模型包/)
+    assert.doesNotMatch(visibleText(overview), /private stack|TIMEOUT/)
+    assert.match(textOf(overview), /TIMEOUT.*private stack/)
     runtime.retry = async () => { throw new Error('暂时无法排队') }
     button(root, '重新验证').onClick()
     await flush()
