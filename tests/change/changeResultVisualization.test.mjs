@@ -273,6 +273,7 @@ test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
   })
   await settle()
   assert.match(textOf(root), /这条结果缺少图例/)
+  assert.doesNotMatch(textOf(root), /0 项|没有可显示的地物类别变化|转移统计/)
   await findButton(root, '下载全部 ZIP').onClick()
   await settle()
   assert.match(textOf(root), /变化结果文件不完整/)
@@ -426,6 +427,42 @@ test('已返回的分类图独立显示，未选中的图层晚到时保留当�
   pending.resolve(new Blob(['unused'], { type: 'image/png' }))
   await settle()
   assert.deepEqual(layers, [beforeLayer], '其他图层到达时无需重新解码已显示的分类图')
+})
+
+test('转移图例返回前保留分类图，不提前显示空图例或空统计', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const pendingLegend = Promise.withResolvers()
+  state.artifact = filename => filename === 'legend.json'
+    ? pendingLegend.promise
+    : Promise.resolve(new Blob(['transition'], { type: 'image/png' }))
+  const legendBlob = new Blob([JSON.stringify({ transitions: [
+    { code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } },
+  ] })], { type: 'application/json' })
+  const { app, root } = mount(baseResult({
+    artifacts: {
+      visualization_png: { filename: 'visualization.png' },
+      legend: { filename: 'legend.json' },
+    },
+  }))
+  t.after(() => {
+    app.unmount()
+    pendingLegend.resolve(legendBlob)
+    state.artifact = null
+  })
+
+  findButton(root, '变化前分类').onClick()
+  await settle()
+  const [classification] = layers
+  assert.ok(classification)
+  assert.match(textOf(root), /正在加载转移图例/)
+  assert.doesNotMatch(textOf(root), /0 项|没有可显示的地物类别变化|转移统计/)
+
+  pendingLegend.resolve(legendBlob)
+  await settle()
+  assert.match(textOf(root), /实际转移图例1 项/)
+  assert.match(textOf(root), /水体 → 林地/)
+  assert.match(textOf(root), /转移统计/)
+  assert.deepEqual(layers, [classification])
 })
 
 test('单期分类图失败时保留另一张图和转移结果', async () => {

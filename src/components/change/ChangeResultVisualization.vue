@@ -647,11 +647,18 @@ onBeforeUnmount(() => {
           <div><span>NoData</span><strong>{{ formatCount(totals.nodataPixelCount) }}</strong><small>像元</small><em>{{ formatAreaFromM2(totals.nodataAreaM2, unit) }} {{ AREA_UNIT_LABELS[unit] }}</em></div>
         </div>
         <div class="legend-heading">
-          <h4>实际转移图例</h4><span>{{ entries.length }} 项</span>
+          <h4>实际转移图例</h4><span v-if="legend !== null">{{ entries.length }} 项</span>
         </div>
         <p
-          v-if="entries.length === 0 && !legendUnavailable"
-          class="empty-legend"
+          v-if="legend === null && transitionLoading"
+          class="legend-message"
+          role="status"
+        >
+          正在加载转移图例…
+        </p>
+        <p
+          v-else-if="legend !== null && entries.length === 0"
+          class="legend-message"
         >
           没有可显示的地物类别变化。
         </p>
@@ -677,10 +684,16 @@ onBeforeUnmount(() => {
             </button>
           </li>
         </ul>
-        <div class="stats-heading">
+        <div
+          v-if="legend !== null"
+          class="stats-heading"
+        >
           <h4>转移统计</h4><span>单位：{{ AREA_UNIT_LABELS[unit] }}</span>
         </div>
-        <div class="stats-scroll">
+        <div
+          v-if="legend !== null"
+          class="stats-scroll"
+        >
           <table>
             <thead><tr><th>变化前 → 变化后</th><th>像元数</th><th>面积</th></tr></thead>
             <tbody>
@@ -748,7 +761,7 @@ onBeforeUnmount(() => {
 .legend-swatch, .table-color { display: inline-block; flex: 0 0 auto; width: 12px; height: 12px; border-radius: 3px; }
 .legend-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .legend-count { color: #667085; font-size: 12px; font-variant-numeric: tabular-nums; }
-.empty-legend { margin: 8px 0; color: #667085; font-size: 12px; }
+.legend-message { margin: 8px 0; color: #667085; font-size: 12px; }
 .download-error { margin: 10px 0 0; color: #b42318; font-size: 12px; }
 .stats-scroll { max-height: 210px; margin-top: 7px; overflow: auto; }
 table { width: 100%; border-spacing: 0; border-collapse: separate; border: 1px solid #e5eaf1; border-radius: 7px; font-size: 12px; }
