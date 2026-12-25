@@ -201,6 +201,7 @@ test('单期历史保留已知面积，只在确认缺件后提供识别处理�
   const reads = []
   const repairReply = Promise.withResolvers()
   let artifactCheck = { status: 'BUSY', missing: [] }
+  let sourceImageId = row.source.image.id
   api.identificationList = async () => ({ items: [row], total: 1, page: 1, page_size: 20 })
   api.repairIdentification = async body => {
     repairs.push(body)
@@ -215,7 +216,7 @@ test('单期历史保留已知面积，只在确认缺件后提供识别处理�
   api.identificationDetail = async id => {
     requests.push(id)
     reads.push(['history', id])
-    return { ...identificationDetail(row), render_status: artifactCheck.status, artifact_check: artifactCheck }
+    return { ...identificationDetail(row), source_image_id: sourceImageId, render_status: artifactCheck.status, artifact_check: artifactCheck }
   }
   const context = await mountIdentification('/identification-history?resultId=result-3')
   try {
@@ -250,6 +251,10 @@ test('单期历史保留已知面积，只在确认缺件后提供识别处理�
     assert.match(textOf(context.root), /原模型版本暂时不可用.*1\.2 公顷/s)
     await clickButton(context.root, '补回缺失文件')
     assert.equal(repairs.length, 2)
+    sourceImageId = null
+    await clickButton(context.root, '刷新')
+    assert.match(textOf(context.root), /影像编号\s+3.*1\.2 公顷/s)
+    assert.doesNotMatch(textOf(context.root), /补回缺失文件/)
   } finally { context.close() }
 })
 

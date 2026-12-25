@@ -35,7 +35,7 @@ export function useIdentificationRepair(
     const { id, detail } = selection.value
     if (detail === null || detail.result_id !== id || detail.artifact_check?.status !== 'MISSING') return null
     const source = detail.source
-    if (source === null || source.model.version_id === undefined) return null
+    if (source === null || detail.source_image_id !== source.image.id || source.model.version_id === undefined) return null
     return { image_id: source.image.id, model_id: source.model.id, repair_result_id: detail.result_id }
   })
 
