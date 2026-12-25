@@ -10,7 +10,7 @@ import { useUsersStore } from '@/stores/users'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { LoginPayload } from '@/types/auth/authentication'
-import { loginPasswordRules, passwordLengthHint } from '@/utils/auth/passwordRules'
+import { loginPasswordRules, newPasswordHint } from '@/utils/auth/passwordRules'
 import { phoneFormatHint, phoneFormatRule } from '@/utils/auth/phoneRules'
 import { prefillRecoveryPhone } from '@/utils/auth/phonePrefill'
 import { getRequestError } from '@/utils/http/apiError'
@@ -141,7 +141,7 @@ async function btnOk() {
               </template>
             </el-input>
             <AccountFieldHint id="login-password-hint">
-              {{ passwordLengthHint }}旧密码超出此范围时，可点“忘记密码？”用已验证的手机号重设。
+              {{ newPasswordHint }}
             </AccountFieldHint>
           </el-form-item>
           <el-button

@@ -284,9 +284,11 @@ async function btnOk() {
           </el-form-item>
           <AccountFieldHint id="signup-result-hint">
             <template v-if="form.is_admin">
-              管理员可管理模型，并为其他用户开通管理员权限。
+              管理员在普通用户拥有的权限的基础上，可管理模型，并为其他用户开通管理员权限。
             </template>
-            注册成功后将自动登录并进入影像数据管理。
+            <template v-else>
+              普通用户可以管理并对比影像，并使用管理员设置的模型进行地物识别或变化检测
+            </template>
           </AccountFieldHint>
           <div class="action-row single-action-row">
             <el-button

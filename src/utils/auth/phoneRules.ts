@@ -1,6 +1,6 @@
 import type { FormItemRule } from 'element-plus'
 
-export const phoneFormatHint = '11 位手机号，例如 13800000000。'
+export const phoneFormatHint = '11 位中国大陆手机号'
 export const smsCodeHint = '输入短信中的 6 位数字验证码。'
 
 export const phoneFormatRule: FormItemRule = {
