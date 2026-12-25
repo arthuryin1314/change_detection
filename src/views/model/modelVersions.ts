@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, restoreModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
 import { useModelCatalogStore } from '@/stores/modelCatalog'
 import { useUsersStore } from '@/stores/users'
-import type { ManagedModelVersionSummary, ModelBuildDiagnostics, ModelLifecycleAction, ModelVersionSummary } from '@/types/model/catalog'
+import type { ManagedModelVersionSummary, ModelLifecycleAction, ModelVersionSummary } from '@/types/model/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 
 const writeMessages = {
@@ -40,16 +40,15 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   const visibleVersions = computed(() => canManage() ? versions.value : versions.value.filter(version => version.id === productionVersionId.value))
   const showManagement = computed(() => canManage() && versions.value.every(version => 'allowed_actions' in version))
   const selectedId = shallowRef<number | null>(null)
-  const diagnostics = shallowRef<ModelBuildDiagnostics | null>(null)
+  const validationCheck = shallowRef<{ failureCode: string | null; attemptsFinished: boolean } | null>(null)
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)
   const retrying = shallowRef(false)
   const statusCheck = shallowRef<'retry' | 'lifecycle' | null>(null)
   const needsStatusCheck = computed(() => statusCheck.value !== null)
   const selected = computed(() => versions.value.find(version => version.id === selectedId.value))
-  const canRetry = computed(() => canManage() && selected.value !== undefined
-    && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(selected.value.status)
-    && diagnostics.value !== null && diagnostics.value.attempts.every(attempt => attempt.finished_at !== null))
+  const validationFailureCode = computed(() => validationCheck.value?.failureCode ?? null)
+  const canRetry = computed(() => showManagement.value && validationCheck.value?.attemptsFinished === true)
   let timer: ReturnType<typeof setTimeout> | undefined
   let sequence = 0
   let stopped = false
@@ -70,7 +69,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
     }
     if (failure.status === 403) {
       versions.value = versions.value.filter(version => version.id === productionVersionId.value)
-      diagnostics.value = null
+      validationCheck.value = null
       forbidden()
     }
   }
@@ -96,11 +95,14 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
       if (!result.items.some(version => version.id === selectedId.value)) {
         selectedId.value = result.items.length === 0 ? null : result.items[0]!.id
       }
-      if (diagnostics.value?.version_id !== selectedId.value) diagnostics.value = null
-      if (showManagement.value && selected.value !== undefined) {
+      validationCheck.value = null
+      if (showManagement.value && selected.value !== undefined && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(selected.value.status)) {
         const detail = await getModelBuildDiagnostics(modelId, selected.value.id)
         if (current !== sequence || stopped) return
-        diagnostics.value = detail
+        validationCheck.value = {
+          failureCode: detail.attempts[0]?.failure?.code ?? null,
+          attemptsFinished: detail.attempts.every(attempt => attempt.finished_at !== null),
+        }
       }
       if (result.items.some(version => ['UPLOADING', 'BUILDING', 'VALIDATING'].includes(version.status))) {
         timer = setTimeout(() => { void refresh() }, 2000)
@@ -113,7 +115,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   function select(id: number): void {
-    if (selectedId.value !== id) diagnostics.value = null
+    if (selectedId.value !== id) validationCheck.value = null
     selectedId.value = id
     void refresh()
   }
@@ -155,5 +157,5 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
 
   onMounted(refresh)
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
-  return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selected, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
+  return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
 }

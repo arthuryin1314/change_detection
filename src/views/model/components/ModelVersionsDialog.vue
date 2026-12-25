@@ -8,20 +8,33 @@ import { modelVersionStatus, usageStatusLabel, validationStatusLabel } from '../
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean }>()
 const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
-const { productionVersionId, changing, changeProduction, versions, showManagement, selected, diagnostics, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
+const { productionVersionId, changing, changeProduction, versions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
   useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'))
 const selectedVersion = computed(() => selected.value !== undefined && 'usage_status' in selected.value ? selected.value : null)
-const validationFailure = computed(() => selectedVersion.value?.validation_status === 'FAILED'
-  ? diagnostics.value?.attempts[0]?.failure ?? null : null)
-const internalFailure = computed(() => validationFailure.value?.code === 'WORKER_ERROR' || validationFailure.value?.code === 'CLEANUP_FAILED')
+const internalFailures = ['WORKER_ERROR', 'CLEANUP_FAILED', 'ENGINE_ERROR', 'ENGINE_TIMEOUT', 'BUILD_POLICY']
+const internalFailure = computed(() => validationFailureCode.value !== null && internalFailures.includes(validationFailureCode.value))
 const failureReason = computed(() => {
   if (internalFailure.value) return '服务器出现问题，请联系开发人员。'
-  switch (validationFailure.value?.code) {
+  switch (validationFailureCode.value) {
   case 'TIMEOUT': return '模型验证超时。'
   case 'OOM': return '验证时内存不足。'
-  case 'NONZERO_EXIT': return '模型验证中途退出。可展开排查信息查看错误详情。'
-  case 'OUTPUT_INVALID': return '验证生成的分类图无法读取或格式不符合要求。请核对输出文件。'
-  default: return validationFailure.value?.message ?? null
+  case 'GPU_UNAVAILABLE': return '平台暂时没有可用的显卡。'
+  case 'WORKER_INTERRUPTED': return '模型验证中断。'
+  case 'NONZERO_EXIT': return '模型运行中途退出。'
+  case 'IMAGE_MISSING':
+  case 'IMAGE_CHANGED': return '平台暂时无法提供该模型的运行环境，请联系开发人员。'
+  case 'ASSET_CHANGED': return '平台保存的模型文件与上传时不一致，请联系开发人员。'
+  case 'ENVIRONMENT_NOT_APPROVED': return '模型包的运行要求与平台环境不匹配，请联系模型提供方核对。'
+  case 'RESOURCE_POLICY': return '模型所需的资源超出平台上限，请联系模型提供方核对。'
+  case 'OUTPUT_MISSING': return '模型未生成验证所需的结果图，请联系模型提供方检查。'
+  case 'OUTPUT_INVALID':
+  case 'SPATIAL_METADATA_MISMATCH':
+  case 'CLASS_OUT_OF_RANGE': return '模型生成的结果图无法读取或不符合要求，请联系模型提供方检查。'
+  case 'ALIGNMENT_VALIDATION_FAILED':
+  case 'NO_SPATIAL_OVERLAP':
+  case 'NO_COMMON_VALID_PIXELS':
+  case 'SAME_GRID_REQUIRED': return '模型未能按要求处理两期测试影像，请联系模型提供方检查。'
+  default: return '暂时无法确认失败原因。'
   }
 })
 const confirming = shallowRef(false)
@@ -197,7 +210,7 @@ function beforeClose(done: () => void): void {
           此版本尚未启用。需要用于新任务时，可点“设为当前版本”。
         </p>
         <p
-          v-if="failureReason !== null"
+          v-if="selectedVersion.validation_status === 'FAILED'"
           class="version-error"
         >
           {{ failureReason }}
@@ -205,35 +218,6 @@ function beforeClose(done: () => void): void {
         <p v-if="selectedVersion.validation_status === 'FAILED' && !internalFailure">
           {{ canRetry && !needsStatusCheck ? '可点“重新验证”再次检查原模型包。' : '暂时无法重新验证，请点“刷新状态”确认。' }}
         </p>
-        <details
-          v-if="diagnostics !== null"
-          :key="diagnostics.version_id"
-          class="version-details"
-        >
-          <summary>查看排查信息（供开发人员使用）</summary>
-          <p v-if="diagnostics.image_digest !== null">
-            已验证镜像：{{ diagnostics.image_digest }}
-          </p>
-          <pre>{{ JSON.stringify(diagnostics.identity, null, 2) }}</pre>
-          <article
-            v-for="attempt in diagnostics.attempts"
-            :key="attempt.id"
-          >
-            <h4>尝试 {{ attempt.id }} · {{ attempt.stage }}</h4>
-            <p>开始时间 {{ attempt.started_at }} · {{ attempt.finished_at === null ? '尚未结束' : `结束时间 ${attempt.finished_at}` }}</p>
-            <p v-if="attempt.image_digest !== null && attempt.image_digest !== diagnostics.image_digest">
-              运行镜像 {{ attempt.image_digest }}
-            </p>
-            <p
-              v-if="attempt.failure !== null"
-              class="version-error"
-            >
-              {{ attempt.failure.code }} · {{ attempt.failure.message }}
-            </p>
-            <pre v-if="attempt.result !== null">{{ JSON.stringify(attempt.result, null, 2) }}</pre>
-            <pre v-if="attempt.logs">{{ attempt.logs }}</pre>
-          </article>
-        </details>
       </section>
     </div>
     <template #footer>
@@ -267,7 +251,4 @@ function beforeClose(done: () => void): void {
 .version-actions { display: flex; gap: 8px; }
 .version-actions .el-button { margin-left: 0; }
 .version-overview { margin-top: 20px; }
-.version-details summary { cursor: pointer; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; background: #f6f8fa; padding: 12px; }
-article { border-top: 1px solid #d0d5dd; margin-top: 16px; }
 </style>

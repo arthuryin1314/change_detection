@@ -3,11 +3,6 @@ import test from 'node:test'
 import { AxiosError } from 'axios'
 import { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
-function visibleText(node) {
-  if (node.tag === 'details' && !node.open) return textOf(node.children.find(child => child.tag === 'summary'))
-  return (node.text || '') + (node.children || []).map(visibleText).join('')
-}
-
 test('管理员可区分验证结果和使用状态，验证通过但没有当前版本时等待手动启用', async () => {
   const { app, root } = await mount(true)
   try {
@@ -34,7 +29,7 @@ test('管理员可区分验证结果和使用状态，验证通过但没有当�
   } finally { app.unmount() }
 })
 
-test('已停用版本显示验证结论和恢复方式，镜像、尝试编号与日志收在同一处排查详情', async () => {
+test('进度查看显示停用和不可用的当前版本，管理员页面不渲染排查信息', async () => {
   const { app, root } = await mount(true)
   try {
     const version = managedVersion({ ...catalogRows[0].version, status: 'OFFLINE' }, 'OFFLINE', ['restore'])
@@ -53,29 +48,26 @@ test('已停用版本显示验证结论和恢复方式，镜像、尝试编号�
     button(root, '版本状态').onClick()
     await flush()
     const details = nodes(root).find(node => node.tag === 'section')
-    assert.match(visibleText(details), /通过运行验证.*识别精度需另行评估/)
-    assert.match(visibleText(details), /已停用.*恢复为当前版本/)
-    assert.doesNotMatch(visibleText(details), /sha256:|尝试 40|AVAILABLE|2026-10-25|raw worker log/)
-    const technical = nodes(details).filter(node => node.tag === 'details')
-    assert.equal(technical.length, 1)
-    assert.match(textOf(technical[0]), /查看排查信息.*sha256:verified-image.*package-hash.*尝试 40.*AVAILABLE.*2026-10-25.*raw worker log/s)
+    assert.match(textOf(details), /通过运行验证.*识别精度需另行评估/)
+    assert.match(textOf(details), /已停用.*恢复为当前版本/)
+    assert.doesNotMatch(textOf(details), /排查信息|sha256:|package-hash|尝试 40|AVAILABLE|2026-10-25|raw worker log/)
+    assert.equal(nodes(details).some(node => node.tag === 'details' || node.tag === 'pre'), false)
 
     button(root, '查看进度').onClick()
     await flush()
-    assert.match(visibleText(details), /版本 v2.*当前版本，暂时无法接收新任务/)
+    assert.match(textOf(details), /版本 v2.*当前版本，暂时无法接收新任务/)
     assert.doesNotMatch(textOf(details), /v1|sha256:verified-image|恢复为当前版本|新任务将使用/)
   } finally { app.unmount() }
 })
 
-test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可再次排队', async () => {
+test('管理员查看中文版的验证失败原因，重试失败后可再次排队', async () => {
   const { app, root } = await mount(true)
   try {
     button(root, '版本状态').onClick()
     await flush()
     const overview = nodes(root).find(node => node.tag === 'section')
-    assert.match(visibleText(overview), /运行检查失败.*验证超时.*可点“重新验证”再次检查原模型包/)
-    assert.doesNotMatch(visibleText(overview), /private stack|TIMEOUT/)
-    assert.match(textOf(overview), /TIMEOUT.*private stack/)
+    assert.match(textOf(overview), /运行检查失败.*验证超时.*可点“重新验证”再次检查原模型包/)
+    assert.doesNotMatch(textOf(overview), /排查信息|private stack|TIMEOUT/)
     runtime.retry = async () => { throw new Error('暂时无法排队') }
     button(root, '重新验证').onClick()
     await flush()
@@ -102,6 +94,27 @@ test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可�
     assert.ok(textOf(root).includes('正在准备运行环境'))
     assert.equal(button(root, '重新验证'), undefined)
     assert.equal(nodes(root).some(node => node.loading === true), false)
+  } finally { app.unmount() }
+})
+
+test('未知验证失败显示中文下一步，确认前仍禁止重新验证', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const readVersions = runtime.versions
+    runtime.versions = async url => {
+      const result = await readVersions(url)
+      if (url.endsWith('/diagnostics')) {
+        result.attempts[0].finished_at = null
+        result.attempts[0].failure = { code: 'FUTURE_ERROR', message: 'English traceback: internal/path.py; 模型加载失败 raw config' }
+      }
+      return result
+    }
+    button(root, '版本状态').onClick()
+    await flush()
+    const overview = nodes(root).find(node => node.tag === 'section')
+    assert.match(textOf(overview), /暂时无法确认失败原因.*请点“刷新状态”确认/)
+    assert.doesNotMatch(textOf(overview), /FUTURE_ERROR|traceback|internal\/path|raw config|排查信息/)
+    assert.equal(button(root, '重新验证'), undefined)
   } finally { app.unmount() }
 })
 
