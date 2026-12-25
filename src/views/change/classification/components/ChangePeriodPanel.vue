@@ -54,7 +54,7 @@ const statusMessage = computed(() => {
   if (props.selectedImage === null) return '请选择本期影像。'
   if (!props.modelSelected) return '请选择两期共用的识别模型。'
   if (props.queryPaused && (props.state.kind === 'queued' || props.state.kind === 'processing')) {
-    return '这期的进度暂时查不到。请到下方点“继续查询”核对任务状态。'
+    return '这期的进度暂时查不到。请到下方点“立即查询”核对任务状态。'
   }
   switch (props.state.kind) {
   case 'empty':

@@ -17,8 +17,8 @@ import type {
   IdentificationClassDefinition,
   ResultSourceSnapshot,
 } from '@/types/identification/results'
-import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
-import { changeProcessingPhases, describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from './changeProgress'
+import { getPublicErrorMessage, getRequestError, isRecord } from '@/utils/http/apiError'
+import { describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from './changeProgress'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -43,17 +43,21 @@ export type ChangePeriodState =
   | ({ kind: 'area-failed'; reason: string } & MatchedResult)
   | ({ kind: 'ready'; classAreaM2: number[] } & MatchedResult)
 
+type ChangeProgress = {
+  phase: string
+  updatedAt?: string
+  periods?: ChangePeriodFeedback
+}
+
 export type ChangeMatrixState =
   | { kind: 'idle' }
   | { kind: 'calculating'; requestId: string }
   | {
-    kind: 'confirming'
+    kind: 'confirming' | 'query-paused'
     requestId: string
-    phase: string
-    reason: string
-    periods?: ChangePeriodFeedback
+    reason?: string
+    progress?: ChangeProgress
   }
-  | { kind: 'query-paused'; requestId: string; reason: string }
   | { kind: 'rejected' | 'deleted'; requestId: string; reason: string; errorCode: string | null }
   | {
     kind: 'failed'
@@ -119,6 +123,7 @@ export interface ChangeSessionView {
   beforeFacts: PeriodFacts
   afterFacts: PeriodFacts
   change: ChangeMatrixState
+  queryingChange: boolean
   canDetectChange: boolean
   sameImageSelected: boolean
   lastSuccessfulReport: ChangeReportReference | null
@@ -157,22 +162,25 @@ type ActiveJob = ChangeInputs & {
   requestId: string
   revision: number
   queryFailures: number
-  polling: boolean
+  submitting: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
-  lastKnownProgress?: string
+  progress?: ChangeProgress
   resubmission?: { send: SendSubmission; versionId: number }
 }
 
 type StoredJob = ChangeInputs & {
   requestId: string
   pauseReason?: string
+  progress?: ChangeProgress
+  // 旧会话只保留文字，其中的时间是浏览器收到回复的时刻。
   lastKnownProgress?: string
 }
 
 const POLL_INTERVAL_MS = 2000
-const MAX_QUERY_RETRIES = 3
-const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“继续查询”，不用重新提交。'
-const UNCONFIRMED_SUBMISSION = '暂时无法确认检测任务是否已提交。原任务编号已保留，请点“继续查询”，不要重新提交。请保留本页。'
+const MAX_UNCONFIRMED_QUERY_RETRIES = 3
+const MAX_QUERY_INTERVAL_MS = 30000
+const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“立即查询”，不用重新提交。'
+const UNCONFIRMED_SUBMISSION = '暂时无法确认检测任务是否已提交。原任务编号已保留，请点“立即查询”，不要重新提交。请保留本页。'
 const RETRY_AREA = '请点“重试面积统计”，无需重新检测。'
 const AREA_UNAVAILABLE = `暂时无法显示这期的面积。${RETRY_AREA}`
 const INVALID_CHANGE_AREA = '系统算出的变化面积有误，无法生成面积统计。请联系开发人员。'
@@ -256,6 +264,7 @@ function isStoredJob(value: unknown): value is StoredJob {
   return typeof job.requestId === 'string'
     && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
     && (job.lastKnownProgress === undefined || typeof job.lastKnownProgress === 'string')
+    && (job.progress === undefined || isStoredProgress(job.progress))
     && typeof job.modelId === 'number'
     && typeof job.beforeImage === 'object'
     && job.beforeImage !== null
@@ -265,6 +274,17 @@ function isStoredJob(value: unknown): value is StoredJob {
     && typeof job.afterImage.id === 'number'
 }
 
+function isStoredProgress(value: unknown): value is ChangeProgress {
+  if (!isRecord(value) || typeof value.phase !== 'string'
+    || (value.updatedAt !== undefined && typeof value.updatedAt !== 'string')) return false
+  const { periods } = value
+  return periods === undefined || (isRecord(periods) && [periods.before, periods.after].every(period => (
+    isRecord(period) && typeof period.status === 'string' && typeof period.failed === 'boolean'
+      && (period.source === undefined || typeof period.source === 'string')
+      && (period.reason === undefined || typeof period.reason === 'string')
+  )))
+}
+
 export function createChangeSession(
   api: ChangeSessionApi,
   options: ChangeSessionOptions = {},
@@ -272,6 +292,7 @@ export function createChangeSession(
   const selectedModelId = shallowRef<number | null>(null)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
   const verification = shallowRef<ChangeSessionView['verification']>('idle')
+  const activeQuery = shallowRef<{ job: ActiveJob } | null>(null)
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
   const slots: Record<ChangePeriod, PeriodSlot> = {
     before: createSlot(),
@@ -306,6 +327,7 @@ export function createChangeSession(
     beforeFacts: slots.before.facts.value,
     afterFacts: slots.after.facts.value,
     change: change.value,
+    queryingChange: activeQuery.value !== null && activeQuery.value.job === activeJob,
     canDetectChange: api.modelCatalog().status === 'ready' && selectedModel.value !== undefined
       && currentInputs() !== null && !sameImageSelected.value
       && change.value.kind !== 'calculating' && change.value.kind !== 'confirming'
@@ -325,6 +347,11 @@ export function createChangeSession(
 
   function current(job: ActiveJob): boolean {
     return !destroyed && activeJob === job && job.revision === revision
+  }
+
+  function canPoll(job: ActiveJob): boolean {
+    const { kind } = change.value
+    return current(job) && (kind === 'calculating' || kind === 'confirming' || kind === 'query-paused')
   }
 
   function cancelPoll(): void {
@@ -347,7 +374,7 @@ export function createChangeSession(
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
       pauseReason,
-      lastKnownProgress: job.lastKnownProgress,
+      progress: job.progress,
     }
     storage.setItem(storageKey, JSON.stringify(stored))
   }
@@ -367,7 +394,7 @@ export function createChangeSession(
 
   function pauseQuery(job: ActiveJob, reason: string): void {
     cancelPoll()
-    change.value = { kind: 'query-paused', requestId: job.requestId, reason }
+    change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress }
     persist(job, reason)
   }
 
@@ -475,6 +502,7 @@ export function createChangeSession(
     },
   ): void {
     if (!current(job)) return
+    job.submitting = false
     const failureReason = failure.reasonCode === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.reason
     cancelPoll()
     removeStoredJob()
@@ -605,17 +633,30 @@ export function createChangeSession(
     }
     job.resubmission = undefined
     if (response.status === 'PROCESSING') {
+      const previousUpdate = job.progress?.updatedAt
+      if (previousUpdate !== undefined && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate)) {
+        schedulePoll(job)
+        return
+      }
+      const checking = response.checking === true
+      const previousPeriods = job.progress?.periods
       const periods = acceptPeriodFeedback(job, response.periods)
-      updatePeriodProgress('before', response.periods.before, job, periods.before)
-      updatePeriodProgress('after', response.periods.after, job, periods.after)
-      const reason = changeProcessingPhases.get(response.phase)?.message ?? '变化分析正在后台处理…'
-      job.lastKnownProgress = `上次更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}，${reason}`
+      for (const period of ['before', 'after'] as const) {
+        const snapshot = response.periods[period]
+        if (checking && previousPeriods !== undefined && snapshot.task_status === undefined
+          && snapshot.status !== 'SUCCEEDED') {
+          periods[period] = { ...previousPeriods[period], source: periods[period].source }
+        } else {
+          updatePeriodProgress(period, snapshot, job, periods[period])
+        }
+      }
+      job.submitting = false
+      job.progress = { phase: response.phase, updatedAt: response.heartbeat_at, periods }
       change.value = {
         kind: 'confirming',
         requestId: job.requestId,
-        phase: response.phase,
-        reason,
-        periods,
+        reason: checking ? '正在核对任务状态。' : undefined,
+        progress: job.progress,
       }
       persist(job)
       schedulePoll(job)
@@ -637,6 +678,7 @@ export function createChangeSession(
       return
     }
 
+    job.submitting = false
     cancelPoll()
     removeStoredJob()
     const result = response as ChangeResultDetail
@@ -668,71 +710,70 @@ export function createChangeSession(
   }
 
   async function poll(job: ActiveJob): Promise<void> {
-    if (!current(job) || job.polling) return
-    job.polling = true
+    if (!canPoll(job) || activeQuery.value?.job === job) return
+    const query = { job }
+    activeQuery.value = query
     try {
       const response = await api.getChangeResult(job.requestId)
-      if (!current(job)) return
+      if (!canPoll(job)) return
       job.queryFailures = 0
       await acceptResponse(response, job)
     } catch (error) {
-      if (!current(job)) return
+      if (!canPoll(job)) return
       const failure = getChangeResultFailure(error, '暂时无法查询检测进度')
       if (failure.notified) return
       if (failure.errorCode === 'CHANGE_RESULT_DELETED' || failure.notAccepted) {
-        if (failure.requestId !== job.requestId) {
+        if (failure.notAccepted && job.submitting) return
+        if (failure.requestId !== job.requestId || (failure.notAccepted && job.progress !== undefined)) {
           pauseQuery(job, MISMATCHED_RESPONSE)
           return
         }
         // 补交结果未知时，同一个编号要能立即再次查询。
-        job.polling = false
+        activeQuery.value = null
         await handleSubmissionRejection(job, failure)
         return
       }
       if (failure.taskFailed) {
-        if (failure.requestId === undefined || failure.requestId === job.requestId) failJob(job, failure)
+        if (failure.requestId === job.requestId) failJob(job, failure)
         else pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
-      const known = job.lastKnownProgress
+      if (job.submitting) return
+      const accepted = job.progress !== undefined
       const cause = failure.kind === 'timeout' ? '查询超时。'
         : ['server', 'session-expired'].includes(failure.kind) ? `${failure.reason.replace(/[。！]$/, '')}。` : ''
       const disconnected = failure.kind === 'network'
       job.queryFailures += 1
-      const missingWhileUnconfirmed = known === undefined && failure.status === 404
-      if ((failure.queryRetryable || missingWhileUnconfirmed) && job.queryFailures <= MAX_QUERY_RETRIES) {
-        const delay = POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1)
-        const missing = missingWhileUnconfirmed ? '暂未查到任务，' : ''
-        const reason = known === undefined
-          ? `${missing}提交结果尚未确认，原任务编号已保留。请保留本页，勿重复提交。`
-          : `任务已提交，暂时查不到最新进度。${known}`
-        const connection = disconnected ? '请检查网络，' : ''
+      const missing = failure.status === 404 ? '暂未查到任务，' : ''
+      if ((failure.queryRetryable || missing !== '')
+        && (accepted || job.queryFailures <= MAX_UNCONFIRMED_QUERY_RETRIES)) {
+        const delay = Math.min(MAX_QUERY_INTERVAL_MS, POLL_INTERVAL_MS * 2 ** (job.queryFailures - 1))
+        const reason = accepted
+          ? '暂时无法获取最新进度，正在核对任务状态。'
+          : `${missing}提交结果尚未确认，原任务编号已保留。请保留本页，勿重复提交。`
+        const connection = disconnected ? '请检查网络。' : ''
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
-          phase: 'RECONNECTING',
           reason: `${cause}${reason}${connection}系统将在 ${delay / 1000} 秒后自动查询。`,
+          progress: job.progress,
         }
         schedulePoll(job, delay)
         return
       }
       let reason: string
       if (failure.status === 404) {
-        reason = known === undefined
-          ? '暂未查到任务，提交结果尚未确认。自动查询已暂停，原任务编号已保留。请点“继续查询”，不要重新提交。'
-          : `任务已提交，暂时查不到记录。自动查询已暂停，请点“继续查询”，无需重新提交。${known}`
-      } else if (known === undefined) {
-        reason = disconnected
-          ? '网络已断开，提交结果尚未确认，自动查询已暂停。原任务编号已保留，网络恢复后请点“继续查询”，不要重新提交。'
-          : '提交结果尚未确认，自动查询已暂停。原任务编号已保留，请点“继续查询”，不要重新提交。'
+        reason = '暂未查到任务，提交结果尚未确认。自动查询已暂停，原任务编号已保留。请点“立即查询”，不要重新提交。'
+      } else if (accepted) {
+        reason = '任务已提交，进度查询已暂停。请点“立即查询”，无需重新提交。'
       } else {
         reason = disconnected
-          ? `任务已提交，网络中断，进度查询已暂停。网络恢复后请点“继续查询”，无需重新提交。${known}`
-          : `任务已提交，进度查询已暂停。请点“继续查询”，无需重新提交。${known}`
+          ? '网络已断开，提交结果尚未确认，自动查询已暂停。原任务编号已保留，网络恢复后请点“立即查询”，不要重新提交。'
+          : '提交结果尚未确认，自动查询已暂停。原任务编号已保留，请点“立即查询”，不要重新提交。'
       }
-      pauseQuery(job, known === undefined ? `${cause}${reason}请保留本页。` : `${cause}${reason}`)
+      pauseQuery(job, accepted ? `${cause}${reason}` : `${cause}${reason}请保留本页。`)
     } finally {
-      job.polling = false
+      if (activeQuery.value === query) activeQuery.value = null
     }
   }
 
@@ -823,7 +864,7 @@ export function createChangeSession(
       requestId: globalThis.crypto.randomUUID(),
       revision,
       queryFailures: 0,
-      polling: false,
+      submitting: false,
       periodSources: {},
     }
     activeJob = job
@@ -840,7 +881,7 @@ export function createChangeSession(
       modelId: inputs.modelId,
     }
     change.value = { kind: 'calculating', requestId: job.requestId }
-    persist(job, UNCONFIRMED_SUBMISSION)
+    persist(job)
     return job
   }
 
@@ -884,18 +925,22 @@ export function createChangeSession(
   }
 
   async function submit(job: ActiveJob, send: SendSubmission): Promise<void> {
+    job.submitting = true
     try {
       const response = await send()
+      if (!current(job) || !job.submitting) return
       await acceptResponse(response, job)
+      job.submitting = false
     } catch (error) {
-      if (!current(job)) return
+      if (!current(job) || !job.submitting) return
+      job.submitting = false
       const failure = getChangeResultFailure(error, '暂时无法提交检测。请检查所选影像和模型后再试。')
       if (failure.notified) return
       if (failure.kind === 'cancelled') {
         pauseQuery(job, UNCONFIRMED_SUBMISSION)
         return
       }
-      const needsRequestId = failure.notAccepted || failure.errorCode === 'CHANGE_RESULT_DELETED'
+      const needsRequestId = failure.taskFailed || failure.notAccepted || failure.errorCode === 'CHANGE_RESULT_DELETED'
       if ((needsRequestId || failure.requestId !== undefined) && failure.requestId !== job.requestId) {
         pauseQuery(job, MISMATCHED_RESPONSE)
         return
@@ -906,7 +951,6 @@ export function createChangeSession(
         change.value = {
           kind: 'confirming',
           requestId: job.requestId,
-          phase: 'CONFIRMING_SUBMISSION',
           reason: `${cause}正在核对检测任务是否已提交。原任务编号已保留，请暂时留在本页，勿重复提交。`,
         }
         await poll(job)
@@ -921,18 +965,18 @@ export function createChangeSession(
   }
 
   async function refreshChange(): Promise<void> {
-    if (change.value.kind !== 'confirming' && change.value.kind !== 'query-paused') return
     const job = activeJob
-    if (job === null || !current(job) || job.polling) return
+    if (job === null || !canPoll(job) || activeQuery.value?.job === job) return
     cancelPoll()
     if (change.value.kind === 'query-paused') {
       job.queryFailures = 0
       change.value = {
         kind: 'confirming',
         requestId: job.requestId,
-        phase: 'QUERYING',
-        reason: job.lastKnownProgress === undefined ? '正在查询变化分析结果，请暂时留在本页。' : '正在查询变化分析结果…',
+        reason: job.progress === undefined ? '正在查询变化分析结果，请暂时留在本页。' : '正在核对任务状态。',
+        progress: job.progress,
       }
+      persist(job)
     }
     await poll(job)
   }
@@ -976,22 +1020,26 @@ export function createChangeSession(
       modelId: value.modelId,
       beforeImage: value.beforeImage,
       afterImage: value.afterImage,
-      lastKnownProgress: value.lastKnownProgress,
+      progress: value.progress ?? (value.lastKnownProgress === undefined ? undefined : { phase: 'PROCESSING' }),
       revision,
       queryFailures: 0,
-      polling: false,
-      periodSources: {},
+      submitting: false,
+      periodSources: {
+        before: value.progress?.periods?.before.source,
+        after: value.progress?.periods?.after.source,
+      },
     }
     activeJob = job
     if (value.pauseReason !== undefined) {
-      change.value = { kind: 'query-paused', requestId: job.requestId, reason: value.pauseReason }
+      const reason = value.pauseReason.replaceAll('“继续查询”', '“立即查询”')
+      change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress }
       return
     }
     change.value = {
       kind: 'confirming',
       requestId: value.requestId,
-      phase: 'RESTORING',
-      reason: '正在恢复上次未完成的变化分析…',
+      reason: '正在核对上次未完成的变化分析。',
+      progress: job.progress,
     }
     schedulePoll(job)
   }

@@ -35,6 +35,7 @@ axios.defaults.adapter = async config => {
         data = await runtime.retry(url, payload)
       } else if (method === 'get' && /^\/change-results\/[0-9a-f-]+$/.test(url)) {
         data = await runtime.query(url)
+        if (data.status === 'PROCESSING') status = 202
       } else {
         throw new Error(`Unexpected ${method}: ${url}`)
       }
@@ -375,6 +376,53 @@ function matrixProgress(root) {
   return nodes(progress).map(node => node.text?.trim()).filter(text => text && text !== 'v-if').join(' ')
 }
 
+test('服务器正在核对时保留最近可信进度和时间，立即查询只读取原编号', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  const updatedAt = '2026-09-10T00:00:01Z'
+  const snapshot = () => ({
+    ...processingChange(submitted, 'ENSURING_AFTER', {
+      before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'before-identity' },
+      after: { status: 'PROCESSING', task_status: 'RUNNING', execution_stage: 'INFERENCING' },
+    }),
+    heartbeat_at: updatedAt,
+  })
+  const context = await mount(async payload => {
+    submitted = payload
+    return snapshot()
+  }, { query: async () => ({
+    ...snapshot(),
+    checking: true,
+    periods: { before: { status: 'PENDING' }, after: { status: 'PROCESSING' } },
+  }) })
+  try {
+    await context.detect()
+    t.mock.timers.tick(2000)
+    await flush()
+
+    const progress = matrixProgress(context.root)
+    assert.match(progress, /正在核对任务状态/)
+    assert.match(progress, /变化前\s+分类结果已就绪/)
+    assert.match(progress, /变化后\s+正在分类/)
+    assert.equal(nodes(context.root).find(node => node.tag === 'time')?.datetime, updatedAt)
+    assert.equal(context.detectButton().disabled, true)
+    assert.doesNotMatch(context.detectButton().children.map(node => node.text).join(''), /重试任务/)
+    assert.deepEqual(runtime.messages, [])
+
+    runtime.query = async () => completedChange(submitted, 5000)
+    const queryButton = nodes(context.root).find(node => node.tag === 'el-button'
+      && nodes(node).some(child => child.text?.trim() === '立即查询'))
+    assert.ok(queryButton)
+    queryButton.onClick()
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['GET', `/change-results/${submitted.request_id}`],
+      ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+  } finally { context.app.unmount() }
+})
+
 test('仅用旧响应可确认的事实分别显示两期进度', async () => {
   const context = await mount(async payload => processingChange(payload, 'ENSURING_AFTER', {
     before: { status: 'SUCCEEDED', result_id: 'before', identity_sha256: 'before-identity' },
@@ -665,8 +713,8 @@ test('刷新后按原编号恢复，两期可独立展示不同的作业执行�
     }),
   })
   try {
-    assert.match(matrixProgress(restored.root), /正在恢复上次未完成的变化分析/)
-    assert.doesNotMatch(matrixProgress(restored.root), /排队中，轮到后会自动开始|正在分类/)
+    assert.match(matrixProgress(restored.root), /正在核对上次未完成的变化分析/)
+    assert.match(matrixProgress(restored.root), /排队中，轮到后会自动开始/)
     t.mock.timers.tick(1999)
     await flush()
     assert.equal(runtime.requests.length, 0)
@@ -867,7 +915,41 @@ test('检测提交明确被拒绝时只在原操作旁提示一次并保留两�
   } finally { context.app.unmount() }
 })
 
-test('提交超时立即按原编号确认，持续 404 达到自动查询上限后可继续查询', async t => {
+test('提交回执未到时可以立即查询，迟到的提交回执不覆盖查询结果', async () => {
+  const submission = Promise.withResolvers()
+  const query = Promise.withResolvers()
+  let submitted
+  const context = await mount(payload => {
+    submitted = payload
+    return submission.promise
+  }, { query: async () => query.promise })
+  try {
+    await context.detect()
+    const queryButton = () => nodes(context.root).find(node => node.tag === 'el-button'
+      && nodes(node).some(child => child.text?.trim() === '立即查询'))
+    assert.ok(queryButton())
+    queryButton().onClick()
+    await flush()
+    assert.equal(queryButton().loading, true)
+    queryButton().onClick()
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['GET', `/change-results/${submitted.request_id}`],
+    ])
+
+    query.resolve(completedChange(submitted, 5000))
+    await flush()
+    assert.match(matrixProgress(context.root), /变化分析已完成/)
+    submission.resolve(processingChange(submitted, 'PREPARING', {
+      before: { status: 'PENDING' }, after: { status: 'PENDING' },
+    }))
+    await flush()
+    assert.match(matrixProgress(context.root), /变化分析已完成/)
+    assert.equal(runtime.requests.length, 2)
+  } finally { context.app.unmount() }
+})
+
+test('提交超时立即按原编号确认，持续 404 达到自动查询上限后可立即查询', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const confirmation = Promise.withResolvers()
   let submitted
@@ -894,7 +976,7 @@ test('提交超时立即按原编号确认，持续 404 达到自动查询上限
       t.mock.timers.tick(delay)
       await flush()
     }
-    assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*继续查询.*不要重新提交.*请保留本页/)
+    assert.match(text(status()), /暂未查到任务.*原任务编号已保留.*立即查询.*不要重新提交.*请保留本页/)
     assert.notEqual(status().loading, true)
     const periods = nodes(context.root).filter(node => node.class === 'status-card')
     assert.deepEqual(periods.map(card => card.loading), [false, false])
@@ -903,11 +985,11 @@ test('提交超时立即按原编号确认，持续 404 达到自动查询上限
 
     runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
-    assert.match(text(status()), /暂未查到任务.*继续查询/)
+    assert.match(text(status()), /暂未查到任务.*立即查询/)
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
     modelSelect['onUpdate:modelValue'](10)
     await flush()
-    assert.match(text(status()), /暂未查到任务.*继续查询/)
+    assert.match(text(status()), /暂未查到任务.*立即查询/)
     assert.equal(context.detectButton().disabled, true)
 
     t.mock.timers.tick(60_000)
@@ -916,7 +998,7 @@ test('提交超时立即按原编号确认，持续 404 达到自动查询上限
     assert.deepEqual(requests(), previousRequests)
 
     runtime.query = async () => completedChange(submitted, 5000)
-    const continueButton = nodes(context.root).find(node => node.tag === 'el-button' && text(node).trim() === '继续查询')
+    const continueButton = nodes(context.root).find(node => node.tag === 'el-button' && text(node).trim() === '立即查询')
     continueButton.onClick()
     await flush()
     assert.deepEqual(requests(), [...previousRequests, ['GET', requestUrl]])
@@ -974,7 +1056,7 @@ test('旧编号已删除时停止查询，员工重新检测才用新编号提�
     const status = nodes(context.root).find(node => node.class === 'matrix-status')
     assert.match(text(status), /结果已删除.*所选影像和模型仍保留/)
     assert.match(text(context.detectButton()), /重新检测/)
-    assert.ok(!nodes(context.root).some(node => node.tag === 'el-button' && text(node).trim() === '继续查询'))
+    assert.ok(!nodes(context.root).some(node => node.tag === 'el-button' && text(node).trim() === '立即查询'))
     assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
     assert.deepEqual(runtime.messages, [])
 

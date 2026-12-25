@@ -477,26 +477,29 @@ test('提交超时后首次查不到，自动查询同一个编号可找回已�
   assert.equal(context.calls.create.length, 1)
 })
 
-test('常规轮询遇到 404 后刷新仍保持暂停，主动继续查询才查原任务', async () => {
+test('已受理任务暂时查不到时，刷新保留进度并继续查询原编号', async () => {
   const first = setup({ getImpl: async () => { throw queryHttpError(404) } })
   await selectInputs(first.session)
   await first.session.detectChange()
   const requestId = first.calls.create[0].request_id
   await first.scheduler.runNext()
-  const paused = first.session.view.value.change
-  assert.equal(paused.kind, 'query-paused')
-  assert.match(paused.reason, /任务已提交，暂时查不到记录.*继续查询.*无需重新提交/)
+  const checking = first.session.view.value.change
+  assert.equal(checking.kind, 'confirming')
+  assert.match(checking.reason, /正在核对任务状态/)
   assert.deepEqual(first.calls.get, [requestId])
-  assert.equal(first.scheduler.tasks.size, 0)
+  assert.equal(first.scheduler.tasks.size, 1)
   first.session.destroy()
 
   const restored = setup({ storage: first.storage })
   assert.equal(restored.session.view.value.selectedModelId, 10)
   assert.equal(restored.session.view.value.beforeImage.id, 1)
   assert.equal(restored.session.view.value.afterImage.id, 2)
-  assert.deepEqual(restored.session.view.value.change, paused)
+  const progress = restored.session.view.value.change.progress
+  assert.equal(progress.phase, checking.progress.phase)
+  assert.equal(progress.updatedAt, checking.progress.updatedAt)
+  assert.equal(progress.periods.before.status, checking.progress.periods.before.status)
   assert.deepEqual(restored.calls.get, [])
-  assert.equal(restored.scheduler.tasks.size, 0)
+  assert.equal(restored.scheduler.tasks.size, 1)
 
   await restored.session.refreshChange()
   assert.deepEqual(restored.calls.get, [requestId])
@@ -721,9 +724,12 @@ for (const error of [
   })
 }
 
-test('持续查询失败按退避重试三次后暂停，继续查询使用原任务且不重复提交', async () => {
+test('已受理任务连续查询异常时保留进度并逐步延长查询间隔，仍可立即查询', async () => {
   let unavailable = true
   const context = setup({
+    createImpl: async payload => processingChange(payload.request_id, {
+      phase: 'ENSURING_AFTER', before: 'SUCCEEDED', after: 'PROCESSING',
+    }),
     getImpl: async requestId => {
       if (unavailable) throw queryHttpError(500)
       return succeededChange(requestId)
@@ -732,23 +738,26 @@ test('持续查询失败按退避重试三次后暂停，继续查询使用原�
   await selectInputs(context.session)
   await context.session.detectChange()
   const requestId = context.calls.create[0].request_id
-  for (let attempt = 0; attempt < 4; attempt += 1) await context.scheduler.runNext()
+  const originalProgress = context.session.view.value.change.progress
+  for (let attempt = 0; attempt < 6; attempt += 1) await context.scheduler.runNext()
 
-  assert.equal(context.session.view.value.change.kind, 'query-paused')
-  assert.match(context.session.view.value.change.reason, /任务已提交，进度查询已暂停.*继续查询.*无需重新提交/)
+  assert.equal(context.session.view.value.change.kind, 'confirming')
+  assert.match(context.session.view.value.change.reason, /正在核对任务状态/)
+  assert.equal(originalProgress.phase, 'ENSURING_AFTER')
+  assert.equal(originalProgress.updatedAt, '2026-09-10T00:00:01Z')
+  assert.equal(originalProgress.periods.before.status, '分类结果已就绪')
+  assert.deepEqual(context.session.view.value.change.progress, originalProgress)
   assert.equal(context.session.view.value.canDetectChange, false)
   await context.session.detectChange()
   assert.equal(context.calls.create.length, 1)
-  assert.deepEqual(context.scheduler.delays, [2000, 2000, 4000, 8000])
-  assert.equal(context.scheduler.tasks.size, 0)
+  assert.deepEqual(context.scheduler.delays, [2000, 2000, 4000, 8000, 16000, 30000, 30000])
+  assert.equal(context.scheduler.tasks.size, 1)
   assert.equal(JSON.parse(context.storage.getItem('change-analysis:7')).requestId, requestId)
-  await context.session.refreshChange()
-  assert.equal(context.session.view.value.change.kind, 'confirming')
-  assert.equal(context.scheduler.delays.at(-1), 2000)
   unavailable = false
-  await context.scheduler.runNext()
+  await context.session.refreshChange()
   assert.equal(context.session.view.value.change.kind, 'ready')
-  assert.deepEqual(context.calls.get, Array(6).fill(requestId))
+  assert.equal(context.scheduler.tasks.size, 0)
+  assert.deepEqual(context.calls.get, Array(7).fill(requestId))
   assert.equal(context.calls.create.length, 1)
   assert.equal(context.calls.retry.length, 0)
 })
@@ -770,10 +779,36 @@ test('成功查到处理中状态后重置连续查询失败次数', async () =>
   assert.deepEqual(context.scheduler.delays, [2000, 2000, 4000, 2000, 2000])
 })
 
+test('提交回执包含较新进度时，较早的查询回复不会回退阶段或更新时间', async () => {
+  const submission = Promise.withResolvers()
+  const query = Promise.withResolvers()
+  const context = setup({ createImpl: () => submission.promise, getImpl: () => query.promise })
+  await selectInputs(context.session)
+  const submitting = context.session.detectChange()
+  const requestId = context.calls.create[0].request_id
+  const querying = context.session.refreshChange()
+
+  submission.resolve({
+    ...processingChange(requestId, { phase: 'ENSURING_AFTER', before: 'SUCCEEDED', after: 'PROCESSING' }),
+    heartbeat_at: '2026-09-10T00:00:10Z',
+  })
+  await submitting
+  query.resolve(processingChange(requestId, { phase: 'ENSURING_BEFORE', before: 'PROCESSING' }))
+  await querying
+
+  const progress = context.session.view.value.change.progress
+  assert.equal(progress.phase, 'ENSURING_AFTER')
+  assert.equal(progress.updatedAt, '2026-09-10T00:00:10Z')
+  assert.equal(context.session.view.value.before.kind, 'prepared')
+  assert.equal(context.scheduler.tasks.size, 1)
+})
+
 test('任务明确失败即使使用 HTTP 500 也不作为临时查询错误重试', async () => {
-  const failure = backendFailure()
-  failure.response.status = 500
-  const context = setup({ getImpl: async () => { throw failure } })
+  const context = setup({ getImpl: async requestId => {
+    const failure = backendFailure({ requestId })
+    failure.response.status = 500
+    throw failure
+  } })
   await selectInputs(context.session)
   await context.session.detectChange()
   await context.scheduler.runNext()
@@ -832,7 +867,7 @@ for (const error of [queryHttpError(401), queryHttpError(403), queryHttpError(42
   })
 }
 
-test('查询中点击继续查询不会并发请求或让迟到响应覆盖成功结果', async () => {
+test('查询中点击立即查询不会并发请求或让迟到响应覆盖成功结果', async () => {
   const pending = Promise.withResolvers()
   const context = setup({ getImpl: async () => pending.promise })
   await selectInputs(context.session)
@@ -886,7 +921,7 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
       before: 'SUCCEEDED', after: 'PROCESSING',
     }),
     getImpl: async requestId => {
-      if (shouldFail) throw backendFailure()
+      if (shouldFail) throw backendFailure({ requestId })
       return succeededChange(requestId)
     },
   })
@@ -927,8 +962,9 @@ for (const [name, getImpl] of [
     return result
   }],
   ['失败信息属于另一个任务', async () => { throw backendFailure({ requestId: 'old-request' }) }],
+  ['失败信息未提供任务编号', async () => { throw backendFailure() }],
 ]) {
-  test(`确认查询发现${name}时暂停，保留原任务供继续查询`, async () => {
+  test(`确认查询发现${name}时暂停，保留原任务供立即查询`, async () => {
     const context = setup({
       createImpl: async () => { throw queryHttpError(504) },
       getImpl,
@@ -940,7 +976,7 @@ for (const [name, getImpl] of [
     assert.deepEqual(context.calls.get, [requestId])
     assert.equal(context.session.view.value.change.kind, 'query-paused')
     assert.equal(context.session.view.value.change.requestId, requestId)
-    assert.match(context.session.view.value.change.reason, /原任务编号已保留.*继续查询.*不用重新提交/)
+    assert.match(context.session.view.value.change.reason, /原任务编号已保留.*立即查询.*不用重新提交/)
     assert.equal(context.session.view.value.lastSuccessfulReport, null)
     assert.deepEqual(context.scheduler.delays, [])
   })
@@ -974,7 +1010,7 @@ test('处理中任务按用户写入 sessionStorage，重新创建同用户会�
 
 for (const paused of [false, true]) {
   test(`恢复${paused ? '暂停' : '运行中'}任务时，目录缺少原模型仍可查询原编号`, async () => {
-    const first = setup({ getImpl: async () => { throw queryHttpError(404) } })
+    const first = setup({ getImpl: async () => { throw queryHttpError(403) } })
     await selectInputs(first.session)
     await first.session.detectChange()
     const requestId = first.calls.create[0].request_id

@@ -7,6 +7,8 @@ const props = defineProps<{
   message: string
   periods?: ChangePeriodFeedback
   retryable?: boolean
+  notice?: string
+  updatedAt?: string
 }>()
 
 const steps = ['检查输入', '准备任务', '两期分类', '计算转移矩阵', '生成结果文件', '完成']
@@ -14,6 +16,11 @@ const activeStep = computed(() => (
   props.phase === 'SUCCEEDED' ? steps.length : changeProcessingPhases.get(props.phase)?.step ?? -1
 ))
 const failed = computed(() => props.phase === 'FAILED')
+const updatedTime = computed(() => {
+  if (typeof props.updatedAt !== 'string') return null
+  const date = new Date(props.updatedAt)
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleString('zh-CN', { hour12: false })
+})
 const periodRows = computed(() => {
   if (props.periods === undefined) return []
   return [
@@ -42,10 +49,23 @@ const periodRows = computed(() => {
     </ElSteps>
 
     <p
+      v-if="notice !== undefined"
       class="analysis-message"
       role="status"
     >
+      {{ notice }}
+    </p>
+    <p
+      class="analysis-message"
+      :role="notice === undefined ? 'status' : undefined"
+    >
       {{ message }}
+    </p>
+    <p
+      v-if="updatedTime !== null"
+      class="progress-updated"
+    >
+      上次进度更新 <time :datetime="updatedAt">{{ updatedTime }}</time>
     </p>
 
     <dl
@@ -104,6 +124,12 @@ const periodRows = computed(() => {
 .analysis-message {
   margin: 12px 0 0;
   color: #344054;
+}
+
+.progress-updated {
+  margin: 6px 0 0;
+  color: #475467;
+  font-size: 13px;
 }
 
 .period-progress-list {

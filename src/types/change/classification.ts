@@ -56,6 +56,7 @@ export interface ChangeResultReference {
   }
   started_at: string
   heartbeat_at: string
+  checking?: boolean
   completed_at: string | null
   error_code?: string
   error_message?: string

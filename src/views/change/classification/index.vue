@@ -217,6 +217,7 @@ const acceptSelection = useImageCatalogSelection(
       :state="sessionView.change"
       :unit="preferences.areaUnit"
       :can-detect="sessionView.canDetectChange"
+      :querying="sessionView.queryingChange"
       @detect="detectChange"
       @refresh="refreshChange"
     />

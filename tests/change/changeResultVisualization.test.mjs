@@ -178,7 +178,7 @@ function findButton(node, label) {
 
 for (const [resourceSource, scene, id, render] of [
   ['current', 'change', 'request-history', result => h(ChangeMatrixPanel, {
-    state: { kind: 'ready', result }, unit: 'ha', canDetect: true,
+    state: { kind: 'ready', result }, unit: 'ha', canDetect: true, querying: false,
   })],
   ['history', 'changeHistory', 41, result => h(HistoryDetail, {
     result: { ...result, model_available: true }, unit: 'ha',

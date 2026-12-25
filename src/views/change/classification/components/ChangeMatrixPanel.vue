@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/types/common'
+import { changeProcessingPhases } from '../changeProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
@@ -10,6 +11,7 @@ const props = defineProps<{
   state: ChangeMatrixState
   unit: AreaUnit
   canDetect: boolean
+  querying: boolean
 }>()
 
 const emit = defineEmits<{
@@ -17,12 +19,8 @@ const emit = defineEmits<{
   refresh: []
 }>()
 
-const isConfirmingSubmission = computed(() => (
-  props.state.kind === 'confirming' && props.state.phase === 'CONFIRMING_SUBMISSION'
-))
 const canQuery = computed(() => (
-  props.state.kind === 'query-paused'
-  || (props.state.kind === 'confirming' && !isConfirmingSubmission.value && props.state.phase !== 'QUERYING')
+  props.state.kind === 'calculating' || props.state.kind === 'confirming' || props.state.kind === 'query-paused'
 ))
 const detectLabel = computed(() => {
   if (props.state.kind === 'failed' && props.state.retryable) return '重试任务'
@@ -35,11 +33,11 @@ const progress = computed(() => {
   if (state.kind === 'calculating') {
     return { phase: 'SUBMITTING', message: '正在提交变化分析任务，请暂时留在本页。' }
   }
-  if (state.kind === 'confirming' && (state.periods !== undefined || state.phase === 'RESTORING')) {
-    const message = state.periods === undefined
-      ? state.reason
-      : `${state.reason}任务已受理，可离开本页，完成后可在“变化历史”查看结果。`
-    return { phase: state.phase, message, periods: state.periods }
+  if ((state.kind === 'confirming' || state.kind === 'query-paused') && state.progress !== undefined) {
+    const { phase, periods, updatedAt } = state.progress
+    const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
+    const message = `${phaseMessage}任务已受理，可离开本页，完成后可在“变化历史”查看结果。`
+    return { phase, message, periods, updatedAt, notice: state.reason }
   }
   if (state.kind === 'ready') {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
@@ -65,9 +63,10 @@ const progress = computed(() => {
         <el-button
           v-if="canQuery"
           plain
+          :loading="querying"
           @click="emit('refresh')"
         >
-          继续查询
+          立即查询
         </el-button>
         <el-button
           type="primary"
@@ -107,12 +106,7 @@ const progress = computed(() => {
         <strong>请选择变化前、变化后各一张影像，再选择一个共用模型。</strong>
         <p>点“开始检测”后，系统会使用已有的分类结果，自动补做缺少的分类，再统计各类地物的变化面积。</p>
       </template>
-      <template v-else-if="state.kind === 'confirming'">
-        <p role="status">
-          {{ state.reason }}
-        </p>
-      </template>
-      <template v-else-if="state.kind === 'query-paused'">
+      <template v-else-if="state.kind === 'confirming' || state.kind === 'query-paused'">
         <p role="status">
           {{ state.reason }}
         </p>
