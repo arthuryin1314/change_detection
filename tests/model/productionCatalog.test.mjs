@@ -18,7 +18,8 @@ const server = await createTestServer({
       if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) return '\0production-catalog:router'
     },
     load(id) {
-      if (id === '\0production-catalog:element-plus') return 'export const ElMessage = { error() {}, warning() {}, success() {} }'
+      if (id === '\0production-catalog:element-plus') return `export const ElMessage = { error() {}, warning() {}, success() {} }
+        export const ElMessageBox = { confirm: async () => {} }`
       if (id === '\0production-catalog:vue-router') return 'export const useRouter = () => ({ push() {} })'
       if (id === '\0production-catalog:router') return 'export default { replace: async () => {} }'
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
@@ -59,7 +60,7 @@ const version = { id: 20, version: 'v1', status: 'AVAILABLE', framework: 'PyTorc
   input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 1, memory_mb: 1024, gpu_count: 0 } }
 const landModel = {
   id: 10, model_name: '地物模型', model_type: 'land-cover', description: null, tags: [],
-  production_version_id: version.id, version, business_capabilities: ['land-cover'], updated_at: '2026-12-18',
+  production_version_id: version.id, version, availability: 'AVAILABLE', business_capabilities: ['land-cover'], updated_at: '2026-12-18',
 }
 const emptyImages = { items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }
 function catalog(items) { return { items, total: items.length, page: 1, pageSize: 100, can_manage: true } }
@@ -143,6 +144,35 @@ test('T04-06 二值检测只展示有对应业务能力的可用生产版本', a
   assert.deepEqual(models(identification), [[10, '地物模型 · v1']])
   assert.deepEqual(models(binaryPage, '请选择检测模型'), [[11, '二值模型 · v1']])
   assert.deepEqual(queries.sort(), ['binary-change', 'land-cover'])
+})
+
+test('员工三个业务入口只可选用当前可用版本，选择后展示输入条件', async t => {
+  const publicVersion = { ...version }
+  delete publicVersion.framework
+  const land = { ...landModel, version: { ...publicVersion, input_description: '单期四波段影像', input_bands: [1, 2, 3, 4] } }
+  const binary = {
+    ...land, id: 11, model_name: '二值模型', model_type: 'change-detection', business_capabilities: ['binary-change'],
+    version: { ...publicVersion, version: 'v2', input_description: '两期 RGB 影像' },
+  }
+  respond = ({ url, params }) => {
+    if (url === '/images') return emptyImages
+    assert.equal(url, '/models/list')
+    const model = params.business === 'binary-change' ? binary : land
+    return { ...catalog([model, { ...model, id: 13, availability: 'UNAVAILABLE' }]), can_manage: false }
+  }
+  const { root } = mount(t, () => h('div', [h('section', [h(Identification)]), h('section', [h(Classification)]), h('section', [h(Binary)])]))
+  await flush()
+  const [identification, classification, binaryPage] = root.children[0].children
+  assert.deepEqual(models(identification), [[10, '地物模型 · v1']])
+  assert.deepEqual(models(classification), [[10, '地物模型 · v1']])
+  assert.deepEqual(models(binaryPage, '请选择检测模型'), [[11, '二值模型 · v2']])
+  selector(identification, '请选择模型').onChange(10)
+  selector(classification, '请选择模型')['onUpdate:modelValue'](10)
+  selector(binaryPage, '请选择检测模型')['onUpdate:modelValue'](11)
+  await flush()
+  assert.match(textOf(identification), /单期四波段影像.*所需波段 1、2、3、4/)
+  assert.match(textOf(classification), /单期四波段影像.*所需波段 1、2、3、4/)
+  assert.match(textOf(binaryPage), /两期 RGB 影像.*所需波段 1、2、3/)
 })
 
 test('T04-06 两个地物页面共用完整分页，分类对比返回后仍选中第二页的逻辑模型', async t => {
@@ -233,7 +263,7 @@ test('T04-07 其他客户端切换生产版本后，缓存页面重新激活时�
   assert.deepEqual(models(root), [[10, '地物模型 · v2']])
 })
 
-test('T04-07 管理员上架、切换和下架后，业务页返回时读取对应目录', async t => {
+test('管理员启用、切换、停用和恢复后，业务页读取对应的当前版本', async t => {
   const active = shallowRef(true)
   const versions = [version, { ...version, id: 21, version: 'v2' }]
   const mutations = []
@@ -247,15 +277,20 @@ test('T04-07 管理员上架、切换和下架后，业务页返回时读取对�
         ...landModel, version: versions.find(record => record.id === production), production_version_id: production,
       }])
     }
-    if (url === '/models/10/versions') return { production_version_id: production, items: structuredClone(versions) }
+    if (url === '/models/10/versions') return { production_version_id: production, items: versions.map(record => ({
+      ...record, validation_status: 'PASSED',
+      usage_status: record.status === 'OFFLINE' ? 'OFFLINE' : record.id === production ? 'CURRENT' : 'INACTIVE',
+      allowed_actions: record.status === 'OFFLINE' ? ['restore'] : record.id === production ? ['offline'] : ['set_current', 'offline'],
+    })) }
     if (url.endsWith('/diagnostics')) return {
       version_id: 20, version: 'v1', status: 'AVAILABLE', image_digest: 'test-image', identity: {}, attempts: [],
     }
     assert.equal(method, 'post')
-    const [, id, action] = /^\/models\/10\/versions\/(\d+)\/(production|offline)$/.exec(url)
+    const [, id, action] = /^\/models\/10\/versions\/(\d+)\/(production|offline|restore)$/.exec(url)
     mutations.push([Number(id), action])
-    production = action === 'production' ? Number(id) : null
+    production = action === 'offline' ? null : Number(id)
     if (action === 'offline') versions.find(record => record.id === Number(id)).status = 'OFFLINE'
+    if (action === 'restore') versions.find(record => record.id === Number(id)).status = 'AVAILABLE'
     return { production_version_id: production }
   }
   const { root } = mount(t, () => h('div', [
@@ -283,10 +318,11 @@ test('T04-07 管理员上架、切换和下架后，业务页返回时读取对�
 
   active.value = false
   await flush()
-  await change('v1', '设为生产版本', [[10, '地物模型 · v1']])
-  await change('v2', '设为生产版本', [[10, '地物模型 · v2']])
-  await change('v2', '下线版本', [])
-  assert.deepEqual(mutations, [[20, 'production'], [21, 'production'], [21, 'offline']])
+  await change('v1', '设为当前版本', [[10, '地物模型 · v1']])
+  await change('v2', '设为当前版本', [[10, '地物模型 · v2']])
+  await change('v2', '停用版本', [])
+  await change('v2', '恢复为当前版本', [[10, '地物模型 · v2']])
+  assert.deepEqual(mutations, [[20, 'production'], [21, 'production'], [21, 'offline'], [21, 'restore']])
 })
 
 test('T04-07 返回业务页时管理操作仍在途，成功回包后重读活跃目录并拒绝写入旧响应', async t => {
@@ -303,7 +339,10 @@ test('T04-07 返回业务页时管理操作仍在途，成功回包后重读活�
       if (reads === 2) return oldRead.promise
       return catalog([{ ...landModel, version: production, production_version_id: production.id }])
     }
-    if (url === '/models/10/versions') return { production_version_id: production.id, items: [version, nextVersion] }
+    if (url === '/models/10/versions') return { production_version_id: production.id, items: [
+      { ...version, validation_status: 'PASSED', usage_status: 'CURRENT', allowed_actions: ['offline'] },
+      { ...nextVersion, validation_status: 'PASSED', usage_status: 'INACTIVE', allowed_actions: ['set_current', 'offline'] },
+    ] }
     if (url.endsWith('/diagnostics')) return { version_id: 20, version: 'v1', status: 'AVAILABLE', identity: {}, attempts: [] }
     assert.equal(method, 'post')
     assert.equal(url, '/models/10/versions/21/production')
@@ -316,7 +355,7 @@ test('T04-07 返回业务页时管理操作仍在途，成功回包后重读活�
 
   managing.value = true
   await flush()
-  button(root, '设为生产版本').onClick()
+  button(root, '设为当前版本').onClick()
   await flush()
   managing.value = false
   await flush()

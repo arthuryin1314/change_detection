@@ -60,6 +60,7 @@ declare module 'vue' {
     ImagePreviewDialog: typeof import('./src/components/image/ImagePreviewDialog.vue')['default']
     ImageSelectionTable: typeof import('./src/components/image/ImageSelectionTable.vue')['default']
     MapTools: typeof import('./src/components/map/MapTools.vue')['default']
+    ModelInputRequirements: typeof import('./src/components/model/ModelInputRequirements.vue')['default']
     PasswordHint: typeof import('./src/components/auth/PasswordHint.vue')['default']
     ResultHistoryPage: typeof import('./src/components/history/ResultHistoryPage.vue')['default']
     ResultSourceSummary: typeof import('./src/components/result/ResultSourceSummary.vue')['default']

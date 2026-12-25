@@ -3,6 +3,35 @@ import test from 'node:test'
 import { AxiosError } from 'axios'
 import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
+test('员工模型库展示用途、当前版本及输入要求，无当前版本时提供可用性提示', async () => {
+  const { app, root } = await mount()
+  try {
+    const publicVersion = { ...catalogRows[1].version }
+    delete publicVersion.framework
+    runtime.list = async () => ({ total: 2, can_manage: false, items: [
+      { ...catalogRows[0], production_version_id: null, version: null, availability: 'UNAVAILABLE' },
+      { ...catalogRows[1], version: publicVersion, availability: 'AVAILABLE' },
+    ] })
+    runtime.versions = async url => {
+      assert.equal(url, '/models/16/versions')
+      return { production_version_id: publicVersion.id, items: [publicVersion] }
+    }
+    nodes(root).find(node => node.tag === 'el-pagination').onCurrentChange(1)
+    await flush()
+    assert.match(textOf(root), /暂无当前版本/)
+    assert.match(textOf(root), /暂不可用/)
+    assert.match(textOf(root), /可用于二值变化检测/)
+    assert.match(textOf(root), /双时相 RGB GeoTIFF.*所需波段 1、2、3/)
+    assert.doesNotMatch(textOf(root), /未上传版本|运行检查|生产管理|PyTorch/)
+
+    nodes(root).filter(node => node.tag === 'el-button' && textOf(node).trim() === '版本状态')[1].onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    assert.match(textOf(dialog), /v2.*当前版本.*双时相 RGB GeoTIFF/)
+    assert.doesNotMatch(textOf(dialog), /诊断|验证状态|停用版本/)
+  } finally { app.unmount() }
+})
+
 test('删除需确认；取消不发请求，成功删除后刷新目录', async () => {
   const { app, root } = await mount(true)
   try {

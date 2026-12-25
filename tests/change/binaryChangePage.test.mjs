@@ -118,8 +118,8 @@ const detail = {
 const modelPage = {
   items: [{
     id: 12, model_name: '外部二值模型', model_type: 'change-detection',
-    production_version_id: 13, version: { id: 13, status: 'AVAILABLE', version: 'v1.3.2' },
-    business_capabilities: ['binary-change'],
+    production_version_id: 13, version: { id: 13, status: 'AVAILABLE', version: 'v1.3.2', input_description: '双时相 RGB 影像', input_bands: [1, 2, 3] },
+    availability: 'AVAILABLE', business_capabilities: ['binary-change'],
   }],
   total: 1,
   page: 1,

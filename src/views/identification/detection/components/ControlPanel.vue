@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
+import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import type { ProductionModel } from '@/types/model/productionCatalog'
 import type { ImageRecord } from '@/types/image/catalog'
 
@@ -17,6 +19,8 @@ const props = defineProps<{
   canContinueQuery: boolean
   hasResult: boolean
 }>()
+
+const selectedModel = computed(() => props.models.find(model => model.id === props.selectedModelId))
 
 const emit = defineEmits<{
   selectImage: [imageId: number | null]
@@ -78,6 +82,11 @@ function identify() {
           />
         </el-select>
       </div>
+      <ModelInputRequirements
+        v-if="selectedModel !== undefined"
+        class="identification-status"
+        :version="selectedModel.version"
+      />
       <p
         v-if="props.modelUnavailable"
         role="alert"

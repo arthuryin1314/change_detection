@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { ModelBusiness, ModelRecord, ModelVersionStatus } from '@/types/model/catalog'
-import { modelVersionStatus } from '../modelVersionStatus'
+import type { ModelBusiness, ModelRecord, ModelValidationStatus } from '@/types/model/catalog'
+import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
+import { usageStatusLabel, validationStatusLabel } from '../modelVersionStatus'
 
 defineProps<{ items: ModelRecord[]; canManage: boolean; deletingId: number | null; editDisabled: boolean }>()
 const emit = defineEmits<{ edit: [model: ModelRecord]; upload: [model: ModelRecord]; versions: [model: ModelRecord]; delete: [model: ModelRecord] }>()
@@ -14,10 +15,6 @@ function businessCapabilitiesLabel(capabilities: ModelBusiness[]): string {
   return capabilities.length === 0 ? '暂时不能用于识别或检测' : capabilities.map(item => businessLabels[item]).join('、')
 }
 
-function productionLabel(model: ModelRecord): string {
-  if (model.production_version_id === null) return '新任务暂时没有可用版本'
-  return model.business_capabilities.length === 0 ? '已指定版本，暂不能接收新任务' : '新任务使用此版本'
-}
 </script>
 
 <template>
@@ -59,13 +56,24 @@ function productionLabel(model: ModelRecord): string {
     >
       <template #default="{ row }">
         <template v-if="row.version !== null">
-          <div>{{ row.version.version }} · {{ row.version.framework }}</div>
-          <el-tag size="small">
-            {{ modelVersionStatus[row.version.status as ModelVersionStatus] }}
-          </el-tag>
-          <small>{{ productionLabel(row) }}</small>
+          <div>
+            {{ row.version.version }}<template v-if="canManage && 'framework' in row.version">
+              · {{ row.version.framework }}
+            </template>
+          </div>
+          <small v-if="canManage && 'usage_status' in row.version">
+            {{ validationStatusLabel[row.version.validation_status as ModelValidationStatus] }} · {{ usageStatusLabel(row.version) }}
+          </small>
         </template>
-        <span v-else>未上传版本</span>
+        <div v-else>
+          {{ canManage ? '未上传版本' : '暂无当前版本' }}
+        </div>
+        <el-tag
+          size="small"
+          :type="row.availability === 'AVAILABLE' ? 'success' : 'info'"
+        >
+          {{ row.availability === 'AVAILABLE' ? '新任务可用' : '暂不可用' }}
+        </el-tag>
       </template>
     </el-table-column>
     <el-table-column
@@ -73,10 +81,10 @@ function productionLabel(model: ModelRecord): string {
       min-width="180"
     >
       <template #default="{ row }">
-        <template v-if="row.version !== null">
-          <div>{{ row.version.input_description }}</div>
-          <small>{{ row.version.input_bands.length === 0 ? '模型包未声明 input_bands，无法确定所需波段' : `所需波段 ${row.version.input_bands.join('、')}` }}</small>
-        </template>
+        <ModelInputRequirements
+          v-if="row.version !== null"
+          :version="row.version"
+        />
         <span v-else>暂无版本，无法查看输入要求</span>
       </template>
     </el-table-column>

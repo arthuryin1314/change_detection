@@ -29,7 +29,7 @@ const server = await createTestServer({
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
           delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
           post: (url, data, config) => url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
-            : (url.endsWith('/production') || url.endsWith('/offline')) ? globalThis.__modelCatalogTest.manage(url)
+            : ['production', 'offline', 'restore'].includes(url.split('/').at(-1)) ? globalThis.__modelCatalogTest.manage(url)
             : globalThis.__modelCatalogTest.upload(url, data, config),
         }
       `
@@ -52,14 +52,17 @@ const { default: Page } = await server.ssrLoadModule('/src/views/model/index.vue
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const catalogRows = [
   { id: 15, model_name: '土地 A', model_type: 'land-cover', description: '土地分类', tags: ['RGB'],
-    production_version_id: 20, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [],
+    production_version_id: 20, updated_at: '2026-10-24T10:00:00Z', business_capabilities: [], availability: 'UNAVAILABLE',
     version: { id: 20, version: 'v1', status: 'AVAILABLE', framework: 'PyTorch', input_description: '单幅 RGB GeoTIFF',
-      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 }, availability: 'UNAVAILABLE' } },
   { id: 16, model_name: '变化 B', model_type: 'change-detection', description: null, tags: [],
-    production_version_id: 22, updated_at: '2026-10-24T10:00:00Z', business_capabilities: ['binary-change'],
+    production_version_id: 22, updated_at: '2026-10-24T10:00:00Z', business_capabilities: ['binary-change'], availability: 'AVAILABLE',
     version: { id: 22, version: 'v2', status: 'AVAILABLE', framework: 'PyTorch', input_description: '双时相 RGB GeoTIFF',
-      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } } },
+      input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 }, availability: 'AVAILABLE' } },
 ]
+function managedVersion(version, usage, allowedActions, validation = 'PASSED') {
+  return { ...version, usage_status: usage, allowed_actions: allowedActions, validation_status: validation }
+}
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
 async function flush() { await setImmediate(); await nextTick() }
@@ -84,8 +87,11 @@ async function mount(admin = false) {
     identity: { package_sha256: 'private-hash' },
     attempts: [{ id: 1, stage: 'FAILED', image_digest: 'private-image', logs: 'private stack',
       failure: { code: 'TIMEOUT', message: '验证超时' }, result: null, started_at: '2026-10-25', finished_at: '2026-10-25' }],
-  } : { production_version_id: 20, items: [{ ...catalogRows[0].version, status: 'VALIDATION_FAILED' }] }
+  } : { production_version_id: null, items: runtime.admin
+    ? [managedVersion({ ...catalogRows[0].version, status: 'VALIDATION_FAILED' }, 'INACTIVE', [], 'FAILED')]
+    : [] }
   runtime.retry = async () => ({ status: 'UPLOADING' })
+  runtime.manage = async url => { throw new Error(`意外的模型版本请求 ${url}`) }
   runtime.upload = async (url, payload, config) => {
     runtime.uploads.push({ url, payload, config })
     return { model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
@@ -118,7 +124,7 @@ async function mount(admin = false) {
   } }))
   app.component('ElTableColumn', defineComponent({ props: { prop: { type: String, default: undefined }, label: { type: String, required: true } }, setup(props, { slots }) {
     const rows = inject('catalogRows')
-    return () => h('el-table-column', rows().map(row => h('cell', slots.default ? slots.default({ row }) : String(row[props.prop]))))
+    return () => h('el-table-column', { label: props.label }, rows().map(row => h('cell', slots.default ? slots.default({ row }) : String(row[props.prop]))))
   } }))
   app.directive('loading', {
     mounted(node, binding) { node.loading = binding.value },
@@ -130,4 +136,4 @@ async function mount(admin = false) {
 }
 test.after(async () => { await server.close(); delete globalThis.__modelCatalogTest })
 
-export { mount, runtime, catalogRows, nodes, textOf, flush, button }
+export { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button }

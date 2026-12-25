@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
+import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -29,8 +30,8 @@ const acceptSelection = useImageCatalogSelection(
 
 const formLocked = computed(() => submitting.value || pending.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
-const modelUnavailable = computed(() => catalog.value.status === 'ready' && modelId.value !== null
-  && !catalog.value.models.some(model => model.id === modelId.value))
+const selectedModel = computed(() => catalog.value.models.find(model => model.id === modelId.value))
+const modelUnavailable = computed(() => catalog.value.status === 'ready' && modelId.value !== null && selectedModel.value === undefined)
 const input = computed<BinaryChangeInput | null>(() => {
   if (before.value === null || after.value === null || modelId.value === null || isSameRecord.value
     || catalog.value.status !== 'ready' || modelUnavailable.value) return null
@@ -161,6 +162,10 @@ function start(): Promise<void> | void {
           重新加载模型
         </el-button>
       </div>
+      <ModelInputRequirements
+        v-if="selectedModel !== undefined"
+        :version="selectedModel.version"
+      />
       <p v-if="catalog.status === 'ready' && catalog.models.length === 0">
         目前没有可用的二值检测模型，模型启用后才能提交任务。
       </p>

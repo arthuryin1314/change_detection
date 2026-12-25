@@ -14,6 +14,7 @@ import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSel
 import { useUsersStore } from '@/stores/users'
 import { usePreferencesStore } from '@/stores/preferences'
 import type { ImageRecord } from '@/types/image/catalog'
+import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
@@ -60,6 +61,7 @@ const selectedModelId = computed<number | null>({
     })
   },
 })
+const selectedModel = computed(() => sessionView.value.models.find(model => model.id === selectedModelId.value))
 
 function selectImage(period: ChangePeriod, image: ImageRecord): void {
   void session.value.selectImage(period, image)
@@ -155,6 +157,11 @@ const acceptSelection = useImageCatalogSelection(
         <AreaUnitSelect />
       </div>
     </header>
+
+    <ModelInputRequirements
+      v-if="selectedModel !== undefined"
+      :version="selectedModel.version"
+    />
 
     <div class="period-grid">
       <ChangePeriodPanel

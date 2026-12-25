@@ -1,7 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
-import { mount, runtime, catalogRows, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+import { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+
+test('管理员可区分验证结果和使用状态，验证通过但没有当前版本时等待手动启用', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const base = catalogRows[0].version
+    runtime.versions = async url => url.endsWith('/diagnostics') ? {
+      version_id: 20, version: 'v1', status: 'AVAILABLE', image_digest: 'test-image', identity: {}, attempts: [],
+    } : { production_version_id: null, items: [
+      { ...base, validation_status: 'PASSED', usage_status: 'INACTIVE', allowed_actions: ['set_current', 'offline'] },
+      { ...base, id: 21, version: 'v2', status: 'VALIDATING', validation_status: 'PENDING', usage_status: 'INACTIVE', allowed_actions: [] },
+      { ...base, id: 22, version: 'v3', status: 'VALIDATION_FAILED', validation_status: 'FAILED', usage_status: 'INACTIVE', allowed_actions: [] },
+      { ...base, id: 23, version: 'v4', status: 'OFFLINE', validation_status: 'PASSED', usage_status: 'OFFLINE', allowed_actions: ['restore'] },
+    ] }
+    button(root, '版本状态').onClick()
+    await flush()
+    const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+    const columns = nodes(dialog).filter(node => node.tag === 'el-table-column')
+    const validation = columns.find(node => node.label === '验证状态')
+    const usage = columns.find(node => node.label === '使用状态')
+    assert.ok(validation)
+    assert.ok(usage)
+    assert.deepEqual(validation.children.map(textOf), ['验证通过', '验证中', '验证失败', '验证通过'])
+    assert.deepEqual(usage.children.map(textOf), ['尚未启用', '尚未启用', '尚未启用', '已停用'])
+    assert.match(textOf(dialog), /当前没有可用版本/)
+  } finally { app.unmount() }
+})
 
 test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可再次排队', async () => {
   const { app, root } = await mount(true)
@@ -30,7 +56,7 @@ test('管理员查看版本阶段和诊断，重试失败后恢复按钮并可�
     runtime.retry = async () => {
       runtime.versions = async url => url.endsWith('/diagnostics') ? {
         version_id: 20, version: 'v1', status: 'BUILDING', image_digest: null, identity: {}, attempts: [],
-      } : { production_version_id: 20, items: [{ ...catalogRows[0].version, status: 'BUILDING' }] }
+      } : { production_version_id: null, items: [managedVersion({ ...catalogRows[0].version, status: 'BUILDING' }, 'INACTIVE', [], 'PENDING')] }
       return { status: 'UPLOADING' }
     }
     button(root, '重新验证').onClick()
@@ -55,7 +81,9 @@ test('普通用户版本页仅查询公开摘要，诊断查询失败与权限�
       }
       button(root, '版本状态').onClick()
       await flush()
-      assert.ok(textOf(root).includes('运行检查失败'))
+      const dialog = nodes(root).find(node => node.tag === 'el-dialog')
+      assert.match(textOf(dialog), /当前没有可用版本/)
+      assert.doesNotMatch(textOf(dialog), /v1|验证失败/)
       assert.equal(textOf(root).includes('private'), false)
       assert.equal(button(root, '重新验证'), undefined)
       if (admin) assert.ok(textOf(root).includes('管理员权限已撤销'))
@@ -69,7 +97,7 @@ test('普通用户版本页仅查询公开摘要，诊断查询失败与权限�
 })
 
 
-test('管理员切换生产版本和下线后同步版本标识与目录，历史保留提示可见', async () => {
+test('管理员确认切换及停用影响后更新版本和目录，停用当前后无替代版本', async () => {
   const { app, root } = await mount(true)
   try {
     let production = 20
@@ -77,10 +105,14 @@ test('管理员切换生产版本和下线后同步版本标识与目录，历�
     const requests = []
     runtime.versions = async url => url.endsWith('/diagnostics') ? {
       version_id: 21, version: 'v2', status: offline ? 'OFFLINE' : 'AVAILABLE', image_digest: 'private', identity: {}, attempts: [],
-    } : { production_version_id: production, items: [
-      { ...catalogRows[0].version, id: 21, version: 'v2', status: offline ? 'OFFLINE' : 'AVAILABLE' },
-      catalogRows[0].version,
-    ] }
+    } : { production_version_id: production, items: [21, 20].map(id => {
+      const stopped = id === 21 && offline
+      return { ...catalogRows[0].version, id, version: id === 21 ? 'v2' : 'v1',
+        status: stopped ? 'OFFLINE' : 'AVAILABLE', validation_status: 'PASSED',
+        usage_status: stopped ? 'OFFLINE' : id === production ? 'CURRENT' : 'INACTIVE',
+        allowed_actions: stopped ? ['restore'] : id === production ? ['offline'] : ['set_current', 'offline'],
+      }
+    }) }
     runtime.manage = async url => {
       requests.push(url)
       production = url.endsWith('/production') ? 21 : null
@@ -89,60 +121,109 @@ test('管理员切换生产版本和下线后同步版本标识与目录，历�
     }
     button(root, '版本状态').onClick()
     await flush()
-    assert.ok(textOf(root).includes('历史结果'))
-    assert.ok(textOf(root).includes('生产版本'))
-    button(root, '设为生产版本').onClick()
+    assert.match(textOf(root), /当前使用/)
+    const confirmation = Promise.withResolvers()
+    runtime.confirm = (...args) => { runtime.confirmations.push(args); return confirmation.promise }
+    button(root, '设为当前版本').onClick()
+    await flush()
+    assert.deepEqual(requests, [])
+    assert.match(runtime.confirmations[0][0], /新任务将使用 v2/)
+    assert.match(runtime.confirmations[0][0], /已受理任务和历史结果保留原版本/)
+    confirmation.reject('cancel')
+    await flush()
+    assert.deepEqual(requests, [])
+    runtime.confirm = async (...args) => { runtime.confirmations.push(args) }
+    button(root, '设为当前版本').onClick()
     await flush()
     assert.deepEqual(requests, ['/models/15/versions/21/production'])
     assert.equal(runtime.queries.length, 2)
     const cells = nodes(root).filter(node => node.tag === 'cell')
-    assert.ok(cells.some(node => textOf(node).includes('v2') && textOf(node).includes('生产版本')))
-    button(root, '下线版本').onClick()
+    assert.ok(cells.some(node => textOf(node).includes('v2') && textOf(node).includes('当前版本')))
+    button(root, '停用版本').onClick()
     await flush()
     assert.deepEqual(requests, ['/models/15/versions/21/production', '/models/15/versions/21/offline'])
-    assert.ok(textOf(root).includes('已下线'))
+    assert.match(runtime.confirmations[2][0], /暂时不能用此模型新建任务/)
+    assert.match(runtime.confirmations[2][0], /失败任务暂时无法重试/)
+    assert.match(textOf(root), /当前没有可用版本/)
+    assert.match(textOf(root), /已停用/)
     assert.equal(runtime.queries.length, 3)
   } finally { app.unmount() }
 })
 
-test('版本切换失败恢复按钮可重试；权限撤销后隐藏管理入口并保留错误', async () => {
+test('恢复被明确拒绝后可重试，权限撤销后隐藏非当前版本与管理入口', async () => {
   const { app, root } = await mount(true)
   try {
+    const off = { ...catalogRows[0].version, version: 'v2-private', status: 'OFFLINE' }
     runtime.versions = async url => url.endsWith('/diagnostics') ? {
-      version_id: 21, version: 'v2', status: 'AVAILABLE', image_digest: 'private', identity: {}, attempts: [],
-    } : { production_version_id: null, items: [{ ...catalogRows[0].version }] }
+      version_id: 20, version: off.version, status: 'OFFLINE', image_digest: 'private', identity: {}, attempts: [],
+    } : { production_version_id: null, items: runtime.admin ? [managedVersion(off, 'OFFLINE', ['restore'])] : [] }
     let rejectRequest
     runtime.manage = () => new Promise((_, reject) => { rejectRequest = reject })
     button(root, '版本状态').onClick()
     await flush()
-    button(root, '设为生产版本').onClick()
+    button(root, '恢复为当前版本').onClick()
     await flush()
-    assert.equal(button(root, '设为生产版本').disabled, true)
-    rejectRequest({ isAxiosError: true, response: { status: 409, data: { detail: '版本状态已改变' } } })
+    assert.equal(button(root, '恢复为当前版本').disabled, true)
+    assert.match(runtime.confirmations[0][0], /文件完整且原验证仍有效.*恢复为当前版本/)
+    rejectRequest({ isAxiosError: true, response: { status: 409, data: { detail: '模型运行文件已变化，请追加版本' } } })
     await flush()
-    assert.ok(textOf(root).includes('版本状态已改变'))
-    assert.equal(button(root, '设为生产版本').disabled, false)
+    assert.match(textOf(root), /模型运行文件已变化，请追加版本/)
+    assert.match(textOf(root), /已停用/)
+    assert.equal(button(root, '恢复为当前版本').disabled, false)
     runtime.admin = false
     runtime.manage = async () => { throw { isAxiosError: true, response: { status: 403, data: { detail: '管理员权限已撤销' } } } }
-    button(root, '设为生产版本').onClick()
+    button(root, '恢复为当前版本').onClick()
     await flush()
     assert.ok(textOf(root).includes('管理员权限已撤销'))
-    assert.equal(button(root, '设为生产版本'), undefined)
-    assert.equal(button(root, '下线版本'), undefined)
+    assert.equal(button(root, '恢复为当前版本'), undefined)
+    assert.doesNotMatch(textOf(root), /v2-private|查看诊断|已验证镜像/)
     assert.equal(button(root, '关闭').disabled, false)
   } finally { app.unmount() }
 })
 
-test('普通用户可看生产标识但不能切换或下线版本', async () => {
+test('恢复回执中断时阻止再次恢复，刷新确认后同步当前版本与目录', async () => {
+  const { app, root } = await mount(true)
+  try {
+    let production = null
+    let writes = 0
+    const versionState = () => production === null
+      ? managedVersion({ ...catalogRows[0].version, status: 'OFFLINE' }, 'OFFLINE', ['restore'])
+      : managedVersion(catalogRows[0].version, 'CURRENT', ['offline'])
+    runtime.versions = async url => url.endsWith('/diagnostics') ? {
+      version_id: 20, version: 'v1', status: versionState().status, image_digest: null, identity: {}, attempts: [],
+    } : { production_version_id: production, items: [versionState()] }
+    runtime.manage = async url => {
+      assert.equal(url, '/models/15/versions/20/restore')
+      writes += 1
+      production = 20
+      throw new AxiosError('timeout', AxiosError.ECONNABORTED)
+    }
+    button(root, '版本状态').onClick()
+    await flush()
+    button(root, '恢复为当前版本').onClick()
+    await flush()
+    assert.match(textOf(root), /暂时无法确认是否已恢复版本/)
+    assert.equal(button(root, '恢复为当前版本').disabled, true)
+    button(root, '恢复为当前版本').onClick()
+    assert.equal(writes, 1)
+    button(root, '刷新状态').onClick()
+    await flush()
+    assert.match(textOf(root), /当前使用/)
+    assert.equal(button(root, '恢复为当前版本'), undefined)
+    assert.equal(runtime.queries.length, 2)
+  } finally { app.unmount() }
+})
+
+test('员工只能看到当前版本的输入要求及可用状态', async () => {
   const { app, root } = await mount()
   try {
     runtime.versions = async () => ({ production_version_id: 20, items: [catalogRows[0].version] })
     button(root, '版本状态').onClick()
     await flush()
     const dialog = nodes(root).find(node => node.tag === 'el-dialog')
-    assert.ok(textOf(dialog).includes('生产版本'))
-    assert.equal(button(root, '设为生产版本'), undefined)
-    assert.equal(button(root, '下线版本'), undefined)
+    assert.match(textOf(dialog), /当前版本/)
+    assert.equal(button(root, '设为当前版本'), undefined)
+    assert.equal(button(root, '停用版本'), undefined)
   } finally { app.unmount() }
 })
 
@@ -165,12 +246,14 @@ for (const outcome of ['success', 'failure']) {
         version_id: 21, version: 'v2', status: 'AVAILABLE', image_digest: 'private', identity: {}, attempts: [],
       } : { production_version_id: production, items: [
         { ...catalogRows[0].version, id: 21, version: 'v2' }, catalogRows[0].version,
-      ] }
+      ].map(version => version.id === production
+        ? managedVersion(version, 'CURRENT', ['offline'])
+        : managedVersion(version, 'INACTIVE', ['set_current', 'offline'])) }
       let resolveRequest, rejectRequest
       runtime.manage = () => new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject })
       button(root, '版本状态').onClick()
       await flush()
-      button(root, '设为生产版本').onClick()
+      button(root, '设为当前版本').onClick()
       await flush()
       // Exercise the actual footer close callback while the mutation is pending.
       button(root, '关闭').onClick()
@@ -205,7 +288,7 @@ for (const outcome of ['success', 'failure']) {
       if (outcome === 'success') {
         assert.equal(runtime.queries.length, 2)
         assert.ok(textOf(root).includes('v2 · PyTorch'))
-        assert.ok(nodes(root).filter(node => node.tag === 'cell').some(node => textOf(node).includes('v2') && textOf(node).includes('生产版本')))
+        assert.ok(nodes(root).filter(node => node.tag === 'cell').some(node => textOf(node).includes('v2') && textOf(node).includes('当前版本')))
       } else {
         assert.ok(textOf(root).includes('生产版本切换失败'))
         assert.equal(runtime.queries.length, 1)

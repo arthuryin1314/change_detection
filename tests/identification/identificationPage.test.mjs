@@ -47,7 +47,7 @@ const sourceImage = {
 }
 const availableModel = {
   id: 10, model_name: '新登记的地物模型', model_type: 'land-cover', description: null,
-  tags: [], production_version_id: 20, business_capabilities: ['land-cover'], updated_at: '2026-10-26',
+  tags: [], production_version_id: 20, availability: 'AVAILABLE', business_capabilities: ['land-cover'], updated_at: '2026-10-26',
   version: { id: 20, version: '1.0', status: 'AVAILABLE', framework: 'Any framework', input_description: 'RGB',
     input_bands: [1, 2, 3], resource_requirements: { cpu_cores: 2, memory_mb: 4096, gpu_count: 1 } },
 }

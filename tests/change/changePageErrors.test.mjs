@@ -63,8 +63,8 @@ const server = await createTestServer({
       if (id === '\0change-test:router') return 'export default { replace: async () => {} }'
       if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => globalThis.__changePageErrors.user'
       if (id.endsWith('/api/model/catalog.ts')) return `export const getModelList = async ({ page, pageSize }) => ({
-        items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', business_capabilities: ['land-cover'],
-          production_version_id: 1, version: { id: 1, status: 'AVAILABLE', version: 'v1' } }],
+        items: [{ id: 10, model_name: '地物模型', model_type: 'land-cover', availability: 'AVAILABLE', business_capabilities: ['land-cover'],
+          production_version_id: 1, version: { id: 1, status: 'AVAILABLE', version: 'v1', input_description: 'RGB', input_bands: [1, 2, 3] } }],
         total: 1, page, pageSize, can_manage: false
       })`
       if (id.endsWith('/api/identification/results.ts')) return 'export const calculateIdentificationResultAreas = async () => { throw new Error("unexpected area request") }'

@@ -3,12 +3,16 @@ import type { PaginatedData, PaginationParams } from '@/types/common'
 export type ModelType = 'land-cover' | 'change-detection'
 export type ModelBusiness = 'land-cover' | 'binary-change'
 export type ModelVersionStatus = 'UPLOADING' | 'BUILDING' | 'VALIDATING' | 'AVAILABLE' | 'BUILD_FAILED' | 'VALIDATION_FAILED' | 'OFFLINE'
+export type ModelValidationStatus = 'PENDING' | 'PASSED' | 'FAILED'
+export type ModelUsageStatus = 'CURRENT' | 'INACTIVE' | 'OFFLINE'
+export type ModelLifecycleAction = 'set_current' | 'offline' | 'restore'
+export type ModelAvailability = 'AVAILABLE' | 'UNAVAILABLE'
 
 export interface ModelVersionSummary {
   id: number
   version: string
   status: ModelVersionStatus
-  framework: string
+  availability: ModelAvailability
   input_description: string
   input_bands: number[]
   resource_requirements: {
@@ -18,6 +22,13 @@ export interface ModelVersionSummary {
   }
 }
 
+export interface ManagedModelVersionSummary extends ModelVersionSummary {
+  framework: string
+  validation_status: ModelValidationStatus
+  usage_status: ModelUsageStatus
+  allowed_actions: ModelLifecycleAction[]
+}
+
 export interface ModelRecord {
   id: number
   model_name: string
@@ -25,9 +36,10 @@ export interface ModelRecord {
   description: string | null
   tags: string[]
   production_version_id: number | null
-  version: ModelVersionSummary | null
+  version: ModelVersionSummary | ManagedModelVersionSummary | null
+  availability: ModelAvailability
   business_capabilities: ModelBusiness[]
-  updated_at: string
+  updated_at?: string
 }
 
 export interface ModelMetadataUpdate {

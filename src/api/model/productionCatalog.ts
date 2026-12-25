@@ -17,7 +17,8 @@ export async function getProductionModels(
     if (!isCurrent()) return []
 
     models.push(...result.items.filter((model): model is ProductionModel => (
-      model.version !== null
+      model.availability === 'AVAILABLE'
+      && model.version !== null
       && model.production_version_id === model.version.id
       && model.version.status === 'AVAILABLE'
       && model.business_capabilities.includes(business)

@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
-import type { ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
+import type { ManagedModelVersionSummary, ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
 
 export function getModelList(params: ModelListParams): Promise<ModelListData> {
   return request.get<ModelListData>('/models/list', { params, silentError: true })
@@ -28,7 +28,7 @@ export async function uploadModelPackage(data: FormData): Promise<ModelUploadRes
   return { model_id: result.model_id, version_id: result.version_id, version: result.version, status: result.status }
 }
 
-export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: ModelVersionSummary[] }> {
+export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: (ModelVersionSummary | ManagedModelVersionSummary)[] }> {
   return request.get(`/models/${modelId}/versions`, { silentError: true })
 }
 
@@ -46,4 +46,8 @@ export function setProductionVersion(modelId: number, versionId: number): Promis
 
 export function offlineModelVersion(modelId: number, versionId: number): Promise<{ production_version_id: number | null }> {
   return request.post(`/models/${modelId}/versions/${versionId}/offline`, undefined, { silentError: true })
+}
+
+export function restoreModelVersion(modelId: number, versionId: number): Promise<{ production_version_id: number }> {
+  return request.post(`/models/${modelId}/versions/${versionId}/restore`, undefined, { silentError: true })
 }

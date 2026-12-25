@@ -127,7 +127,7 @@ onDeactivated(() => { editingModel.value = null })
         v-if="canManage"
         class="catalog-description"
       >
-        管理员可上传模型包、追加版本、编辑目录信息、切换生产版本、下线版本和删除模型。
+        管理员可上传模型包、追加版本、编辑目录信息、启用、切换、停用、恢复版本和删除模型。
       </p>
     </template>
     <ModelCatalogFilters
