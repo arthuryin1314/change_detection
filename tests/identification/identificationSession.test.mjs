@@ -104,6 +104,7 @@ function setup(imageRecord = image) {
   const renderCalls = []
   const revokedUrls = []
   let createImpl = async () => ({ result_id: 'result-1', status: statuses[0] })
+  let renderImpl = async () => new Blob(['png'], { type: 'image/png' })
   let statuses = ['SUCCEEDED']
   let objectUrlSequence = 0
   let pollCount = 0
@@ -132,9 +133,9 @@ function setup(imageRecord = image) {
         failure_detail: status === 'FAILED' ? '模型推理失败' : null,
       }
     },
-    renderIdentificationResult: async (resultId, params) => {
+    renderIdentificationResult: async (resultId, params, signal) => {
       renderCalls.push({ resultId, params })
-      return new Blob(['png'], { type: 'image/png' })
+      return renderImpl(resultId, params, signal)
     },
   }, {
     waitForPoll: async () => { pollCount += 1; await waitImpl(); now += 1000 },
@@ -153,6 +154,9 @@ function setup(imageRecord = image) {
     },
     setCreateImpl(nextImpl) {
       createImpl = nextImpl
+    },
+    setRenderImpl(nextImpl) {
+      renderImpl = nextImpl
     },
     setWaitImpl(nextImpl) {
       waitImpl = nextImpl
@@ -359,6 +363,40 @@ test('切换影像、模型或类别会清除结果且不会自动重跑', async
   session.setCheckedLegends(['forest'])
   assert.equal(session.view.value.hasResult, false)
   assert.equal(createCalls.length, 2)
+})
+
+test('同一个已保存结果的旧分类参数响应迟到时，保留当前类别的图层', async t => {
+  const context = await readySession()
+  const { session, map, renderCalls } = context
+  const oldRequest = deferred()
+  const started = deferred()
+  const png = new Blob(['png'], { type: 'image/png' })
+  t.after(() => {
+    session.destroy()
+    oldRequest.resolve(png)
+  })
+  context.setRenderImpl((_id, _params, signal) => {
+    started.resolve(signal)
+    return oldRequest.promise
+  })
+  session.setCheckedLegends(['water'])
+  const stale = session.identify()
+  const oldSignal = await started.promise
+
+  session.setCheckedLegends(['forest'])
+  assert.equal(oldSignal.aborted, true)
+  context.setRenderImpl(async () => png)
+  assert.equal(await session.identify(), 'result-1')
+  const [, currentLayer] = map.layers
+  assert.ok(currentLayer)
+  assert.deepEqual(renderCalls.map(({ resultId, params }) => [resultId, params.classes]), [
+    ['result-1', [1]], ['result-1', [2]],
+  ])
+
+  oldRequest.resolve(png)
+  assert.equal(await stale, null)
+  assert.equal(map.layers.length, 2)
+  assert.equal(map.layers[1], currentLayer)
 })
 
 test('销毁会话会移除图层并使在途结果失效', async () => {

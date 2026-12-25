@@ -96,6 +96,13 @@ async function loadRender(): Promise<void> {
   renderController = controller
   try {
     const extent = grid.bounds
+    if (!mapPositioned) {
+      currentMap.getView().fit(extent, {
+        padding: [32, 32, 32, 32],
+        maxZoom: 16,
+      })
+      mapPositioned = true
+    }
     const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
     const classes = props.detail.classes.map(item => item.id)
     const params = buildClassificationRenderParams(grid, size, classes)
@@ -109,14 +116,6 @@ async function loadRender(): Promise<void> {
     })
     layer.value = resultLayer
     currentMap.addLayer(resultLayer)
-    if (!mapPositioned) {
-      currentMap.getView().fit(extent, {
-        padding: [32, 32, 32, 32],
-        duration: 350,
-        maxZoom: 16,
-      })
-      mapPositioned = true
-    }
     renderStatus.value = 'ready'
   } catch (error) {
     if (requestRevision !== renderRevision || controller.signal.aborted) return

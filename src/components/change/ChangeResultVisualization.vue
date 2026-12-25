@@ -65,7 +65,7 @@ const beforeUrl = shallowRef<string | null>(null)
 const afterUrl = shallowRef<string | null>(null)
 const legend = shallowRef<TransitionLegendItem[] | null>(null)
 const artifacts = shallowRef<ChangeResultArtifacts | null>(null)
-const loading = shallowRef(false)
+const transitionLoading = shallowRef(false)
 const error = shallowRef<string | null>(null)
 const downloadBusy = shallowRef<ArtifactKey | 'zip' | null>(null)
 const downloadError = shallowRef<string | null>(null)
@@ -94,7 +94,22 @@ const resultGrid = computed<ClassificationRenderGrid | null>(() => {
 const legacyMessage = computed(() => legacyTransitionMessage(props.result))
 const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.result, legend.value))
 const totals = computed(() => transitionTotals(props.result))
-const hasVisualArtifact = computed(() => transitionUrl.value !== null)
+const visibleTransitionUrl = computed(() => {
+  if (activeMode.value === 'transition') return highlightedTransitionUrl.value ?? transitionUrl.value
+  return activeMode.value === 'overlay' ? transitionUrl.value : null
+})
+const visibleBeforeUrl = computed(() => (
+  activeMode.value === 'before' || activeMode.value === 'overlay' ? beforeUrl.value : null
+))
+const visibleAfterUrl = computed(() => (
+  activeMode.value === 'after' || activeMode.value === 'overlay' ? afterUrl.value : null
+))
+const mapLoading = computed(() => {
+  const mode = activeMode.value
+  return ((mode === 'transition' || mode === 'overlay') && transitionLoading.value && transitionUrl.value === null)
+    || ((mode === 'before' || mode === 'overlay') && classificationState.before.loading)
+    || ((mode === 'after' || mode === 'overlay') && classificationState.after.loading)
+})
 const mapExtent = computed(() => {
   const grid = resultGrid.value
   if (grid === null) return null
@@ -108,7 +123,7 @@ const mapExtent = computed(() => {
 })
 const projectionUnavailable = computed(() => resultGrid.value !== null && mapExtent.value === null)
 const legendUnavailable = computed(() => (
-  hasTransitionSnapshot(props.result) && !loading.value && legend.value === null
+  hasTransitionSnapshot(props.result) && !transitionLoading.value && legend.value === null
 ))
 
 function descriptor(name: ArtifactKey): ChangeArtifactDescriptor | null {
@@ -261,16 +276,17 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   selectedCode.value = null
   highlightRevision += 1
   error.value = null
-  loading.value = true
+  transitionLoading.value = true
   if (!hasTransitionSnapshot(result)) {
-    loading.value = false
+    transitionLoading.value = false
     return
   }
-  await Promise.all([
-    loadTransition(result, controller.signal, revision),
-    ...classificationPeriods.map(period => loadClassificationImage(period, result, controller.signal, revision)),
-  ])
-  if (revision === requestRevision) loading.value = false
+  const transition = loadTransition(result, controller.signal, revision)
+  for (const period of classificationPeriods) {
+    void loadClassificationImage(period, result, controller.signal, revision)
+  }
+  await transition
+  if (revision === requestRevision) transitionLoading.value = false
 }
 
 async function loadTransition(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
@@ -286,12 +302,12 @@ async function loadTransition(result: ChangeResultDetail, signal: AbortSignal, r
 }
 
 async function retryTransition(): Promise<void> {
-  if (abortController === null || loading.value) return
+  if (abortController === null || transitionLoading.value) return
   const revision = requestRevision
   error.value = null
-  loading.value = true
+  transitionLoading.value = true
   await loadTransition(props.result, abortController.signal, revision)
-  if (revision === requestRevision) loading.value = false
+  if (revision === requestRevision) transitionLoading.value = false
 }
 
 function onMapReady(map: Map, restored: boolean): void {
@@ -330,13 +346,14 @@ function addLayer(url: string | null, opacity: number, zIndex: number, kind: 'tr
 function updateMapLayers(): void {
   removeLayers()
   const transitionOpacity = selectedCode.value === null ? 0.9 : 1
-  if (activeMode.value === 'transition') addLayer(highlightedTransitionUrl.value || transitionUrl.value, transitionOpacity, 20, 'transition')
-  if (activeMode.value === 'before') addLayer(beforeUrl.value, 0.95, 20, 'classification')
-  if (activeMode.value === 'after') addLayer(afterUrl.value, 0.95, 20, 'classification')
   if (activeMode.value === 'overlay') {
-    addLayer(beforeUrl.value, 0.48, 20, 'classification')
-    addLayer(afterUrl.value, 0.64, 21, 'classification')
-    addLayer(transitionUrl.value, 0.88, 22, 'transition')
+    addLayer(visibleBeforeUrl.value, 0.48, 20, 'classification')
+    addLayer(visibleAfterUrl.value, 0.64, 21, 'classification')
+    addLayer(visibleTransitionUrl.value, 0.88, 22, 'transition')
+  } else {
+    addLayer(visibleBeforeUrl.value, 0.95, 20, 'classification')
+    addLayer(visibleAfterUrl.value, 0.95, 20, 'classification')
+    addLayer(visibleTransitionUrl.value, transitionOpacity, 20, 'transition')
   }
   const map = mapInstance.value
   if (map !== null && mapExtent.value !== null && !mapFitted) {
@@ -354,7 +371,6 @@ function selectEntry(entry: TransitionEntry): void {
   activeMode.value = 'transition'
   highlightRevision += 1
   void buildHighlight(entry, highlightRevision)
-  updateMapLayers()
   const row = document.getElementById(`transition-row-${entry.code}`)
   row?.scrollIntoView({ block: 'nearest' })
 }
@@ -404,7 +420,6 @@ async function buildHighlight(entry: TransitionEntry, revision: number): Promise
     if (highlightedBlob === null || revision !== highlightRevision || transitionUrl.value !== sourceUrl) return
     releaseUrl(highlightedTransitionUrl)
     highlightedTransitionUrl.value = createUrl(highlightedBlob)
-    updateMapLayers()
   } catch {
     // The original artifact remains visible when a browser lacks canvas support.
   }
@@ -446,7 +461,7 @@ watch(
   { immediate: true },
 )
 watch(
-  [mapInstance, transitionUrl, beforeUrl, afterUrl, activeMode, selectedCode],
+  [mapInstance, visibleTransitionUrl, visibleBeforeUrl, visibleAfterUrl, activeMode, selectedCode],
   updateMapLayers,
 )
 
@@ -506,7 +521,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div
-        v-if="artifacts !== null && !loading && legacyMessage === ''"
+        v-if="artifacts !== null && !transitionLoading && legacyMessage === ''"
         class="download-actions"
       >
         <button
@@ -571,12 +586,6 @@ onBeforeUnmount(() => {
     </template>
 
     <div
-      v-if="loading"
-      class="visualization-state"
-    >
-      正在加载变化结果图层…
-    </div>
-    <div
       v-if="error !== null"
       class="visualization-state error-state"
       role="alert"
@@ -602,11 +611,12 @@ onBeforeUnmount(() => {
       这条结果缺少图例，暂时无法按颜色查看地物变化。仍可查看上方的面积统计。
     </div>
     <div
-      v-if="!loading && legacyMessage === ''"
+      v-if="legacyMessage === ''"
       class="visualization-body"
     >
       <div class="map-frame">
         <BaseOlMap
+          :key="result.result_id"
           :scene="scene"
           :view-key="result.result_id"
           :initial-zoom="4"
@@ -622,7 +632,12 @@ onBeforeUnmount(() => {
           class="map-note"
         >缺少定位信息，分类图无法显示。仍可查看上方的变化统计，如需看图，请联系开发人员。</span>
         <span
-          v-else-if="!hasVisualArtifact && activeMode === 'transition'"
+          v-else-if="mapLoading"
+          class="map-note"
+          role="status"
+        >正在加载所选图层…</span>
+        <span
+          v-else-if="transitionUrl === null && activeMode === 'transition'"
           class="map-note"
         >暂无变化结果图</span>
       </div>

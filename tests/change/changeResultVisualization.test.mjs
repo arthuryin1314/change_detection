@@ -23,7 +23,7 @@ let artifactMetadata = null
 
 globalThis.__changeVisualizationTest = {
   calls, map, get artifactMetadata() { return artifactMetadata },
-  failRender: null, render: null, savedResultId: null, zipError: null,
+  failRender: null, render: null, artifact: null, savedResultId: null, zipError: null,
 }
 const originalCreateObjectURL = URL.createObjectURL
 const originalRevokeObjectURL = URL.revokeObjectURL
@@ -62,7 +62,7 @@ const server = await createTestServer({
       }
       if (id === '\0change-test:change-results') {
         return `export async function getChangeResultArtifacts(requestId) { globalThis.__changeVisualizationTest.calls.metadata.push(requestId); return globalThis.__changeVisualizationTest.artifactMetadata }
-function getArtifact(source, id, filename) { globalThis.__changeVisualizationTest.calls.artifact.push({ source, id, filename }); if (filename === 'legend.json') return new Blob([JSON.stringify({ transitions: [{ code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } }] })], { type: 'application/json' }); return new Blob(['image']) }
+function getArtifact(source, id, filename) { const state = globalThis.__changeVisualizationTest; state.calls.artifact.push({ source, id, filename }); if (state.artifact !== null) return state.artifact(filename); if (filename === 'legend.json') return new Blob([JSON.stringify({ transitions: [{ code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } }] })], { type: 'application/json' }); return new Blob(['image']) }
 function getZip(source, id) {
   const state = globalThis.__changeVisualizationTest
   state.calls.downloads.push({ source, id })
@@ -399,6 +399,33 @@ test('前后期分类 PNG 按原结果网格请求和叠加，切换模式沿用
   } finally {
     app.unmount()
   }
+})
+
+test('已返回的分类图独立显示，未选中的图层晚到时保留当前图层', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const pending = Promise.withResolvers()
+  state.artifact = () => pending.promise
+  state.render = id => id === 'after-1'
+    ? pending.promise
+    : Promise.resolve(new Blob(['before'], { type: 'image/png' }))
+  const { app, root } = mount(baseResult({
+    artifacts: { visualization_png: { filename: 'visualization.png' } },
+  }))
+  t.after(() => {
+    pending.resolve(new Blob(['unused'], { type: 'image/png' }))
+    app.unmount()
+    state.render = null
+    state.artifact = null
+  })
+
+  findButton(root, '变化前分类').onClick()
+  await settle()
+  const [beforeLayer] = layers
+  assert.ok(beforeLayer, '转移主图及另一张分类图在等待时，当前分类图仍应显示')
+  assert.deepEqual(beforeLayer.getSource().getImageExtent(), [0, 0, 2, 2])
+  pending.resolve(new Blob(['unused'], { type: 'image/png' }))
+  await settle()
+  assert.deepEqual(layers, [beforeLayer], '其他图层到达时无需重新解码已显示的分类图')
 })
 
 test('单期分类图失败时保留另一张图和转移结果', async () => {

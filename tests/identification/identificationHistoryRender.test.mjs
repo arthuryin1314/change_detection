@@ -19,11 +19,18 @@ const calls = []
 const vectorCalls = []
 const layers = []
 const fits = []
+const fitOptions = []
 const map = {
-  getView: () => ({ getProjection: () => getProjection('EPSG:3857'), fit: extent => fits.push(extent) }),
+  getView: () => ({
+    getProjection: () => getProjection('EPSG:3857'),
+    fit(extent, options) {
+      fits.push(extent)
+      fitOptions.push(options)
+    },
+  }),
   addLayer: layer => layers.push(layer), removeLayer: () => {},
 }
-globalThis.__historyRenderTest = { calls, map, vectorCalls, savedResultId: null }
+globalThis.__historyRenderTest = { calls, map, vectorCalls, savedResultId: null, render: null }
 const stub = 'import { defineComponent, h } from "vue"; export default defineComponent({ setup(_, { slots }) { return () => h("div", slots.default ? slots.default() : []) } })'
 const server = await createTestServer({
   resolve: { alias: {} },
@@ -53,7 +60,7 @@ const server = await createTestServer({
           return () => h("div");
         } })`
       if (id.endsWith('.vue')) return stub
-      if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params) { globalThis.__historyRenderTest.calls.push({ id, params }); return new Blob(["png"]) }
+      if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params, signal) { const state = globalThis.__historyRenderTest; state.calls.push({ id, params }); return state.render === null ? new Blob(["png"]) : state.render(id, params, signal) }
         export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
       if (id.endsWith('api/image/catalog')) return 'export const getImageDetails = () => {}'
       if (id === '\0history-test:@/composables/history/useHistoryImagePreview') return 'export const useHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
@@ -148,6 +155,30 @@ test('T03 重开同一识别记录时显示图层并保留视角，打开另一�
   } finally {
     globalThis.__historyRenderTest.savedResultId = null
   }
+})
+
+test('打开识别历史时先定位，分类图返回时按相同范围添加图层', async t => {
+  const state = globalThis.__historyRenderTest
+  const pending = Promise.withResolvers()
+  const fitCount = fits.length
+  const layerCount = layers.length
+  state.render = () => pending.promise
+  t.after(() => {
+    state.render = null
+    pending.resolve(new Blob(['png'], { type: 'image/png' }))
+  })
+
+  mount(detail)
+  await settle()
+  assert.deepEqual(fits.slice(fitCount), [detail.render_grid.bounds])
+  assert.equal(fitOptions.at(-1).duration, undefined)
+  assert.equal(layers.length, layerCount)
+
+  pending.resolve(new Blob(['png'], { type: 'image/png' }))
+  await settle()
+  assert.deepEqual(layers.at(-1).getSource().getImageExtent(), detail.render_grid.bounds)
+  assert.equal(layers.length, layerCount + 1)
+  assert.equal(fits.length, fitCount + 1)
 })
 
 test('原模型不可用时本人历史详情仍能导出当前记录的两种格式', async () => {
