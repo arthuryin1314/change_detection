@@ -34,6 +34,7 @@ const item = (id, outcome = 'success') => ({
   created_at: '2026-12-25T00:00:00Z', read_at: null,
 })
 const counts = { success: 0, failed: 0, partial: 0, cancelled: 0, stopped: 0 }
+const unread = (unread_count, latest_id, allowed_types = ['model_validation']) => ({ unread_count, latest_id, allowed_types })
 
 async function start() {
   const { useNotificationStore } = await server.ssrLoadModule('/src/stores/notification.ts')
@@ -93,7 +94,7 @@ test('离线消息只显示五类汇总，在线消息按到达顺序领取，�
   let latestId = 16
   http.get = async url => {
     assert.equal(url, '/notifications/unread')
-    return { unread_count: latestId, latest_id: latestId }
+    return unread(latestId, latestId)
   }
   http.post = async (url, { mode }) => {
     assert.equal(url, '/notifications/reminders')
@@ -121,7 +122,7 @@ test('离线消息只显示五类汇总，在线消息按到达顺序领取，�
 test('再次断网回来仅汇总新增消息，未关闭的上一批汇总仍可查看', async () => {
   const { notifications } = await start()
   let latest = 3
-  http.get = async () => ({ unread_count: latest, latest_id: latest })
+  http.get = async () => unread(latest, latest)
   http.post = async () => ({
     cursor: latest, items: [], counts: latest === 3 ? { ...counts, success: 3 } : { ...counts, failed: 1 }, has_more: false,
   })
@@ -140,7 +141,7 @@ test('恢复连接时已有未读查询在途，仍把新增离线结果汇总�
   const { notifications } = await start()
   const modes = []
   let reply
-  http.get = async () => ({ unread_count: 0, latest_id: 5 })
+  http.get = async () => unread(0, 5)
   http.post = async (url, { mode }) => {
     modes.push(mode)
     return modes.length === 1
@@ -155,8 +156,8 @@ test('恢复连接时已有未读查询在途，仍把新增离线结果汇总�
   http.get = () => new Promise(resolve => { reply = resolve })
   const usual = notifications.refresh()
   const reconnect = notifications.refresh(true)
-  http.get = async () => ({ unread_count: 1, latest_id: 6 })
-  reply({ unread_count: 1, latest_id: 6 })
+  http.get = async () => unread(1, 6)
+  reply(unread(1, 6))
   await Promise.all([usual, reconnect])
   assert.deepEqual(modes, ['offline', 'offline'])
   assert.equal(notifications.offlineSummaries[0].counts.success, 1)
@@ -167,7 +168,7 @@ test('倒序列表继续查询旧消息，点击时读取权限及历史内容�
   const { notifications } = await start()
   const calls = []
   http.get = async (url, options) => {
-    if (url === '/notifications/unread') return { unread_count: 2, latest_id: 8 }
+    if (url === '/notifications/unread') return unread(2, 8)
     assert.equal(url, '/notifications')
     calls.push(options.params)
     return options.params.before_id === 5
@@ -181,11 +182,11 @@ test('倒序列表继续查询旧消息，点击时读取权限及历史内容�
         unread_count: 2,
         target: { status: 'deleted', model_id: null, version_id: null } }
     }
-    return { unread_count: url === '/notifications/read-all' ? 0 : 1 }
+    return url === '/notifications/read-all' ? { unread_count: 0, read_through_id: 8 } : { unread_count: 1 }
   }
 
   await notifications.loadList()
-  await notifications.loadList(true)
+  await notifications.loadList('older')
   assert.deepEqual(notifications.items.map(message => message.id), [8, 5, 4])
   assert.ok(notifications.items.every(message => message.read_at === null))
   const opened = await notifications.open(8)
@@ -234,7 +235,7 @@ test('列表刷新期间收到新消息，稍晚回来的列表仍保留该条�
   let reply
   let latest = 5
   http.get = async url => url === '/notifications/unread'
-    ? { unread_count: latest, latest_id: latest }
+    ? unread(latest, latest)
     : new Promise(resolve => { reply = resolve })
   http.post = async (url, { mode }) => mode === 'offline'
     ? { cursor: 5, items: [], counts, has_more: false }
@@ -254,7 +255,7 @@ test('已读请求先于在途提醒返回时，旧提醒不恢复未读状态�
   let reply
   let latestId = 1
   http.get = async url => url === '/notifications/unread'
-    ? { unread_count: 1, latest_id: latestId }
+    ? unread(1, latestId)
     : { items: [item(2)], next_before_id: null }
   http.post = async (url, body) => {
     if (url === '/notifications/2/read') return { unread_count: 0 }
@@ -274,6 +275,176 @@ test('已读请求先于在途提醒返回时，旧提醒不恢复未读状态�
   assert.deepEqual(notifications.reminders, [])
 })
 
+test('全部已读只同步本批截止消息，回执前领取的更新消息仍未读', async () => {
+  const { notifications } = await start()
+  let newest = 1
+  let reply
+  http.get = async url => url === '/notifications/unread'
+    ? unread(newest === 3 ? 1 : 0, newest)
+    : { items: [item(1)], next_before_id: null }
+  http.post = async (url, body) => {
+    if (url === '/notifications/read-all') return new Promise(resolve => { reply = resolve })
+    return body.mode === 'offline'
+      ? { cursor: 1, items: [], counts, has_more: false }
+      : { cursor: 3, items: [item(2), item(3)], counts, has_more: false }
+  }
+  await notifications.refresh()
+  await notifications.loadList()
+  const reading = notifications.markRead(null)
+  await flush()
+  newest = 3
+  await notifications.refresh()
+  reply({ unread_count: 0, read_through_id: 2 })
+  await reading
+  assert.deepEqual(notifications.items.map(message => [message.id, message.read_at !== null]), [[3, false], [2, true], [1, true]])
+  assert.deepEqual(notifications.reminders.map(message => message.id), [3])
+  assert.equal(notifications.unreadCount, 1)
+})
+
+test('全部已读回执先返回，迟来的同批提醒保持已读且不会再弹', async () => {
+  const { notifications } = await start()
+  let latestId = 1
+  let reply
+  http.get = async url => url === '/notifications/unread'
+    ? unread(latestId === 1 ? 0 : 1, latestId)
+    : { items: [], next_before_id: null }
+  http.post = async (url, body) => {
+    if (url === '/notifications/read-all') return { unread_count: 0, read_through_id: 2 }
+    if (body.mode === 'offline') return { cursor: 1, items: [], counts, has_more: false }
+    return new Promise(resolve => { reply = resolve })
+  }
+  await notifications.refresh()
+  await notifications.loadList()
+  latestId = 2
+  const polling = notifications.refresh()
+  await flush()
+  await notifications.markRead(null)
+  reply({ cursor: 2, items: [item(2)], counts, has_more: false })
+  await polling
+  assert.equal(notifications.unreadCount, 0)
+  assert.ok(notifications.items[0].read_at)
+  assert.deepEqual(notifications.reminders, [])
+})
+
+test('点开一条被撤销权限的消息时同步隐藏同类旧消息，迟到的提醒也没有受限内容', async () => {
+  const { notifications } = await start()
+  let latest = 0
+  let reply
+  const original = id => ({ ...item(id, 'failed'), title: `内部模型 ${id}`, reason: '验证超时' })
+  const redacted = { ...item(1), outcome: null, title: '消息内容无权查看', read_at: '2026-12-25T00:00:00Z' }
+  http.get = async url => url === '/notifications/unread'
+    ? unread(latest, latest)
+    : { items: [original(2), original(1)], next_before_id: null }
+  http.post = async (url, body) => {
+    if (url === '/notifications/1/open') return {
+      item: redacted, target: { status: 'forbidden', model_id: null, version_id: null }, unread_count: 2,
+    }
+    if (body.mode === 'offline') return { cursor: 0, items: [], counts, has_more: false }
+    if (latest === 2) return { cursor: 2, items: [original(1), original(2)], counts, has_more: false }
+    return new Promise(resolve => { reply = resolve })
+  }
+  await notifications.refresh()
+  latest = 2
+  await notifications.refresh()
+  await notifications.loadList()
+  assert.equal(notifications.reminders.length, 2)
+
+  latest = 3
+  const polling = notifications.refresh()
+  await flush()
+  const detail = await notifications.open(1)
+  assert.equal(detail.target.status, 'forbidden')
+  assert.deepEqual(notifications.reminders, [])
+  assert.ok(notifications.items.every(message => message.outcome === null && message.reason === null))
+
+  reply({ cursor: 3, items: [original(3)], counts, has_more: false })
+  await polling
+  assert.deepEqual(notifications.reminders, [])
+  assert.ok(notifications.items.every(message => !message.title.includes('内部模型') && message.reason === null))
+})
+
+test('未读状态报告失权后清除汇总和旧卡片，迟到的列表响应也只显示通用文案', async () => {
+  const { notifications } = await start()
+  let latest = 4
+  let role = ['model_validation']
+  let reply
+  http.get = async url => url === '/notifications/unread'
+    ? unread(3, latest, role)
+    : new Promise(resolve => { reply = resolve })
+  http.post = async (url, body) => body.mode === 'offline'
+    ? { cursor: 4, items: [], counts: { ...counts, success: 1 }, has_more: false }
+    : { cursor: 5, items: [item(5)], counts, has_more: false }
+  await notifications.refresh()
+  latest = 5
+  await notifications.refresh()
+  const loading = notifications.loadList()
+  await flush()
+  assert.equal(notifications.offlineSummaries.length, 1)
+  assert.equal(notifications.reminders.length, 1)
+
+  role = []
+  await notifications.refresh()
+  reply({ items: [{ ...item(4), reason: '内部模型' }], next_before_id: null })
+  await loading
+  assert.deepEqual(notifications.offlineSummaries, [])
+  assert.deepEqual(notifications.reminders, [])
+  assert.equal(notifications.items[0].title, '消息内容无权查看')
+  assert.equal(notifications.items[0].reason, null)
+})
+
+test('离线汇总更新后已打开的空列表补读新消息，没有再新增时不重复读列表', async () => {
+  const { notifications } = await start()
+  let latest = 0
+  let pages = 0
+  http.get = async url => {
+    if (url === '/notifications/unread') return unread(latest, latest)
+    pages++
+    return { items: latest ? [item(latest)] : [], next_before_id: null }
+  }
+  http.post = async () => ({
+    cursor: latest, items: [], counts: { ...counts, success: latest }, has_more: false,
+  })
+  await notifications.refresh()
+  await notifications.loadList()
+  assert.deepEqual(notifications.items, [])
+
+  latest = 1
+  await notifications.refresh(true)
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => message.id), [1])
+  assert.equal(notifications.unreadCount, 1)
+  await notifications.refresh()
+  await notifications.fillVisibleList()
+  assert.equal(pages, 2)
+})
+
+test('其他标签先领取提醒时补读最近明细，并保留已加载旧页及其继续查询位置', async () => {
+  const { notifications } = await start()
+  let latest = 8
+  const cursors = []
+  http.get = async (url, options) => {
+    if (url === '/notifications/unread') return unread(2, latest)
+    const before = options.params.before_id
+    cursors.push(before)
+    if (before === 7) return { items: [item(6), item(5)], next_before_id: 5 }
+    if (before === 5) return { items: [item(4)], next_before_id: null }
+    return latest === 8
+      ? { items: [item(8), item(7)], next_before_id: 7 }
+      : { items: [item(9), item(8)], next_before_id: 8 }
+  }
+  http.post = async () => ({ cursor: latest, items: [], counts, has_more: false })
+  await notifications.refresh()
+  await notifications.loadList()
+  await notifications.loadList('older')
+  latest = 9
+  await notifications.refresh()
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7, 6, 5])
+  await notifications.loadList('older')
+  assert.deepEqual(cursors, [undefined, 7, undefined, 5])
+  assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7, 6, 5, 4])
+})
+
 test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量且取消不提交', async t => {
   const { notifications, pinia } = await start()
   const time = '2026-12-25T00:00:00Z'
@@ -282,7 +453,7 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
   let list = [{ ...item(5), title: '模型甲验证通过', read_at: time }]
   http.get = async url => {
     requests.push(url)
-    if (url.endsWith('/unread')) return { unread_count: list[0].read_at === null ? 1 : 0, latest_id: list[0].id }
+    if (url.endsWith('/unread')) return unread(list[0].read_at === null ? 1 : 0, list[0].id)
     if (url.endsWith('/read')) return { count: 1, before: time }
     return { items: list, next_before_id: null }
   }

@@ -50,6 +50,20 @@ test('模型验证结果到达时用当前筛选和页码刷新目录，关闭�
   } finally { app.unmount() }
 })
 
+test('失败消息先打开版本详情，目录权限稍后确认仍显示当次失败原因和重新验证', async () => {
+  let openCatalog
+  const { app, root, router } = await mount(true, () => new Promise(resolve => { openCatalog = resolve }))
+  try {
+    await router.push({ name: 'modelDatabase', query: { modelId: '15', versionId: '20' } })
+    await flush()
+    assert.doesNotMatch(textOf(root), /模型验证超时|重新验证/)
+    openCatalog({ total: 1, items: [catalogRows[0]], can_manage: true })
+    await flush()
+    assert.match(textOf(root), /模型验证超时/)
+    assert.ok(button(root, '重新验证'))
+  } finally { app.unmount() }
+})
+
 test('员工模型库展示用途、当前版本及输入要求，无当前版本时提供可用性提示', async () => {
   const { app, root } = await mount()
   try {

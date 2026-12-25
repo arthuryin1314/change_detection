@@ -26,7 +26,7 @@ const server = await createTestServer({
       if (id.endsWith('/utils/http/request.ts')) return `
         export default {
           get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
-            : url === '/notifications/unread' ? { unread_count: 0, latest_id: globalThis.__modelCatalogTest.notice?.id ?? 0 }
+            : url === '/notifications/unread' ? { unread_count: 0, latest_id: globalThis.__modelCatalogTest.notice?.id ?? 0, allowed_types: ['model_validation'] }
             : globalThis.__modelCatalogTest.versions(url),
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
           delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
@@ -74,7 +74,7 @@ function button(root, label) {
   return nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
 }
 
-async function mount(admin = false) {
+async function mount(admin = false, initialList) {
   runtime.queries = []; runtime.updates = []; runtime.uploads = []; runtime.messages = []; runtime.admin = admin
   runtime.notice = null
   runtime.remind = mode => ({
@@ -83,12 +83,12 @@ async function mount(admin = false) {
     counts: { success: 0, failed: 0, partial: 0, cancelled: 0, stopped: 0 },
     has_more: false,
   })
-  runtime.list = async params => {
+  runtime.list = initialList ?? (async params => {
     runtime.queries.push(params)
     const items = catalogRows.filter(row => (!params.modelType || row.model_type === params.modelType)
       && (!params.keyword || row.model_name.includes(params.keyword)))
     return { items: structuredClone(items), total: items.length, page: params.page, pageSize: params.pageSize, can_manage: runtime.admin }
-  }
+  })
   runtime.save = async (id, payload) => { runtime.updates.push({ id, payload }) }
   runtime.deletes = []; runtime.confirmations = []
   runtime.confirm = async (...args) => { runtime.confirmations.push(args) }

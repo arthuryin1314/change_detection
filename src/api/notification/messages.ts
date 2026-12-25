@@ -14,6 +14,11 @@ interface UnreadCount {
 
 interface UnreadStatus extends UnreadCount {
   latest_id: number
+  allowed_types: string[]
+}
+
+interface BulkReadResult extends UnreadCount {
+  read_through_id: number
 }
 
 interface ReminderBatch {
@@ -63,7 +68,8 @@ async function checked<T>(response: Promise<unknown>, valid: (data: unknown) => 
 
 export function getUnreadNotifications() {
   return checked(request.get(`${path}/unread`, options), (data): data is UnreadStatus =>
-    isRecord(data) && isCount(data.unread_count) && isCount(data.latest_id))
+    isRecord(data) && isCount(data.unread_count) && isCount(data.latest_id)
+    && Array.isArray(data.allowed_types) && data.allowed_types.every(type => typeof type === 'string'))
 }
 
 export function claimNotificationReminders(mode: 'offline' | 'online') {
@@ -96,7 +102,8 @@ export function markNotificationRead(id: number) {
 }
 
 export function markAllNotificationsRead() {
-  return checked(request.post(`${path}/read-all`, undefined, options), hasUnreadCount)
+  return checked(request.post(`${path}/read-all`, undefined, options), (data): data is BulkReadResult =>
+    isRecord(data) && isCount(data.unread_count) && isCount(data.read_through_id))
 }
 
 export function previewClearReadNotifications() {

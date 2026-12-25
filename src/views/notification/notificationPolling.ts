@@ -5,7 +5,7 @@ import { getRequestError } from '@/utils/http/apiError'
 
 const refreshInterval = 5000
 
-export function useNotificationPolling() {
+export function useNotificationPolling(listVisible: () => boolean) {
   const notifications = useNotificationStore()
   const users = useUsersStore()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -20,7 +20,10 @@ export function useNotificationPolling() {
     async function poll(): Promise<void> {
       try {
         await notifications.refresh(summarizeOnReconnect)
-        if (current === run) summarizeOnReconnect = false
+        if (current === run) {
+          summarizeOnReconnect = false
+          if (listVisible()) await notifications.fillVisibleList()
+        }
       } catch (cause) {
         if (current === run && getRequestError(cause).kind === 'network') summarizeOnReconnect = true
       } finally {

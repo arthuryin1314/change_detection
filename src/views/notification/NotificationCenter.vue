@@ -24,11 +24,15 @@ const clearPreview = shallowRef<ReadNotificationsPreview | null>(null)
 const recent = computed(() => notifications.items.slice(0, 5))
 const canClear = computed(() => notifications.items.some(item => item.read_at !== null)
   || notifications.nextPage !== null)
-useNotificationPolling()
+useNotificationPolling(() => recentOpen.value || allOpen.value)
 
 watch(recentOpen, opened => {
   if (opened) void load()
 })
+
+watch(() => detail.value !== null && notifications.canViewType(detail.value.item.operation_type), allowed => {
+  if (!allowed && detail.value?.target.status !== 'forbidden') detail.value = null
+}, { flush: 'sync' })
 
 watch(() => users.userInfo?.is_admin, () => {
   recentOpen.value = false
@@ -48,7 +52,7 @@ async function load(append = false): Promise<void> {
   listError.value = null
   listRefreshing.value = !append
   try {
-    await notifications.loadList(append)
+    await notifications.loadList(append ? 'older' : 'first')
   } catch (cause) {
     const failure = getRequestError(cause, '暂时无法读取消息，请稍后再试。')
     if (failure.kind !== 'cancelled' && !failure.notified) listError.value = failure.message

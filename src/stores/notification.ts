@@ -7,6 +7,11 @@ import {
 import { useUsersStore } from '@/stores/users'
 import type { NotificationItem, OfflineSummary } from '@/types/notification/messages'
 
+interface NotificationAccess {
+  allowed: ReadonlySet<string> | null
+  denied: ReadonlySet<string>
+}
+
 export const useNotificationStore = defineStore('notification', () => {
   const users = useUsersStore()
   const unreadCount = shallowRef(0)
@@ -15,11 +20,15 @@ export const useNotificationStore = defineStore('notification', () => {
   const items = shallowRef<NotificationItem[]>([])
   const nextPage = shallowRef<number | null>(null)
   const loading = shallowRef(false)
+  const access = shallowRef<NotificationAccess>({ allowed: null, denied: new Set() })
   let scope = 0
   let cursor: number | null = null
   let reconnectRequested = false
   let refreshTask: Promise<void> | null = null
   let unreadRequest = 0
+  let accessRequest = 0
+  let latestId = 0
+  let bulkRead: { through: number; at: string } | null = null
   let listRevision = 0
   let listLoaded = false
   let incomingDuringLoad: NotificationItem[] = []
@@ -29,30 +38,76 @@ export const useNotificationStore = defineStore('notification', () => {
     cursor = null
     reconnectRequested = false
     refreshTask = null
+    latestId = 0
+    bulkRead = null
     unreadCount.value = 0
     reminders.value = []
     offlineSummaries.value = []
     items.value = []
     nextPage.value = null
     loading.value = false
+    access.value = { allowed: null, denied: new Set() }
     listLoaded = false
     incomingDuringLoad = []
   }, { flush: 'sync' })
 
+  function canViewType(type: string): boolean {
+    const { allowed, denied } = access.value
+    return allowed === null ? !denied.has(type) : allowed.has(type)
+  }
+
+  function redact(item: NotificationItem): NotificationItem {
+    return canViewType(item.operation_type)
+      ? item
+      : { ...item, outcome: null, title: '消息内容无权查看', reason: null }
+  }
+
+  function redactCaches(lostAccess: boolean): void {
+    reminders.value = reminders.value.filter(item => canViewType(item.operation_type))
+    items.value = items.value.map(redact)
+    incomingDuringLoad = incomingDuringLoad.map(redact)
+    if (lostAccess) offlineSummaries.value = []
+  }
+
+  function setAllowedTypes(types: string[]): void {
+    const previous = access.value.allowed
+    const allowed = new Set(types)
+    if (previous !== null && previous.size === allowed.size && types.every(type => previous.has(type))) return
+    access.value = { allowed, denied: new Set() }
+    const lostAccess = previous === null ? allowed.size === 0 : [...previous].some(type => !allowed.has(type))
+    redactCaches(lostAccess)
+  }
+
+  function denyType(type: string): void {
+    accessRequest++
+    if (!canViewType(type)) return
+    const { allowed, denied } = access.value
+    access.value = allowed === null
+      ? { allowed, denied: new Set([...denied, type]) }
+      : { allowed: new Set([...allowed].filter(value => value !== type)), denied }
+    redactCaches(true)
+  }
+
   async function updateUnread(activeScope: number) {
     const request = ++unreadRequest
+    const permissionCheck = ++accessRequest
     const unread = await getUnreadNotifications()
-    if (scope === activeScope && request === unreadRequest) unreadCount.value = unread.unread_count
+    if (scope === activeScope && permissionCheck === accessRequest) setAllowedTypes(unread.allowed_types)
+    if (scope === activeScope && request === unreadRequest) {
+      unreadCount.value = unread.unread_count
+      latestId = unread.latest_id
+    }
     return unread
   }
 
   async function pullReminders(activeScope: number): Promise<void> {
     if (reconnectRequested || cursor === null) {
       reconnectRequested = false
+      const currentAccess = access.value
       const summary = await claimNotificationReminders('offline')
       if (scope !== activeScope) return
       cursor = summary.cursor
-      if (Object.values(summary.counts).some(count => count > 0)) {
+      if (access.value === currentAccess && Object.values(summary.counts).some(count => count > 0)) {
         offlineSummaries.value = [...offlineSummaries.value, { id: summary.cursor, counts: summary.counts }]
       }
     }
@@ -70,7 +125,8 @@ export const useNotificationStore = defineStore('notification', () => {
       const readTimes = new Map(items.value.map(item => [item.id, item.read_at]))
       const arrivals = result.items.map(item => {
         const readAt = readTimes.get(item.id)
-        return item.read_at === null && readAt ? { ...item, read_at: readAt } : item
+        const withRead = item.read_at === null && readAt ? { ...item, read_at: readAt } : applyBulkRead(item)
+        return redact(withRead)
       })
       const visible = arrivals.filter(item => item.outcome !== null && item.read_at === null)
       reminders.value = [...reminders.value, ...visible]
@@ -104,23 +160,34 @@ export const useNotificationStore = defineStore('notification', () => {
     return newer.concat(older.filter(item => !knownIds.has(item.id))).sort((left, right) => right.id - left.id)
   }
 
-  async function loadList(append = false): Promise<void> {
-    if (loading.value || (append && nextPage.value === null)) return
+  async function loadList(mode: 'first' | 'older' | 'head' = 'first'): Promise<void> {
+    if (loading.value || (mode === 'older' && nextPage.value === null)) return
     const activeScope = scope
     const revision = listRevision
+    const previousHead = items.value[0]?.id ?? 0
     incomingDuringLoad = []
     loading.value = true
     try {
-      const response = await getNotifications(append ? nextPage.value : null)
+      const response = await getNotifications(mode === 'older' ? nextPage.value : null)
       if (scope !== activeScope || revision !== listRevision) return
-      items.value = append
-        ? joinPages(items.value, response.items)
-        : joinPages(incomingDuringLoad, response.items)
-      nextPage.value = response.next_before_id
+      const received = response.items.map(item => redact(applyBulkRead(item)))
+      if (mode === 'head') {
+        items.value = joinPages(joinPages(incomingDuringLoad, received), items.value)
+        if (response.next_before_id === null || response.next_before_id > previousHead) {
+          nextPage.value = response.next_before_id
+        }
+      } else {
+        items.value = joinPages(mode === 'older' ? items.value : incomingDuringLoad, received)
+        nextPage.value = response.next_before_id
+      }
       listLoaded = true
     } finally {
       if (scope === activeScope) loading.value = false
     }
+  }
+
+  async function fillVisibleList(): Promise<void> {
+    if (listLoaded && latestId > (items.value[0]?.id ?? 0)) await loadList('head')
   }
 
   function updateItems(update: (item: NotificationItem) => NotificationItem) {
@@ -128,30 +195,60 @@ export const useNotificationStore = defineStore('notification', () => {
     items.value = items.value.map(update)
   }
 
+  function applyBulkRead(item: NotificationItem): NotificationItem {
+    return bulkRead !== null && item.id <= bulkRead.through && item.read_at === null
+      ? { ...item, read_at: bulkRead.at }
+      : item
+  }
+
   async function open(id: number) {
     const activeScope = scope
     const result = await openNotification(id)
     if (scope !== activeScope) return null
-    updateItems(item => item.id === id ? result.item : item)
+    if (result.target.status === 'forbidden' && result.item.outcome === null) denyType(result.item.operation_type)
+    const message = redact(result.item)
+    updateItems(item => item.id === id ? message : item)
     dismiss(id)
     unreadRequest++
     unreadCount.value = result.unread_count
-    return result
+    return canViewType(message.operation_type) ? result : {
+      ...result, item: message, target: { status: 'forbidden' as const, model_id: null, version_id: null },
+    }
   }
 
   async function markRead(id: number | null) {
+    if (id === null) {
+      await markAllRead()
+      return
+    }
     const activeScope = scope
-    const lastReminder = reminders.value.at(-1)?.id
-    const response = await (id === null ? markAllNotificationsRead() : markNotificationRead(id))
+    const response = await markNotificationRead(id)
     if (scope !== activeScope) return
     unreadRequest++
     unreadCount.value = response.unread_count
     const now = new Date().toISOString()
-    updateItems(item => (id === null || item.id === id) && item.read_at === null ? { ...item, read_at: now } : item)
-    if (id === null && lastReminder !== undefined) {
-      reminders.value = reminders.value.filter(item => item.id > lastReminder)
-    } else if (id !== null) {
-      dismiss(id)
+    updateItems(item => item.id === id && item.read_at === null ? { ...item, read_at: now } : item)
+    dismiss(id)
+  }
+
+  async function markAllRead(): Promise<void> {
+    const activeScope = scope
+    const previousUnreadRequest = unreadRequest
+    const response = await markAllNotificationsRead()
+    if (scope !== activeScope) return
+    const through = response.read_through_id
+    const shouldRecheck = latestId > through || unreadRequest !== previousUnreadRequest
+    unreadRequest++
+
+    if (bulkRead === null || bulkRead.through < through) bulkRead = { through, at: new Date().toISOString() }
+    updateItems(applyBulkRead)
+    reminders.value = reminders.value.filter(item => item.id > through)
+    const stillUnread = new Set([...items.value, ...reminders.value]
+      .filter(item => item.id > through && item.read_at === null).map(item => item.id))
+    unreadCount.value = Math.max(response.unread_count, stillUnread.size)
+    if (shouldRecheck) {
+      // Keep the confirmed write and let the next poll retry a failed count lookup.
+      await updateUnread(activeScope).catch(() => null)
     }
   }
 
@@ -168,6 +265,6 @@ export const useNotificationStore = defineStore('notification', () => {
 
   return {
     unreadCount, reminders, offlineSummaries, items, nextPage, loading,
-    refresh, dismiss, dismissSummary, loadList, open, markRead, clearRead,
+    refresh, dismiss, dismissSummary, loadList, fillVisibleList, open, markRead, clearRead, canViewType,
   }
 })

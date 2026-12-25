@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, restoreModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
 import { useModelCatalogStore } from '@/stores/modelCatalog'
 import { useUsersStore } from '@/stores/users'
@@ -98,7 +98,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
       validationCheck.value = null
       if (showManagement.value && selected.value !== undefined && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(selected.value.status)) {
         const detail = await getModelBuildDiagnostics(modelId, selected.value.id)
-        if (current !== sequence || stopped) return
+        if (current !== sequence || stopped || !canManage()) return
         validationCheck.value = {
           failureCode: detail.attempts[0]?.failure?.code ?? null,
           attemptsFinished: detail.attempts.every(attempt => attempt.finished_at !== null),
@@ -156,6 +156,10 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   onMounted(refresh)
+  watch(canManage, allowed => {
+    if (allowed) void refresh()
+    else validationCheck.value = null
+  })
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
   return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
 }
