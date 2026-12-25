@@ -289,9 +289,7 @@ async function submitDeletion(): Promise<void> {
 .history-page {
   min-height: calc(100vh - 90px);
   padding: 24px;
-  background:
-    radial-gradient(circle at 92% 0, rgba(37, 99, 235, 0.09), transparent 28%),
-    #f3f6fa;
+  background: radial-gradient(circle at 92% 0, rgba(37, 99, 235, 0.09), transparent 28%), #f3f6fa;
 }
 
 .history-header {

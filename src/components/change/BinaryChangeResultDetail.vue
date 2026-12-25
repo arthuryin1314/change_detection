@@ -466,7 +466,10 @@ async function download(): Promise<void> {
   vertical-align: middle;
 }
 
-.unchanged { background: #000; }
+.unchanged {
+  background: #000;
+}
+
 .changed {
   border: 2px solid #475569;
   background: #fff;

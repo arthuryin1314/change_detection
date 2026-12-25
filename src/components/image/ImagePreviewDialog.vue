@@ -253,8 +253,16 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
 </template>
 
 <style scoped>
-.preview-identity { margin: 0; font-weight: 600; }
-.preview-help { margin: 6px 0 12px; color: var(--el-text-color-secondary); }
+.preview-identity {
+  margin: 0;
+  font-weight: 600;
+}
+
+.preview-help {
+  margin: 6px 0 12px;
+  color: var(--el-text-color-secondary);
+}
+
 .preview-status {
   position: absolute;
   top: 12px;
@@ -264,6 +272,7 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
   border-radius: 6px;
   background: var(--el-bg-color);
 }
+
 .preview-map-wrap {
   position: relative;
   width: 100%;

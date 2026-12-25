@@ -99,8 +99,25 @@ defineExpose({
 </template>
 
 <style scoped>
-.pdf-frame { height: 70vh; }
-.pdf-loading { display: grid; min-height: 240px; place-items: center; color: #667085; }
-iframe { width: 100%; height: 100%; border: 0; }
-.download-link { margin-right: 12px; color: #2563eb; }
+.pdf-frame {
+  height: 70vh;
+}
+
+.pdf-loading {
+  display: grid;
+  min-height: 240px;
+  place-items: center;
+  color: #667085;
+}
+
+iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.download-link {
+  margin-right: 12px;
+  color: #2563eb;
+}
 </style>
