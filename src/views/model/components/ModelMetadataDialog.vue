@@ -175,7 +175,18 @@ onDeactivated(() => { active = false })
 </template>
 
 <style scoped>
-.metadata-intro { margin: 0 0 16px; }
-.field-help { flex-basis: 100%; color: var(--el-text-color-secondary); line-height: 1.5; margin-top: 4px; }
-.save-error { color: #b42318; }
+.metadata-intro {
+  margin: 0 0 16px;
+}
+
+.field-help {
+  flex-basis: 100%;
+  color: var(--el-text-color-secondary);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.save-error {
+  color: #b42318;
+}
 </style>

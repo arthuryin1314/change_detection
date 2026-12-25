@@ -172,6 +172,16 @@ function businessCapabilitiesLabel(capabilities: ModelBusiness[]): string {
 </template>
 
 <style scoped>
-.model-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-small { display: block; color: #667085; margin-top: 4px; }
+.model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+small {
+  display: block;
+  color: #667085;
+  margin-top: 4px;
+}
 </style>

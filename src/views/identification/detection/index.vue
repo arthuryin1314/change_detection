@@ -214,51 +214,55 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .preview-error {
-    position: absolute;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 12;
-    padding: 8px 12px;
-    background: white;
-    color: var(--el-color-danger);
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  padding: 8px 12px;
+  background: white;
+  color: var(--el-color-danger);
 }
-.result-error { bottom: 64px; }
+
+.result-error {
+  bottom: 64px;
+}
+
 .map-wrap {
-    position: relative;
-    width: 100%;
-    height: calc(100vh - 50px);
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 50px);
 }
 
 .map-container {
-    width: 100%;
-    height: calc(100% - 50px);
+  width: 100%;
+  height: calc(100% - 50px);
 }
 
 .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 0 16px;
-    height: 50px;
-    background-color: #1d283a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  height: 50px;
+  background-color: #1d283a;
 }
 
 .right-panel-stack {
-    position: absolute;
-    top: 60px;
-    right: 12px;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 12px;
+  position: absolute;
+  top: 60px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
 }
 
 .right-panel-stack :deep(.maptools) {
-    position: static;
-    top: auto;
-    right: auto;
+  position: static;
+  top: auto;
+  right: auto;
 }
 </style>

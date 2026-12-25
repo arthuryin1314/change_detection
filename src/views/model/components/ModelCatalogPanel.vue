@@ -270,12 +270,40 @@ onDeactivated(() => {
 </template>
 
 <style scoped>
-.catalog-panel { border-radius: 10px; }
-.catalog-heading { display: flex; justify-content: space-between; align-items: center; }
-.catalog-heading h2 { margin: 0; color: #1f2f46; }
-.catalog-description { color: #667085; margin-bottom: 0; }
-.catalog-list, .catalog-error { margin-top: 20px; }
-.catalog-error { color: #b42318; }
-.catalog-pagination { justify-content: flex-end; margin-top: 16px; }
-.upload-button { margin-top: 16px; }
+.catalog-panel {
+  border-radius: 10px;
+}
+
+.catalog-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.catalog-heading h2 {
+  margin: 0;
+  color: #1f2f46;
+}
+
+.catalog-description {
+  color: #667085;
+  margin-bottom: 0;
+}
+
+.catalog-list, .catalog-error {
+  margin-top: 20px;
+}
+
+.catalog-error {
+  color: #b42318;
+}
+
+.catalog-pagination {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.upload-button {
+  margin-top: 16px;
+}
 </style>

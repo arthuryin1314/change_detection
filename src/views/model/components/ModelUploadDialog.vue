@@ -321,7 +321,17 @@ async function upload(): Promise<void> {
   position: static;
   width: 100%;
 }
-.package-file { width: 260px; max-width: 100%; }
-.upload-hint { color: #667085; }
-.upload-error { color: #b42318; }
+
+.package-file {
+  width: 260px;
+  max-width: 100%;
+}
+
+.upload-hint {
+  color: #667085;
+}
+
+.upload-error {
+  color: #b42318;
+}
 </style>

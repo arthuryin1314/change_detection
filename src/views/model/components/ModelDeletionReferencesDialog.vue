@@ -106,18 +106,35 @@ const hasPendingCleanup = computed(() => props.versions.some(version =>
 </template>
 
 <style scoped>
-.deletion-reason { margin-top: 0; }
+.deletion-reason {
+  margin-top: 0;
+}
+
 .referenced-versions {
   max-height: 55vh;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+
 .referenced-version {
   padding: 12px 0;
   border-top: 1px solid var(--el-border-color-light);
 }
-.referenced-version h3 { margin: 0 0 8px; }
-.reference-group { margin-top: 8px; }
-.reference-group h4 { margin: 0; }
-.reference-group ul { margin: 4px 0 0; padding-inline-start: 1.25em; }
+
+.referenced-version h3 {
+  margin: 0 0 8px;
+}
+
+.reference-group {
+  margin-top: 8px;
+}
+
+.reference-group h4 {
+  margin: 0;
+}
+
+.reference-group ul {
+  margin: 4px 0 0;
+  padding-inline-start: 1.25em;
+}
 </style>

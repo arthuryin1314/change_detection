@@ -100,68 +100,68 @@ watch(checkedLegends, value => {
 </template>
 <style scoped>
 .legend-panel {
-    position: static;
+  position: static;
 }
 
 .legend-panel-card {
-    width: 300px;
+  width: 300px;
 }
 
 .legend-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .legend-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .legend-content {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .legend-color {
-    width: 14px;
-    height: 14px;
-    border-radius: 2px;
-    flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .legend-label {
-    font-size: 15px;
-    color: #374151;
+  font-size: 15px;
+  color: #374151;
 }
 
 .legend-toggle :deep(.el-checkbox__label) {
-    display: none;
+  display: none;
 }
 
 .transparent-legend-item {
-    margin-top: 10px;
+  margin-top: 10px;
 }
 
 .transparent-swatch {
-    width: 14px;
-    height: 14px;
-    border: 1px dashed #9ca3af;
-    border-radius: 2px;
-    flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1px dashed #9ca3af;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .opacity-row {
-    margin-top: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .opacity-label {
-    font-size: 14px;
-    color: #374151;
+  font-size: 14px;
+  color: #374151;
 }
 </style>

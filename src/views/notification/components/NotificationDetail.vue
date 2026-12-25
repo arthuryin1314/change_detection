@@ -78,6 +78,14 @@ async function navigate(): Promise<void> {
 </template>
 
 <style scoped>
-.detail-title { margin: 0 0 8px; color: #24334a; overflow-wrap: anywhere; }
-time { color: #566781; font-size: 12px; }
+.detail-title {
+  margin: 0 0 8px;
+  color: #24334a;
+  overflow-wrap: anywhere;
+}
+
+time {
+  color: #566781;
+  font-size: 12px;
+}
 </style>

@@ -181,5 +181,10 @@ async function submit() {
 .change-phone-trigger {
   margin-left: 12px;
 }
-.profile-error { margin: 4px 0 0; color: var(--el-color-danger); width: 100%; }
+
+.profile-error {
+  margin: 4px 0 0;
+  color: var(--el-color-danger);
+  width: 100%;
+}
 </style>

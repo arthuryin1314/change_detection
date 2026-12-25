@@ -609,7 +609,10 @@ watch(
 .upload-form {
   padding-top: 4px;
 }
-.form-error { color: var(--el-color-danger); }
+
+.form-error {
+  color: var(--el-color-danger);
+}
 
 .upload-form :deep(.el-form-item) {
   margin-bottom: 18px;

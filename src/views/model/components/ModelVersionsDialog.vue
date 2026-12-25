@@ -247,8 +247,20 @@ function beforeClose(done: () => void): void {
 </template>
 
 <style scoped>
-.version-error { color: #b42318; }
-.version-actions { display: flex; gap: 8px; }
-.version-actions .el-button { margin-left: 0; }
-.version-overview { margin-top: 20px; }
+.version-error {
+  color: #b42318;
+}
+
+.version-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.version-actions .el-button {
+  margin-left: 0;
+}
+
+.version-overview {
+  margin-top: 20px;
+}
 </style>

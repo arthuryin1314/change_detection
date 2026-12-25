@@ -129,30 +129,30 @@ function identify() {
 </template>
 <style scoped>
 .control-panel {
-    position: absolute;
-    top: 60px;
-    left: 12px;
-    z-index: 10;
+  position: absolute;
+  top: 60px;
+  left: 12px;
+  z-index: 10;
 }
 
 .control-panel-card {
-    width: 320px;
+  width: 320px;
 }
 
 .select-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .identification-status {
-    margin: 12px 0 0;
-    color: var(--el-text-color-secondary);
-    font-size: 13px;
-    line-height: 1.5;
+  margin: 12px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .identification-failure {
-    color: var(--el-color-danger);
+  color: var(--el-color-danger);
 }
 </style>

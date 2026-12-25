@@ -324,23 +324,87 @@ function leaveForTarget(): void {
 </template>
 
 <style scoped>
-.notification-center { position: relative; }
+.notification-center {
+  position: relative;
+}
+
 .bell {
-  position: relative; display: grid; place-items: center; width: 38px; height: 38px;
-  background: transparent; color: #59718d; border: 0; border-radius: 8px; font-size: 25px; cursor: pointer;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: transparent;
+  color: #59718d;
+  border: 0;
+  border-radius: 8px;
+  font-size: 25px;
+  cursor: pointer;
 }
-.bell:hover, .bell[aria-expanded="true"] { background: #eef5fd; color: #235b9c; }
+
+.bell:hover, .bell[aria-expanded="true"] {
+  background: #eef5fd;
+  color: #235b9c;
+}
+
 .unread-badge {
-  position: absolute; top: -6px; right: -7px; box-sizing: border-box; min-width: 16px; height: 16px;
-  padding: 0 3px; border-radius: 8px; background: #b83232; color: white; border: 1px solid white;
-  font-size: 10px; font-weight: 700; line-height: 14px;
+  position: absolute;
+  top: -6px;
+  right: -7px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #b83232;
+  color: white;
+  border: 1px solid white;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
 }
-.recent-title { margin: 0 0 4px; font-size: 16px; color: #24334a; }
-.recent-footer { display: flex; justify-content: center; margin-top: 8px; }
-.inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.inbox-actions span { margin-right: auto; }
-.inbox-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.inbox-list { max-height: 60vh; overflow: auto; overscroll-behavior: contain; }
-.inbox-more { display: flex; justify-content: center; padding-top: 12px; }
-.list-error { color: #b42318; }
+
+.recent-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: #24334a;
+}
+
+.recent-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.inbox-actions span {
+  margin-right: auto;
+}
+
+.inbox-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.inbox-list {
+  max-height: 60vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.inbox-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.list-error {
+  color: #b42318;
+}
 </style>

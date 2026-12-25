@@ -269,9 +269,7 @@ const acceptSelection = useImageCatalogSelection(
 .change-page {
   min-height: calc(100vh - 50px);
   padding: 26px;
-  background:
-    radial-gradient(circle at 90% 0, rgba(37, 99, 235, 0.09), transparent 28%),
-    #f3f6fa;
+  background: radial-gradient(circle at 90% 0, rgba(37, 99, 235, 0.09), transparent 28%), #f3f6fa;
 }
 
 .page-header {
@@ -394,8 +392,26 @@ h1 {
 }
 
 .report-card h2,
-.report-card p { margin: 0; }
-.report-card h2 { margin-top: 4px; color: #172033; font-size: 18px; }
-.report-card p:last-child { margin-top: 6px; color: #667085; font-size: 13px; }
-.report-kicker { color: #2563eb; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
+.report-card p {
+  margin: 0;
+}
+
+.report-card h2 {
+  margin-top: 4px;
+  color: #172033;
+  font-size: 18px;
+}
+
+.report-card p:last-child {
+  margin-top: 6px;
+  color: #667085;
+  font-size: 13px;
+}
+
+.report-kicker {
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
 </style>

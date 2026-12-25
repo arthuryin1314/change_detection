@@ -214,7 +214,11 @@ async function copyPrompt(): Promise<void> {
   border: 1px solid var(--el-border-color);
   border-radius: var(--el-border-radius-base);
 }
-.section-heading { margin: 0; }
+
+.section-heading {
+  margin: 0;
+}
+
 .section-toggle {
   display: flex;
   width: 100%;
@@ -228,6 +232,7 @@ async function copyPrompt(): Promise<void> {
   font: inherit;
   cursor: pointer;
 }
+
 .section-toggle::before {
   width: .4em;
   height: .4em;
@@ -236,13 +241,18 @@ async function copyPrompt(): Promise<void> {
   transform: rotate(-45deg);
   content: '';
 }
-.section-toggle[aria-expanded='true']::before { transform: rotate(45deg); }
+
+.section-toggle[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
 .package-download {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .75rem;
 }
+
 .packaging-guide textarea {
   box-sizing: border-box;
   display: block;
@@ -255,6 +265,7 @@ async function copyPrompt(): Promise<void> {
   border: 1px solid var(--el-border-color);
   border-radius: var(--el-border-radius-base);
 }
+
 .copy-actions {
   display: flex;
   flex-wrap: wrap;
@@ -262,9 +273,20 @@ async function copyPrompt(): Promise<void> {
   gap: .5rem;
   margin-top: .5rem;
 }
-.packaging-guide ul { padding-left: 1.25rem; }
-.packaging-guide li + li { margin-top: .35rem; }
-.packaging-guide summary { cursor: pointer; padding: .35rem 0; }
+
+.packaging-guide ul {
+  padding-left: 1.25rem;
+}
+
+.packaging-guide li + li {
+  margin-top: .35rem;
+}
+
+.packaging-guide summary {
+  cursor: pointer;
+  padding: .35rem 0;
+}
+
 .packaging-guide pre {
   padding: .5rem;
   white-space: pre-wrap;

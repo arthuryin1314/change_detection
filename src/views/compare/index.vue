@@ -308,204 +308,220 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-.compare-error { padding: 4px 16px; color: var(--el-color-danger); }
-.compare-help {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px 16px;
-    padding: 8px 16px;
-    color: var(--el-text-color-secondary);
-    font-size: 13px;
+.compare-error {
+  padding: 4px 16px;
+  color: var(--el-color-danger);
 }
-.compare-help p { margin: 0; }
-.compare-help a { color: var(--el-color-primary); }
-.selection-help { margin: 0 0 8px; color: var(--el-text-color-secondary); font-size: 13px; }
+
+.compare-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 8px 16px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.compare-help p {
+  margin: 0;
+}
+
+.compare-help a {
+  color: var(--el-color-primary);
+}
+
+.selection-help {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
 .header {
-    display: flex;
-    align-items: center;
-    padding: 0 16px;
-    height: 50px;
-    background-color: #1d283a;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  height: 50px;
+  background-color: #1d283a;
 }
 
 .header-control {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    position: relative;
-    width: 100%;
-    gap: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  width: 100%;
+  gap: 16px;
 }
 
 .header-sync {
-    display: inline-flex;
-    align-items: center;
-    gap: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .header-label {
-    color: #ffffff;
-    font-size: 16px;
-    line-height: 1;
+  color: #ffffff;
+  font-size: 16px;
+  line-height: 1;
 }
 
 :deep(.header-sync .el-radio__label) {
-    color: #ffffff;
+  color: #ffffff;
 }
 
 .header-title {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    margin: 0;
-    color: #ffffff;
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .header-actions {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .main {
-    display: flex;
-    height: calc(100vh - 158px);
-    min-height: 400px;
-    gap: 0;
-    position: relative;
+  display: flex;
+  height: calc(100vh - 158px);
+  min-height: 400px;
+  gap: 0;
+  position: relative;
 }
 
 .left,
 .right {
-    flex: 1;
-    height: 100%;
-    position: relative;
+  flex: 1;
+  height: 100%;
+  position: relative;
 }
 
 .main.is-wipe {
-    display: block;
-    overflow: hidden;
+  display: block;
+  overflow: hidden;
 }
 
 .main.is-wipe .left,
 .main.is-wipe .right {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    height: 100%;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  height: 100%;
 }
 
 .main.is-wipe .left {
-    left: 0;
-    right: 0;
-    width: 100%;
+  left: 0;
+  right: 0;
+  width: 100%;
 }
 
 .main.is-wipe .right {
-    left: 0;
-    right: 0;
-    width: 100%;
-    overflow: visible;
-    z-index: 2;
-    pointer-events: none;
+  left: 0;
+  right: 0;
+  width: 100%;
+  overflow: visible;
+  z-index: 2;
+  pointer-events: none;
 }
 
 .main.is-wipe .right .compare-map,
 .main.is-wipe .right .table-panel {
-    pointer-events: auto;
+  pointer-events: auto;
 }
 
 .main.is-wipe .map-divider {
-    display: none;
+  display: none;
 }
 
 .compare-map {
-    width: 100%;
-    height: 100%;
+  width: 100%;
+  height: 100%;
 }
 
 .table-panel {
-    position: absolute;
-    top: 12px;
-    left: 12px;
-    z-index: 1000;
-    width: 420px;
-    max-width: calc(100% - 88px);
-    max-height: calc(100% - 24px);
-    overflow: auto;
-    padding: 12px;
-    background: rgba(255, 255, 255, 0.96);
-    border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1000;
+  width: 420px;
+  max-width: calc(100% - 88px);
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
 }
 
 .table-panel-right {
-    left: auto;
-    right: 12px;
+  left: auto;
+  right: 12px;
 }
 
 .is-wipe .table-panel {
-    box-sizing: border-box;
-    max-width: calc(50% - 24px);
+  box-sizing: border-box;
+  max-width: calc(50% - 24px);
 }
 
 .table-panel-title {
-    margin-bottom: 10px;
-    font-size: 24px;
-    font-weight: 600;
-    line-height: 1;
-    color: #1f2937;
-    text-align: center;
+  margin-bottom: 10px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  color: #1f2937;
+  text-align: center;
 }
 
 :deep(.map-divider.el-divider--vertical) {
-    height: 100%;
-    margin: 0;
+  height: 100%;
+  margin: 0;
 }
 
 .wipe-slider {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 0;
-    z-index: 1100;
-    cursor: col-resize;
-    touch-action: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 1100;
+  cursor: col-resize;
+  touch-action: none;
 }
 
 .wipe-slider::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: -1px;
-    width: 2px;
-    background: #ffffff;
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: #ffffff;
 }
 
 .wipe-slider-handle {
-    position: absolute;
-    top: 50%;
-    left: 0;
-    transform: translate(-50%, -50%);
-    width: 20px;
-    height: 44px;
-    border-radius: 999px;
-    background: #ffffff;
-    border: 1px solid #d1d5db;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 44px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
 }
 
 :deep(.maptools-bottom-right.maptools) {
-    top: auto;
-    right: 16px;
-    bottom: 16px;
+  top: auto;
+  right: 16px;
+  bottom: 16px;
 }
 </style>

@@ -65,10 +65,30 @@ function search(): void {
 </template>
 
 <style scoped>
-.catalog-filters { display: flex; gap: 12px; align-items: center; }
-.catalog-filters :deep(.el-input) { max-width: 400px; }
-.catalog-filters :deep(.el-select) { width: 180px; }
-.search-help, .search-error { margin: 6px 0 0; font-size: 13px; }
-.search-help { color: var(--el-text-color-secondary); }
-.search-error { color: var(--el-color-danger); }
+.catalog-filters {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.catalog-filters :deep(.el-input) {
+  max-width: 400px;
+}
+
+.catalog-filters :deep(.el-select) {
+  width: 180px;
+}
+
+.search-help, .search-error {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.search-help {
+  color: var(--el-text-color-secondary);
+}
+
+.search-error {
+  color: var(--el-color-danger);
+}
 </style>

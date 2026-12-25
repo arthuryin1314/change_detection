@@ -310,8 +310,13 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.search-help { color: var(--el-text-color-secondary); }
-.search-error { color: var(--el-color-danger); }
+.search-help {
+  color: var(--el-text-color-secondary);
+}
+
+.search-error {
+  color: var(--el-color-danger);
+}
 
 .toolbar-actions {
   margin-left: auto;
