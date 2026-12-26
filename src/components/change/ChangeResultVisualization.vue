@@ -253,9 +253,18 @@ async function loadClassificationImage(period: ClassificationPeriod, result: Cha
   }
 }
 
-function retryClassificationImage(period: ClassificationPeriod): void {
+function requestClassificationImage(period: ClassificationPeriod): void {
   if (abortController === null) return
   void loadClassificationImage(period, props.result, abortController.signal, requestRevision)
+}
+
+function loadVisibleClassifications(): void {
+  const mode = activeMode.value
+  if (mode === 'transition' || !hasTransitionSnapshot(props.result)) return
+  for (const period of mode === 'overlay' ? classificationPeriods : [mode]) {
+    const url = period === 'before' ? beforeUrl.value : afterUrl.value
+    if (url === null && classificationState[period].error === null) requestClassificationImage(period)
+  }
 }
 
 async function loadResources(result: ChangeResultDetail): Promise<void> {
@@ -282,9 +291,7 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
     return
   }
   const transition = loadTransition(result, controller.signal, revision)
-  for (const period of classificationPeriods) {
-    void loadClassificationImage(period, result, controller.signal, revision)
-  }
+  loadVisibleClassifications()
   await transition
   if (revision === requestRevision) transitionLoading.value = false
 }
@@ -460,6 +467,7 @@ watch(
   () => { void loadResources(props.result) },
   { immediate: true },
 )
+watch(activeMode, loadVisibleClassifications)
 watch(
   [mapInstance, visibleTransitionUrl, visibleBeforeUrl, visibleAfterUrl, activeMode, selectedCode],
   updateMapLayers,
@@ -578,7 +586,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="classificationState[period].loading"
-          @click="retryClassificationImage(period)"
+          @click="requestClassificationImage(period)"
         >
           {{ classificationState[period].loading ? '正在重试…' : `重试${classificationLabels[period]}分类` }}
         </button>

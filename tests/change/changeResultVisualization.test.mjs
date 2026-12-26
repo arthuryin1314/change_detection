@@ -190,6 +190,7 @@ for (const [resourceSource, scene, id, render] of [
   test(`T08 ${resourceSource} 来源在 ${scene} 场景使用对应的转移图、单文件与 ZIP`, async t => {
     calls.metadata.length = 0
     calls.artifact.length = 0
+    calls.render.length = 0
     calls.downloads.length = 0
     calls.scenes.length = 0
     const completedDownloads = []
@@ -211,6 +212,7 @@ for (const [resourceSource, scene, id, render] of [
 
     await settle()
     assert.deepEqual(calls.metadata, [])
+    assert.deepEqual(calls.render, [])
     assert.deepEqual(calls.scenes, [scene])
     assert.deepEqual(calls.artifact, [
       { source: resourceSource, id, filename: 'visualization.png' },
@@ -337,6 +339,9 @@ test('历史旧记录只显示 legacy 矩阵提示且不请求不存在的 artif
   assert.equal(calls.render.length, 0)
   assert.ok(textOf(root).includes('这条记录只保存了变化面积表，没有可查看的变化图。请查看上方表格。'))
   assert.equal(findButton(root, '下载全部 ZIP'), null)
+  findButton(root, '前后叠加').onClick()
+  await settle()
+  assert.equal(calls.render.length, 0)
   app.unmount()
 })
 
@@ -356,21 +361,22 @@ test('当前结果缺少内置文件描述时查当前元数据，叠加模式�
   await settle()
   assert.deepEqual(calls.metadata, ['request-history'])
   assert.deepEqual(calls.artifact.map(item => item.filename), ['visualization.png', 'legend.json'])
-  assert.deepEqual(calls.render.map(item => item.resultId), ['before-1', 'after-1'])
+  assert.deepEqual(calls.render, [])
   assert.ok(textOf(root).includes('水体 → 林地'))
   assert.ok(findButton(root, '下载全部 ZIP'))
 
   const overlay = findButton(root, '前后叠加')
   assert.ok(overlay)
   overlay.onClick()
-  await nextTick()
+  await settle()
+  assert.deepEqual(calls.render.map(item => item.resultId), ['before-1', 'after-1'])
   assert.equal(layers.length, 3)
   assert.deepEqual(layers[2].getSource().getImageExtent(), [0, 0, 2, 2])
   assert.equal(layers[2].getSource().getProjection().getCode(), 'EPSG:3857')
   app.unmount()
 })
 
-test('前后期分类 PNG 按原结果网格请求和叠加，切换模式沿用底图视口', async () => {
+test('转移主图不请求分类 PNG，切换单期和叠加只取所需图层并复用原视口', async () => {
   calls.render.length = 0
   layers.length = 0
   fits.length = 0
@@ -384,10 +390,23 @@ test('前后期分类 PNG 按原结果网格请求和叠加，切换模式沿用
   try {
     await settle()
     const params = { srs: 'EPSG:4326', bbox: '100,30,102,31', width: 400, height: 200, classes: [0, 1, 2, 3, 4, 5] }
-    assert.deepEqual(calls.render, [{ resultId: 'before-1', params }, { resultId: 'after-1', params }])
+    assert.deepEqual(calls.render, [])
+    assert.equal(layers.length, 1)
+
+    findButton(root, '变化前分类').onClick()
+    await settle()
+    assert.deepEqual(calls.render, [{ resultId: 'before-1', params }])
+    assert.equal(layers.length, 1)
+    const beforeUrl = layers[0].getSource().getUrl()
+
+    findButton(root, '转移主图').onClick()
+    await settle()
+    assert.equal(calls.render.length, 1)
 
     findButton(root, '前后叠加').onClick()
-    await nextTick()
+    await settle()
+    assert.deepEqual(calls.render, [{ resultId: 'before-1', params }, { resultId: 'after-1', params }])
+    assert.equal(layers[0].getSource().getUrl(), beforeUrl)
     assert.deepEqual(layers.map(layer => layer.getOpacity()), [0.48, 0.64, 0.88])
     for (const layer of layers.slice(0, 2)) {
       const source = layer.getSource()
@@ -397,6 +416,10 @@ test('前后期分类 PNG 按原结果网格请求和叠加，切换模式沿用
     }
     assert.equal(layers[2].getSource().getInterpolate(), true)
     assert.deepEqual(fits.map(extent => extent.map(Math.round)), [[11131949, 3503550, 11354588, 3632749]])
+    findButton(root, '变化后分类').onClick()
+    await settle()
+    assert.equal(layers.length, 1)
+    assert.equal(calls.render.length, 2)
   } finally {
     app.unmount()
   }
@@ -419,6 +442,8 @@ test('已返回的分类图独立显示，未选中的图层晚到时保留当�
     state.artifact = null
   })
 
+  findButton(root, '前后叠加').onClick()
+  await nextTick()
   findButton(root, '变化前分类').onClick()
   await settle()
   const [beforeLayer] = layers
@@ -478,6 +503,9 @@ test('单期分类图失败时保留另一张图和转移结果', async () => {
   const { app, root } = mount(baseResult())
   await settle()
   assert.ok(textOf(root).includes('水体 → 林地'))
+  findButton(root, '前后叠加').onClick()
+  await settle()
+  assert.ok(findButton(root, '重试变化后分类'))
   const before = findButton(root, '变化前分类')
   assert.ok(before)
   before.onClick()
@@ -499,10 +527,9 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
     }
     const { app, root } = mount(baseResult())
     try {
+      findButton(root, label).onClick()
       await settle()
       assert.ok(textOf(root).includes(`${label.replace("分类", "的分类图")}暂时打不开`))
-      findButton(root, label).onClick()
-      await nextTick()
       assert.equal(layers.length, 0)
       const retry = findButton(root, `重试${label}`)
       assert.ok(retry)
@@ -517,15 +544,16 @@ for (const [period, label] of [['before', '变化前分类'], ['after', '变化�
       retryAgain.onClick()
       await nextTick()
       assert.equal(retryAgain.disabled, true)
-      assert.deepEqual(calls.render.map(call => call.resultId), ['before-1', 'after-1', `${period}-1`, `${period}-1`])
+      assert.deepEqual(calls.render.map(call => call.resultId), Array(3).fill(`${period}-1`))
       resolveRender(new Blob(['recovered'], { type: 'image/png' }))
       await settle()
       assert.equal(layers.length, 1)
       assert.ok(!textOf(root).includes(`${label.replace("分类", "的分类图")}暂时打不开`))
       assert.equal(findButton(root, `重试${label}`), null)
       assert.equal(calls.artifact.length, 2, '重试不重复加载转移图和图例')
+      globalThis.__changeVisualizationTest.render = null
       findButton(root, '前后叠加').onClick()
-      await nextTick()
+      await settle()
       assert.equal(layers.length, 3)
     } finally {
       app.unmount()
@@ -546,6 +574,7 @@ test('已有分类图遇到资源占用时只提示一次，明确保留结果�
   }
   const { app, root } = mount(baseResult())
   try {
+    findButton(root, '变化前分类').onClick()
     await settle()
     const pageText = textOf(root)
     assert.equal(pageText.match(/变化前的分类图暂时打不开/g)?.length, 1)
@@ -566,6 +595,7 @@ test('切换结果后丢弃旧分类图重试响应，卸载后不创建图片 U
   const { app, root, currentResult } = mount(baseResult())
   let unmounted = false
   try {
+    findButton(root, '变化前分类').onClick()
     await settle()
     let resolveOld
     globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { resolveOld = resolve })
@@ -586,6 +616,7 @@ test('切换结果后丢弃旧分类图重试响应，卸载后不创建图片 U
     globalThis.__changeVisualizationTest.render = () => new Promise(resolve => { pending.push(resolve) })
     currentResult.value = baseResult()
     await nextTick()
+    assert.equal(pending.length, 1)
     app.unmount()
     unmounted = true
     const unmountedSequence = urlSequence
@@ -603,6 +634,7 @@ test('两期分类图均失败时分别重试，保留转移图和另一项失�
   globalThis.__changeVisualizationTest.render = async () => { throw new Error('分类图不可用') }
   const { app, root } = mount(baseResult())
   try {
+    findButton(root, '前后叠加').onClick()
     await settle()
     assert.ok(findButton(root, '重试变化前分类'))
     assert.ok(findButton(root, '重试变化后分类'))
