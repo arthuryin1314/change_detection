@@ -32,7 +32,7 @@ const rules: FormRules<LoginPayload> = {
 }
 const { submitting, run, invalidate } = useAuthSubmit(() => form.value.telNum, () => usersStore.sessionVersion)
 const { fieldError, showFieldError, clearFieldError } = useAccountFieldError(() => form.value, ['telNum', 'password'])
-const { leaving, leave, preloadHome } = useAuthPageNavigation(invalidate)
+const { leaving, leave } = useAuthPageNavigation(invalidate)
 
 function forgotPassword() {
   if (leaving.value) return
@@ -47,7 +47,7 @@ async function btnOk() {
     const sessionVersion = usersStore.sessionVersion
     const valid = await loginForm.value?.validate(() => {})
     if (!valid || !isCurrent()) return
-    const loginResponse = login(form.value).catch((error: unknown) => {
+    const auth = await login(form.value).catch((error: unknown) => {
       if (!isAxiosError(error)) throw error
       if (isCurrent()) {
         const failure = getRequestError(error, '登录失败，请重新登录。')
@@ -63,11 +63,7 @@ async function btnOk() {
         }
       }
     })
-    const homeReady = preloadHome()
-    const auth = await loginResponse
-    if (!auth || !isCurrent()) return
-    await homeReady
-    if (!isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
+    if (!auth || !isCurrent() || !usersStore.startSession(auth, sessionVersion)) return
 
     ElMessage.success('登录成功')
     await leave('/')

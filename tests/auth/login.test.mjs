@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { h } from 'vue'
 import { RouterView } from 'vue-router'
 import {
   assertAvatar,
@@ -36,85 +35,6 @@ test('登录会在密码字段提示长度，修正后可原样提交旧密码',
   await fillInput(root, node => node.placeholder === '请输入密码', '  !猫! ')
   await clickButton(root, '登录')
   assert.deepEqual(requests, [{ telNum, password: '  !猫! ' }])
-})
-
-test('提交登录时提前加载首页代码，会话成功之前只保留登录页', async context => {
-  const telNum = '13800000002'
-  const userInfo = { id: 8, username: '普通用户', telNum, is_admin: false, phone_verified: true }
-  const credentials = Promise.withResolvers()
-  const events = []
-  const { root, router, store, storage } = await mountPage(context, RouterView, '/login', config => {
-    events.push(config.url)
-    return credentials.promise
-  })
-
-  router.addRoute({
-    path: '/', name: 'Layout', redirect: '/database',
-    component: async () => {
-      events.push('加载布局')
-      return { render: () => h(RouterView) }
-    },
-    children: [{ path: '/database', name: 'Database', component: async () => {
-      events.push('加载目录')
-      return { render: () => h('p', '本人影像目录') }
-    } }],
-  })
-
-  assert.deepEqual(events, [])
-  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
-  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
-  await clickButton(root, '登录')
-
-  assert.deepEqual(events, ['/users/login', '加载布局', '加载目录'])
-  assert.equal(router.currentRoute.value.path, '/login')
-  assert.equal(store.token, null)
-  assert.equal(storage.get('users'), undefined)
-  assert.doesNotMatch(textContent(root), /本人影像目录/)
-
-  credentials.resolve({ token: 'login-token', userInfo })
-  await setImmediate()
-  assert.equal(router.currentRoute.value.path, '/database')
-  assert.match(textContent(root), /本人影像目录/)
-  assert.deepEqual(events, ['/users/login', '加载布局', '加载目录'])
-})
-
-test('密码错误在首页资源仍在加载时即提示，资源加载随后失败也可重试登录', async context => {
-  const telNum = '13800000002'
-  const userInfo = { id: 8, username: '普通用户', telNum, is_admin: false, phone_verified: true }
-  const home = Promise.withResolvers()
-  const { root, router, store } = await mountPage(context, RouterView, '/login', config => {
-    if (JSON.parse(config.data).password !== legacyPassword) {
-      throw registrationError(config, 400, '手机号或密码错误')
-    }
-    return { token: 'login-token', userInfo }
-  })
-  let loads = 0
-  router.addRoute('Layout', {
-    path: '/database', name: 'Database', component: () => {
-      loads++
-      return loads === 1 ? home.promise : Promise.resolve({ render: () => h('p', '本人影像目录') })
-    },
-  })
-
-  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
-  await fillInput(root, node => node.placeholder === '请输入密码', 'wrong-password')
-  await clickButton(root, '登录')
-  assert.equal(loads, 1)
-  assert.deepEqual(errors, ['手机号或密码错误'])
-  assert.equal(store.token, null)
-  assert.equal(router.currentRoute.value.path, '/login')
-
-  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
-  await clickButton(root, '登录')
-  assert.equal(loads, 1)
-  assert.equal(router.currentRoute.value.path, '/login')
-
-  home.reject(new Error('首页资源暂时不可用'))
-  await setImmediate()
-  assert.equal(loads, 2)
-  assert.equal(router.currentRoute.value.path, '/database')
-  assert.match(textContent(root), /本人影像目录/)
-  assert.deepEqual(errors, ['手机号或密码错误'])
 })
 
 test('未验证账号无需验证码，原样提交旧密码并保留登录身份和验证状态', async context => {

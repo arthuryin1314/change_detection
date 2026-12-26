@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, readonly, shallowRef, watch } from 'vue'
-import { loadRouteLocation, onBeforeRouteLeave, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { RouteLocationNormalized, RouteLocationRaw } from 'vue-router'
 
 export function useAuthSubmit(...dependencies: (() => unknown)[]) {
@@ -38,7 +38,6 @@ export function useAuthPageNavigation(invalidate: () => void) {
   const pushing = shallowRef(false)
   const destination = shallowRef<RouteLocationNormalized>()
   const leaving = computed(() => pushing.value || destination.value !== undefined)
-  let homeLoad: ReturnType<typeof loadRouteLocation> | undefined
 
   watch(leaving, active => {
     if (active) invalidate()
@@ -52,21 +51,6 @@ export function useAuthPageNavigation(invalidate: () => void) {
   onScopeDispose(router.afterEach(finish))
   onScopeDispose(router.onError((_error, to) => finish(to)))
 
-  async function preloadHome() {
-    try {
-      if (!homeLoad) {
-        const home = router.resolve('/')
-        const redirect = home.matched.at(-1)?.redirect
-        homeLoad = loadRouteLocation(typeof redirect === 'string' ? router.resolve(redirect) : home)
-      }
-      await homeLoad
-    } catch {
-      // 预加载失败时，由认证成功后的正式导航加载路由组件。
-    } finally {
-      homeLoad = undefined
-    }
-  }
-
   async function leave(to: RouteLocationRaw) {
     if (leaving.value) return
     pushing.value = true
@@ -77,5 +61,5 @@ export function useAuthPageNavigation(invalidate: () => void) {
     }
   }
 
-  return { leaving, leave, preloadHome }
+  return { leaving, leave }
 }
