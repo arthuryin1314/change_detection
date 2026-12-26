@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { isCancel } from 'axios'
 import { deleteImage, queryImages } from '@/api/image/catalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
+import { imageCatalogFirstPage, useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
@@ -18,7 +19,7 @@ const emit = defineEmits<{
 
 const tableData = ref<ImageRecord[]>([])
 const imageNumber = ref<number>()
-const pageForm = ref({ page: 1, pageSize: 10 })
+const pageForm = ref({ ...imageCatalogFirstPage })
 const searchQuery = ref('')
 const activeSearchKeyword = ref('')
 const keywordLimit = 100
@@ -32,6 +33,7 @@ const emptyText = computed(() => {
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let refreshSequence = 0
 const users = useUsersStore()
+const catalog = useImageCatalogStore()
 const sessionVersion = users.sessionVersion
 let active = true
 const isCurrent = () => active && users.sessionVersion === sessionVersion
@@ -42,11 +44,12 @@ async function refresh(): Promise<boolean> {
   loading.value = true
   loadFailed.value = false
   try {
-    const page = await queryImages({
+    const firstPage = sequence === 1 ? catalog.takeFirstPage(sessionVersion) : undefined
+    const page = await (firstPage ?? queryImages({
       page: pageForm.value.page,
       pageSize: pageForm.value.pageSize,
       ...(activeSearchKeyword.value ? { keyword: activeSearchKeyword.value } : {})
-    })
+    }))
     if (!isCurrent() || sequence !== refreshSequence) return false
     tableData.value = page.items
     imageNumber.value = page.total

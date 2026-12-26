@@ -99,6 +99,7 @@ const { default: Layout } = await server.ssrLoadModule('/src/views/layout/index.
 const { default: layoutRoute } = await server.ssrLoadModule('/src/router/modules/layout.ts')
 const { default: authRoutes } = await server.ssrLoadModule('/src/router/modules/auth.ts')
 const { registerNavigationGuards } = await server.ssrLoadModule('/src/router/guards.ts')
+const { registerImageCatalogNavigation } = await server.ssrLoadModule('/src/router/imageCatalogNavigation.ts')
 const { default: ForgotPassword } = await server.ssrLoadModule('/src/views/auth/forgotPassword/index.vue')
 const { default: App } = await server.ssrLoadModule('/src/App.vue')
 
@@ -180,7 +181,7 @@ async function clickButton(root, label) {
   await nextTick()
 }
 
-async function mountPage(context, page, path, adapter, storedSession, additionalLayoutRoutes = []) {
+async function mountPage(context, page, path, adapter, storedSession, additionalLayoutRoutes = [], { renderCatalog = false } = {}) {
   errors.length = 0
   warnings.length = 0
   infos.length = 0
@@ -199,7 +200,7 @@ async function mountPage(context, page, path, adapter, storedSession, additional
       {
         ...layoutRoute,
         children: [
-          ...layoutRoute.children.map(route => route.path === '/database'
+          ...layoutRoute.children.map(route => route.path === '/database' && !renderCatalog
             ? { ...route, component: emptyPage }
             : route),
           ...additionalLayoutRoutes,
@@ -213,6 +214,7 @@ async function mountPage(context, page, path, adapter, storedSession, additional
     ],
   )
   if (page === RouterView) registerNavigationGuards(router)
+  if (renderCatalog) registerImageCatalogNavigation(router)
   const app = renderer.createApp(page === Layout ? Layout : App)
   app.use(pinia).use(router)
   bindRouter(router)
@@ -225,6 +227,14 @@ async function mountPage(context, page, path, adapter, storedSession, additional
     'el-breadcrumb', 'el-breadcrumb-item', 'el-avatar', 'el-dropdown', 'el-dropdown-menu', 'el-dropdown-item',
   ]) {
     app.component(tag, (_, { attrs, slots }) => h(tag, attrs, [slots.title?.(), slots.default?.(), slots.dropdown?.()]))
+  }
+  if (renderCatalog) {
+    app.component('ElTable', (_, { attrs }) => h('el-table', attrs,
+      attrs.data.length ? attrs.data.map(row => h('span', row.image_name)) : attrs['empty-text']))
+    for (const tag of ['ElTableColumn', 'ElAlert', 'ElTag', 'ElPagination', 'ElSelect', 'ElOption', 'ElDatePicker', 'ElUpload', 'ElProgress']) {
+      app.component(tag, (_, { attrs, slots }) => h(tag, attrs, slots.default?.()))
+    }
+    app.directive('loading', {})
   }
   app.component('ElDialog', defineComponent({
     props: { modelValue: Boolean },
