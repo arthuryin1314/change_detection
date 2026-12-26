@@ -4,7 +4,14 @@ import { createTestServer } from '../support/vite.mjs'
 import { createTestRouter } from '../support/router.mjs'
 
 test('两种身份的侧栏均隐藏未开放的统计入口，其余菜单保留原样', async context => {
-  const server = await createTestServer()
+  const server = await createTestServer({
+    plugins: [{
+      name: 'menu-test-views',
+      load(id) {
+        if (id.endsWith('.vue')) return 'export default {}'
+      },
+    }],
+  })
   context.after(() => server.close())
   const { default: layout } = await server.ssrLoadModule('/src/router/modules/layout.ts')
   const { buildSidebarMenu } = await server.ssrLoadModule('/src/router/menu.ts')

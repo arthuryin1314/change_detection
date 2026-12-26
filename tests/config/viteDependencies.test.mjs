@@ -8,7 +8,7 @@ import { build, optimizeDeps, resolveConfig } from 'vite'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
-test('登录进入影像目录时复用入口已加载的组件样式', async () => {
+test('登录页就绪时已加载影像目录首屏的组件和样式', async () => {
   const { output } = await build({
     root,
     logLevel: 'silent',
@@ -16,24 +16,35 @@ test('登录进入影像目录时复用入口已加载的组件样式', async ()
   })
   const manifest = JSON.parse(output.find(asset => asset.fileName === '.vite/manifest.json').source)
   const files = new Map(output.map(asset => [asset.fileName, asset.source]))
+  const loginChunks = new Set()
+  collectChunks('index.html', loginChunks)
+  const loginRoute = 'src/views/auth/login/index.vue'
+  if (manifest[loginRoute]) collectChunks(loginRoute, loginChunks)
+  const loginFiles = new Set([...loginChunks].map(chunk => manifest[chunk].file))
+  const loginModules = output.filter(chunk => chunk.type === 'chunk' && loginFiles.has(chunk.fileName))
+    .flatMap(chunk => chunk.moduleIds)
 
-  const loginStyles = collectStyles('src/views/auth/login/index.vue')
-  const landingStyles = collectStyles('src/views/layout/index.vue')
-  for (const path of collectStyles('src/views/image/index.vue')) landingStyles.add(path)
-
-  for (const selector of ['.el-overlay{', '.el-table{', '.el-loading-mask{']) {
-    assert.ok([...loginStyles].some(file => files.get(file).includes(selector)), `入口样式缺少 ${selector}`)
-    assert.ok([...landingStyles].filter(file => !loginStyles.has(file))
-      .every(file => !files.get(file).includes(selector)), `进入目录时重复加载 ${selector}`)
+  for (const component of [
+    'src/views/layout/index.vue',
+    'src/views/image/index.vue',
+    'src/views/image/components/ImageCatalog.vue',
+    'src/views/image/components/ImageFormDialog.vue',
+    'src/components/image/ImagePreviewDialog.vue',
+  ]) {
+    assert.ok(loginModules.some(id => id.endsWith(`/${component}`) || id.includes(`/${component}?vue&type=script`)),
+      `登录页就绪时缺少 ${component}`)
   }
 
-  function collectStyles(route, seen = new Set(), styles = new Set()) {
-    if (seen.has(route)) return styles
-    seen.add(route)
-    const chunk = manifest[route]
-    for (const file of chunk.css ?? []) styles.add(file)
-    for (const dependency of chunk.imports ?? []) collectStyles(dependency, seen, styles)
-    return styles
+  const loginStyles = new Set([...loginChunks].flatMap(chunk => manifest[chunk].css ?? []))
+  for (const selector of ['.el-overlay{', '.el-table{', '.el-loading-mask{']) {
+    assert.equal([...loginStyles].filter(file => files.get(file).includes(selector)).length, 1,
+      `入口样式应加载一次 ${selector}`)
+  }
+
+  function collectChunks(chunk, seen) {
+    if (seen.has(chunk)) return
+    seen.add(chunk)
+    for (const dependency of manifest[chunk].imports ?? []) collectChunks(dependency, seen)
   }
 })
 

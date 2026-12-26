@@ -1,5 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { DataAnalysis } from '@element-plus/icons-vue'
+import DatabasePage from '@/views/image/index.vue'
 
 const imageRoute = {
   path: '/database',
@@ -10,7 +11,7 @@ const imageRoute = {
     keepAlive: true,
     componentName: 'DatabasePage',
   },
-  component: () => import('@/views/image/index.vue'),
+  component: DatabasePage,
 } satisfies RouteRecordRaw
 
 export default imageRoute
