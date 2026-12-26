@@ -98,6 +98,7 @@ async function mountCatalog(context, adapter) {
       tag === 'el-table-column'
         ? slots.default?.({ row: { id: 7, image_name: '待删除影像' } })
         : slots.default?.(),
+      tag === 'el-table' && attrs.data.length === 0 ? h('span', attrs['empty-text'] ?? 'No Data') : null,
     ]))
   }
   app.mount(root)
@@ -173,6 +174,33 @@ test('影像目录登录过期只显示登录提示并跳转一次', async conte
   })
   assert.deepEqual([...globalThis.__authExpiryTest.messages], ['登录已过期，请重新登录'])
   assert.equal(globalThis.__authExpiryTest.redirects, 1)
+})
+
+test('影像目录查询等待和失败时保留提示，重试确认为空后才显示暂无影像', async context => {
+  const pending = Promise.withResolvers()
+  const root = await mountCatalog(context, config => pending.promise.then(() => {
+    throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+  }))
+
+  const emptyText = () => findNode(findNode(root, 'el-table'), 'span')?.text
+  assert.equal(findNode(root, 'p', node => node.role === 'status').text.trim(), '正在查询影像…')
+  assert.equal(emptyText(), '')
+  assert.ok(!findNode(root, 'el-tag'), '总数尚未确认')
+
+  pending.resolve()
+  await setImmediate()
+  assert.equal(emptyText(), '')
+  assert.ok(!findNode(root, 'el-tag'), '查询失败时仍无法确认总数')
+  const retry = findNode(root, 'el-button', node => node.children.some(child => child.text?.trim() === '重试查询影像'))
+  assert.ok(retry)
+
+  request.defaults.adapter = async config => ({
+    status: 200, headers: {}, config, data: { data: { items: [], total: 0 } },
+  })
+  await retry.onClick()
+  await nextTick()
+  assert.equal(emptyText(), '暂无影像')
+  assert.equal(findNode(root, 'el-tag').children.map(node => node.text).join('').trim(), '共 0 张影像')
 })
 
 test('下载收到当前会话的两个 Blob 401 时只提示登录一次，调用方不追加错误', async () => {

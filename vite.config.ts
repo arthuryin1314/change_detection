@@ -20,16 +20,17 @@ export default defineConfig({
   plugins: [
     vue(),
     vueDevTools(),
+    // main.ts 全局载入 Element Plus 样式，各路由只自动导入组件和指令。
     AutoImport({
-      resolvers: [ElementPlusResolver()],
+      resolvers: [ElementPlusResolver({ importStyle: false })],
     }),
     Components({
-      resolvers: [ElementPlusResolver()],
+      resolvers: [ElementPlusResolver({ importStyle: false })],
     }),
   ],
   optimizeDeps: {
-    // 自动导入的样式入口要在启动时预处理，避免首次切换页面触发整页重载。
-    include: ['element-plus/es', 'element-plus/es/components/*/style/css'],
+    // 预处理路由自动导入的组件入口，避免首次切换触发整页重载。
+    include: ['element-plus/es'],
   },
   server: {
     proxy: {

@@ -56,6 +56,7 @@ export const useUsersStore = defineStore('users', () => {
     resetSessionWork(userInfo.value?.id !== auth.userInfo.id)
     token.value = auth.token
     userInfo.value = auth.userInfo
+    profileLoaded.value = true
     return true
   }
 

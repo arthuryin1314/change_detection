@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { RouterView } from 'vue-router'
 import {
+  assertAvatar,
   fillInput,
   clickButton,
   find,
   textContent,
   errors,
   mountPage,
+  profileAvatar,
   legacyPassword,
   registrationError,
   Login,
@@ -51,6 +54,32 @@ test('未验证账号无需验证码，原样提交旧密码并保留登录身�
   assert.equal(store.token, 'login-token')
   assert.deepEqual(store.userInfo, userInfo)
   assert.equal(router.currentRoute.value.path, '/')
+})
+
+test('登录后首页使用本次返回的资料，进入管理员页面仍确认权限', async context => {
+  const telNum = '13800000002'
+  const userInfo = { id: 8, username: 'Admin', telNum, is_admin: true, phone_verified: false }
+  const requests = []
+  const { root, router } = await mountPage(context, RouterView, '/login', config => {
+    requests.push(config.url)
+    if (config.url === '/users/login') return { token: 'login-token', userInfo }
+    assert.equal(config.url, '/users/info')
+    assert.equal(config.headers.Authorization, 'Bearer login-token')
+    return { ...userInfo, is_admin: false }
+  })
+
+  await fillInput(root, node => node.placeholder === '请输入手机号', telNum)
+  await fillInput(root, node => node.placeholder === '请输入密码', legacyPassword)
+  await clickButton(root, '登录')
+
+  assert.equal(router.currentRoute.value.path, '/database')
+  assert.deepEqual(requests, ['/users/login'])
+  assertAvatar(profileAvatar(root), 'A', true)
+
+  await router.push('/userManagement')
+  assert.deepEqual(requests, ['/users/login', '/users/info'])
+  assert.equal(router.currentRoute.value.path, '/database')
+  assertAvatar(profileAvatar(root), 'A', false)
 })
 
 test('登录失败定位到接口指定的密码字段，修改时不清空手机号', async context => {

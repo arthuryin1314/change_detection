@@ -17,15 +17,18 @@ const emit = defineEmits<{
 }>()
 
 const tableData = ref<ImageRecord[]>([])
-const totalCount = ref(0)
-const imageNumber = computed(() => totalCount.value)
+const imageNumber = ref<number>()
 const pageForm = ref({ page: 1, pageSize: 10 })
 const searchQuery = ref('')
 const activeSearchKeyword = ref('')
 const keywordLimit = 100
 const keywordTooLong = computed(() => [...searchQuery.value.trim()].length > keywordLimit)
-const loading = ref(false)
+const loading = ref(true)
 const loadFailed = ref(false)
+const emptyText = computed(() => {
+  if (loading.value || loadFailed.value || imageNumber.value === undefined) return ''
+  return activeSearchKeyword.value ? '没有匹配的影像，可以修改或清空搜索词' : '暂无影像'
+})
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let refreshSequence = 0
 const users = useUsersStore()
@@ -46,7 +49,7 @@ async function refresh(): Promise<boolean> {
     })
     if (!isCurrent() || sequence !== refreshSequence) return false
     tableData.value = page.items
-    totalCount.value = page.total
+    imageNumber.value = page.total
     return true
   } catch (error) {
     if (isCurrent() && sequence === refreshSequence && !isCancel(error)) loadFailed.value = true
@@ -164,7 +167,10 @@ onBeforeUnmount(() => {
       <template #header>
         <div class="table-header">
           <span class="table-title">影像储存仓库</span>
-          <el-tag type="info">
+          <el-tag
+            v-if="imageNumber !== undefined"
+            type="info"
+          >
             共 {{ imageNumber }} 张影像
           </el-tag>
         </div>
@@ -188,7 +194,7 @@ onBeforeUnmount(() => {
         class="asset-table"
         table-layout="fixed"
         style="width: 100%"
-        :empty-text="activeSearchKeyword ? '没有匹配的影像，可以修改或清空搜索词' : '暂无影像'"
+        :empty-text="emptyText"
       >
         <el-table-column
           prop="image_name"
@@ -275,7 +281,7 @@ onBeforeUnmount(() => {
           layout="prev, pager, next"
           :current-page="pageForm.page"
           :page-size="pageForm.pageSize"
-          :total="imageNumber"
+          :total="imageNumber ?? 0"
           @current-change="changePage"
         />
       </div>

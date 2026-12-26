@@ -43,7 +43,7 @@ export function useCurrentRouteAccess() {
 
   watch(() => users.profileLoaded && !canRenderRoute.value, accessDenied => {
     if (accessDenied) void router.replace('/database')
-  })
+  }, { immediate: true })
 
   return { canAccessAdmin, canRenderRoute }
 }
