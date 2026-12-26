@@ -1,9 +1,11 @@
 import type { AreaUnit } from '@/types/common'
 import type { AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
+import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
 import { exportResultVector } from '@/api/result/vectorExport'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import type {
   ChangeHistoryDeletionId,
   ChangeHistoryPage,
@@ -86,16 +88,19 @@ export function getChangeResult(
   })
 }
 
-export function getChangeReport(resultId: number, unit: AreaUnit, signal?: AbortSignal): Promise<Blob> {
-  return request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
+export function getChangeReport(
+  resultId: number, unit: AreaUnit, signal?: AbortSignal, onStatus?: HeavyTaskStatusHandler,
+): Promise<Blob> {
+  return trackHeavyTask(taskId => request.get<Blob>(`/change-results/history/${resultId}/report.pdf`, {
     params: { unit },
+    headers: heavyTaskHeaders(taskId),
     responseType: 'blob',
     errorSource: 'report-preview',
     fileFormat: 'pdf',
     timeout: 120000,
     signal,
     silentError: true,
-  })
+  }), onStatus, signal)
 }
 
 export function getChangeResultArtifacts(

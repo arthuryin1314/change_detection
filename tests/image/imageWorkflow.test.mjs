@@ -38,6 +38,9 @@ const server = await createTestServer({
             globalThis.__imageWorkflowApi.update(imageId, data)
         `
       }
+      if (id.replaceAll('\\', '/').endsWith('/src/utils/http/request.ts')) {
+        return 'export default { get: async () => { throw new Error("unexpected status request") } }'
+      }
     },
   }],
 })

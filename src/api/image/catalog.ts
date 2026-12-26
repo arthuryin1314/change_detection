@@ -1,4 +1,6 @@
 import { AxiosError } from 'axios'
+import { heavyTaskHeaders } from '@/api/heavyTask/status'
+import { IMAGE_CHUNK_TIMEOUT_MS, IMAGE_SAVE_TIMEOUT_MS } from '@/api/image/uploadTimeout'
 import request from '@/utils/http/request'
 import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
@@ -27,19 +29,24 @@ export function uploadImageChunk(
   chunkIndex: number,
   chunk: Blob,
   signal?: AbortSignal,
+  taskId?: string,
 ): Promise<ImageUploadSession> {
   const data = new FormData()
   data.append('chunk', chunk)
   return request.put<ImageUploadSession>(`/images/uploads/${uploadId}/chunks/${chunkIndex}`, data, {
     signal,
+    headers: heavyTaskHeaders(taskId),
+    timeout: IMAGE_CHUNK_TIMEOUT_MS,
     silentError: true,
     errorSource: 'upload',
   })
 }
 
-export function createImage(data: FormData, signal?: AbortSignal): Promise<ImageRecord> {
+export function createImage(data: FormData, signal?: AbortSignal, taskId?: string): Promise<ImageRecord> {
   return notifyAfterWrite('created', () =>
-    request.post<ImageRecord>('/images', data, { signal, timeout: 300000, silentError: true, errorSource: 'upload' }))
+    request.post<ImageRecord>('/images', data, {
+      signal, headers: heavyTaskHeaders(taskId), timeout: IMAGE_SAVE_TIMEOUT_MS, silentError: true, errorSource: 'upload',
+    }))
 }
 
 export function getImageDetails(
@@ -58,9 +65,11 @@ export function getImageDetails(
   })
 }
 
-export function updateImage(imageId: number, data: FormData, signal?: AbortSignal): Promise<ImageRecord> {
+export function updateImage(imageId: number, data: FormData, signal?: AbortSignal, taskId?: string): Promise<ImageRecord> {
   return notifyAfterWrite('updated', () =>
-    request.put<ImageRecord>(`/images/${imageId}`, data, { signal, timeout: 300000, silentError: true, errorSource: 'upload' }))
+    request.put<ImageRecord>(`/images/${imageId}`, data, {
+      signal, headers: heavyTaskHeaders(taskId), timeout: IMAGE_SAVE_TIMEOUT_MS, silentError: true, errorSource: 'upload',
+    }))
 }
 
 export function deleteImage(imageId: number): Promise<{ id: number }> {

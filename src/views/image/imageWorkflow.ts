@@ -1,10 +1,12 @@
 import SparkMD5 from 'spark-md5'
+import { trackHeavyTask } from '@/api/heavyTask/status'
 import {
   beginImageUpload,
   createImage as createImageRequest,
   updateImage as updateImageRequest,
   uploadImageChunk,
 } from '@/api/image/catalog'
+import type { HeavyTaskStatus } from '@/types/heavyTask/status'
 import type {
   CreateImageInput,
   EditImageInput,
@@ -33,9 +35,11 @@ function reportProgress(
   phase: ImageUploadProgress['phase'],
   uploadedChunks: number,
   totalChunks: number,
+  taskStatus: HeavyTaskStatus | null = null,
 ): void {
   onProgress?.({
     phase,
+    ...(taskStatus === null ? {} : { taskStatus }),
     percentage: phase === 'saving'
       ? 100
       : Math.round((uploadedChunks / totalChunks) * 100) || 0,
@@ -56,11 +60,13 @@ async function calculateHash(file: File, signal?: AbortSignal): Promise<string> 
   return spark.end()
 }
 
-async function uploadChunkWithRetry(uploadId: string, index: number, chunk: Blob, signal?: AbortSignal): Promise<void> {
+async function uploadChunkWithRetry(
+  uploadId: string, index: number, chunk: Blob, taskId: string, signal?: AbortSignal,
+): Promise<void> {
   for (let attempt = 0; attempt <= CHUNK_RETRIES; attempt += 1) {
     signal?.throwIfAborted()
     try {
-      await uploadImageChunk(uploadId, index, chunk, signal)
+      await uploadImageChunk(uploadId, index, chunk, signal, taskId)
       return
     } catch (error) {
       const { kind } = getRequestError(error, '', 'upload')
@@ -121,14 +127,24 @@ async function uploadFile(
     (_, index) => index,
   ).filter(index => !uploaded.has(index))
 
-  await runChunkUploads(pending, async index => {
-    const start = index * CHUNK_SIZE
-    const chunk = file.slice(start, Math.min(start + CHUNK_SIZE, file.size))
-    await uploadChunkWithRetry(session.uploadId, index, chunk, signal)
-    signal?.throwIfAborted()
-    uploadedCount += 1
-    reportProgress(onProgress, 'uploading', uploadedCount, session.totalChunks)
-  })
+  if (pending.length > 0) {
+    let taskStatus: HeavyTaskStatus | null = null
+    await trackHeavyTask(
+      taskId => runChunkUploads(pending, async index => {
+        const start = index * CHUNK_SIZE
+        const chunk = file.slice(start, Math.min(start + CHUNK_SIZE, file.size))
+        await uploadChunkWithRetry(session.uploadId, index, chunk, taskId, signal)
+        signal?.throwIfAborted()
+        uploadedCount += 1
+        reportProgress(onProgress, 'uploading', uploadedCount, session.totalChunks, taskStatus)
+      }),
+      onProgress && (status => {
+        taskStatus = status
+        reportProgress(onProgress, 'uploading', uploadedCount, session.totalChunks, status)
+      }),
+      signal,
+    )
+  }
 
   return session
 }
@@ -156,6 +172,21 @@ function appendBoundaryFiles(data: FormData, files: [File, File, File]): void {
   files.forEach(file => data.append('boundaryFiles', file))
 }
 
+function saveImage(
+  write: (taskId: string) => Promise<ImageRecord>,
+  totalChunks: number,
+  onProgress?: ProgressHandler,
+  signal?: AbortSignal,
+): Promise<ImageRecord> {
+  reportProgress(onProgress, 'saving', totalChunks, totalChunks)
+  signal?.throwIfAborted()
+  return trackHeavyTask(
+    write,
+    onProgress && (status => reportProgress(onProgress, 'saving', totalChunks, totalChunks, status)),
+    signal,
+  )
+}
+
 export async function createImage(
   input: CreateImageInput,
   onProgress?: ProgressHandler,
@@ -165,9 +196,7 @@ export async function createImage(
   const data = buildFormData(input)
   data.append('uploadId', session.uploadId)
   appendBoundaryFiles(data, input.boundaryFiles)
-  reportProgress(onProgress, 'saving', session.totalChunks, session.totalChunks)
-  signal?.throwIfAborted()
-  return createImageRequest(data, signal)
+  return saveImage(taskId => createImageRequest(data, signal, taskId), session.totalChunks, onProgress, signal)
 }
 
 export async function editImage(
@@ -180,14 +209,12 @@ export async function editImage(
     ? await uploadFile(input.imageFile, onProgress, signal)
     : undefined
   const data = buildFormData(input)
-  if (session) data.append('uploadId', session.uploadId)
   if (input.boundaryFiles) appendBoundaryFiles(data, input.boundaryFiles)
-  reportProgress(
-    onProgress,
-    'saving',
-    session?.totalChunks ?? 0,
-    session?.totalChunks ?? 0,
-  )
-  signal?.throwIfAborted()
-  return updateImageRequest(imageId, data, signal)
+  if (session === undefined) {
+    reportProgress(onProgress, 'saving', 0, 0)
+    signal?.throwIfAborted()
+    return updateImageRequest(imageId, data, signal)
+  }
+  data.append('uploadId', session.uploadId)
+  return saveImage(taskId => updateImageRequest(imageId, data, signal, taskId), session.totalChunks, onProgress, signal)
 }

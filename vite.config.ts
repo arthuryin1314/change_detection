@@ -7,6 +7,7 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
+import { IMAGE_CHUNK_TIMEOUT_MS, IMAGE_SAVE_TIMEOUT_MS } from './src/api/image/uploadTimeout'
 import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/result/vectorExportTimeout'
 import { ACCOUNT_DELETION_TIMEOUT_MS } from './src/api/user/accountDeletionTimeout'
 
@@ -86,6 +87,20 @@ export default defineConfig({
         timeout: 30000,
         proxyTimeout: 30000,
         agent: backendAgent,
+        configure(proxy) {
+          proxy.on('proxyReq', (outgoing, incoming) => {
+            if (!incoming.headers['x-heavy-task-id'] || incoming.url === undefined) return
+            const [path] = incoming.url.split('?', 1)
+            const saving = (incoming.method === 'POST' && path === '/api/images') ||
+              (incoming.method === 'PUT' && /^\/api\/images\/\d+$/u.test(path))
+            const uploading = incoming.method === 'PUT' && /^\/api\/images\/uploads\/[^/]+\/chunks\/\d+$/u.test(path)
+            const timeout = saving ? IMAGE_SAVE_TIMEOUT_MS : uploading ? IMAGE_CHUNK_TIMEOUT_MS : undefined
+            if (timeout === undefined) return
+            incoming.setTimeout(timeout)
+            // The proxy applies its default outgoing timeout as the socket is assigned.
+            queueMicrotask(() => outgoing.setTimeout(timeout))
+          })
+        },
         // rewrite: (path) => path.replace(/^\/api/, ''), // 不需要，因为你的接口就是 /api 开头
       },
       '/geoserver': {

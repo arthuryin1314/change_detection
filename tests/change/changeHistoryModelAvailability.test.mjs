@@ -32,6 +32,7 @@ const server = await createTestServer({
           if (url.startsWith('/identification-results/')) return api.identificationTask(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
+          if (url.startsWith('/heavy-tasks/')) return api.heavyTask(url, options)
           if (url === '/change-results/history/178/vector') return api.classificationVector(options)
           if (url.startsWith('/change-results/history/')) {
             return api.detail(Number(url.split('/').at(-1)))
@@ -1252,24 +1253,64 @@ test('模型仍有关联时不误报不可用', async () => {
   } finally { context.close() }
 })
 
-test('开始关闭报告弹窗就取消请求，迟到失败不弹出提示', async () => {
+test('关闭正在排队的分类报告会停止页面查询，重开后忽略旧回包', async t => {
   const context = await mount({ url: '/change-history?resultId=178' })
-  const pending = Promise.withResolvers()
-  let signal
+  const firstReport = Promise.withResolvers()
+  const secondReport = Promise.withResolvers()
+  const lateStatus = Promise.withResolvers()
+  const reportRequests = []
+  const statusRequests = []
   api.classificationReport = options => {
-    signal = options.signal
-    return pending.promise
+    reportRequests.push(options)
+    return reportRequests.length === 1 ? firstReport.promise : secondReport.promise
   }
+  api.heavyTask = (url, options) => {
+    statusRequests.push({ url, signal: options.signal })
+    if (statusRequests.length === 2) return lateStatus.promise
+    return Promise.resolve({ state: 'waiting', reason: 'cpu' })
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
     await clickButton(context.root, '预览 PDF 报告')
-    assert.ok(signal && !signal.aborted)
-    nodes(context.root).find(node => node['aria-label'] === '关闭弹窗').onClick()
-    assert.equal(signal.aborted, true)
-    pending.reject(new Error('迟到的报告故障'))
+    const first = reportRequests[0]
+    assert.ok(first.signal && !first.signal.aborted)
+    assert.match(first.headers?.['X-Heavy-Task-Id'], /^[\da-f-]{36}$/u)
+    t.mock.timers.tick(1000)
     await flush()
-    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog' || node.tag === 'ElAlert'))
+    assert.equal(statusRequests[0].url, `/heavy-tasks/${first.headers['X-Heavy-Task-Id']}`)
+    assert.match(textOf(context.root), /等待服务器空闲/u)
+    t.mock.timers.tick(1000)
+    await flush()
+    nodes(context.root).find(node => node['aria-label'] === '关闭弹窗').onClick()
+    assert.equal(first.signal.aborted, true)
+    assert.equal(statusRequests[1].signal.aborted, true)
+    await clickButton(context.root, '预览 PDF 报告')
+    const second = reportRequests[1]
+    assert.match(second.headers?.['X-Heavy-Task-Id'], /^[\da-f-]{36}$/u)
+    assert.notEqual(second.headers['X-Heavy-Task-Id'], first.headers['X-Heavy-Task-Id'])
+
+    lateStatus.resolve({ state: 'waiting', reason: 'cpu' })
+    firstReport.reject(new Error('迟到的报告故障'))
+    await flush()
+    assert.match(textOf(context.root), /等待服务器回应 PDF 报告请求/u)
+    assert.doesNotMatch(textOf(context.root), /等待服务器空闲/u)
+    assert.ok(!nodes(context.root).some(node => node.tag === 'ElAlert'))
     assert.deepEqual(api.messages, [])
-  } finally { context.close() }
+
+    secondReport.resolve(new Blob(['new report'], { type: 'application/pdf' }))
+    await flush()
+    const frame = nodes(context.root).find(node => node.tag === 'iframe')
+    assert.equal(await resolveObjectURL(frame.src).text(), 'new report')
+    t.mock.timers.tick(1000)
+    await flush()
+    assert.equal(statusRequests.length, 2)
+  } finally {
+    firstReport.resolve(new Blob())
+    secondReport.resolve(new Blob())
+    lateStatus.resolve(null)
+    delete api.heavyTask
+    context.close()
+  }
 })
 
 test('分类对比历史两种格式可下载，旧栅格错误以服务端原因提示且可以重试', async () => {

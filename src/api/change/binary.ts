@@ -1,7 +1,9 @@
+import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
 import { exportResultVector } from '@/api/result/vectorExport'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
 import type { BinaryChangeInput, BinaryChangeResult, BinaryChangeTask } from '@/types/change/binary'
 import type { AreaUnit } from '@/types/common'
+import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 import request from '@/utils/http/request'
 
@@ -51,14 +53,17 @@ export function exportBinaryChangeVector(
   return exportResultVector(`${binaryTaskPath(taskId)}/result/vector`, format, signal)
 }
 
-export async function getBinaryChangeReport(taskId: string, unit: AreaUnit, signal: AbortSignal): Promise<Blob> {
-  return request.get(`${binaryTaskPath(taskId)}/result/report.pdf`, {
+export async function getBinaryChangeReport(
+  taskId: string, unit: AreaUnit, signal: AbortSignal, onStatus?: HeavyTaskStatusHandler,
+): Promise<Blob> {
+  return trackHeavyTask(operationId => request.get<Blob>(`${binaryTaskPath(taskId)}/result/report.pdf`, {
     params: { unit },
     signal,
+    headers: heavyTaskHeaders(operationId),
     responseType: 'blob',
     timeout: 120000,
     silentError: true,
     errorSource: 'report-preview',
     fileFormat: 'pdf',
-  })
+  }), onStatus, signal)
 }

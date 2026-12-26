@@ -1,0 +1,2 @@
+export const IMAGE_CHUNK_TIMEOUT_MS = 60_000
+export const IMAGE_SAVE_TIMEOUT_MS = 300_000

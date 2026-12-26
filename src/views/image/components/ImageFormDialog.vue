@@ -69,9 +69,16 @@ const uploadProgress = computed(() => progress.value?.percentage ?? 0)
 const saving = computed(() => progress.value?.phase === 'saving')
 const uploadProgressText = computed(() => {
   if (!progress.value) return '尚未开始上传'
-  if (progress.value.phase === 'hashing') return '正在检查影像文件，请暂时留在本页。'
-  if (progress.value.phase === 'uploading') {
-    return `正在上传影像（${progress.value.percentage}%），请暂时留在本页。`
+  const { phase, percentage, taskStatus } = progress.value
+  if (taskStatus?.state === 'waiting' && taskStatus.reason === 'upload') {
+    return '服务器正忙，有影像分片在排队。轮到后会自动上传，请暂时留在本页。'
+  }
+  if (taskStatus?.state === 'waiting' && taskStatus.reason === 'disk') {
+    return '服务器正在保存其他影像，本次保存已排队。轮到后会自动继续，请暂时留在本页。'
+  }
+  if (phase === 'hashing') return '正在检查影像文件，请暂时留在本页。'
+  if (phase === 'uploading') {
+    return `正在上传影像（${percentage}%），请暂时留在本页。`
   }
   return '正在保存影像，请暂时留在本页。'
 })
@@ -508,11 +515,17 @@ watch(
       </el-form-item>
       <el-form-item
         v-if="isSubmitting && progress !== null"
-        label="上传进度"
+        label="处理进度"
         :label-width="formLabelWidth"
       >
-        <el-progress :percentage="uploadProgress" />
-        <div style="font-size: 12px; color: #909399; margin-top: 6px;">
+        <el-progress
+          v-if="progress.phase === 'uploading'"
+          :percentage="uploadProgress"
+        />
+        <div
+          role="status"
+          class="upload-progress-copy"
+        >
           {{ uploadProgressText }}
         </div>
       </el-form-item>
@@ -633,6 +646,12 @@ watch(
 
 .upload-item :deep(.el-upload-list) {
   margin-top: 10px;
+}
+
+.upload-progress-copy {
+  font-size: 12px;
+  color: #606266;
+  margin-top: 6px;
 }
 
 .dialog-footer {

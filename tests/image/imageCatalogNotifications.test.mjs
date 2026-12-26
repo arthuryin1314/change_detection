@@ -61,10 +61,12 @@ const imageFormRecord = {
   img_path: 'sample.tif', shp_path: 'sample.shp', prj_path: 'sample.prj', dbf_path: 'sample.dbf',
 }
 
-function mountImageForm() {
+function mountImageForm(image = imageFormRecord) {
   const root = { children: [] }
   const visible = shallowRef(true)
-  const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, { modelValue: visible.value, image: imageFormRecord }) }))
+  const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, {
+    image, modelValue: visible.value, 'onUpdate:modelValue': value => { visible.value = value },
+  }) }))
   app.use(createPinia())
   for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
@@ -91,6 +93,163 @@ test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不�
     await settle()
     assert.equal(descendants(root, 'p').length, 0)
   } finally { app.unmount() }
+})
+
+test('替换影像等待磁盘时解释排队和留页要求，开始保存后更新提示', async t => {
+  const save = Promise.withResolvers()
+  const statusRequests = []
+  const record = Promise.withResolvers()
+  const upload = { uploadId: 'replacement-1', uploadedChunks: [], totalChunks: 1 }
+  respond = config => {
+    if (config.url.startsWith('/images/uploads')) return Promise.resolve(reply(config, upload))
+    if (config.method === 'put') {
+      save.resolve(config)
+      return record.promise.then(data => reply(config, data))
+    }
+    if (config.url.startsWith('/heavy-tasks/')) {
+      statusRequests.push(config)
+      return Promise.resolve(reply(config, {
+        state: statusRequests.length === 1 ? 'waiting' : 'running', reason: 'disk',
+      }))
+    }
+    return Promise.resolve(reply(config, imageFormRecord))
+  }
+  const { app, root } = mountImageForm()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await settle()
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{
+      name: 'replacement.tif', raw: new File(['image'], 'replacement.tif'),
+    }])
+    await settle()
+    const button = label => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === label))
+    const submission = button('确认').onClick()
+    const config = await save.promise
+    const id = config.headers.get('X-Heavy-Task-Id')
+    assert.match(id, /^[\da-f-]{36}$/u)
+
+    for (const message of [/服务器正在保存其他影像.*本次保存已排队.*请暂时留在本页/u, /正在保存影像.*请暂时留在本页/u]) {
+      t.mock.timers.tick(1000)
+      await settle()
+      const status = descendants(root, 'div').find(node => node.role === 'status')
+      assert.match(status.text, message)
+    }
+    assert.deepEqual(statusRequests.map(status => status.url), [`/heavy-tasks/${id}`, `/heavy-tasks/${id}`])
+    assert.equal(button('取消').disabled, true)
+    record.resolve(imageFormRecord)
+    await submission
+    await settle()
+    assert.equal(descendants(root, 'div').some(node => node.role === 'status'), false)
+  } finally {
+    record.resolve(imageFormRecord)
+    app.unmount()
+  }
+})
+
+test('只编辑影像资料时仍显示保存反馈，无需查询重任务', async t => {
+  const saved = Promise.withResolvers()
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    if (config.method === 'put') await saved.promise
+    return reply(config, imageFormRecord)
+  }
+  const { app, root } = mountImageForm()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await settle()
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    const submission = confirm.onClick()
+    await settle()
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.deepEqual(requests.map(request => [request.method, request.url]), [['get', '/images/7'], ['put', '/images/7']])
+    assert.equal(requests[1].headers.get('X-Heavy-Task-Id'), undefined)
+    assert.match(descendants(root, 'div').find(node => node.role === 'status').text, /正在保存影像/u)
+    saved.resolve()
+    await submission
+  } finally {
+    saved.resolve()
+    app.unmount()
+  }
+})
+
+test('新增影像按批查询分片的真实状态，进入保存后使用独立编号', async t => {
+  const chunkRequests = []
+  const statusRequests = []
+  const chunks = Promise.withResolvers()
+  const bothChunksSent = Promise.withResolvers()
+  const writeSent = Promise.withResolvers()
+  const write = Promise.withResolvers()
+  const upload = { uploadId: 'upload-1', uploadedChunks: [], totalChunks: 2 }
+  respond = async config => {
+    if (config.url === '/images/uploads') return reply(config, upload)
+    if (config.url.startsWith('/images/uploads/')) {
+      chunkRequests.push(config)
+      if (chunkRequests.length === 2) bothChunksSent.resolve()
+      await chunks.promise
+      return reply(config, upload)
+    }
+    if (config.url === '/images') {
+      writeSent.resolve(config)
+      await write.promise
+      return reply(config, imageFormRecord)
+    }
+    statusRequests.push(config)
+    if (statusRequests.length === 1) return reply(config, null)
+    if (statusRequests.length === 2) return reply(config, { state: 'waiting', reason: 'upload' })
+    if (statusRequests.length === 3) throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
+    return reply(config, { state: 'waiting', reason: 'disk' })
+  }
+  const { app, root } = mountImageForm(null)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const [name, resolution] = descendants(root, 'ElInput')
+    name['onUpdate:modelValue']('新影像')
+    resolution['onUpdate:modelValue']('5')
+    descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
+    const [imageInput, boundaryInput] = descendants(root, 'ElUpload')
+    imageInput['onUpdate:fileList']([{
+      name: 'large.tif', raw: new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.tif'),
+    }])
+    boundaryInput['onUpdate:fileList'](['shp', 'prj', 'dbf'].map(extension => {
+      const name = `boundary.${extension}`
+      return { name, raw: new File(['boundary'], name) }
+    }))
+    await settle()
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    const submission = confirm.onClick()
+    await bothChunksSent.promise
+    const taskId = chunkRequests[0].headers.get('X-Heavy-Task-Id')
+    assert.match(taskId, /^[\da-f-]{36}$/u)
+    assert.equal(chunkRequests[1].headers.get('X-Heavy-Task-Id'), taskId)
+    const statusText = () => descendants(root, 'div').find(node => node.role === 'status')?.text
+    for (const message of [/正在上传影像/u, /有影像分片在排队.*请暂时留在本页/u, /正在上传影像/u]) {
+      t.mock.timers.tick(1000)
+      await settle()
+      assert.match(statusText(), message)
+    }
+    assert.deepEqual(statusRequests.map(request => request.url), Array(3).fill(`/heavy-tasks/${taskId}`))
+    chunks.resolve()
+    const save = await writeSent.promise
+    const saveTaskId = save.headers.get('X-Heavy-Task-Id')
+    assert.match(saveTaskId, /^[\da-f-]{36}$/u)
+    assert.notEqual(saveTaskId, taskId)
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.equal(statusRequests.at(-1).url, `/heavy-tasks/${saveTaskId}`)
+    assert.match(statusText(), /本次保存已排队/u)
+    write.resolve()
+    await submission
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.equal(statusText(), undefined)
+    assert.equal(statusRequests.length, 4)
+  } finally {
+    chunks.resolve()
+    write.resolve()
+    app.unmount()
+  }
 })
 
 test('影像保存回执不明或正忙时先查影像库，影像文件错误定位到原字段', async () => {

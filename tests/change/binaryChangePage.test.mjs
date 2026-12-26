@@ -249,6 +249,9 @@ test('详情打开后下载 GeoTIFF 遇到文件丢失，清除旧预览并保�
 
 test('二值提交可选第二页的生产模型，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
   const reports = []
+  const reportPending = Promise.withResolvers()
+  const reportStatusRequests = []
+  let reportTaskId
   const exports = []
   const [model] = modelPage.items
   const catalog = [
@@ -271,7 +274,15 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       assert.equal(options.responseType, 'blob')
       assert.equal(options.timeout, 120000)
       reports.push({ path, params: options.params })
+      if (reports.length === 1) {
+        reportTaskId = options.headers?.['X-Heavy-Task-Id']
+        await reportPending.promise
+      }
       return new Blob([`binary-report-${options.params?.unit}`], { type: 'application/pdf' })
+    }
+    if (path.startsWith('/heavy-tasks/')) {
+      reportStatusRequests.push(path)
+      return { state: reportStatusRequests.length === 1 ? 'waiting' : 'running', reason: 'cpu' }
     }
     assert.equal(path, '/models/list')
     const { page, pageSize } = options.params
@@ -339,6 +350,16 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.ok(previewButton, '完成后应提供 PDF 预览入口')
     previewButton.onClick()
     await flush()
+    assert.match(reportTaskId, /^[\da-f-]{36}$/u)
+    t.mock.timers.tick(1000)
+    await flush()
+    assert.match(textOf(root), /等待服务器空闲.*请留在本页.*变化检测历史.*重新打开/u)
+    t.mock.timers.tick(1000)
+    await flush()
+    assert.match(textOf(root), /正在生成 PDF 报告.*请留在本页/u)
+    assert.deepEqual(reportStatusRequests, [`/heavy-tasks/${reportTaskId}`, `/heavy-tasks/${reportTaskId}`])
+    reportPending.resolve()
+    await flush()
     const frame = nodes(root).find(node => node.tag === 'iframe')
     assert.ok(frame, '报告应在弹窗中预览')
     assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report-ha')
@@ -396,6 +417,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     historyButton.onClick()
     assert.deepEqual(destinations, [{ name: 'ChangeHistory', query: { mode: 'binary' } }])
   } finally {
+    reportPending.resolve()
     app.unmount()
   }
 })

@@ -3,11 +3,12 @@ import { downloadBlob } from '@/utils/file/download'
 import { isUnavailableBinaryRasterStatus } from '@/utils/change/binaryRasterStatus'
 import { getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import type { AreaUnit as ChangeReportUnit } from '@/types/common'
+import type { HeavyTaskStatus, HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 
 export type ChangeReportStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface ChangeReportApi<Id extends number | string = number> {
-  getReport(resultId: Id, unit: ChangeReportUnit, signal: AbortSignal): Promise<Blob>
+  getReport(resultId: Id, unit: ChangeReportUnit, signal: AbortSignal, onStatus: HeavyTaskStatusHandler): Promise<Blob>
 }
 
 export interface ChangeReportOptions<Id extends number | string = number> {
@@ -52,6 +53,7 @@ function describeMissingResources(items: unknown[], binary: boolean): string {
 export function useChangeReport<Id extends number | string>(options: ChangeReportOptions<Id>) {
   const api = options.api
   const status = shallowRef<ChangeReportStatus>('idle')
+  const taskStatus = shallowRef<HeavyTaskStatus | null>(null)
   const error = shallowRef<string | null>(null)
   const blob = shallowRef<Blob | null>(null)
   const blobUrl = shallowRef<string | null>(null)
@@ -74,6 +76,7 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
     if (controller !== null) controller.abort()
     controller = null
     pending = null
+    taskStatus.value = null
   }
 
   async function open(nextResultId: Id, nextUnit: ChangeReportUnit): Promise<void> {
@@ -89,7 +92,9 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
     status.value = 'loading'
     error.value = null
     release()
-    const request = api.getReport(nextResultId, nextUnit, controller.signal)
+    const request = api.getReport(nextResultId, nextUnit, controller.signal, update => {
+      if (currentSequence === sequence) taskStatus.value = update
+    })
       .then(data => {
         if (currentSequence !== sequence) return
         const pdf = data.type === 'application/pdf' ? data : new Blob([data], { type: 'application/pdf' })
@@ -131,6 +136,7 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
         if (currentSequence === sequence) {
           controller = null
           pending = null
+          taskStatus.value = null
         }
       })
     pending = request
@@ -163,6 +169,7 @@ export function useChangeReport<Id extends number | string>(options: ChangeRepor
 
   return {
     status: readonly(status),
+    taskStatus: readonly(taskStatus),
     error: readonly(error),
     blob: readonly(blob),
     blobUrl: readonly(blobUrl),

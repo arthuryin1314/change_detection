@@ -95,6 +95,53 @@ test('三种矢量下载均优先匹配三十分钟超时的代理', () => {
   }
 })
 
+test('受限流的影像分片和保存可以超过普通代理超时，列表和轻量编辑沿用原超时', async t => {
+  const backend = createHttpServer((_req, res) => {
+    const timer = setTimeout(() => res.end('ok'), 150)
+    res.on('close', () => clearTimeout(timer))
+  })
+  backend.listen(0, '127.0.0.1')
+  await once(backend, 'listening')
+  t.after(() => new Promise(resolve => backend.close(resolve)))
+  const vite = await createServer({
+    configFile: false,
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true },
+    server: {
+      middlewareMode: true,
+      hmr: false,
+      proxy: {
+        '/api': {
+          ...proxy['/api'],
+          target: `http://127.0.0.1:${backend.address().port}`,
+          timeout: 40,
+          proxyTimeout: 40,
+        },
+      },
+    },
+  })
+  t.after(() => vite.close())
+  const frontend = createHttpServer(vite.middlewares)
+  frontend.listen(0, '127.0.0.1')
+  await once(frontend, 'listening')
+  t.after(() => new Promise(resolve => frontend.close(resolve)))
+
+  const fetchImage = (path, method, tracked = false) => fetch(`http://127.0.0.1:${frontend.address().port}${path}`, {
+    method,
+    headers: tracked ? { 'X-Heavy-Task-Id': '6a054eb1-8d69-46f1-8ece-9c62ccf67668' } : undefined,
+    signal: AbortSignal.timeout(5000),
+  })
+  const results = await Promise.allSettled([
+    fetchImage('/api/images/uploads/upload-1/chunks/0', 'PUT', true),
+    fetchImage('/api/images', 'POST', true),
+    fetchImage('/api/images/42', 'PUT', true),
+    fetchImage('/api/images?page=1', 'GET'),
+    fetchImage('/api/images/42', 'PUT'),
+  ])
+  const statuses = results.map(result => result.status === 'fulfilled' ? result.value.ok : false)
+  assert.deepEqual(statuses, [true, true, true, false, false])
+})
+
 test('识别结果代理使用短连接并设置显式超时', () => {
   const identification = proxy['/api/identification-results']
 
