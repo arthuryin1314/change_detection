@@ -25,12 +25,12 @@ export interface ChangeResultInputs {
   model_id: number
 }
 
-export interface ChangePeriodProgress extends Pick<IdentificationResultReference, 'task_status' | 'failure'> {
+export interface ChangePeriodProgress extends Pick<IdentificationResultReference, 'task_status' | 'wait_reason' | 'failure'> {
   status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED'
   result_id?: string
   identity_sha256?: string
   source?: 'REUSED' | 'CREATED' | 'WAITING'
-  execution_stage?: 'PREPARING' | 'INFERENCING'
+  execution_stage?: 'PREPARING' | 'INFERENCING' | 'RECOVERING'
   artifact_check?: IdentificationArtifactCheck
   area_status?: IdentificationAreaStatus
   class_area_m2?: number[] | null

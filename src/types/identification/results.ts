@@ -1,3 +1,5 @@
+import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+
 export type IdentificationResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 export type IdentificationAreaStatus = 'NOT_COMPUTED' | 'SUCCEEDED' | 'FAILED'
 export type IdentificationArtifactStatus = 'AVAILABLE' | 'BUSY' | 'UNVERIFIED' | 'UNREADABLE' | 'MISSING'
@@ -17,6 +19,7 @@ export interface IdentificationResultReference {
   result_id: string
   status: IdentificationResultStatus
   task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+  wait_reason?: InferenceWaitReason | null
   failure?: { code: string; message: string } | null
 }
 

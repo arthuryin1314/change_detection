@@ -1,3 +1,5 @@
+import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+
 export type BinaryChangeStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
 export type BinaryChangeRasterStatus = 'available' | 'temporarily_unreadable' | 'pending_verification' | 'missing' | 'corrupt'
 
@@ -24,6 +26,7 @@ export interface BinaryChangeModelSource {
 export interface BinaryChangeTask {
   task_id: string
   status: BinaryChangeStatus
+  wait_reason?: InferenceWaitReason | null
   source: {
     before: BinaryChangeImageSource
     after: BinaryChangeImageSource

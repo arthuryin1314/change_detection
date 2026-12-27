@@ -1,5 +1,6 @@
 import type { ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
+import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
 interface PeriodFeedback {
   source?: string
@@ -29,9 +30,11 @@ const sourceLabels = new Map<ChangePeriodSnapshot['source'], string>([
 
 function periodStatus(period: ChangePeriodSnapshot): string {
   if (period.status === 'SUCCEEDED') return '分类结果已就绪'
+  const waiting = inferenceWaitLabel(period.wait_reason)
+  if (waiting !== undefined) return waiting
   switch (period.task_status) {
   case 'QUEUED':
-    return '排队中，轮到后会自动开始'
+    return INFERENCE_QUEUE_LABEL
   case 'RUNNING':
     if (period.execution_stage === 'PREPARING') return '正在准备分类'
     if (period.execution_stage === 'INFERENCING') return '正在分类'

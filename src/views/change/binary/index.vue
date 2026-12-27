@@ -9,6 +9,7 @@ import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
+import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import { useBinaryChangeTask } from './binaryChangeTask'
 
@@ -39,7 +40,7 @@ const input = computed<BinaryChangeInput | null>(() => {
 })
 
 const statusText: Record<BinaryChangeStatus, string | null> = {
-  QUEUED: '正在排队，轮到后会自动开始。',
+  QUEUED: `${INFERENCE_QUEUE_LABEL}。`,
   RUNNING: '正在检测…',
   SUCCEEDED: null,
   FAILED: '检测失败。',
@@ -51,6 +52,10 @@ const taskStatus = computed(() => {
     return requestError.value === null
       ? '系统正在完成最后的处理，页面会自动更新，请稍候。'
       : '上次查询时，系统还在做最后的处理。'
+  }
+  if (pending.value) {
+    const waiting = inferenceWaitLabel(task.value.wait_reason)
+    if (waiting !== undefined) return `${waiting}。`
   }
   return statusText[task.value.status]
 })

@@ -20,6 +20,8 @@ import type {
   RenderIdentificationResultParams,
 } from '@/types/identification/results'
 import type { ModelRecord } from '@/types/model/catalog'
+import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
 export type ImageBbox = [number, number, number, number]
 
@@ -67,6 +69,7 @@ export type IdentificationSessionState =
   | {
       kind: 'identifying'
       stage: IdentificationStage
+      waitReason?: InferenceWaitReason | null
       elapsedSeconds: number
       image: ImageRecord
       model: ModelRecord
@@ -131,7 +134,7 @@ const RESULT_POLL_INTERVAL = 1000
 const STATUS_RECONNECT_TIMEOUT = 120_000
 const IDENTIFICATION_STAGE_LABELS: Record<IdentificationStage, string> = {
   submitting: '正在提交识别任务',
-  queued: '正在排队，轮到后会自动开始',
+  queued: INFERENCE_QUEUE_LABEL,
   processing: '正在识别',
   reconnecting: '连接暂时中断，正在重新连接',
   rendering: '识别完成，正在加载结果',
@@ -245,7 +248,8 @@ export function createIdentificationSession(
   const identificationStatus = computed(() => {
     const current = state.value
     if (current.kind !== 'identifying') return ''
-    return `${IDENTIFICATION_STAGE_LABELS[current.stage]}，已等待 ${current.elapsedSeconds} 秒`
+    const label = inferenceWaitLabel(current.waitReason) ?? IDENTIFICATION_STAGE_LABELS[current.stage]
+    return `${label}，已等待 ${current.elapsedSeconds} 秒`
   })
   const view = computed<IdentificationSessionView>(() => ({
     images: images.value,
@@ -484,10 +488,11 @@ export function createIdentificationSession(
     const currentRequestSeq = requestSeq
     if (sourceReplaced.value) addImagePreviewLayer(image)
     const startedAt = currentTime()
-    const setWaitingStage = (stage: IdentificationStage): void => {
+    const setWaitingStage = (stage: IdentificationStage, waitReason?: InferenceWaitReason | null): void => {
       state.value = {
         kind: 'identifying',
         stage,
+        waitReason,
         elapsedSeconds: Math.floor((currentTime() - startedAt) / 1000),
         image,
         model,
@@ -495,6 +500,9 @@ export function createIdentificationSession(
         inferenceSize: size,
         requestSeq: currentRequestSeq,
       }
+    }
+    const showProcessing = (result: IdentificationResultReference): void => {
+      setWaitingStage(result.task_status === 'QUEUED' ? 'queued' : 'processing', result.wait_reason)
     }
     setWaitingStage(previousLookup === null ? 'submitting' : 'processing')
 
@@ -506,8 +514,13 @@ export function createIdentificationSession(
     }
 
     try {
-      const resultId = previousLookup ?? (await api.createIdentificationResult(payload)).result_id
-      if (currentRequestSeq !== requestSeq) return null
+      let resultId = previousLookup
+      if (resultId === null) {
+        const created = await api.createIdentificationResult(payload)
+        if (currentRequestSeq !== requestSeq) return null
+        resultId = created.result_id
+        if (created.status === 'PROCESSING') showProcessing(created)
+      }
       failureDetail = null
 
       let result: IdentificationResultDetail
@@ -549,7 +562,7 @@ export function createIdentificationSession(
           throw new IdentificationSessionError(failureDetail)
         }
         if (result.status === 'SUCCEEDED') break
-        setWaitingStage(result.task_status === 'QUEUED' ? 'queued' : 'processing')
+        showProcessing(result)
         await runtime.waitForPoll()
       }
       if (currentRequestSeq !== requestSeq) return null

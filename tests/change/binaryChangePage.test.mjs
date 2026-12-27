@@ -462,6 +462,56 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
   }
 })
 
+test('二值检测说明服务等待原因并自动跟进，期间只提交一次', async t => {
+  const requests = []
+  const steps = [
+    ['QUEUED', 'WORKER_OFFLINE', /推理服务尚未启动/],
+    ['QUEUED', 'QUEUED', /正在排队，轮到后会自动开始/],
+    ['RUNNING', 'WORKER_UNRESPONSIVE', /推理服务暂时无响应/],
+    ['RUNNING', 'VERIFYING', /正在核对原任务状态/],
+    ['RUNNING', null, /正在检测/],
+  ]
+  let submissions = 0
+  let current = 0
+  runtime.post = async () => {
+    submissions += 1
+    return { ...task, status: 'QUEUED', wait_reason: 'WORKER_OFFLINE', finished_at: null }
+  }
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    if (path === resultPath) return detail
+    if (path === resultPath + '/preview') return new Blob(['restored-preview'], { type: 'image/png' })
+    requests.push(path)
+    return current === steps.length ? task : {
+      ...task, status: steps[current][0], wait_reason: steps[current][1], finished_at: null,
+    }
+  }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
+    const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+    before.onSelect({ id: 10, image_name: '甲' })
+    after.onSelect({ id: 11, image_name: '乙' })
+    const button = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+    await nextTick()
+    await button().onClick()
+
+    for (const [, , expected] of steps) {
+      await flush()
+      assert.match(textOf(root), expected)
+      assert.equal(button().disabled, true)
+      current += 1
+      t.mock.timers.tick(2000)
+    }
+
+    await flush()
+    assert.equal(button().disabled, false)
+    assert.deepEqual(requests, steps.map(() => taskPath))
+    assert.equal(submissions, 1)
+  } finally { app.unmount() }
+})
+
 test('离开二值页面后停止浏览器查询，已提交的后台任务无需取消', async (t) => {
   const requests = []
   runtime.get = async (path, options) => {

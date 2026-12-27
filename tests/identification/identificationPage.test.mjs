@@ -298,6 +298,51 @@ test('排队时提示会自动开始，期间禁止重复提交', async () => {
   } finally { context.app.unmount() }
 })
 
+test('识别页显示服务等待原因，恢复后继续原任务', async t => {
+  const context = await mount()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const post = runtime.post
+  runtime.post = async (...args) => ({
+    ...await post(...args), task_status: 'QUEUED', wait_reason: 'WORKER_OFFLINE',
+  })
+  const steps = [
+    ['QUEUED', 'QUEUED', /正在排队，轮到后会自动开始/],
+    ['QUEUED', 'WORKER_OFFLINE', /推理服务尚未启动/],
+    ['RUNNING', 'WORKER_UNRESPONSIVE', /推理服务暂时无响应/],
+    ['RUNNING', 'VERIFYING', /正在核对原任务状态/],
+    ['RUNNING', null, /正在识别/],
+  ]
+  let current = 0
+  const snapshot = () => {
+    const [task_status, wait_reason] = steps[current]
+    return { result_id: 'queued-result', status: 'PROCESSING', task_status, wait_reason }
+  }
+  let finishFirstQuery
+  runtime.result = () => new Promise(resolve => { finishFirstQuery = resolve })
+  try {
+    await context.select()
+    identifyButton(context.root).onClick()
+    await flush()
+    assert.match(textOf(context.root), /推理服务尚未启动/)
+    assert.equal(identifyButton(context.root).disabled, true)
+
+    runtime.result = async () => snapshot()
+    finishFirstQuery(snapshot())
+    for (const [, , expected] of steps) {
+      await flush()
+      assert.match(textOf(context.root), expected)
+      assert.equal(identifyButton(context.root).disabled, true)
+      current += 1
+      if (current < steps.length) t.mock.timers.tick(1000)
+    }
+    runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+    t.mock.timers.tick(1000)
+    await flush()
+    assert.ok(button(context.root, '清除结果'))
+    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }])
+  } finally { context.app.unmount() }
+})
+
 test('推理失败后显示后端原因、停止加载，并可使用同一逻辑模型重新提交', async () => {
   const context = await mount()
   runtime.result = async () => ({ result_id: 'queued-result', status: 'FAILED', task_status: 'TIMEOUT', failure_detail: '推理任务超过时间限制' })

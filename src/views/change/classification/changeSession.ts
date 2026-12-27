@@ -645,10 +645,12 @@ export function createChangeSession(
         const snapshot = response.periods[period]
         if (checking && previousPeriods !== undefined && snapshot.task_status === undefined
           && snapshot.status !== 'SUCCEEDED') {
-          periods[period] = { ...previousPeriods[period], source: periods[period].source }
-        } else {
-          updatePeriodProgress(period, snapshot, job, periods[period])
+          if (snapshot.wait_reason == null) {
+            periods[period] = { ...previousPeriods[period], source: periods[period].source }
+          }
+          continue
         }
+        updatePeriodProgress(period, snapshot, job, periods[period])
       }
       job.submitting = false
       job.progress = { phase: response.phase, updatedAt: response.heartbeat_at, periods }

@@ -437,6 +437,56 @@ test('仅用旧响应可确认的事实分别显示两期进度', async () => {
   } finally { context.app.unmount() }
 })
 
+test('分类对比逐期说明服务等待原因并保留已完成期次', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const before = {
+    status: 'SUCCEEDED', source: 'REUSED', result_id: 'before', identity_sha256: 'before-identity',
+  }
+  const steps = [
+    [{ task_status: 'QUEUED', wait_reason: 'QUEUED' }, /正在排队，轮到后会自动开始/],
+    [{ task_status: 'QUEUED', wait_reason: 'WORKER_OFFLINE' }, /推理服务尚未启动/],
+    [{ task_status: 'RUNNING', wait_reason: 'WORKER_UNRESPONSIVE' }, /推理服务暂时无响应/],
+    [{ wait_reason: 'VERIFYING' }, /正在核对原任务状态/],
+    [{ task_status: 'RUNNING', execution_stage: 'INFERENCING' }, /正在分类/],
+  ]
+  let submitted
+  let current = 0
+  const snapshot = () => {
+    const [after] = steps[current]
+    const checking = after.wait_reason === 'VERIFYING'
+    return {
+      ...processingChange(submitted, 'ENSURING_AFTER', {
+        before: checking ? { status: 'PENDING' } : before,
+        after: { status: 'PROCESSING', source: 'CREATED', ...after },
+      }),
+      checking,
+      heartbeat_at: '2026-09-10T00:00:01Z',
+    }
+  }
+  const context = await mount(async payload => {
+    submitted = payload
+    return snapshot()
+  }, { query: async () => current === steps.length ? completedChange(submitted, 5000) : snapshot() })
+  try {
+    await context.detect()
+    for (const [, expected] of steps) {
+      await flush()
+      const progress = matrixProgress(context.root)
+      assert.match(progress, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
+      assert.match(progress, expected)
+      assert.equal(context.detectButton().disabled, true)
+      current += 1
+      t.mock.timers.tick(2000)
+    }
+
+    await flush()
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ...steps.map(() => ['GET', `/change-results/${submitted.request_id}`]),
+    ])
+  } finally { context.app.unmount() }
+})
+
 // #49 尚未交付。以下扩展样例用于验证前端展示，对应字段需与真实响应核对。
 test('分别展示复用、排队和作业执行，只在明确上报后显示正在分类', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -464,7 +514,7 @@ test('分别展示复用、排队和作业执行，只在明确上报后显示�
   try {
     await context.detect()
     assert.match(matrixProgress(context.root), /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
-    assert.match(matrixProgress(context.root), /变化后\s+本次需要生成分类结果\s+排队中，轮到后会自动开始/)
+    assert.match(matrixProgress(context.root), /变化后\s+本次需要生成分类结果\s+正在排队，轮到后会自动开始/)
 
     for (const expected of [/正在处理/, /正在准备分类/, /正在分类/]) {
       t.mock.timers.tick(2000)
@@ -629,7 +679,7 @@ test('稀疏失败响应保留本请求确认的两期来源，重试时按新�
     const failed = matrixProgress(context.root)
     assert.match(failed, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
     assert.match(failed, /变化后\s+本次需要生成分类结果\s+分类失败\s+推理未产生完整分类掩膜/)
-    assert.doesNotMatch(failed, /排队中，轮到后会自动开始|正在分类/)
+    assert.doesNotMatch(failed, /正在排队，轮到后会自动开始|正在分类/)
 
     await context.detect()
     assert.doesNotMatch(matrixProgress(context.root), /使用已有的分类结果|本次需要生成分类结果|推理未产生/)
@@ -702,7 +752,7 @@ test('刷新后按原编号恢复，两期可独立展示不同的作业执行�
   })
   try {
     await first.detect()
-    assert.match(matrixProgress(first.root), /变化前\s+正在等待之前的分类任务完成\s+排队中，轮到后会自动开始/)
+    assert.match(matrixProgress(first.root), /变化前\s+正在等待之前的分类任务完成\s+正在排队，轮到后会自动开始/)
   } finally { first.app.unmount() }
 
   const restored = await mount(async () => { throw new Error('恢复任务时不应重新提交') }, {
@@ -714,7 +764,7 @@ test('刷新后按原编号恢复，两期可独立展示不同的作业执行�
   })
   try {
     assert.match(matrixProgress(restored.root), /正在核对上次未完成的变化分析/)
-    assert.match(matrixProgress(restored.root), /排队中，轮到后会自动开始/)
+    assert.match(matrixProgress(restored.root), /正在排队，轮到后会自动开始/)
     t.mock.timers.tick(1999)
     await flush()
     assert.equal(runtime.requests.length, 0)
