@@ -20,7 +20,10 @@ const server = await createTestServer({
     load(id) {
       if (id === '\0production-catalog:element-plus') return `export const ElMessage = { error() {}, warning() {}, success() {} }
         export const ElMessageBox = { confirm: async () => {} }`
-      if (id === '\0production-catalog:vue-router') return 'export const useRouter = () => ({ push() {} })'
+      if (id === '\0production-catalog:vue-router') return `
+        export const useRouter = () => ({ push() {} })
+        export const useRoute = () => ({ query: {} })
+      `
       if (id === '\0production-catalog:router') return 'export default { replace: async () => {} }'
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready'], setup(_, { emit }) {
