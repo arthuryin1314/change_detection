@@ -262,7 +262,7 @@ async function start(): Promise<void> {
     </section>
 
     <BinaryChangeResultDetail
-      v-if="task !== null && task.status === 'SUCCEEDED' && !task.cleanup_pending"
+      v-if="task !== null && task.status === 'SUCCEEDED'"
       :task-id="task.task_id"
     />
   </main>

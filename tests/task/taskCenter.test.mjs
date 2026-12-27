@@ -75,14 +75,14 @@ const row = (revision, phase, status = 'RUNNING') => ({
   failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false,
 })
 
-test('二值任务在列表、抽屉和详情使用三步进度，详情可回到原检测', async t => {
+test('二值任务在列表、抽屉和详情使用三步进度，详情保留已知的失败阶段并可回到原检测', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
   const pinia = createPinia()
   const users = useUsersStore(pinia)
   users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
-  const binary = {
+  let binary = {
     ...row(1, 'RECOVERING'), kind: 'binary_change', wait_reason: 'VERIFYING',
     target: { kind: 'binary_change', id: '0123456789abcdef0123456789abcdef' },
   }
@@ -124,9 +124,22 @@ test('二值任务在列表、抽屉和详情使用三步进度，详情可回�
     assert.equal(segments.findIndex(node => node.class === 'phase-current'), isBinary ? 1 : 2)
     if (isBinary) assert.match(textOf(taskRow), /正在核对原任务状态/)
   }
-  const steps = nodes(root).find(node => node.tag === 'ElSteps')
-  assert.equal(steps.active, 1)
-  assert.deepEqual(nodes(steps).filter(node => node.tag === 'ElStep').map(node => node.title), ['排队', '正在检测', '完成'])
+  const steps = () => nodes(root).find(node => node.tag === 'ElSteps')
+  assert.equal(steps().active, 1)
+  assert.deepEqual(nodes(steps()).filter(node => node.tag === 'ElStep').map(node => node.title), ['排队', '正在检测', '完成'])
+
+  binary = { ...binary, revision: 2, status: 'FAILED', phase: 'INFERENCING', wait_reason: null, failure_reason: '无法读取所选影像' }
+  const query = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('立即查询'))
+  await query.onClick()
+  await nextTick()
+  assert.equal(steps().active, 1)
+  assert.equal(nodes(steps()).find(node => node.tag === 'ElStep' && node.title === '正在检测').status, 'error')
+  assert.match(textOf(root), /无法读取所选影像/)
+
+  binary = { ...binary, revision: 3, phase: 'FAILED' }
+  await query.onClick()
+  await nextTick()
+  assert.equal(steps().active, -1)
   await nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('回到原任务')).onClick()
   assert.equal(router.currentRoute.value.name, 'BinaryChange')
   assert.equal(router.currentRoute.value.query.task, '34')

@@ -38,7 +38,8 @@ export function taskProgress(task: PersonalTask) {
   const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
   const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
   if (task.kind === 'binary_change' && task.status !== 'PARTIAL') {
-    const { steps, active, message } = binaryProgress(task.status, task.wait_reason)
+    const hasStarted = ['PREPARING', 'RUNNING', 'INFERENCING'].includes(task.phase)
+    const { steps, active, message } = binaryProgress(task.status, task.wait_reason, hasStarted)
     return { steps, active, message: activeTask(task) ? [queue, message].filter(Boolean).join(' · ') : terminalText }
   }
 
