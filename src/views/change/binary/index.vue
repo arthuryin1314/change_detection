@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
@@ -7,18 +7,19 @@ import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import { useUsersStore } from '@/stores/users'
-import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
+import type { BinaryChangeInput } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
-import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import { useBinaryChangeTask } from './binaryChangeTask'
 
 const router = useRouter()
 const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
-const { task, pending, submitting, requestError, submit, refresh, reset, resume } = useBinaryChangeTask()
+const { task, progress, waitSeconds, pending, submitting, refreshing, requestError, submit, refresh, reset, resume } = useBinaryChangeTask()
+const progressPanel = useTemplateRef<HTMLElement>('progress-panel')
 const modelId = shallowRef<number | null>(null)
 const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
@@ -50,9 +51,7 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
     }
   },
 )
-watch(originalTaskId, id => {
-  if (id !== null) clearSelection()
-}, { flush: 'sync' })
+watch(originalTaskId, clearSelection, { flush: 'sync' })
 
 const selections = { before, after }
 const acceptSelection = useImageCatalogSelection(
@@ -71,26 +70,6 @@ const input = computed<BinaryChangeInput | null>(() => {
   return { before_image_id: before.value.id, after_image_id: after.value.id, model_id: modelId.value }
 })
 
-const statusText: Record<BinaryChangeStatus, string | null> = {
-  QUEUED: `${INFERENCE_QUEUE_LABEL}。`,
-  RUNNING: '正在检测…',
-  SUCCEEDED: null,
-  FAILED: '检测失败。',
-  TIMEOUT: '检测超时。',
-}
-const taskStatus = computed(() => {
-  if (task.value === null) return null
-  if (task.value.cleanup_pending) {
-    return requestError.value === null
-      ? '系统正在完成最后的处理，页面会自动更新，请稍候。'
-      : '上次查询时，系统还在做最后的处理。'
-  }
-  if (pending.value) {
-    const waiting = inferenceWaitLabel(task.value.wait_reason)
-    if (waiting !== undefined) return `${waiting}。`
-  }
-  return statusText[task.value.status]
-})
 const taskFailure = computed(() => {
   if (task.value === null || task.value.failure === null) return null
   if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') {
@@ -114,8 +93,12 @@ function selectModel(id: number | null): void {
   reset()
 }
 
-function start(): Promise<void> | void {
-  if (input.value !== null) return submit(input.value)
+async function start(): Promise<void> {
+  if (input.value === null || formLocked.value) return
+  const started = await submit(input.value)
+  if (started === null) return
+  await nextTick()
+  if (task.value === started) progressPanel.value?.scrollIntoView({ block: 'nearest' })
 }
 
 </script>
@@ -227,15 +210,36 @@ function start(): Promise<void> | void {
       >
         请选择两条不同的影像记录。
       </p>
-      <div
-        v-if="task !== null && taskStatus !== null"
+      <p
+        v-if="submitting"
         role="status"
       >
-        <p>{{ taskStatus }} {{ task.source.model.name }} · {{ task.source.model.version }}</p>
+        正在提交检测任务，请留在本页等待确认。
+      </p>
+      <section
+        v-if="task !== null && progress !== null"
+        ref="progress-panel"
+        class="task-progress"
+        aria-label="检测进度"
+      >
+        <TaskPhaseSteps
+          :steps="progress.steps"
+          :active="progress.active"
+          :failed="progress.failed"
+        />
+        <p role="status">
+          {{ progress.message }} · {{ task.source.model.name }} · {{ task.source.model.version }}
+          <template v-if="task.cleanup_pending">
+            · 系统正在完成最后的处理。
+          </template>
+        </p>
+        <p v-if="waitSeconds !== null">
+          本页已等待 {{ waitSeconds }} 秒
+        </p>
         <p v-if="pending && !task.cleanup_pending">
           检测任务已提交，可以离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。
         </p>
-      </div>
+      </section>
       <p
         v-if="taskFailure !== null"
         role="alert"
@@ -249,6 +253,7 @@ function start(): Promise<void> | void {
         <p>{{ requestError }}</p>
         <el-button
           v-if="pending"
+          :loading="refreshing"
           @click="refresh"
         >
           刷新任务状态
@@ -257,7 +262,7 @@ function start(): Promise<void> | void {
     </section>
 
     <BinaryChangeResultDetail
-      v-if="task !== null && task.status === 'SUCCEEDED'"
+      v-if="task !== null && task.status === 'SUCCEEDED' && !task.cleanup_pending"
       :task-id="task.task_id"
     />
   </main>
@@ -316,6 +321,24 @@ function start(): Promise<void> | void {
 
 .task-panel [role='alert'] {
   color: var(--el-color-danger-dark-2);
+}
+
+.task-progress {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid #e5eaf1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #344054;
+}
+
+.task-progress :deep(.el-step__title) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.task-progress p {
+  margin: 10px 0 0;
 }
 
 .model-control {

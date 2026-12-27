@@ -5,13 +5,16 @@ import test from 'node:test'
 import { setImmediate, setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createPinia } from 'pinia'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, shallowReactive } from 'vue'
 import { installTestStorage } from '../support/webStorage.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
 const runtime = {}
-test.beforeEach(context => { installTestStorage(context) })
+test.beforeEach(context => {
+  installTestStorage(context)
+  runtime.route = shallowReactive({ name: 'BinaryChange', query: {} })
+})
 globalThis.__binaryChangePageTest = runtime
 const server = await createTestServer({
   ssr: { noExternal: ['vue-router'] },
@@ -25,7 +28,7 @@ const server = await createTestServer({
     load(id) {
       if (id === '\0binary-change:router') return `
         export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })
-        export const useRoute = () => ({ name: 'BinaryChange', query: {} })
+        export const useRoute = () => globalThis.__binaryChangePageTest.route
       `
       if (id.endsWith('/utils/http/request.ts')) {
         return `export default {
@@ -54,7 +57,7 @@ function mount(Component, props) {
   app.use(pinia)
   const users = useUsersStore(pinia)
   users.startSession({ token: 'binary-test-token', userInfo: user }, users.sessionVersion)
-  for (const name of ['el-button', 'el-select', 'el-option', 'el-alert']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-alert', 'ElSteps', 'ElStep', 'RouterLink']) {
     app.component(name, defineComponent({
       setup(_, { attrs, slots }) {
         return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -128,6 +131,209 @@ const modelPage = {
   page: 1,
   pageSize: 100,
 }
+
+async function fillDetectionForm(root) {
+  nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
+  const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  before.onSelect({ id: 10, image_name: '甲' })
+  after.onSelect({ id: 11, image_name: '乙' })
+  await nextTick()
+  return nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+}
+
+test('二值检测从提交确认、排队、检测到完成依次反馈，完成后显示结果', async t => {
+  const accepted = Promise.withResolvers()
+  let current = { ...task, status: 'RUNNING', finished_at: null }
+  runtime.post = () => accepted.promise
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    if (path === taskPath) return current
+    if (path === resultPath) return detail
+    if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    assert.fail(`未知接口 ${path}`)
+  }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => app.unmount())
+  const stage = () => nodes(root).find(node => node.tag === 'ElSteps')
+  const progress = () => nodes(root).find(node => node['aria-label'] === '检测进度')
+  const button = await fillDetectionForm(root)
+  const submission = button.onClick()
+  await nextTick()
+  assert.match(textOf(root), /正在提交检测任务.*请留在本页/)
+  assert.equal(stage(), undefined)
+  assert.equal(button.disabled, true)
+  accepted.resolve({ ...task, status: 'QUEUED', started_at: null, finished_at: null, wait_reason: 'WORKER_OFFLINE' })
+  await submission
+  await flush()
+  assert.deepEqual(nodes(stage()).filter(node => node.tag === 'ElStep').map(node => node.title), ['排队', '正在检测', '完成'])
+  assert.equal(stage().active, 0)
+  assert.equal(progress().scrollsIntoView, 1)
+  assert.match(textOf(root), /推理服务尚未启动.*原模型 · v1\.3\.2.*可以离开本页/)
+
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(stage().active, 1)
+  assert.match(textOf(root), /正在检测…/)
+
+  current = task
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(stage().active, 3)
+  assert.equal(progress().scrollsIntoView, 1)
+  assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
+
+  const [, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  after.onSelect({ id: 21, image_name: '丙' })
+  await flush()
+  assert.equal(stage(), undefined)
+  assert.doesNotMatch(textOf(root), /检测完成，未发现变化/)
+})
+
+test('二值查询出错时保留已知阶段，手动查询与退避共用同一轮轮询并自动恢复', async t => {
+  const manualResponse = Promise.withResolvers()
+  let queries = 0
+  runtime.post = async () => ({ ...task, status: 'QUEUED', started_at: null, finished_at: null })
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    assert.equal(path, taskPath)
+    queries++
+    if (queries === 1) throw { isAxiosError: true, code: 'ERR_NETWORK' }
+    if (queries === 2) return manualResponse.promise
+    return { ...task, status: 'RUNNING', finished_at: null }
+  }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  t.after(() => app.unmount())
+  const button = await fillDetectionForm(root)
+  await button.onClick()
+  const stage = () => nodes(root).find(node => node.tag === 'ElSteps')
+  const queryButton = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('刷新任务状态'))
+
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(stage().active, 0)
+  assert.match(textOf(root), /网络中断.*上次查到的进度.*自动/)
+  assert.match(textOf(root), /本页已等待 2 秒/)
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(queries, 1)
+  assert.match(textOf(root), /本页已等待 4 秒/)
+
+  const manual = queryButton().onClick()
+  await nextTick()
+  assert.equal(queryButton().loading, true)
+  await queryButton().onClick()
+  manualResponse.reject({ isAxiosError: true, code: 'ERR_NETWORK' })
+  await manual
+  t.mock.timers.tick(7999)
+  await flush()
+  assert.equal(queries, 2)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(queries, 3)
+  assert.equal(stage().active, 1)
+  assert.doesNotMatch(textOf(root), /网络中断|本页已等待/)
+
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.equal(queries, 4)
+})
+
+test('二值任务超时收尾时保留失败原因，收尾完成后停止查询且可换影像', async t => {
+  let queries = 0
+  const failed = {
+    ...task, status: 'TIMEOUT', cleanup_pending: true, finished_at: null,
+    failure: { code: 'TIMEOUT', message: '检测耗时超过上限。' },
+  }
+  runtime.post = async () => ({ ...task, status: 'RUNNING', finished_at: null })
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    assert.equal(path, taskPath)
+    return ++queries === 1 ? failed : { ...failed, cleanup_pending: false, finished_at: task.finished_at }
+  }
+  const { root, app } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => app.unmount())
+  const button = await fillDetectionForm(root)
+  await button.onClick()
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.match(textOf(root), /检测超时.*系统正在完成最后的处理.*检测耗时超过上限/)
+  assert.doesNotMatch(textOf(root), /完成后可在“变化历史”查看结果|变化面积/)
+  assert.equal(nodes(root).find(node => node.tag === 'ElSteps').active, 1)
+  assert.equal(nodes(root).find(node => node.tag === 'ElStep' && node.title === '正在检测').status, 'error')
+  assert.equal(button.disabled, true)
+
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.match(textOf(root), /检测超时.*检测耗时超过上限/)
+  assert.doesNotMatch(textOf(root), /系统正在完成最后的处理|变化面积/)
+  assert.equal(button.disabled, false)
+  t.mock.timers.tick(6000)
+  await flush()
+  assert.equal(queries, 2)
+})
+
+test('从任务中心回到原二值任务后只查询原任务，切换编号时隔离迟到结果', async t => {
+  const queued = { ...task, status: 'QUEUED', started_at: null, finished_at: null }
+  const nextId = 'fedcba9876543210fedcba9876543210'
+  const nextPath = `/binary-change-tasks/${nextId}`
+  const oldResponse = Promise.withResolvers()
+  const queried = []
+  const original = id => ({
+    id, kind: 'binary_change', title: '前期 → 后期', status: 'RUNNING', phase: 'RUNNING', revision: 1,
+    created_at: '2026-12-02T11:00:00Z', updated_at: '2026-12-02T11:00:00Z',
+    periods: null, queue_position: null, wait_reason: null, failure_reason: null,
+    retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
+    target: {
+      kind: 'binary_change', id: id === 34 ? task.task_id : nextId,
+      before_sha256: 'a'.repeat(64), after_sha256: 'b'.repeat(64),
+    },
+  })
+  runtime.route.query = { task: '34' }
+  runtime.post = async () => assert.fail('恢复原任务时不能提交检测')
+  runtime.get = async (path, options) => {
+    if (path === '/models/list') return modelPage
+    if (path === '/tasks/34') return original(34)
+    if (path === '/tasks/35') return original(35)
+    if (path === '/images/10') return { id: 10, image_name: '恢复前期' }
+    if (path === '/images/11') return { id: 11, image_name: '恢复后期' }
+    queried.push({ path, signal: options.signal })
+    if (path === taskPath) return queried.length === 1 ? queued : oldResponse.promise
+    assert.equal(path, nextPath)
+    return { ...task, task_id: nextId, status: 'RUNNING', finished_at: null, source: {
+      ...task.source, model: { ...task.source.model, name: '新任务模型' },
+    } }
+  }
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  const { root, app } = await mountPage()
+  t.after(() => app.unmount())
+  const stage = () => nodes(root).find(node => node.tag === 'ElSteps')
+  assert.match(textOf(root), /恢复前期.*恢复后期.*原模型.*本页已等待 0 秒/)
+  assert.equal(stage().active, 0)
+  assert.equal(nodes(root).find(node => node['aria-label'] === '检测进度').scrollsIntoView, 0)
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.deepEqual(queried.map(query => query.path), [taskPath, taskPath])
+
+  runtime.route.query = { task: '35' }
+  await flush()
+  assert.equal(stage().active, 1)
+  assert.equal(queried[1].signal.aborted, true)
+  assert.match(textOf(root), /新任务模型/)
+  oldResponse.resolve(task)
+  await flush()
+  assert.equal(stage().active, 1)
+  assert.doesNotMatch(textOf(root), /检测完成|本页已等待/)
+
+  runtime.route.query = {}
+  await flush()
+  assert.equal(stage(), undefined)
+  t.mock.timers.tick(6000)
+  await flush()
+  assert.deepEqual(queried.map(query => query.path), [taskPath, taskPath, nextPath])
+})
 
 test('重复提交返回原任务时，检测页显示已知统计并可重新检查暂不可读的变化图', async (t) => {
   const original = { ...detail, changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08 }
@@ -333,7 +539,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.match(textOf(root), /正在检测/)
     t.mock.timers.tick(2000)
     await flush()
-    assert.doesNotMatch(textOf(root), /正在检测/)
+    assert.doesNotMatch(textOf(root), /正在检测…/)
     assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
     assert.match(textOf(root), /变化面积\s+0 公顷/)
     assert.match(textOf(root), /变化占比\s+0%/)

@@ -1,7 +1,14 @@
 import { createRenderer } from 'vue'
 
 export const renderer = createRenderer({
-  createElement: tag => ({ tag, children: [], style: {}, clientHeight: 0 }),
+  createElement: tag => {
+    let scrollCount = 0
+    return {
+      tag, children: [], style: {}, clientHeight: 0,
+      get scrollsIntoView() { return scrollCount },
+      scrollIntoView() { scrollCount++ },
+    }
+  },
   createText: text => ({ text }), createComment: text => ({ text }),
   setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
   parentNode: node => node.parent,

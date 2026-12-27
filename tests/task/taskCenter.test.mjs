@@ -75,6 +75,63 @@ const row = (revision, phase, status = 'RUNNING') => ({
   failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false,
 })
 
+test('二值任务在列表、抽屉和详情使用三步进度，详情可回到原检测', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const binary = {
+    ...row(1, 'RECOVERING'), kind: 'binary_change', wait_reason: 'VERIFYING',
+    target: { kind: 'binary_change', id: '0123456789abcdef0123456789abcdef' },
+  }
+  const identification = { ...row(2, 'INFERENCING'), kind: 'identification', id: 35 }
+  http.get = async url => {
+    if (url === '/tasks/34') return { ...binary, attempts: [] }
+    assert.equal(url, '/tasks')
+    return { items: [binary, identification], total: 2, active_count: 2 }
+  }
+  const routes = [
+    { path: '/', component: { render: () => null } },
+    { path: '/binary-change', name: 'BinaryChange', component: { render: () => null } },
+  ]
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  await router.push('/')
+  const root = { children: [] }
+  const app = renderer.createApp({
+    render: () => h('main', [h(TaskList), h(TaskList, { compact: true }), h(TaskDetail, { id: 34, message: null })]),
+  }).use(pinia).use(router)
+  for (const name of ['ElButton', 'ElDialog', 'ElPagination', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const textOf = node => nodes(node).map(child => child.text ?? '').join('')
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  const rows = nodes(root).filter(node => node.tag === 'button' && node.class === 'task-row')
+  assert.equal(rows.length, 4)
+  for (const [index, taskRow] of rows.entries()) {
+    const track = nodes(taskRow).find(node => node.class === 'phase-track')
+    const segments = track.children.filter(node => node.tag === 'span')
+    const isBinary = index % 2 === 0
+    assert.equal(segments.length, isBinary ? 3 : 4)
+    assert.equal(segments.findIndex(node => node.class === 'phase-current'), isBinary ? 1 : 2)
+    if (isBinary) assert.match(textOf(taskRow), /正在核对原任务状态/)
+  }
+  const steps = nodes(root).find(node => node.tag === 'ElSteps')
+  assert.equal(steps.active, 1)
+  assert.deepEqual(nodes(steps).filter(node => node.tag === 'ElStep').map(node => node.title), ['排队', '正在检测', '完成'])
+  await nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('回到原任务')).onClick()
+  assert.equal(router.currentRoute.value.name, 'BinaryChange')
+  assert.equal(router.currentRoute.value.query.task, '34')
+})
+
 test('列表迟到的阶段不能覆盖立即查询取得的较新阶段，账号切换后则清除并隔离两者', async () => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { useTaskCenterStore } = await server.ssrLoadModule('/src/stores/taskCenter.ts')

@@ -1,4 +1,5 @@
 import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
+import { binaryProgress } from '@/utils/change/binaryProgress'
 import { changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
 import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
@@ -34,13 +35,18 @@ export function activeTask(task: PersonalTask): boolean {
 }
 
 export function taskProgress(task: PersonalTask) {
+  const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
+  const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
+  if (task.kind === 'binary_change' && task.status !== 'PARTIAL') {
+    const { steps, active, message } = binaryProgress(task.status, task.wait_reason)
+    return { steps, active, message: activeTask(task) ? [queue, message].filter(Boolean).join(' · ') : terminalText }
+  }
+
   const isComparison = task.kind === 'classification_change'
   const steps = isComparison ? changePhaseSteps : inferenceSteps
   const phase = (isComparison ? changeProcessingPhases : inferencePhases).get(task.phase)
   const active = task.status === 'SUCCEEDED' ? steps.length : phase?.step ?? (task.status === 'QUEUED' ? 0 : -1)
-  const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
   const waiting = inferenceWaitLabel(task.wait_reason)
-  const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
   const message = activeTask(task)
     ? [queue, waiting ?? phase?.message ?? (task.status === 'QUEUED' ? '正在等待计算资源' : '正在处理，暂无更详细的进度')].filter(Boolean).join(' · ')
     : terminalText
