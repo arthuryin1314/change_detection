@@ -23,7 +23,10 @@ const server = await createTestServer({
       if (id === 'vue-router') return '\0binary-change:router'
     },
     load(id) {
-      if (id === '\0binary-change:router') return 'export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })'
+      if (id === '\0binary-change:router') return `
+        export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })
+        export const useRoute = () => ({ name: 'BinaryChange', query: {} })
+      `
       if (id.endsWith('/utils/http/request.ts')) {
         return `export default {
           get: (...args) => globalThis.__binaryChangePageTest.get(...args),
