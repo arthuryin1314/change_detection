@@ -4,17 +4,22 @@ import { setImmediate } from 'node:timers'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { createRenderer, defineComponent, h, nextTick, shallowRef, unref } from 'vue'
+import { createRenderer, h, nextTick, shallowRef, unref } from 'vue'
 import { get as getProjection } from 'ol/proj.js'
 import { createTestServer } from '../support/vite.mjs'
 
 const componentPath = fileURLToPath(new URL('../../src/views/identification/history/components/IdentificationHistoryDetail.vue', import.meta.url))
+const legendPath = fileURLToPath(new URL('../../src/components/identification/LegendPanel.vue', import.meta.url))
+const displayPath = fileURLToPath(new URL('../../src/composables/identification/useClassificationDisplay.ts', import.meta.url))
+const legendConfigPath = fileURLToPath(new URL('../../src/utils/identification/classificationLegend.ts', import.meta.url))
+const classificationColorsPath = fileURLToPath(new URL('../../src/utils/result/classificationColors.ts', import.meta.url))
 const classificationRenderPath = fileURLToPath(new URL('../../src/utils/map/classificationRender.ts', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../../src/components/result/ResultSourceSummary.vue', import.meta.url))
 const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVectorExport.vue', import.meta.url))
 const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
 const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
 const identificationArtifactsPath = fileURLToPath(new URL('../../src/utils/result/identificationArtifacts.ts', import.meta.url))
+const compiledComponents = [componentPath, legendPath, summaryPath, exportPath].map(path => path.replaceAll('\\', '/'))
 const calls = []
 const vectorCalls = []
 const layers = []
@@ -39,6 +44,10 @@ const server = await createTestServer({
     name: 'history-render-component-test',
     enforce: 'pre',
     resolveId(id) {
+      if (id === '@/components/identification/LegendPanel.vue') return legendPath
+      if (id === '@/composables/identification/useClassificationDisplay') return displayPath
+      if (id === '@/utils/identification/classificationLegend') return legendConfigPath
+      if (id === '@/utils/result/classificationColors') return classificationColorsPath
       if (id === '@/utils/map/classificationRender') return classificationRenderPath
       if (id === '@/components/result/ResultSourceSummary.vue') return summaryPath
       if (id === '@/components/result/ResultVectorExport.vue') return exportPath
@@ -48,7 +57,7 @@ const server = await createTestServer({
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {
-      if ([componentPath, summaryPath, exportPath].some(path => id.replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
+      if (compiledComponents.includes(id.replaceAll('\\', '/'))) {
         const { descriptor } = parse(await readFile(id, 'utf8'))
         return compileScript(descriptor, { id: 'history-test', inlineTemplate: true }).content
       }
@@ -66,7 +75,7 @@ const server = await createTestServer({
       if (id === '\0history-test:@/composables/history/useHistoryImagePreview') return 'export const useHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
     async transform(code, id) {
-      if ([componentPath, summaryPath, exportPath].some(path => id.split('?')[0].replaceAll('\\', '/') === path.replaceAll('\\', '/'))) {
+      if (compiledComponents.includes(id.split('?')[0].replaceAll('\\', '/'))) {
         const { transformWithEsbuild } = await import('vite')
         return transformWithEsbuild(code, componentPath + '.ts', { loader: 'ts' })
       }
@@ -101,9 +110,9 @@ const mounted = []
 function mount(data) {
   const root = { children: [] }
   const app = renderer.createApp({ render: () => h(Detail, { detail: unref(data), unit: 'm2' }) })
-  const element = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default ? slots.default() : []) } })
-  app.component('ElTag', element)
-  app.component('ElButton', element)
+  for (const name of ['el-tag', 'el-button', 'el-card', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
+    app.component(name, (_, { attrs, slots }) => h(name, attrs, [slots.header?.(), slots.default?.()]))
+  }
   app.directive('loading', {})
   app.mount(root)
   mounted.push(app)
@@ -125,6 +134,31 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
   assert.equal(layers[0].getSource().getInterpolate(), false)
   assert.deepEqual(fits[0], detail.render_grid.bounds)
   assert.ok(!textOf(root).includes('getCode'))
+})
+
+test('历史详情可取消道路、全部隐藏，再勾回同一记录', async () => {
+  const count = calls.length
+  const root = mount(detail)
+  await settle()
+
+  const legend = () => nodes(root).find(node => node.tag === 'el-checkbox-group')
+  assert.ok(legend())
+  assert.ok(textOf(root).includes('其他（透明背景）'))
+  const selected = ['buildingStructure', 'water', 'planting', 'forest', 'road']
+  assert.deepEqual(legend().modelValue, selected)
+
+  const setChecked = values => legend()['onUpdate:modelValue'](values)
+  setChecked(selected.slice(0, 4))
+  await settle()
+  nodes(root).find(node => node.tag === 'el-checkbox' && textOf(node).trim() === '全选').onChange(false)
+  await settle()
+  assert.ok(textOf(root).includes('已隐藏全部地物'))
+  setChecked(['road'])
+  await settle()
+
+  assert.deepEqual(calls.slice(count).map(({ id, params }) => [id, params.classes]), [
+    [detail.result_id, [5, 1, 4, 2, 3]], [detail.result_id, [5, 1, 4, 2]], [detail.result_id, [3]],
+  ])
 })
 
 test('T03 重开同一识别记录时显示图层并保留视角，打开另一条记录时重新定位', async () => {
@@ -155,6 +189,33 @@ test('T03 重开同一识别记录时显示图层并保留视角，打开另一�
   } finally {
     globalThis.__historyRenderTest.savedResultId = null
   }
+})
+
+test('切换历史记录后，前一条记录的迟到分类图不会覆盖新地图', async t => {
+  const state = globalThis.__historyRenderTest
+  const old = Promise.withResolvers()
+  const image = new Blob(['png'], { type: 'image/png' })
+  const count = layers.length
+  const selected = shallowRef(detail)
+  state.render = id => id === detail.result_id ? old.promise : Promise.resolve(image)
+  t.after(() => {
+    state.render = null
+    old.resolve(image)
+  })
+
+  mount(selected)
+  await settle()
+  assert.equal(layers.length, count)
+  const bounds = [11000000, 3200000, 11003000, 3201000]
+  selected.value = { ...detail, result_id: 'new-result', render_grid: { ...detail.render_grid, bounds } }
+  await settle()
+  assert.equal(layers.length, count + 1)
+  assert.deepEqual(layers.at(-1).getSource().getImageExtent(), bounds)
+
+  old.resolve(image)
+  await settle()
+  assert.equal(layers.length, count + 1)
+  assert.deepEqual(layers.at(-1).getSource().getImageExtent(), bounds)
 })
 
 test('打开识别历史时先定位，分类图返回时按相同范围添加图层', async t => {

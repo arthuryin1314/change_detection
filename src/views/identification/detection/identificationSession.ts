@@ -1,18 +1,14 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
 import type Map from 'ol/Map.js'
 import ImageLayer from 'ol/layer/Image.js'
-import type ImageStatic from 'ol/source/ImageStatic.js'
 import ImageWMS from 'ol/source/ImageWMS.js'
 import { unByKey } from 'ol/Observable.js'
 import type { EventsKey } from 'ol/events.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
-import {
-  buildClassificationRenderParams,
-  classificationRenderError,
-  createClassificationImageSource,
-  type ClassificationRenderGrid,
-} from '@/utils/map/classificationRender'
+import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
+import type { ClassificationRenderGrid } from '@/utils/map/classificationRender'
+import type { LegendName } from '@/utils/identification/classificationLegend'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
@@ -24,13 +20,6 @@ import type {
   RenderIdentificationResultParams,
 } from '@/types/identification/results'
 import type { ModelRecord } from '@/types/model/catalog'
-
-export type LegendName =
-  | 'buildingStructure'
-  | 'water'
-  | 'planting'
-  | 'forest'
-  | 'road'
 
 export type ImageBbox = [number, number, number, number]
 
@@ -92,7 +81,6 @@ export type IdentificationSessionState =
       bbox: ImageBbox
       inferenceSize: InferenceSize
       resultId: string
-      imageUrl: string | null
       renderGrid: ClassificationRenderGrid
       requestSeq: number
     }
@@ -116,6 +104,7 @@ export interface IdentificationSessionView {
   previewError: string | null
   renderError: string | null
   rendering: boolean
+  showingPrevious: boolean
   canContinueQuery: boolean
 }
 
@@ -136,20 +125,6 @@ export interface IdentificationSession {
   destroy(): void
 }
 
-const SEGMENT_CLASS_ID_MAP: Readonly<Record<LegendName, number>> = Object.freeze({
-  water: 1,
-  forest: 2,
-  road: 3,
-  planting: 4,
-  buildingStructure: 5,
-})
-const LEGEND_NAMES: readonly LegendName[] = [
-  'buildingStructure',
-  'water',
-  'planting',
-  'forest',
-  'road',
-]
 const SEGMENT_LONG_SIDE = 1024
 const SEGMENT_MAX_SIZE = 4096
 const RESULT_POLL_INTERVAL = 1000
@@ -212,14 +187,6 @@ function calculateInferenceSize(bbox: ImageBbox): InferenceSize {
   }
 }
 
-function isLegendName(value: string): value is LegendName {
-  return LEGEND_NAMES.includes(value as LegendName)
-}
-
-function selectedClassIds(values: readonly LegendName[]): number[] {
-  return values.map(name => SEGMENT_CLASS_ID_MAP[name])
-}
-
 function findImage(images: readonly ImageRecord[], imageId: number): ImageRecord {
   const image = images.find(item => item.id === imageId)
   if (image === undefined) {
@@ -248,17 +215,12 @@ export function createIdentificationSession(
   const state = ref<IdentificationSessionState>({ kind: 'empty' })
   const images = ref<ImageRecord[]>([])
   const catalogSelection = shallowRef<ImageRecord | null>(null)
-  const checkedLegendState = ref<LegendName[]>([...LEGEND_NAMES])
-  const resultOpacity = shallowRef(0.7)
+  const display = useClassificationDisplay(api.renderIdentificationResult, 0.7, runtime)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
   const imageZoom = shallowRef(DEFAULT_ZOOM)
-  const resultLayer = shallowRef<ImageLayer<ImageStatic> | null>(null)
   const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
   const previewError = shallowRef<string | null>(null)
-  const renderError = shallowRef<string | null>(null)
-  const rendering = shallowRef(false)
   const pendingLookupId = shallowRef<string | null>(null)
-  let renderController: AbortController | undefined
   let previewErrorKey: EventsKey | undefined
   let currentMap: Map | null = null
   let requestSeq = 0
@@ -292,8 +254,8 @@ export function createIdentificationSession(
     selectedModelId: selectedModelId.value,
     canIdentify: selectedImageId.value !== null && selectedProductionModel.value !== undefined && !isIdentifying.value,
     modelUnavailable: api.modelCatalog().status === 'ready' && selectedModelId.value !== null && selectedProductionModel.value === undefined,
-    checkedLegends: checkedLegendState.value,
-    resultOpacity: resultOpacity.value,
+    checkedLegends: display.view.value.checkedLegends,
+    resultOpacity: display.view.value.opacity,
     imageCenter: imageCenter.value,
     imageZoom: imageZoom.value,
     hasResult: hasResult.value,
@@ -301,8 +263,9 @@ export function createIdentificationSession(
     identificationStatus: identificationStatus.value,
     identificationFailure: state.value.kind === 'ready' ? state.value.failureDetail : null,
     previewError: previewError.value,
-    renderError: renderError.value,
-    rendering: rendering.value,
+    renderError: display.view.value.error,
+    rendering: display.view.value.rendering,
+    showingPrevious: display.view.value.showingPrevious,
     canContinueQuery: pendingLookupId.value !== null,
   }))
 
@@ -364,72 +327,10 @@ export function createIdentificationSession(
     selectedImageLayer.value = null
   }
 
-  function removeResultLayer(): void {
-    const layer = resultLayer.value
-    if (layer === null) return
-    if (currentMap !== null) currentMap.removeLayer(layer)
-    resultLayer.value = null
-  }
-
-  function releaseResultImage(): void {
-    const current = state.value
-    const imageUrl = current.kind === 'result' ? current.imageUrl : null
-    removeResultLayer()
-    if (imageUrl !== null) runtime.revokeObjectUrl(imageUrl)
-  }
-
   function invalidate(): void {
     requestSeq += 1
-    renderController?.abort()
-    renderController = undefined
-    rendering.value = false
-    renderError.value = null
+    display.clear()
     pendingLookupId.value = null
-  }
-
-  async function renderSavedClassification(
-    resultId: string,
-    grid: ClassificationRenderGrid,
-    size: InferenceSize,
-    classes: number[],
-  ): Promise<string | null> {
-    if (classes.length === 0) return null
-    const controller = new AbortController()
-    renderController = controller
-    rendering.value = true
-    try {
-      const blob = await api.renderIdentificationResult(
-        resultId, buildClassificationRenderParams(grid, size, classes), controller.signal,
-      )
-      return controller.signal.aborted ? null : runtime.createObjectUrl(blob)
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        const message = classificationRenderError(cause, '分类图')
-        if (message !== null) renderError.value = message
-      }
-      return null
-    } finally {
-      if (renderController === controller) {
-        renderController = undefined
-        rendering.value = false
-      }
-    }
-  }
-
-  async function retryRendering(): Promise<void> {
-    const current = state.value
-    if (current.kind !== 'result' || rendering.value || renderError.value === null) return
-    const imageUrl = await renderSavedClassification(
-      current.resultId, current.renderGrid, current.inferenceSize, selectedClassIds(checkedLegendState.value),
-    )
-    if (imageUrl === null) return
-    if (requestSeq !== current.requestSeq) {
-      runtime.revokeObjectUrl(imageUrl)
-      return
-    }
-    renderError.value = null
-    state.value = { ...current, imageUrl }
-    addResultLayer(imageUrl, current.renderGrid)
   }
 
   function addImagePreviewLayer(image: ImageRecord): void {
@@ -477,31 +378,14 @@ export function createIdentificationSession(
     addImagePreviewLayer(image)
   }
 
-  function addResultLayer(imageUrl: string, grid: ClassificationRenderGrid): void {
-    if (currentMap === null) return
-    const layer = new ImageLayer<ImageStatic>({
-      source: createClassificationImageSource(imageUrl, grid),
-      opacity: resultOpacity.value,
-      zIndex: 10,
-    })
-    resultLayer.value = layer
-    currentMap.addLayer(layer)
-  }
-
   function attachMap(map: Map): void {
     ensureActive()
-    if (currentMap !== null) {
-      removeResultLayer()
-      removeSelectedImageLayer()
-    }
+    if (currentMap !== null) removeSelectedImageLayer()
     currentMap = map
 
-    const current = state.value
     const image = selectedImage()
     if (image !== null && !sourceReplaced.value) addImagePreviewLayer(image)
-    if (current.kind === 'result' && current.imageUrl !== null) {
-      addResultLayer(current.imageUrl, current.renderGrid)
-    }
+    display.attachMap(map)
   }
 
   async function loadImages(): Promise<boolean> {
@@ -518,7 +402,6 @@ export function createIdentificationSession(
     const image = imageId === null ? null : findImage(images.value, imageId)
     const model = selectedModel()
     invalidate()
-    releaseResultImage()
     setSelection(image, model)
   }
 
@@ -549,7 +432,6 @@ export function createIdentificationSession(
     const model = modelId === null ? null : findModel(api.modelCatalog().models, modelId)
     const image = selectedImage()
     invalidate()
-    releaseResultImage()
 
     if (model === null) {
       setSelection(image, null)
@@ -561,24 +443,12 @@ export function createIdentificationSession(
 
   function setCheckedLegends(values: string[]): void {
     ensureActive()
-    const nextValues = values.filter(isLegendName)
-    const previousValues = checkedLegendState.value
-    if (
-      nextValues.length === previousValues.length
-      && nextValues.every((value, index) => value === previousValues[index])
-    ) return
-
-    invalidate()
-    releaseResultImage()
-    checkedLegendState.value = nextValues
-    setSelection(selectedImage(), selectedModel())
+    display.setCheckedLegends(values)
   }
 
   function setResultOpacity(value: number): void {
     ensureActive()
-    resultOpacity.value = value
-    const layer = resultLayer.value
-    if (layer !== null) layer.setOpacity(value)
+    display.setOpacity(value)
   }
 
   async function identify(): Promise<string | null> {
@@ -612,7 +482,6 @@ export function createIdentificationSession(
     const previousLookup = pendingLookupId.value
     invalidate()
     const currentRequestSeq = requestSeq
-    releaseResultImage()
     if (sourceReplaced.value) addImagePreviewLayer(image)
     const startedAt = currentTime()
     const setWaitingStage = (stage: IdentificationStage): void => {
@@ -630,7 +499,6 @@ export function createIdentificationSession(
     setWaitingStage(previousLookup === null ? 'submitting' : 'processing')
 
     const renderGrid: ClassificationRenderGrid = { crs: 'EPSG:4326', bounds: imageBbox }
-    const classes = selectedClassIds(checkedLegendState.value)
 
     const payload: CreateIdentificationResultPayload = {
       image_id: image.id,
@@ -686,15 +554,9 @@ export function createIdentificationSession(
       }
       if (currentRequestSeq !== requestSeq) return null
 
-      let imageUrl: string | null = null
-      if (classes.length > 0) {
-        setWaitingStage('rendering')
-        imageUrl = await renderSavedClassification(resultId, renderGrid, size, classes)
-        if (currentRequestSeq !== requestSeq) {
-          if (imageUrl !== null) runtime.revokeObjectUrl(imageUrl)
-          return null
-        }
-      }
+      if (display.view.value.checkedLegends.length > 0) setWaitingStage('rendering')
+      await display.show({ resultId, grid: renderGrid, size })
+      if (currentRequestSeq !== requestSeq) return null
 
       state.value = {
         kind: 'result',
@@ -703,15 +565,12 @@ export function createIdentificationSession(
         bbox: imageBbox,
         inferenceSize: size,
         resultId,
-        imageUrl,
         renderGrid,
         requestSeq: currentRequestSeq,
       }
-      if (imageUrl !== null) addResultLayer(imageUrl, renderGrid)
       return resultId
     } catch (error) {
       if (currentRequestSeq !== requestSeq) return null
-      if (state.value.kind === 'result') releaseResultImage()
       setSelection(selectedImage(), model)
       if (state.value.kind === 'ready') state.value = { ...state.value, failureDetail }
       throw error
@@ -721,14 +580,13 @@ export function createIdentificationSession(
   function clearResult(): void {
     ensureActive()
     invalidate()
-    releaseResultImage()
     setSelection(selectedImage(), selectedModel())
   }
 
   function destroy(): void {
     if (state.value.kind === 'destroyed') return
     invalidate()
-    releaseResultImage()
+    display.attachMap(null)
     removeSelectedImageLayer()
     currentMap = null
     state.value = { kind: 'destroyed' }
@@ -749,7 +607,7 @@ export function createIdentificationSession(
     identify,
     clearResult,
     retryPreview,
-    retryRendering,
+    retryRendering: display.retry,
     destroy,
   }
 }

@@ -1,42 +1,24 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed } from 'vue'
 import type { CheckboxValueType } from 'element-plus'
+import { classificationLegend } from '@/utils/identification/classificationLegend'
+import { CLASSIFICATION_CLASS_COLORS } from '@/utils/result/classificationColors'
 
 const props = defineProps<{ hasResult: boolean }>()
 const opacity = defineModel<number>('opacity', { required: true })
 const checkedLegends = defineModel<string[]>('checkedLegends', { required: true })
 
-const classLegendItems = [
-  { value: 'buildingStructure', color: '#d32f2f', label: '房屋建筑' },
-  { value: 'water', color: '#1976d2', label: '水系' },
-  { value: 'planting', color: '#fbc02d', label: '种植土地' },
-  { value: 'forest', color: '#388e3c', label: '林地' },
-  { value: 'road', color: '#6b7280', label: '道路' },
-]
-
-const allLegendValues = computed(() => classLegendItems.map(item => item.value))
-const checkAll = shallowRef(true)
-const isIndeterminate = shallowRef(false)
+const allLegendValues = classificationLegend.map(item => item.value)
+const checkAll = computed(() => checkedLegends.value.length === allLegendValues.length)
+const isIndeterminate = computed(() => checkedLegends.value.length > 0 && !checkAll.value)
 
 function handleCheckAllChange(val: CheckboxValueType) {
-  checkedLegends.value = val ? [...allLegendValues.value] : []
-  isIndeterminate.value = false
-}
-
-function handleCheckedLegendsChange(value: CheckboxValueType[]) {
-  checkedLegends.value = value as string[]
+  checkedLegends.value = val ? [...allLegendValues] : []
 }
 
 function handleOpacityChange(value: number | number[]) {
   if (typeof value === 'number') opacity.value = value
 }
-
-watch(checkedLegends, value => {
-  const checkedCount = value.length
-  const totalCount = allLegendValues.value.length
-  checkAll.value = checkedCount === totalCount
-  isIndeterminate.value = checkedCount > 0 && checkedCount < totalCount
-}, { immediate: true })
 </script>
 <template>
   <div class="legend-panel">
@@ -47,32 +29,32 @@ watch(checkedLegends, value => {
         </div>
       </template>
       <el-checkbox
-        v-model="checkAll"
+        :model-value="checkAll"
         :indeterminate="isIndeterminate"
         @change="handleCheckAllChange"
       >
         全选
       </el-checkbox>
       <el-checkbox-group
-        :model-value="checkedLegends"
+        v-model="checkedLegends"
+        aria-label="显示地物类别"
         class="legend-list"
-        @update:model-value="handleCheckedLegendsChange"
       >
         <div
-          v-for="item in classLegendItems"
+          v-for="item in classificationLegend"
           :key="item.value"
           class="legend-item"
         >
           <div class="legend-content">
             <span
               class="legend-color"
-              :style="{ backgroundColor: item.color }"
+              :style="{ backgroundColor: CLASSIFICATION_CLASS_COLORS[item.id] }"
             />
             <span class="legend-label">{{ item.label }}</span>
           </div>
           <el-checkbox
-            class="legend-toggle"
-            :label="item.value"
+            :value="item.value"
+            :aria-label="item.label"
           />
         </div>
       </el-checkbox-group>
@@ -105,6 +87,7 @@ watch(checkedLegends, value => {
 
 .legend-panel-card {
   width: 300px;
+  max-width: 100%;
 }
 
 .legend-list {
@@ -135,10 +118,6 @@ watch(checkedLegends, value => {
 .legend-label {
   font-size: 15px;
   color: #374151;
-}
-
-.legend-toggle :deep(.el-checkbox__label) {
-  display: none;
 }
 
 .transparent-legend-item {

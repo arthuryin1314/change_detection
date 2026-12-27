@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
-import ImageLayer from 'ol/layer/Image.js'
-import type ImageStatic from 'ol/source/ImageStatic.js'
+import { computed, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
-import { buildClassificationRenderParams, classificationRenderError, createClassificationImageSource } from '@/utils/map/classificationRender'
+import LegendPanel from '@/components/identification/LegendPanel.vue'
+import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
 import {
   exportIdentificationVector,
   renderIdentificationResult,
@@ -34,21 +33,31 @@ const emit = defineEmits<{
 }>()
 
 const map = shallowRef<Map | null>(null)
-const layer = shallowRef<ImageLayer<ImageStatic> | null>(null)
-const renderStatus = shallowRef<'idle' | 'loading' | 'ready' | 'error'>('idle')
-const renderError = shallowRef<string | null>(null)
+const display = useClassificationDisplay(renderIdentificationResult, 0.78)
+const displayView = display.view
+const checkedLegends = computed({
+  get: () => displayView.value.checkedLegends,
+  set: display.setCheckedLegends,
+})
+const opacity = computed({
+  get: () => displayView.value.opacity,
+  set: display.setOpacity,
+})
+const canRender = computed(() => props.detail.render_status === 'AVAILABLE' && props.detail.render_grid !== null)
+const gridError = computed(() => props.detail.render_status === 'AVAILABLE' && props.detail.render_grid === null
+  ? getPublicErrorMessage(props.detail.render_error) ?? '这条记录缺少可用的地图定位信息，暂时无法显示分类图。请点页面上方的“刷新”重新检查。'
+  : null)
 const imagePreview = useHistoryImagePreview(getImageDetails)
 const imagePreviewView = imagePreview.view
 const artifactNotice = computed(() => identificationArtifactNotice(props.detail.artifact_check))
 const mapLabel = computed(() => {
-  if (renderStatus.value === 'error') return '显示失败'
+  if (displayView.value.error !== null || gridError.value !== null) return '显示失败'
+  if (displayView.value.rendering) return '正在更新分类图'
+  if (canRender.value && checkedLegends.value.length === 0) return '已隐藏全部地物'
   const status = props.detail.render_status
   return status === 'UNAVAILABLE' ? '分类图不可用' : identificationArtifactLabel(status)
 })
-let imageUrl: string | null = null
-let renderRevision = 0
 let mapPositioned = false
-let renderController: AbortController | undefined
 
 function formatDate(value: string | null): string {
   if (value === null) return '未记录'
@@ -67,72 +76,35 @@ function renderSize(width: number, height: number): { width: number; height: num
   }
 }
 
-function clearLayer(): void {
-  renderController?.abort()
-  renderController = undefined
-  if (map.value !== null && layer.value !== null) map.value.removeLayer(layer.value)
-  layer.value = null
-  if (imageUrl !== null) URL.revokeObjectURL(imageUrl)
-  imageUrl = null
-}
-
-async function loadRender(): Promise<void> {
+function loadRender(): void {
   const currentMap = map.value
-  const grid = props.detail.render_grid
-  const requestRevision = ++renderRevision
-  clearLayer()
-  renderError.value = null
-  if (props.detail.render_status !== 'AVAILABLE' || currentMap === null) {
-    renderStatus.value = 'idle'
+  const { render_grid: grid, render_status: status, result_id: resultId } = props.detail
+  if (status !== 'AVAILABLE' || currentMap === null || grid === null) {
+    display.clear()
     return
   }
-  if (grid === null) {
-    renderStatus.value = 'error'
-    renderError.value = getPublicErrorMessage(props.detail.render_error) ?? '这条记录缺少可用的地图定位信息，暂时无法显示分类图。请点页面上方的“刷新”重新检查。'
-    return
-  }
-  renderStatus.value = 'loading'
-  const controller = new AbortController()
-  renderController = controller
-  try {
-    const extent = grid.bounds
-    if (!mapPositioned) {
-      currentMap.getView().fit(extent, {
-        padding: [32, 32, 32, 32],
-        maxZoom: 16,
-      })
-      mapPositioned = true
-    }
-    const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
-    const classes = props.detail.classes.map(item => item.id)
-    const params = buildClassificationRenderParams(grid, size, classes)
-    const blob = await renderIdentificationResult(props.detail.result_id, params, controller.signal)
-    if (requestRevision !== renderRevision || map.value !== currentMap) return
-    imageUrl = URL.createObjectURL(blob)
-    const resultLayer = new ImageLayer<ImageStatic>({
-      source: createClassificationImageSource(imageUrl, grid),
-      opacity: 0.78,
-      zIndex: 10,
+  const extent = grid.bounds
+  if (!mapPositioned) {
+    currentMap.getView().fit(extent, {
+      padding: [32, 32, 32, 32],
+      maxZoom: 16,
     })
-    layer.value = resultLayer
-    currentMap.addLayer(resultLayer)
-    renderStatus.value = 'ready'
-  } catch (error) {
-    if (requestRevision !== renderRevision || controller.signal.aborted) return
-    renderError.value = classificationRenderError(error, '分类图', '重试分类图')
-    renderStatus.value = renderError.value === null ? 'idle' : 'error'
+    mapPositioned = true
   }
+  const size = renderSize(extent[2] - extent[0], extent[3] - extent[1])
+  void display.show({ resultId, grid, size })
 }
 
 function handleMapReady(mapInstance: Map, restored: boolean): void {
   mapPositioned = restored
   map.value = mapInstance
-  void loadRender()
+  display.attachMap(mapInstance)
+  loadRender()
 }
 
 function handleMapDestroyed(): void {
-  renderRevision += 1
-  clearLayer()
+  display.clear()
+  display.attachMap(null)
   map.value = null
 }
 
@@ -141,13 +113,7 @@ function setImagePreviewVisible(value: boolean): void {
 }
 
 watch(() => props.detail, (detail, previous) => {
-  if (detail.result_id === previous.result_id) void loadRender()
-})
-
-onBeforeUnmount(() => {
-  renderRevision += 1
-  clearLayer()
-  map.value = null
+  if (detail.result_id === previous.result_id) loadRender()
 })
 </script>
 
@@ -207,71 +173,94 @@ onBeforeUnmount(() => {
           <p>这里显示的是上次保存的分类图，查看时不会重新识别。</p>
         </div>
         <el-tag
-          :type="renderStatus === 'error' ? 'danger' : detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
+          :type="displayView.error !== null || gridError !== null ? 'danger' : detail.render_status === 'AVAILABLE' ? 'success' : 'warning'"
           effect="plain"
+          role="status"
         >
           {{ mapLabel }}
         </el-tag>
       </div>
-      <div class="map-frame">
-        <BaseOlMap
-          :key="detail.result_id"
-          scene="identificationHistory"
-          :view-key="detail.result_id"
-          @ready="handleMapReady"
-          @destroyed="handleMapDestroyed"
-        />
-        <div
-          v-if="renderStatus !== 'ready'"
-          v-loading="renderStatus === 'loading'"
-          class="map-message"
-        >
+      <div class="map-layout">
+        <div class="map-frame">
+          <BaseOlMap
+            :key="detail.result_id"
+            scene="identificationHistory"
+            :view-key="detail.result_id"
+            @ready="handleMapReady"
+            @destroyed="handleMapDestroyed"
+          />
           <div
-            v-if="artifactNotice !== null"
-            role="status"
+            v-if="!canRender"
+            class="map-message"
           >
-            <p>{{ artifactNotice }}</p>
-            <template v-if="detail.artifact_check?.status === 'MISSING'">
-              <template v-if="repair?.available">
-                <p>系统会核对原影像和模型版本，再补回缺失文件。</p>
-                <el-button
-                  link
-                  type="primary"
-                  :loading="repair.busy"
-                  :disabled="repair.disabled"
-                  @click="emit('repair')"
-                >
-                  补回缺失文件
-                </el-button>
-                <p v-if="repair.message !== null">
-                  {{ repair.message }}
+            <div
+              v-if="artifactNotice !== null"
+              role="status"
+            >
+              <p>{{ artifactNotice }}</p>
+              <template v-if="detail.artifact_check?.status === 'MISSING'">
+                <template v-if="repair?.available">
+                  <p>系统会核对原影像和模型版本，再补回缺失文件。</p>
+                  <el-button
+                    link
+                    type="primary"
+                    :loading="repair.busy"
+                    :disabled="repair.disabled"
+                    @click="emit('repair')"
+                  >
+                    补回缺失文件
+                  </el-button>
+                  <p v-if="repair.message !== null">
+                    {{ repair.message }}
+                  </p>
+                </template>
+                <p v-else>
+                  请联系开发人员处理这条记录的缺件。
                 </p>
               </template>
-              <p v-else>
-                请联系开发人员处理这条记录的缺件。
-              </p>
-            </template>
+            </div>
+            <p v-else-if="detail.render_status === 'UNAVAILABLE'">
+              分类图暂时打不开，其他已保存的信息仍可查看。如需恢复分类图，请联系开发人员。
+            </p>
+            <p v-else-if="detail.grid === undefined">
+              这条记录没有保存地图定位信息，无法在地图上显示分类图。
+            </p>
+            <p
+              v-else-if="gridError !== null"
+              role="alert"
+            >
+              {{ gridError }}
+            </p>
           </div>
-          <p v-else-if="detail.render_status === 'UNAVAILABLE'">
-            分类图暂时打不开，其他已保存的信息仍可查看。如需恢复分类图，请联系开发人员。
-          </p>
-          <p v-else-if="detail.grid === undefined">
-            这条记录没有保存地图定位信息，无法在地图上显示分类图。
-          </p>
+        </div>
+        <aside v-if="canRender">
+          <LegendPanel
+            v-model:opacity="opacity"
+            v-model:checked-legends="checkedLegends"
+            has-result
+          />
           <div
-            v-else-if="renderStatus === 'error'"
+            v-if="displayView.error !== null"
+            class="render-notice"
             role="alert"
           >
-            <p>{{ renderError }}</p>
+            <p>{{ displayView.error }}<span v-if="displayView.showingPrevious">地图仍显示上次选择。</span></p>
             <el-button
-              v-if="detail.render_grid !== null"
               link
-              @click="loadRender"
+              :loading="displayView.rendering"
+              @click="display.retry"
             >
               重试分类图
             </el-button>
           </div>
-        </div>
+          <p
+            v-else-if="displayView.showingPrevious"
+            class="render-notice"
+            role="status"
+          >
+            地图暂时显示上次选择。
+          </p>
+        </aside>
       </div>
       <dl
         v-if="detail.grid !== undefined"
@@ -382,10 +371,16 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  margin-top: 14px;
+}
+
 .map-frame {
   position: relative;
   height: 380px;
-  margin-top: 14px;
   overflow: hidden;
   border-radius: 10px;
   background: #e8eef5;
@@ -399,6 +394,17 @@ onBeforeUnmount(() => {
   place-items: center;
   background: rgba(248, 250, 252, 0.88);
   color: #667085;
+}
+
+.render-notice {
+  max-width: 300px;
+  margin: 8px 0 0;
+  color: #475467;
+  font-size: 13px;
+}
+
+.render-notice p {
+  margin: 0;
 }
 
 .grid-meta {
@@ -454,6 +460,12 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .map-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 760px) {

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import LegendPanel from '@/components/identification/LegendPanel.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
@@ -19,7 +20,6 @@ import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefre
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
-import LegendPanel from './components/LegendPanel.vue'
 import { createIdentificationSession, IdentificationSessionError, IdentificationStatusUnavailableError } from './identificationSession'
 
 defineOptions({
@@ -172,6 +172,7 @@ onBeforeUnmount(() => {
       role="alert"
     >
       {{ sessionView.renderError }}
+      <span v-if="sessionView.showingPrevious">地图仍显示上次选择。</span>
       <el-button
         link
         :loading="sessionView.rendering"
@@ -180,6 +181,13 @@ onBeforeUnmount(() => {
         重试分类图
       </el-button>
     </div>
+    <p
+      v-else-if="sessionView.hasResult && sessionView.rendering"
+      class="result-refresh"
+      role="status"
+    >
+      正在更新分类图<span v-if="sessionView.showingPrevious">，地图暂时显示上次选择</span>。
+    </p>
     <ControlPanel
       :images="sessionView.images"
       :images-ready="imagesReady"
@@ -226,6 +234,18 @@ onBeforeUnmount(() => {
 
 .result-error {
   bottom: 64px;
+}
+
+.result-refresh {
+  position: absolute;
+  bottom: 64px;
+  left: 50%;
+  z-index: 12;
+  margin: 0;
+  padding: 8px 12px;
+  transform: translateX(-50%);
+  background: white;
+  color: #344054;
 }
 
 .map-wrap {

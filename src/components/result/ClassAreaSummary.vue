@@ -5,6 +5,7 @@ import type {
   IdentificationClassDefinition,
 } from '@/types/identification/results'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
+import { CLASSIFICATION_CLASS_COLORS } from '@/utils/result/classificationColors'
 import type { AreaUnit } from '@/types/common'
 
 const props = withDefaults(defineProps<{
@@ -19,15 +20,13 @@ const props = withDefaults(defineProps<{
   scope: '统计范围：整幅有效区域',
 })
 
-const CLASS_COLORS = ['#000000', '#0000ff', '#008000', '#808080', '#00ff00', '#ff0000']
-
 const rows = computed(() => {
   const values = props.classAreaM2
   if (props.areaStatus !== 'SUCCEEDED' || values === null) return []
   return props.classes.map((classDefinition, index) => ({
     id: classDefinition.id,
     name: classDefinition.name,
-    color: CLASS_COLORS[classDefinition.id],
+    color: CLASSIFICATION_CLASS_COLORS[classDefinition.id],
     value: formatAreaFromM2(values[index], props.unit),
   }))
 })

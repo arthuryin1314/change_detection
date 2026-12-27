@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { AxiosError } from 'axios'
 import { get as getProjection, transform } from 'ol/proj.js'
 import ReprojImage from 'ol/reproj/Image.js'
@@ -338,7 +339,7 @@ test('选择变化会使在途识别失效且不会写入过期结果', async ()
   assert.equal(context.session.state.value.kind, 'ready')
 })
 
-test('切换影像、模型或类别会清除结果且不会自动重跑', async () => {
+test('切换影像或模型会清除当前结果且不会自动重跑', async () => {
   const context = await readySession()
   const { session, createCalls } = context
   await session.identify()
@@ -358,45 +359,122 @@ test('切换影像、模型或类别会清除结果且不会自动重跑', async
   session.selectModel(11)
   assert.equal(session.view.value.hasResult, false)
   assert.equal(createCalls.length, 1)
-
-  await session.identify()
-  session.setCheckedLegends(['forest'])
-  assert.equal(session.view.value.hasResult, false)
-  assert.equal(createCalls.length, 2)
 })
 
-test('同一个已保存结果的旧分类参数响应迟到时，保留当前类别的图层', async t => {
+test('取消和勾回道路只重绘同一成果，并保留结果标识和透明度', async () => {
+  const { session, map, createCalls, statusCalls, renderCalls } = await readySession()
+  await session.identify()
+  session.setResultOpacity(0.35)
+
+  session.setCheckedLegends(['buildingStructure', 'water', 'planting', 'forest'])
+  await setImmediate()
+  assert.equal(session.state.value.resultId, 'result-1')
+  assert.ok(session.view.value.hasResult)
+  assert.equal(map.layers.length, 2)
+  assert.equal(map.layers.at(-1).getOpacity(), 0.35)
+
+  session.setCheckedLegends([])
+  assert.equal(map.layers.length, 1)
+  assert.equal(session.state.value.resultId, 'result-1')
+
+  session.setCheckedLegends(['buildingStructure', 'water', 'planting', 'forest', 'road'])
+  await setImmediate()
+  assert.equal(map.layers.length, 2)
+  assert.equal(map.layers.at(-1).getOpacity(), 0.35)
+  assert.deepEqual(renderCalls.map(({ resultId, params }) => [resultId, params.classes]), [
+    ['result-1', [5, 1, 4, 2, 3]], ['result-1', [5, 1, 4, 2]], ['result-1', [5, 1, 4, 2, 3]],
+  ])
+  assert.deepEqual(createCalls, [{ image_id: 1, model_id: 10 }])
+  assert.deepEqual(statusCalls, ['result-1'])
+})
+
+test('识别处理中改变类别仍轮询同一任务，完成后按最后选择出图', async () => {
   const context = await readySession()
-  const { session, map, renderCalls } = context
+  const { session, createCalls, statusCalls, renderCalls } = context
+  const waiting = deferred()
+  const poll = deferred()
+  context.setStatuses(['PROCESSING', 'SUCCEEDED'])
+  context.setWaitImpl(() => {
+    waiting.resolve()
+    return poll.promise
+  })
+
+  const result = session.identify()
+  await waiting.promise
+  session.setCheckedLegends(['road'])
+  session.setCheckedLegends(['water', 'forest'])
+  assert.ok(session.view.value.isIdentifying)
+  assert.match(session.view.value.identificationStatus, /正在识别/)
+  assert.equal(renderCalls.length, 0)
+
+  poll.resolve()
+  assert.equal(await result, 'result-1')
+  assert.equal(createCalls.length, 1)
+  assert.deepEqual(statusCalls, ['result-1', 'result-1'])
+  assert.deepEqual(renderCalls.map(({ resultId, params }) => [resultId, params.classes]), [['result-1', [1, 2]]])
+})
+
+test('快速切换只请求在途和最后选项，迟到的分类图不会上图', async t => {
+  const context = await readySession()
+  const { session, map, renderCalls, revokedUrls, createCalls } = context
+  await session.identify()
+  const originalLayer = map.layers.at(-1)
+  const originalSource = originalLayer.getSource()
   const oldRequest = deferred()
-  const started = deferred()
+  const finalRequest = deferred()
   const png = new Blob(['png'], { type: 'image/png' })
   t.after(() => {
     session.destroy()
     oldRequest.resolve(png)
+    finalRequest.resolve(png)
   })
-  context.setRenderImpl((_id, _params, signal) => {
-    started.resolve(signal)
-    return oldRequest.promise
-  })
+  context.setRenderImpl((_id, { classes }) => classes[0] === 1 ? oldRequest.promise : finalRequest.promise)
   session.setCheckedLegends(['water'])
-  const stale = session.identify()
-  const oldSignal = await started.promise
-
+  session.setCheckedLegends(['road'])
   session.setCheckedLegends(['forest'])
-  assert.equal(oldSignal.aborted, true)
-  context.setRenderImpl(async () => png)
-  assert.equal(await session.identify(), 'result-1')
-  const [, currentLayer] = map.layers
-  assert.ok(currentLayer)
-  assert.deepEqual(renderCalls.map(({ resultId, params }) => [resultId, params.classes]), [
-    ['result-1', [1]], ['result-1', [2]],
-  ])
+  assert.deepEqual(renderCalls.slice(1).map(call => call.params.classes), [[1]])
+  assert.equal(map.layers.at(-1).getSource(), originalSource)
+  assert.ok(session.view.value.showingPrevious)
 
   oldRequest.resolve(png)
-  assert.equal(await stale, null)
+  await setImmediate()
+  assert.deepEqual(renderCalls.slice(1).map(({ resultId, params }) => [resultId, params.classes]), [
+    ['result-1', [1]], ['result-1', [2]],
+  ])
+  assert.equal(map.layers.at(-1).getSource(), originalSource)
+  assert.deepEqual(revokedUrls, [])
+
+  finalRequest.resolve(png)
+  await setImmediate()
   assert.equal(map.layers.length, 2)
-  assert.equal(map.layers[1], currentLayer)
+  assert.equal(map.layers.at(-1), originalLayer)
+  assert.notEqual(map.layers.at(-1).getSource(), originalSource)
+  assert.deepEqual(revokedUrls, ['blob:result-1'])
+  assert.equal(session.state.value.resultId, 'result-1')
+  assert.equal(createCalls.length, 1)
+})
+
+test('更新分类图失败保留上一张图，重试只请求当前选择', async () => {
+  const context = await readySession()
+  const { session, map, createCalls, renderCalls } = context
+  await session.identify()
+  const originalSource = map.layers.at(-1).getSource()
+  context.setRenderImpl(async () => { throw new AxiosError('Network Error', 'ERR_NETWORK') })
+
+  session.setCheckedLegends(['road'])
+  await setImmediate()
+  assert.equal(map.layers.at(-1).getSource(), originalSource)
+  assert.ok(session.view.value.showingPrevious)
+  assert.match(session.view.value.renderError, /重试分类图/)
+
+  context.setRenderImpl(async () => new Blob(['png']))
+  await session.retryRendering()
+  assert.notEqual(map.layers.at(-1).getSource(), originalSource)
+  assert.equal(session.view.value.renderError, null)
+  assert.deepEqual(renderCalls.slice(1).map(call => [call.resultId, call.params.classes]), [
+    ['result-1', [3]], ['result-1', [3]],
+  ])
+  assert.equal(createCalls.length, 1)
 })
 
 test('销毁会话会移除图层并使在途结果失效', async () => {
