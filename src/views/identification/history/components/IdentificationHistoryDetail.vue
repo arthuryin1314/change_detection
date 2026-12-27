@@ -372,13 +372,19 @@ watch(() => props.detail, (detail, previous) => {
 }
 
 .map-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 14px;
 }
 
+.map-layout > aside {
+  max-width: 100%;
+}
+
 .map-frame {
+  flex: 1 1 300px;
+  min-width: 0;
   position: relative;
   height: 380px;
   overflow: hidden;
@@ -460,12 +466,6 @@ watch(() => props.detail, (detail, previous) => {
   font-size: 13px;
   font-weight: 700;
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 1100px) {
-  .map-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (max-width: 760px) {
