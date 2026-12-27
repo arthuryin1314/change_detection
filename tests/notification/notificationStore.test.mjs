@@ -572,7 +572,7 @@ test('抽屉任务详情能还原原业务入口，跳转后收起抽屉', async
     await flush()
     button(node => textOf(node).includes('两期影像对照')).onClick()
     await flush()
-    assert.match(textOf(root), /当前进度.*正在处理/)
+    assert.match(textOf(root), /当前进度.*正在检测…/)
     await button(node => textOf(node).trim() === '回到原任务').onClick()
     assert.equal(router.currentRoute.value.fullPath, '/binary-change?task=41')
     assert.equal(bell()['aria-expanded'], false)
