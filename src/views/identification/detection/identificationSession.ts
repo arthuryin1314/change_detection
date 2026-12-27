@@ -52,16 +52,18 @@ export interface IdentificationSessionRuntime {
 }
 
 type IdentificationStage = 'submitting' | 'queued' | 'processing' | 'reconnecting' | 'rendering'
+type SelectedModel = Pick<ModelRecord, 'id'>
+type OriginalIdentification = { resultId: string; image: ImageRecord; modelId: number }
 
 export type IdentificationSessionState =
   | { kind: 'empty' }
-  | { kind: 'model-selected'; model: ModelRecord }
+  | { kind: 'model-selected'; model: SelectedModel }
   | { kind: 'image-selected'; image: ImageRecord; bbox: ImageBbox; inferenceSize: InferenceSize }
-  | { kind: 'image-invalid'; image: ImageRecord; model: ModelRecord | null; reason: string }
+  | { kind: 'image-invalid'; image: ImageRecord; model: SelectedModel | null; reason: string }
   | {
       kind: 'ready'
       image: ImageRecord
-      model: ModelRecord
+      model: SelectedModel
       bbox: ImageBbox
       inferenceSize: InferenceSize
       failureDetail: string | null
@@ -72,7 +74,7 @@ export type IdentificationSessionState =
       waitReason?: InferenceWaitReason | null
       elapsedSeconds: number
       image: ImageRecord
-      model: ModelRecord
+      model: SelectedModel
       bbox: ImageBbox
       inferenceSize: InferenceSize
       requestSeq: number
@@ -80,7 +82,7 @@ export type IdentificationSessionState =
   | {
       kind: 'result'
       image: ImageRecord
-      model: ModelRecord
+      model: SelectedModel
       bbox: ImageBbox
       inferenceSize: InferenceSize
       resultId: string
@@ -122,6 +124,7 @@ export interface IdentificationSession {
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
   identify(): Promise<string | null>
+  resume(original: OriginalIdentification): Promise<string | null>
   clearResult(): void
   retryPreview(): void
   retryRendering(): Promise<void>
@@ -283,12 +286,12 @@ export function createIdentificationSession(
     return catalogSelection.value
   }
 
-  function selectedModel(): ModelRecord | null {
+  function selectedModel(): SelectedModel | null {
     const current = state.value
     return 'model' in current ? current.model : null
   }
 
-  function setSelection(image: ImageRecord | null, model: ModelRecord | null): void {
+  function setSelection(image: ImageRecord | null, model: SelectedModel | null): void {
     const replacePreview = sourceReplaced.value
       || image?.id !== catalogSelection.value?.id
       || image?.layer_name !== catalogSelection.value?.layer_name
@@ -455,8 +458,13 @@ export function createIdentificationSession(
     display.setOpacity(value)
   }
 
-  async function identify(): Promise<string | null> {
+  async function identify(original?: OriginalIdentification): Promise<string | null> {
     ensureActive()
+    if (original !== undefined) {
+      if (state.value.kind === 'result' && state.value.resultId === original.resultId) return original.resultId
+      if (!images.value.some(image => image.id === original.image.id)) images.value = [...images.value, original.image]
+      setSelection(original.image, { id: original.modelId })
+    }
     const current = state.value
     if (current.kind === 'empty' || current.kind === 'model-selected') {
       throw new IdentificationSessionError('请先选择影像再进行地物识别')
@@ -476,14 +484,13 @@ export function createIdentificationSession(
 
     const image = selectedImage()
     if (image === null) throw new IdentificationSessionError('请先选择影像再进行地物识别')
-    const productionModel = selectedProductionModel.value
-    if (productionModel === undefined) throw new IdentificationSessionError('这个模型暂时不可用，请等列表更新后再选，或换一个模型。')
-    const model = productionModel
+    const previousLookup = original?.resultId ?? pendingLookupId.value
+    const model = previousLookup === null ? selectedProductionModel.value : current.model
+    if (model === undefined) throw new IdentificationSessionError('这个模型暂时不可用，请等列表更新后再选，或换一个模型。')
     const imageBbox = normalizeImageBbox(image)
     if (imageBbox === null) throw new IdentificationSessionError('无法在地图上定位这张影像。请核对原影像的坐标系和范围，或换一张影像。')
     const size = calculateInferenceSize(imageBbox)
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
-    const previousLookup = pendingLookupId.value
     invalidate()
     const currentRequestSeq = requestSeq
     if (sourceReplaced.value) addImagePreviewLayer(image)
@@ -618,6 +625,7 @@ export function createIdentificationSession(
     setCheckedLegends,
     setResultOpacity,
     identify,
+    resume: identify,
     clearResult,
     retryPreview,
     retryRendering: display.retry,

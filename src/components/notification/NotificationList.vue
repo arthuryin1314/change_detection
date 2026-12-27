@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { NotificationItem } from '@/types/notification/messages'
-import { formatMessageTime, outcomeDisplay } from '../messageDisplay'
+import { formatMessageTime, outcomeDisplay } from '@/utils/notification/display'
 
 defineProps<{
   items: NotificationItem[]

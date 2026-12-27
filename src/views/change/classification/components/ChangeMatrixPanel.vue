@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/types/common'
-import { changeProcessingPhases } from '../changeProgress'
+import { changeProcessingPhases } from '@/utils/change/classificationProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
@@ -36,7 +36,7 @@ const progress = computed(() => {
   if ((state.kind === 'confirming' || state.kind === 'query-paused') && state.progress !== undefined) {
     const { phase, periods, updatedAt } = state.progress
     const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
-    const message = `${phaseMessage}任务已受理，可离开本页，完成后可在“变化历史”查看结果。`
+    const message = `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
     return { phase, message, periods, updatedAt, notice: state.reason }
   }
   if (state.kind === 'ready') {

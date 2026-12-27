@@ -1,0 +1,70 @@
+import type { ChangePeriodSnapshot } from '@/types/change/classification'
+import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+
+export const taskKinds = ['identification', 'binary_change', 'classification_change'] as const
+export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED'] as const
+export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'FAILED', 'TIMEOUT'] as const
+
+export type TaskKind = typeof taskKinds[number]
+export type TaskStatus = typeof taskStatuses[number]
+
+export interface TaskPageQuery {
+  page: number
+  limit: number
+  kind?: TaskKind
+  status?: 'active' | 'complete' | 'failed'
+}
+
+export interface TaskTarget {
+  kind: TaskKind
+  id: string
+  result_id?: string | null
+  image_id?: number | null
+  before_image_id?: number | null
+  after_image_id?: number | null
+  model_id?: number | null
+  model_name?: string | null
+  model_version?: string | null
+  before_sha256?: string | null
+  after_sha256?: string | null
+}
+
+export interface TaskPeriod extends ChangePeriodSnapshot {
+  queue_position?: number | null
+}
+
+export interface PersonalTask {
+  id: number
+  kind: TaskKind
+  title: string
+  status: TaskStatus
+  phase: string
+  created_at: string
+  updated_at: string
+  revision: number
+  periods: { before: TaskPeriod; after: TaskPeriod } | null
+  queue_position: number | null
+  wait_reason: InferenceWaitReason | null
+  target: TaskTarget | null
+  failure_reason: string | null
+  retry_unavailable_reason: string | null
+  legacy_unverified: boolean
+}
+
+export interface TaskAttempt {
+  number: number
+  status: typeof attemptStatuses[number]
+  started_at: string
+  finished_at: string | null
+  failure_reason: string | null
+}
+
+export interface TaskDetail extends PersonalTask {
+  attempts: TaskAttempt[]
+}
+
+export interface TaskPage {
+  items: PersonalTask[]
+  total: number
+  active_count: number
+}

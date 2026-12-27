@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { changeProcessingPhases, type ChangePeriodFeedback } from '../changeProgress'
+import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import { changePhaseSteps as steps, changeProcessingPhases, type ChangePeriodFeedback } from '@/utils/change/classificationProgress'
 
 const props = defineProps<{
   phase: string
@@ -11,11 +12,9 @@ const props = defineProps<{
   updatedAt?: string
 }>()
 
-const steps = ['检查输入', '准备任务', '两期分类', '计算转移矩阵', '生成结果文件', '完成']
 const activeStep = computed(() => (
   props.phase === 'SUCCEEDED' ? steps.length : changeProcessingPhases.get(props.phase)?.step ?? -1
 ))
-const failed = computed(() => props.phase === 'FAILED')
 const updatedTime = computed(() => {
   if (typeof props.updatedAt !== 'string') return null
   const date = new Date(props.updatedAt)
@@ -35,18 +34,10 @@ const periodRows = computed(() => {
     class="analysis-progress"
     aria-label="变化分析进度"
   >
-    <ElSteps
+    <TaskPhaseSteps
+      :steps="steps"
       :active="activeStep"
-      finish-status="success"
-      align-center
-    >
-      <ElStep
-        v-for="(step, index) in steps"
-        :key="step"
-        :title="failed && index === steps.length - 1 ? '失败' : step"
-        :status="failed && index === steps.length - 1 ? 'error' : undefined"
-      />
-    </ElSteps>
+    />
 
     <p
       v-if="notice !== undefined"
@@ -55,6 +46,10 @@ const periodRows = computed(() => {
     >
       {{ notice }}
     </p>
+    <strong
+      v-if="phase === 'FAILED'"
+      class="analysis-failure-title"
+    >检测失败</strong>
     <p
       class="analysis-message"
       :role="notice === undefined ? 'status' : undefined"
@@ -124,6 +119,12 @@ const periodRows = computed(() => {
 .analysis-message {
   margin: 12px 0 0;
   color: #344054;
+}
+
+.analysis-failure-title {
+  display: block;
+  margin-top: 12px;
+  color: #b42318;
 }
 
 .progress-updated {

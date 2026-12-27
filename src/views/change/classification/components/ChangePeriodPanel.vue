@@ -6,7 +6,7 @@ import type { IdentificationArtifactCheck, ResultSourceSnapshot } from '@/types/
 import ClassAreaSummary from '@/components/result/ClassAreaSummary.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangePeriodState } from '../changeSession'
-import { PERIOD_CLASSIFICATION_READY } from '../changeProgress'
+import { PERIOD_CLASSIFICATION_READY } from '@/utils/change/classificationProgress'
 import { identificationArtifactNotice } from '@/utils/result/identificationArtifacts'
 
 const props = defineProps<{

@@ -5,7 +5,7 @@ import {
   markAllNotificationsRead, markNotificationRead, openNotification,
 } from '@/api/notification/messages'
 import { useUsersStore } from '@/stores/users'
-import type { NotificationItem, OfflineSummary } from '@/types/notification/messages'
+import type { NotificationItem, OfflineSummary, OpenedNotification } from '@/types/notification/messages'
 
 interface NotificationAccess {
   allowed: ReadonlySet<string> | null
@@ -20,6 +20,7 @@ export const useNotificationStore = defineStore('notification', () => {
   const items = shallowRef<NotificationItem[]>([])
   const nextPage = shallowRef<number | null>(null)
   const loading = shallowRef(false)
+  const opened = shallowRef<OpenedNotification | null>(null)
   const access = shallowRef<NotificationAccess>({ allowed: null, denied: new Set() })
   let scope = 0
   let cursor: number | null = null
@@ -46,6 +47,7 @@ export const useNotificationStore = defineStore('notification', () => {
     items.value = []
     nextPage.value = null
     loading.value = false
+    opened.value = null
     access.value = { allowed: null, denied: new Set() }
     listLoaded = false
     incomingDuringLoad = []
@@ -67,6 +69,7 @@ export const useNotificationStore = defineStore('notification', () => {
     items.value = items.value.map(redact)
     incomingDuringLoad = incomingDuringLoad.map(redact)
     if (lostAccess) offlineSummaries.value = []
+    if (opened.value !== null && opened.value.target.status !== 'forbidden' && !canViewType(opened.value.item.operation_type)) opened.value = null
   }
 
   function setAllowedTypes(types: string[]): void {
@@ -211,9 +214,11 @@ export const useNotificationStore = defineStore('notification', () => {
     dismiss(id)
     unreadRequest++
     unreadCount.value = result.unread_count
-    return canViewType(message.operation_type) ? result : {
+    const detail = canViewType(message.operation_type) ? result : {
       ...result, item: message, target: { status: 'forbidden' as const, model_id: null, version_id: null },
     }
+    opened.value = detail
+    return detail
   }
 
   async function markRead(id: number | null) {
@@ -264,7 +269,7 @@ export const useNotificationStore = defineStore('notification', () => {
   }
 
   return {
-    unreadCount, reminders, offlineSummaries, items, nextPage, loading,
+    unreadCount, reminders, offlineSummaries, items, nextPage, loading, opened,
     refresh, dismiss, dismissSummary, loadList, fillVisibleList, open, markRead, clearRead, canViewType,
   }
 })

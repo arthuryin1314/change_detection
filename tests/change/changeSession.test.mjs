@@ -1008,6 +1008,22 @@ test('处理中任务按用户写入 sessionStorage，重新创建同用户会�
   otherUser.session.destroy()
 })
 
+test('保存的原任务查阅会话恢复后只读取，旧结果缺面积也不会自动补算', async () => {
+  const requestId = 'opened-original-task'
+  const first = setup({ getImpl: async id => processingChange(id) })
+  await first.session.resumeChange(requestId, { beforeImage, afterImage, modelId: 10 })
+  first.session.destroy()
+
+  const restored = setup({ storage: first.storage })
+  await restored.scheduler.runNext()
+  assert.equal(restored.session.view.value.change.kind, 'ready')
+  assert.deepEqual(restored.calls.get, [requestId])
+  assert.deepEqual(restored.calls.create, [])
+  assert.deepEqual(restored.calls.retry, [])
+  assert.deepEqual(restored.calls.area, [])
+  restored.session.destroy()
+})
+
 for (const paused of [false, true]) {
   test(`恢复${paused ? '暂停' : '运行中'}任务时，目录缺少原模型仍可查询原编号`, async () => {
     const first = setup({ getImpl: async () => { throw queryHttpError(403) } })

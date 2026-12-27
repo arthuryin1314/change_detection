@@ -1,5 +1,5 @@
 import { CircleCheckFilled, CircleCloseFilled, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
-import type { NotificationItem, NotificationOutcome, OpenedNotification } from '@/types/notification/messages'
+import type { NotificationItem, NotificationModelTarget, NotificationOutcome, OpenedNotification } from '@/types/notification/messages'
 import type { RouteLocationRaw } from 'vue-router'
 
 export const outcomeDisplay = {
@@ -31,7 +31,7 @@ interface TargetAction {
   location: RouteLocationRaw
 }
 
-const targetActions = new Map<string, (target: OpenedNotification['target']) => TargetAction | null>([
+const targetActions = new Map<string, (target: NotificationModelTarget) => TargetAction | null>([
   ['model_validation', ({ model_id, version_id }) => {
     if (model_id === null || version_id === null) return null
     return {
@@ -42,5 +42,5 @@ const targetActions = new Map<string, (target: OpenedNotification['target']) => 
 ])
 
 export function notificationTarget({ item, target }: OpenedNotification): TargetAction | null {
-  return target.status === 'available' ? targetActions.get(item.operation_type)?.(target) ?? null : null
+  return target.status === 'available' && 'model_id' in target ? targetActions.get(item.operation_type)?.(target) ?? null : null
 }

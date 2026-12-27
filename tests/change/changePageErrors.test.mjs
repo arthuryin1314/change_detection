@@ -59,7 +59,8 @@ const server = await createTestServer({
       if (id === '\0change-test:element-plus') return `export const ElMessage = {
         error(message) { globalThis.__changePageErrors.messages.push(message) }
       }`
-      if (id === '\0change-test:vue-router') return 'export const useRouter = () => ({ push() {} })'
+      if (id === '\0change-test:vue-router') return `export const useRouter = () => ({ push() {} });
+        export const useRoute = () => ({ name: 'Change', query: {} })`
       if (id === '\0change-test:router') return 'export default { replace: async () => {} }'
       if (id.endsWith('/stores/users.ts')) return 'export const useUsersStore = () => globalThis.__changePageErrors.user'
       if (id.endsWith('/api/model/catalog.ts')) return `export const getModelList = async ({ page, pageSize }) => ({
@@ -577,7 +578,8 @@ test('超时后保留成功期次，只显示失败期次及其公开原因', as
   try {
     await context.detect()
     const progress = matrixProgress(context.root)
-    assert.match(progress, /失败\s+识别执行失败/)
+    assert.match(progress, /完成\s+检测失败\s+识别执行失败/)
+    assert.equal(nodes(context.root).some(node => node.tag === 'li' && node.status === 'error'), false)
     assert.match(progress, /变化前\s+使用已有的分类结果\s+分类结果已就绪/)
     assert.match(progress, /变化后\s+本次需要生成分类结果\s+分类超时\s+推理容器超过运行时限/)
     assert.equal(nodes(context.root).filter(node => node.text?.includes('推理容器超过运行时限')).length, 1)

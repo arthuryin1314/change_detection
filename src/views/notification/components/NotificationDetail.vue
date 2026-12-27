@@ -2,7 +2,7 @@
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { OpenedNotification } from '@/types/notification/messages'
-import { formatMessageTime, notificationTarget } from '../messageDisplay'
+import { formatMessageTime, notificationTarget } from '@/utils/notification/display'
 
 const { detail } = defineProps<{ detail: OpenedNotification }>()
 const emit = defineEmits<{ close: []; navigate: [] }>()

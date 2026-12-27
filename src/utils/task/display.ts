@@ -1,0 +1,62 @@
+import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
+import { changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
+import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
+
+export const taskKindLabels: Record<TaskKind, string> = {
+  identification: '地物识别',
+  binary_change: '二值变化检测',
+  classification_change: '地物分类对比',
+}
+
+export const taskStatusLabels: Record<TaskStatus, string> = {
+  QUEUED: '排队中', RUNNING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败',
+}
+
+const inferenceSteps = ['排队', '准备任务', '处理', '完成']
+const finalMessages: Partial<Record<TaskStatus, string>> = {
+  SUCCEEDED: '任务结果已生成', PARTIAL: '任务部分完成', FAILED: '任务失败，暂无具体原因',
+}
+const inferencePhases = new Map([
+  ['QUEUED', { step: 0, message: '正在排队' }],
+  ['PREPARING', { step: 1, message: '正在准备推理' }],
+  ['RUNNING', { step: 2, message: '正在处理' }],
+  ['INFERENCING', { step: 2, message: '正在执行推理' }],
+])
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
+
+export function taskTime(time: string): string {
+  return dateFormat.format(new Date(time))
+}
+
+export function activeTask(task: PersonalTask): boolean {
+  return task.status === 'QUEUED' || task.status === 'RUNNING'
+}
+
+export function taskProgress(task: PersonalTask) {
+  const isComparison = task.kind === 'classification_change'
+  const steps = isComparison ? changePhaseSteps : inferenceSteps
+  const phase = (isComparison ? changeProcessingPhases : inferencePhases).get(task.phase)
+  const active = task.status === 'SUCCEEDED' ? steps.length : phase?.step ?? (task.status === 'QUEUED' ? 0 : -1)
+  const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
+  const waiting = inferenceWaitLabel(task.wait_reason)
+  const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
+  const message = activeTask(task)
+    ? [queue, waiting ?? phase?.message ?? (task.status === 'QUEUED' ? '正在等待计算资源' : '正在处理，暂无更详细的进度')].filter(Boolean).join(' · ')
+    : terminalText
+  return { steps, active, message }
+}
+
+export function taskPeriods(periods: PersonalTask['periods']) {
+  if (periods === null) return []
+  const described = describeChangePeriods(periods)
+  return (['before', 'after'] as const).map(period => {
+    const queue = periods[period].queue_position
+    return {
+      label: period === 'before' ? '前期影像' : '后期影像',
+      ...described[period],
+      reused: periods[period].source === 'REUSED',
+      queueLabel: queue == null ? null : `排队第 ${queue} 位`,
+    }
+  })
+}

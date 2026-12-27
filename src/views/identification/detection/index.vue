@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import LegendPanel from '@/components/identification/LegendPanel.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
+import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { getImageDetails, queryImages } from '@/api/image/catalog'
@@ -18,6 +19,8 @@ import {
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
+import { useUsersStore } from '@/stores/users'
+import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
 import { createIdentificationSession, IdentificationSessionError, IdentificationStatusUnavailableError } from './identificationSession'
@@ -37,6 +40,34 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 })
 const sessionView = session.view
+const users = useUsersStore()
+function clearSelection() {
+  if (session.state.value.kind === 'destroyed') return
+  session.selectImage(null)
+  session.selectModel(null)
+}
+watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
+
+const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
+  'identification', async (target, signal) => {
+    const saved = await getIdentificationResult(target.id)
+    if (signal.aborted) return
+    const imageId = target.image_id ?? saved.source_image_id ?? saved.source?.image.id
+    const modelId = target.model_id ?? saved.source_model_id ?? saved.source?.model.id
+    if (imageId == null || modelId == null) throw new IdentificationSessionError('原影像或原模型资料不足，请在任务详情核对记录。')
+    const image = await getOriginalTaskImage(imageId, saved.image_content_sha256, signal)
+    if (!signal.aborted) {
+      void session.resume({ resultId: target.id, image, modelId }).catch(cause => {
+        if (!signal.aborted && sessionView.value.identificationFailure === null) {
+          ElMessage.warning(getRequestError(cause, '暂时无法恢复识别进度').message)
+        }
+      })
+    }
+  },
+)
+watch(originalTaskId, id => {
+  if (id !== null) clearSelection()
+}, { flush: 'sync' })
 const resultId = computed(() => {
   const state = session.state.value
   return state.kind === 'result' ? state.resultId : null
@@ -131,6 +162,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="map-wrap">
     <div class="header">
+      <OriginalTaskNotice
+        v-if="originalTaskId !== null"
+        :task-id="originalTaskId"
+        :loading="restoringTask"
+        :error="restoreError"
+        :saved-result="savedResult"
+        :saved-model="savedModel"
+        @retry="refreshOriginalTask"
+      />
       <el-button
         plain
         @click="router.push({ name: 'IdentificationHistory' })"

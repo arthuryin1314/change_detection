@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { cloneVNode, defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
@@ -52,20 +52,23 @@ async function flush() { await setImmediate(); await nextTick() }
 
 async function mountCenter(pinia) {
   const { default: Center } = await server.ssrLoadModule('/src/views/notification/NotificationCenter.vue')
+  const { default: TaskPage } = await server.ssrLoadModule('/src/views/task/index.vue')
   const placeholder = defineComponent({ setup: () => () => h('div') })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: placeholder }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', component: placeholder }, { path: '/tasks', name: 'TaskCenter', component: TaskPage },
+    { path: '/binary-change', name: 'BinaryChange', component: placeholder },
+  ] })
   await router.push('/')
-  const app = renderer.createApp(Center).use(pinia).use(router)
-  app.component('ElPopover', defineComponent({
-    props: { visible: Boolean },
-    emits: ['update:visible'],
-    setup(props, { slots, emit }) {
-      return () => h('section', [
-        cloneVNode(slots.reference()[0], { onClick: () => emit('update:visible', !props.visible) }),
-        props.visible ? slots.default() : null,
-      ])
+  const app = renderer.createApp({ render: () => h('div', [h(Center), h(RouterView)]) }).use(pinia).use(router)
+  app.component('ElDrawer', defineComponent({
+    props: { modelValue: Boolean },
+    setup(props, { slots }) {
+      return () => props.modelValue ? h('section', slots.default()) : null
     },
   }))
+  app.component('ElPagination', defineComponent({ render: () => null }))
+  app.component('ElSteps', defineComponent({ render: () => null }))
+  app.component('ElStep', defineComponent({ render: () => null }))
   app.component('ElDialog', defineComponent({
     props: { modelValue: Boolean, title: { type: String, required: true } },
     setup(props, { slots }) {
@@ -85,7 +88,7 @@ async function mountCenter(pinia) {
   const root = { children: [] }
   app.mount(root)
   await flush()
-  return { app, root }
+  return { app, root, router }
 }
 
 test('离线消息只显示五类汇总，在线消息按到达顺序领取，关闭一条不改变未读且下一轮不重弹', async () => {
@@ -210,6 +213,26 @@ test('拒绝包含无效消息时间的列表，让当前页面可以重试读�
   http.get = async () => ({ items: [item(3)], next_before_id: null })
   await notifications.loadList()
   assert.deepEqual(notifications.items.map(message => message.id), [3])
+})
+
+test('终态任务消息只返回任务编号，打开后同步详情目标与已读状态', async () => {
+  const { notifications } = await start()
+  const message = { ...item(17), operation_type: 'binary_change', title: '二值检测已完成' }
+  const target = { status: 'available', task_id: 41 }
+  http.get = async url => {
+    assert.equal(url, '/notifications')
+    return { items: [message], next_before_id: null }
+  }
+  http.post = async url => {
+    assert.equal(url, '/notifications/17/open')
+    return { item: { ...message, read_at: message.created_at }, unread_count: 0, target }
+  }
+  await notifications.loadList()
+  const opened = await notifications.open(17)
+  assert.deepEqual(opened.target, target)
+  assert.deepEqual(notifications.opened.target, target)
+  assert.equal(notifications.items[0].read_at, message.created_at)
+  assert.equal(notifications.unreadCount, 0)
 })
 
 test('切换账号立即清除已显示的消息，忽略上一个账号迟到的详情', async () => {
@@ -453,6 +476,7 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
   let list = [{ ...item(5), title: '模型甲验证通过', read_at: time }]
   http.get = async url => {
     requests.push(url)
+    if (url === '/tasks') return { items: [], total: 0, active_count: 0 }
     if (url.endsWith('/unread')) return unread(list[0].read_at === null ? 1 : 0, list[0].id)
     if (url.endsWith('/read')) return { count: 1, before: time }
     return { items: list, next_before_id: null }
@@ -473,7 +497,7 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
   list = [newest, ...list]
   await notifications.refresh()
 
-  globalThis.document = Object.assign(new EventTarget(), { hidden: true })
+  globalThis.document = Object.assign(new EventTarget(), { hidden: true, getElementById: () => null })
   globalThis.window = new EventTarget()
   globalThis.ResizeObserver = class { observe() {} disconnect() {} }
   t.after(() => {
@@ -483,7 +507,7 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
   })
   const { app, root } = await mountCenter(pinia)
   const button = label => nodes(root).find(node => node.tag === 'button' && textOf(node).trim() === label)
-  const bell = () => nodes(root).find(node => node.tag === 'button' && node['aria-label'] === '个人消息，1 条未读')
+  const bell = () => nodes(root).find(node => node.tag === 'button' && node['aria-label'] === '消息与任务中心，1 条未读')
   try {
     assert.match(textOf(root), /模型乙验证失败.*验证超时.*查看原因/)
     const dismiss = nodes(root).find(node => node['aria-label'] === '稍后再看')
@@ -492,7 +516,10 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
     assert.doesNotMatch(textOf(root), /验证超时/)
     bell().onClick()
     await flush()
-    assert.match(textOf(root), /最近消息.*模型乙验证失败.*模型甲验证通过/)
+    const messageTab = nodes(root).find(node => node.tag === 'button' && node['aria-pressed'] === false && textOf(node).includes('个人消息'))
+    messageTab.onClick()
+    await flush()
+    assert.match(textOf(root), /模型乙验证失败.*模型甲验证通过/)
     button('查看全部消息').onClick()
     await flush()
     button('清空已读').onClick()
@@ -511,6 +538,45 @@ test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量�
     assert.doesNotMatch(textOf(root), /模型甲验证通过/)
     assert.match(textOf(root), /模型乙验证失败/)
     assert.ok(bell())
+  } finally {
+    app.unmount()
+  }
+})
+
+test('抽屉任务详情能还原原业务入口，跳转后收起抽屉', async t => {
+  const { pinia } = await start()
+  const task = {
+    id: 41, kind: 'binary_change', title: '两期影像对照', status: 'RUNNING', phase: 'RUNNING', revision: 1,
+    created_at: '2026-12-25T00:00:00Z', updated_at: '2026-12-25T00:00:01Z', periods: null,
+    queue_position: null, wait_reason: null, target: { kind: 'binary_change', id: '11ae331b' },
+    failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false,
+  }
+  http.get = async url => {
+    if (url === '/tasks') return { items: [task], total: 1, active_count: 1 }
+    assert.equal(url, '/tasks/41')
+    return { ...task, attempts: [] }
+  }
+  globalThis.document = Object.assign(new EventTarget(), { hidden: true })
+  globalThis.window = new EventTarget()
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.window
+    delete globalThis.ResizeObserver
+  })
+  const { app, root, router } = await mountCenter(pinia)
+  const button = predicate => nodes(root).find(node => node.tag === 'button' && predicate(node))
+  const bell = () => button(node => node['aria-label'] === '消息与任务中心，0 条未读')
+  try {
+    bell().onClick()
+    await flush()
+    button(node => textOf(node).includes('两期影像对照')).onClick()
+    await flush()
+    assert.match(textOf(root), /当前进度.*正在处理/)
+    await button(node => textOf(node).trim() === '回到原任务').onClick()
+    assert.equal(router.currentRoute.value.fullPath, '/binary-change?task=41')
+    assert.equal(bell()['aria-expanded'], false)
+    assert.doesNotMatch(textOf(root), /立即查询|查看全部任务/)
   } finally {
     app.unmount()
   }

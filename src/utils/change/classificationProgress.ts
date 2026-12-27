@@ -13,6 +13,8 @@ export type ChangePeriodFeedback = Record<keyof ChangeResultReference['periods']
 
 export const PERIOD_CLASSIFICATION_READY = '本期分类结果已就绪，两期对比还没完成。请查看下方的检测进度。'
 
+export const changePhaseSteps = ['检查输入', '准备任务', '两期分类', '计算转移矩阵', '生成结果文件', '完成']
+
 export const changeProcessingPhases = new Map<string, { step: number; message: string }>([
   ['PREPARING', { step: 1, message: '正在检查所选影像和模型。' }],
   ['WAITING_BEFORE', { step: 2, message: '正在处理两期分类结果…' }],

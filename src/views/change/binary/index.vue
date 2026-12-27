@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
+import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
+import { useUsersStore } from '@/stores/users'
 import type { BinaryChangeInput, BinaryChangeStatus } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
@@ -15,12 +18,41 @@ import { useBinaryChangeTask } from './binaryChangeTask'
 
 const router = useRouter()
 const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
-const { task, pending, submitting, requestError, submit, refresh, reset } = useBinaryChangeTask()
+const { task, pending, submitting, requestError, submit, refresh, reset, resume } = useBinaryChangeTask()
 const modelId = shallowRef<number | null>(null)
 const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
+const users = useUsersStore()
+function clearSelection() {
+  reset()
+  before.value = null
+  after.value = null
+  modelId.value = null
+}
+watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
+
+const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
+  'binary_change', async (target, signal) => {
+    const original = await resume(target.id, signal)
+    if (original === null || signal.aborted) return
+    modelId.value = original.source.model.id
+    before.value = null
+    after.value = null
+    const [earlier, later] = await Promise.all([
+      getOriginalTaskImage(original.source.before.id, target.before_sha256, signal),
+      getOriginalTaskImage(original.source.after.id, target.after_sha256, signal),
+    ])
+    if (!signal.aborted) {
+      before.value = earlier
+      after.value = later
+    }
+  },
+)
+watch(originalTaskId, id => {
+  if (id !== null) clearSelection()
+}, { flush: 'sync' })
 
 const selections = { before, after }
 const acceptSelection = useImageCatalogSelection(
@@ -29,7 +61,7 @@ const acceptSelection = useImageCatalogSelection(
   (period, image) => { selections[period].value = image },
 )
 
-const formLocked = computed(() => submitting.value || pending.value)
+const formLocked = computed(() => submitting.value || pending.value || restoringTask.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
 const selectedModel = computed(() => catalog.value.models.find(model => model.id === modelId.value))
 const modelUnavailable = computed(() => catalog.value.status === 'ready' && modelId.value !== null && selectedModel.value === undefined)
@@ -90,6 +122,15 @@ function start(): Promise<void> | void {
 
 <template>
   <main class="binary-page">
+    <OriginalTaskNotice
+      v-if="originalTaskId !== null"
+      :task-id="originalTaskId"
+      :loading="restoringTask"
+      :error="restoreError"
+      :saved-result="savedResult"
+      :saved-model="savedModel"
+      @retry="refreshOriginalTask"
+    />
     <header class="page-header">
       <h1>二值变化检测</h1>
       <div class="header-actions">
@@ -192,7 +233,7 @@ function start(): Promise<void> | void {
       >
         <p>{{ taskStatus }} {{ task.source.model.name }} · {{ task.source.model.version }}</p>
         <p v-if="pending && !task.cleanup_pending">
-          检测任务已提交，可以离开本页。完成后可在“变化历史”查看结果。
+          检测任务已提交，可以离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。
         </p>
       </div>
       <p

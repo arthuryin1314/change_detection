@@ -1,0 +1,71 @@
+import { defineStore } from 'pinia'
+import { shallowReactive, shallowRef, watch } from 'vue'
+import { getTaskDetail, getTaskPage } from '@/api/task/center'
+import { useUsersStore } from '@/stores/users'
+import type { PersonalTask, TaskAttempt, TaskPageQuery } from '@/types/task/center'
+
+interface TaskSnapshot {
+  task: PersonalTask
+  request: number
+}
+
+export interface TaskInspection {
+  attempts: TaskAttempt[]
+  updatedAt: string
+  retryUnavailableReason: string | null
+}
+
+export const useTaskCenterStore = defineStore('task-center', () => {
+  const users = useUsersStore()
+  const snapshots = shallowReactive(new Map<number, TaskSnapshot>())
+  const activeCount = shallowRef(0)
+  const drawerOpen = shallowRef(false)
+  const selectedTaskId = shallowRef<number | null>(null)
+  let requestNumber = 0
+  let countRequest = 0
+
+  watch(() => users.sessionVersion, () => {
+    snapshots.clear()
+    activeCount.value = 0
+    drawerOpen.value = false
+    selectedTaskId.value = null
+  }, { flush: 'sync' })
+
+  function task(id: number): PersonalTask | undefined {
+    return snapshots.get(id)?.task
+  }
+
+  function remember(task: PersonalTask, request: number): void {
+    const current = snapshots.get(task.id)
+    if (current === undefined || current.task.revision < task.revision
+      || (current.task.revision === task.revision && current.request <= request)) {
+      const keepPhase = current?.task.status === 'RUNNING' && task.status === 'RUNNING'
+        && (task.phase === 'RECOVERING' || task.phase === 'RUNNING' && current.task.phase === 'INFERENCING')
+      snapshots.set(task.id, { task: keepPhase ? { ...task, phase: current.task.phase } : task, request })
+    }
+  }
+
+  async function loadPage(query: TaskPageQuery, signal?: AbortSignal): Promise<{ ids: number[]; total: number } | null> {
+    const session = users.sessionVersion
+    const request = ++requestNumber
+    const response = await getTaskPage(query, signal)
+    if (session !== users.sessionVersion || signal?.aborted) return null
+    if (request > countRequest) {
+      activeCount.value = response.active_count
+      countRequest = request
+    }
+    for (const item of response.items) remember(item, request)
+    return { ids: response.items.map(item => item.id), total: response.total }
+  }
+
+  async function loadDetail(id: number, signal?: AbortSignal): Promise<TaskInspection | null> {
+    const session = users.sessionVersion
+    const request = ++requestNumber
+    const { attempts, ...item } = await getTaskDetail(id, signal)
+    if (session !== users.sessionVersion || signal?.aborted) return null
+    remember(item, request)
+    return { attempts, updatedAt: item.updated_at, retryUnavailableReason: item.retry_unavailable_reason }
+  }
+
+  return { snapshots, activeCount, drawerOpen, selectedTaskId, task, loadPage, loadDetail }
+})

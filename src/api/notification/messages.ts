@@ -91,8 +91,9 @@ export function openNotification(id: number) {
   return checked(request.post(`${path}/${id}/open`, undefined, options), (data): data is OpenedNotification => {
     if (!isRecord(data) || !isItem(data.item) || data.item.id !== id || !isCount(data.unread_count)) return false
     const target = data.target
-    return isRecord(target) && targetStatuses.some(status => status === target.status)
-      && (target.model_id === null || isId(target.model_id))
+    if (!isRecord(target) || !targetStatuses.some(status => status === target.status)) return false
+    if ('task_id' in target) return target.status === 'available' && isId(target.task_id)
+    return (target.model_id === null || isId(target.model_id))
       && (target.version_id === null || isId(target.version_id))
   })
 }

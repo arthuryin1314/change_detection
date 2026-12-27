@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watchPostEffect } from 'vue'
 import { Close, InfoFilled } from '@element-plus/icons-vue'
 import type { NotificationCounts, NotificationItem, NotificationOutcome, OfflineSummary } from '@/types/notification/messages'
-import { messageAction, outcomeDisplay, reminderTitle } from '../messageDisplay'
+import { messageAction, outcomeDisplay, reminderTitle } from '@/utils/notification/display'
 
 const { items, summaries } = defineProps<{
   items: NotificationItem[]

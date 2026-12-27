@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { taskIdFromQuery } from '@/router/taskNavigation'
 import { calculateIdentificationResultAreas } from '@/api/identification/results'
 import {
   createChangeResult,
@@ -17,6 +18,8 @@ import type { ImageRecord } from '@/types/image/catalog'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
+import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
@@ -26,6 +29,7 @@ const usersStore = useUsersStore()
 const preferences = usePreferencesStore()
 const { catalog } = useProductionCatalog('land-cover')
 const router = useRouter()
+const route = useRoute()
 const sessionApi = {
   modelCatalog: () => catalog.value,
   calculateIdentificationResultAreas,
@@ -34,7 +38,11 @@ const sessionApi = {
   getChangeResult,
 }
 const userId = computed(() => usersStore.userInfo?.id)
-const session = shallowRef(createChangeSession(sessionApi, { userId: userId.value }))
+const createSession = () => createChangeSession(sessionApi, {
+  // The task link itself restores explicit lookups without replacing this tab's ordinary pending submission.
+  userId: taskIdFromQuery(route.query.task) === null ? userId.value : undefined,
+})
+const session = shallowRef(createSession())
 const sessionView = computed(() => session.value.view.value)
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 let pageActive = true
@@ -42,7 +50,7 @@ let needsSessionReset = false
 
 function resetSession(): void {
   session.value.destroy()
-  session.value = createChangeSession(sessionApi, { userId: userId.value })
+  session.value = createSession()
 }
 
 watch(userId, () => {
@@ -51,6 +59,23 @@ watch(userId, () => {
     session.value.destroy()
     needsSessionReset = true
   }
+}, { flush: 'sync' })
+
+const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
+  'classification_change', async (target, signal) => {
+    const { before_image_id, after_image_id, model_id, id } = target
+    if (before_image_id == null || after_image_id == null || model_id == null) {
+      throw new Error('原任务的影像或模型资料不足，请在任务详情核对记录。')
+    }
+    const [beforeImage, afterImage] = await Promise.all([
+      getOriginalTaskImage(before_image_id, target.before_sha256, signal),
+      getOriginalTaskImage(after_image_id, target.after_sha256, signal),
+    ])
+    if (!signal.aborted) await session.value.resumeChange(id, { beforeImage, afterImage, modelId: model_id })
+  },
+)
+watch(originalTaskId, id => {
+  if (id !== null || route.name === 'Change') resetSession()
 }, { flush: 'sync' })
 
 const selectedModelId = computed<number | null>({
@@ -119,6 +144,15 @@ const acceptSelection = useImageCatalogSelection(
 
 <template>
   <main class="change-page">
+    <OriginalTaskNotice
+      v-if="originalTaskId !== null"
+      :task-id="originalTaskId"
+      :loading="restoringTask"
+      :error="restoreError"
+      :saved-result="savedResult"
+      :saved-model="savedModel"
+      @retry="refreshOriginalTask"
+    />
     <header class="page-header">
       <div>
         <p class="eyebrow">

@@ -1,325 +1,175 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { Bell } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { previewClearReadNotifications } from '@/api/notification/messages'
+import { ArrowRight, Bell } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import { taskIdFromQuery } from '@/router/taskNavigation'
 import { useNotificationStore } from '@/stores/notification'
+import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
-import type { OpenedNotification, ReadNotificationsPreview } from '@/types/notification/messages'
-import { getRequestError } from '@/utils/http/apiError'
+import PersonalTaskList from '@/components/task/PersonalTaskList.vue'
+import TaskDetailDialog from '@/components/task/TaskDetailDialog.vue'
+import NotificationInbox from '@/components/notification/NotificationInbox.vue'
+import { useNotificationActions } from '@/composables/notification/useNotificationActions'
 import NotificationDetail from './components/NotificationDetail.vue'
-import NotificationList from './components/NotificationList.vue'
 import NotificationReminders from './components/NotificationReminders.vue'
 import { useNotificationPolling } from './notificationPolling'
 
+const route = useRoute()
+const router = useRouter()
 const notifications = useNotificationStore()
+const center = useTaskCenterStore()
 const users = useUsersStore()
-const recentOpen = shallowRef(false)
-const allOpen = shallowRef(false)
-const detail = shallowRef<OpenedNotification | null>(null)
-const pending = shallowRef(false)
-const listError = shallowRef<string | null>(null)
-const listRefreshing = shallowRef(false)
-const clearPreview = shallowRef<ReadNotificationsPreview | null>(null)
-const recent = computed(() => notifications.items.slice(0, 5))
-const canClear = computed(() => notifications.items.some(item => item.read_at !== null)
-  || notifications.nextPage !== null)
-useNotificationPolling(() => recentOpen.value || allOpen.value)
-
-watch(recentOpen, opened => {
-  if (opened) void load()
+const tab = shallowRef<'tasks' | 'messages'>('tasks')
+const { pending, open, run } = useNotificationActions()
+const messageTaskId = computed(() => {
+  const opened = notifications.opened
+  return opened !== null && 'task_id' in opened.target ? opened.target.task_id : null
 })
-
-watch(() => detail.value !== null && notifications.canViewType(detail.value.item.operation_type), allowed => {
-  if (!allowed && detail.value?.target.status !== 'forbidden') detail.value = null
-}, { flush: 'sync' })
+const routeTaskId = computed(() => route.name === 'TaskCenter' ? taskIdFromQuery(route.query.task) : null)
+const detailId = computed(() => messageTaskId.value ?? center.selectedTaskId ?? routeTaskId.value)
+useNotificationPolling(() => (center.drawerOpen && tab.value === 'messages') || route.name === 'TaskCenter')
 
 watch(() => users.userInfo?.is_admin, () => {
-  recentOpen.value = false
-  allOpen.value = false
-  detail.value = null
-  clearPreview.value = null
-  listError.value = null
+  center.drawerOpen = false
+  notifications.opened = null
 })
 
-function reportFailure(cause: unknown, fallback: string): void {
-  const failure = getRequestError(cause, fallback)
-  if (failure.kind !== 'cancelled' && !failure.notified) ElMessage.error(failure.message)
+function showTask(id: number) {
+  center.selectedTaskId = id
 }
 
-async function load(append = false): Promise<void> {
-  if (notifications.loading) return
-  listError.value = null
-  listRefreshing.value = !append
-  try {
-    await notifications.loadList(append ? 'older' : 'first')
-  } catch (cause) {
-    const failure = getRequestError(cause, '暂时无法读取消息，请稍后再试。')
-    if (failure.kind !== 'cancelled' && !failure.notified) listError.value = failure.message
-  } finally {
-    listRefreshing.value = false
+function closeDetail() {
+  if (messageTaskId.value !== null) notifications.opened = null
+  else if (center.selectedTaskId !== null) center.selectedTaskId = null
+  else if (routeTaskId.value !== null) {
+    const query = { ...route.query }
+    delete query.task
+    void router.replace({ name: 'TaskCenter', query })
   }
 }
 
-function showAll(): void {
-  recentOpen.value = false
-  allOpen.value = true
-  void load()
+function leaveForTask() {
+  center.drawerOpen = false
+  closeDetail()
 }
 
-async function runAction(action: () => Promise<void>, fallback: string): Promise<void> {
-  if (pending.value) return
-  pending.value = true
-  try {
-    await action()
-  } catch (cause) {
-    reportFailure(cause, fallback)
-  } finally {
-    pending.value = false
-  }
-}
-
-function open(id: number): void {
-  void runAction(async () => {
-    try {
-      const result = await notifications.open(id)
-      if (result === null) return
-      recentOpen.value = false
-      detail.value = result
-    } catch (cause) {
-      if (getRequestError(cause).status === 404) {
-        notifications.dismiss(id)
-        if (recentOpen.value || allOpen.value) void load()
-        ElMessage.warning('这条消息已过期或已清除。')
-        return
-      }
-      throw cause
-    }
-  }, '暂时无法打开这条消息，请稍后再试。')
-}
-
-function read(id: number | null): void {
-  void runAction(() => notifications.markRead(id), '暂时无法标为已读，请稍后再试。')
-}
-
-function previewClear(): void {
-  void runAction(async () => {
-    const version = users.sessionVersion
-    const permission = users.userInfo?.is_admin
-    const preview = await previewClearReadNotifications()
-    if (version === users.sessionVersion && permission === users.userInfo?.is_admin) clearPreview.value = preview
-  }, '暂时无法核对已读消息数量，请稍后再试。')
-}
-
-function confirmClear(): void {
-  const preview = clearPreview.value
-  if (preview === null || preview.count === 0) return
-  void runAction(async () => {
-    const deleted = await notifications.clearRead(preview.before)
-    if (deleted === null) return
-    clearPreview.value = null
-    ElMessage.success(`已清除 ${deleted} 条已读消息`)
-    await load()
-  }, '暂时无法清除已读消息，请稍后再试。')
-}
-
-function leaveForTarget(): void {
-  detail.value = null
-  allOpen.value = false
+function showAll(section = tab.value) {
+  const from = route.name === 'TaskCenter' ? undefined : route.fullPath
+  center.drawerOpen = false
+  void run(async () => {
+    await router.push({
+      name: 'TaskCenter',
+      query: section === 'messages' ? { section: 'messages' } : {},
+      state: from === undefined ? undefined : { taskCenterFrom: from },
+    })
+  }, '暂时无法打开消息与任务中心，请稍后再试。')
 }
 </script>
 
 <template>
   <div class="notification-center">
-    <el-popover
-      v-model:visible="recentOpen"
-      placement="bottom-end"
-      trigger="click"
-      :width="360"
-      :popper-style="{ maxWidth: 'calc(100vw - 24px)' }"
-      :persistent="false"
+    <button
+      type="button"
+      class="bell"
+      :aria-label="`消息与任务中心，${notifications.unreadCount} 条未读`"
+      :aria-expanded="center.drawerOpen"
+      title="消息与任务中心"
+      @click="center.drawerOpen = !center.drawerOpen"
     >
-      <template #reference>
-        <button
-          type="button"
-          class="bell"
-          :aria-label="`个人消息，${notifications.unreadCount} 条未读`"
-          :aria-expanded="recentOpen"
-        >
-          <el-icon><Bell /></el-icon>
-          <span
-            v-if="notifications.unreadCount > 0"
-            class="unread-badge"
-            aria-hidden="true"
-          >{{ notifications.unreadCount > 99 ? '99+' : notifications.unreadCount }}</span>
-        </button>
-      </template>
-      <h2 class="recent-title">
-        最近消息
-      </h2>
-      <p
-        v-if="listError !== null"
-        role="alert"
-        class="list-error"
+      <Bell aria-hidden="true" />
+      <span
+        v-if="notifications.unreadCount > 0"
+        class="unread-badge"
+        aria-hidden="true"
       >
-        {{ listError }}
-        <el-button
-          text
-          type="primary"
-          @click="load()"
+        {{ notifications.unreadCount > 99 ? '99+' : notifications.unreadCount }}
+      </span>
+    </button>
+
+    <el-drawer
+      v-model="center.drawerOpen"
+      title="消息与任务中心"
+      size="min(470px, 100vw)"
+      header-class="task-drawer-header"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="drawer-layout">
+        <div
+          class="drawer-tabs"
+          aria-label="切换任务和消息"
         >
-          重试
-        </el-button>
-      </p>
-      <p
-        v-else-if="listRefreshing"
-        role="status"
-      >
-        正在读取消息…
-      </p>
-      <p v-else-if="recent.length === 0">
-        暂无消息
-      </p>
-      <NotificationList
-        v-else
-        :items="recent"
-        :pending="pending"
-        @open="open"
-      />
-      <div class="recent-footer">
-        <el-button
-          text
-          type="primary"
-          @click="showAll"
-        >
-          查看全部消息
-        </el-button>
+          <button
+            type="button"
+            :aria-pressed="tab === 'tasks'"
+            @click="tab = 'tasks'"
+          >
+            我的任务<template v-if="center.activeCount">
+              ({{ center.activeCount }})
+            </template>
+          </button>
+          <button
+            type="button"
+            :aria-pressed="tab === 'messages'"
+            @click="tab = 'messages'"
+          >
+            个人消息
+            <span
+              v-if="notifications.unreadCount"
+              class="tab-badge"
+            >{{ notifications.unreadCount }}</span>
+          </button>
+        </div>
+        <section class="drawer-content">
+          <PersonalTaskList
+            v-if="center.drawerOpen && tab === 'tasks'"
+            compact
+            @select="showTask"
+          />
+          <NotificationInbox
+            v-else-if="center.drawerOpen"
+            compact
+            @open="center.drawerOpen = false"
+          />
+        </section>
+        <div class="drawer-footer">
+          <button
+            type="button"
+            class="drawer-more"
+            @click="showAll()"
+          >
+            {{ tab === 'tasks' ? '查看全部任务' : '查看全部消息' }} <ArrowRight aria-hidden="true" />
+          </button>
+          <p>任务完成或失败时会收到消息。</p>
+        </div>
       </div>
-    </el-popover>
+    </el-drawer>
 
     <NotificationReminders
-      :visible="!recentOpen && !allOpen && detail === null"
       :items="notifications.reminders"
       :summaries="notifications.offlineSummaries"
       :pending="pending"
-      @open="open"
+      :visible="!center.drawerOpen && detailId === null && notifications.opened === null"
+      @open="open($event, () => { center.drawerOpen = false })"
       @dismiss="notifications.dismiss($event)"
       @dismiss-summary="notifications.dismissSummary($event)"
-      @show-all="showAll"
+      @show-all="showAll('messages')"
     />
 
-    <el-dialog
-      v-model="allOpen"
-      title="全部消息"
-      width="min(660px, calc(100vw - 24px))"
-      append-to-body
-    >
-      <div class="inbox-actions">
-        <span>{{ notifications.unreadCount }} 条未读</span>
-        <el-button
-          :disabled="pending || notifications.loading || notifications.unreadCount === 0"
-          @click="read(null)"
-        >
-          全部标为已读
-        </el-button>
-        <el-button
-          :disabled="pending || notifications.loading || !canClear"
-          @click="previewClear"
-        >
-          清空已读
-        </el-button>
-      </div>
-      <div class="inbox-list">
-        <p
-          v-if="listError !== null"
-          role="alert"
-          class="list-error"
-        >
-          {{ listError }}
-          <el-button
-            text
-            type="primary"
-            @click="load()"
-          >
-            重新读取
-          </el-button>
-        </p>
-        <p
-          v-else-if="listRefreshing"
-          role="status"
-        >
-          正在读取消息…
-        </p>
-        <p
-          v-else-if="notifications.items.length === 0"
-          role="status"
-        >
-          暂无消息
-        </p>
-        <NotificationList
-          v-else
-          :items="notifications.items"
-          :pending="pending || notifications.loading"
-          markable
-          @open="open"
-          @read="read"
-        />
-        <div
-          v-if="!listRefreshing && listError === null && notifications.nextPage !== null"
-          class="inbox-more"
-        >
-          <el-button
-            :loading="notifications.loading"
-            :disabled="pending"
-            @click="load(true)"
-          >
-            加载更多
-          </el-button>
-        </div>
-      </div>
-    </el-dialog>
-
+    <TaskDetailDialog
+      v-if="detailId !== null"
+      :id="detailId"
+      :key="detailId"
+      :message="messageTaskId !== null ? notifications.opened?.item ?? null : null"
+      @close="closeDetail"
+      @navigate="leaveForTask"
+    />
     <NotificationDetail
-      v-if="detail !== null"
-      :detail="detail"
-      @close="detail = null"
-      @navigate="leaveForTarget"
+      v-else-if="notifications.opened !== null"
+      :detail="notifications.opened"
+      @close="notifications.opened = null"
+      @navigate="notifications.opened = null"
     />
-
-    <el-dialog
-      v-if="clearPreview !== null"
-      :model-value="true"
-      title="清空已读消息"
-      width="min(440px, calc(100vw - 24px))"
-      append-to-body
-      :show-close="!pending"
-      :close-on-click-modal="!pending"
-      :close-on-press-escape="!pending"
-      @update:model-value="clearPreview = null"
-    >
-      <p v-if="clearPreview.count === 0">
-        当前没有已读消息可清除。
-      </p>
-      <p v-else>
-        将清除 {{ clearPreview.count }} 条已读消息，未读消息和业务结果仍可查看。
-      </p>
-      <template #footer>
-        <el-button
-          :disabled="pending"
-          @click="clearPreview = null"
-        >
-          {{ clearPreview.count === 0 ? '关闭' : '取消' }}
-        </el-button>
-        <el-button
-          v-if="clearPreview.count > 0"
-          type="danger"
-          :loading="pending"
-          @click="confirmClear"
-        >
-          确认清空
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -338,8 +188,12 @@ function leaveForTarget(): void {
   color: #59718d;
   border: 0;
   border-radius: 8px;
-  font-size: 25px;
   cursor: pointer;
+}
+
+.bell svg {
+  width: 25px;
+  height: 25px;
 }
 
 .bell:hover, .bell[aria-expanded="true"] {
@@ -347,64 +201,98 @@ function leaveForTarget(): void {
   color: #235b9c;
 }
 
-.unread-badge {
-  position: absolute;
-  top: -6px;
-  right: -7px;
-  box-sizing: border-box;
+.unread-badge, .tab-badge {
+  display: inline-block;
   min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  border-radius: 8px;
+  padding: 1px 4px;
+  border-radius: 9px;
   background: #b83232;
   color: white;
+  text-align: center;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.unread-badge {
+  position: absolute;
+  top: -2px;
+  right: -6px;
   border: 1px solid white;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 14px;
 }
 
-.recent-title {
-  margin: 0 0 4px;
-  font-size: 16px;
-  color: #24334a;
-}
-
-.recent-footer {
+.drawer-layout {
   display: flex;
-  justify-content: center;
-  margin-top: 8px;
+  flex-direction: column;
+  height: 100%;
+  gap: 12px;
 }
 
-.inbox-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+:global(.task-drawer-header.el-drawer__header) {
+  margin-bottom: 0;
 }
 
-.inbox-actions span {
-  margin-right: auto;
+.drawer-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: #edf3fa;
 }
 
-.inbox-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.drawer-tabs button {
+  padding: 9px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #506884;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.inbox-list {
-  max-height: 60vh;
+.drawer-tabs button[aria-pressed='true'] {
+  background: #fff;
+  color: #215daa;
+  box-shadow: 0 1px 4px #2039511c;
+}
+
+.drawer-content {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
 
-.inbox-more {
+.drawer-more {
   display: flex;
   justify-content: center;
-  padding-top: 12px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: #2867b4;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.list-error {
-  color: #b42318;
+.drawer-more:hover {
+  background: #1c559b;
+}
+
+.drawer-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+.drawer-footer p {
+  margin: 10px 0 0;
+  color: #576e88;
+  font-size: 13px;
+  text-align: center;
 }
 </style>

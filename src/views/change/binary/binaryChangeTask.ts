@@ -16,7 +16,8 @@ export function useBinaryChangeTask() {
   const controller = new AbortController()
   const { signal } = controller
   let timer: ReturnType<typeof setTimeout> | undefined
-  let refreshing = false
+  let revision = 0
+  let refreshing: number | null = null
 
   function scheduleRefresh(): void {
     if (pending.value) timer = setTimeout(() => { void refresh() }, POLL_INTERVAL_MS)
@@ -24,18 +25,19 @@ export function useBinaryChangeTask() {
 
   async function refresh(): Promise<void> {
     const current = task.value
-    if (current === null || !pending.value || refreshing || signal.aborted) return
+    if (current === null || !pending.value || refreshing === revision || signal.aborted) return
     clearTimeout(timer)
-    refreshing = true
+    const activeRevision = revision
+    refreshing = activeRevision
     requestError.value = null
     try {
       const updated = await getBinaryChangeTask(current.task_id, signal)
-      if (!signal.aborted) {
+      if (!signal.aborted && activeRevision === revision) {
         task.value = updated
         scheduleRefresh()
       }
     } catch (error) {
-      if (signal.aborted) return
+      if (signal.aborted || activeRevision !== revision) return
       const failure = getRequestError(error, '暂时无法获取最新进度')
       if (failure.notified || failure.kind === 'cancelled') return
       if (failure.kind === 'network') {
@@ -46,27 +48,46 @@ export function useBinaryChangeTask() {
         requestError.value = '任务已提交，暂时查不到进度。请点“刷新任务状态”，无需重新提交。'
       }
     } finally {
-      refreshing = false
+      if (refreshing === activeRevision) refreshing = null
     }
   }
 
   function reset(): void {
+    revision++
+    clearTimeout(timer)
     task.value = null
     requestError.value = null
+    submitting.value = false
+  }
+
+  async function resume(taskId: string, originalSignal: AbortSignal): Promise<BinaryChangeTask | null> {
+    if (task.value?.task_id === taskId) {
+      await refresh()
+      return task.value
+    }
+    reset()
+    const activeRevision = revision
+    const combined = AbortSignal.any([signal, originalSignal])
+    const original = await getBinaryChangeTask(taskId, combined)
+    if (combined.aborted || activeRevision !== revision) return null
+    task.value = original
+    scheduleRefresh()
+    return original
   }
 
   async function submit(input: BinaryChangeInput): Promise<void> {
     if (submitting.value || pending.value) return
     reset()
+    const activeRevision = revision
     submitting.value = true
     try {
       const started = await createBinaryChangeTask(input)
-      if (!signal.aborted) {
+      if (!signal.aborted && activeRevision === revision) {
         task.value = started
         scheduleRefresh()
       }
     } catch (error) {
-      if (signal.aborted) return
+      if (signal.aborted || activeRevision !== revision) return
       const failure = getRequestError(error, '检测任务未能提交，请稍后再点“开始检测”。')
       if (failure.notified || failure.kind === 'cancelled') return
       const reason = failure.message.replace(/[。！]$/, '')
@@ -81,7 +102,7 @@ export function useBinaryChangeTask() {
         requestError.value = `${reason}。所选影像和模型仍在本页。`
       }
     } finally {
-      if (!signal.aborted) submitting.value = false
+      if (!signal.aborted && activeRevision === revision) submitting.value = false
     }
   }
 
@@ -90,5 +111,5 @@ export function useBinaryChangeTask() {
     clearTimeout(timer)
   })
 
-  return { task, pending, submitting, requestError, submit, refresh, reset }
+  return { task, pending, submitting, requestError, submit, refresh, reset, resume }
 }

@@ -11,7 +11,12 @@ const layoutRoute = {
   component: LayoutPage,
   name: 'Layout',
   redirect: '/database',
-  children: [imageRoute, analysisRoute, statisticsRoute, modelRoute, userManagementRoute],
+  children: [imageRoute, analysisRoute, statisticsRoute, modelRoute, userManagementRoute, {
+    path: 'tasks',
+    name: 'TaskCenter',
+    component: () => import('@/views/task/index.vue'),
+    meta: { title: '消息与任务中心' },
+  }],
 } satisfies RouteRecordRaw
 
 export default layoutRoute

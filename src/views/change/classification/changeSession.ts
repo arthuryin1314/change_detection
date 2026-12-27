@@ -18,7 +18,7 @@ import type {
   ResultSourceSnapshot,
 } from '@/types/identification/results'
 import { getPublicErrorMessage, getRequestError, isRecord } from '@/utils/http/apiError'
-import { describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from './changeProgress'
+import { describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from '@/utils/change/classificationProgress'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -139,6 +139,7 @@ export interface ChangeSession {
   retryAreas(period: ChangePeriod): Promise<void>
   detectChange(): Promise<void>
   refreshChange(): Promise<void>
+  resumeChange(requestId: string, inputs: ChangeInputs): Promise<void>
   destroy(): void
 }
 
@@ -163,6 +164,7 @@ type ActiveJob = ChangeInputs & {
   revision: number
   queryFailures: number
   submitting: boolean
+  readOnly?: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
   progress?: ChangeProgress
   resubmission?: { send: SendSubmission; versionId: number }
@@ -170,6 +172,7 @@ type ActiveJob = ChangeInputs & {
 
 type StoredJob = ChangeInputs & {
   requestId: string
+  readOnly?: boolean
   pauseReason?: string
   progress?: ChangeProgress
   // 旧会话只保留文字，其中的时间是浏览器收到回复的时刻。
@@ -262,6 +265,7 @@ function isStoredJob(value: unknown): value is StoredJob {
   if (typeof value !== 'object' || value === null) return false
   const job = value as Partial<StoredJob>
   return typeof job.requestId === 'string'
+    && (job.readOnly === undefined || typeof job.readOnly === 'boolean')
     && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
     && (job.lastKnownProgress === undefined || typeof job.lastKnownProgress === 'string')
     && (job.progress === undefined || isStoredProgress(job.progress))
@@ -370,6 +374,7 @@ export function createChangeSession(
     if (storage === undefined || storageKey === undefined) return
     const stored: StoredJob = {
       requestId: job.requestId,
+      readOnly: job.readOnly,
       modelId: job.modelId,
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
@@ -719,7 +724,7 @@ export function createChangeSession(
       const response = await api.getChangeResult(job.requestId)
       if (!canPoll(job)) return
       job.queryFailures = 0
-      await acceptResponse(response, job)
+      await acceptResponse(response, job, !job.readOnly)
     } catch (error) {
       if (!canPoll(job)) return
       const failure = getChangeResultFailure(error, '暂时无法查询检测进度')
@@ -857,13 +862,14 @@ export function createChangeSession(
     await calculateAreas(period, job, matched)
   }
 
-  function beginJob(inputs: ChangeInputs): ActiveJob {
+  function beginJob(inputs: ChangeInputs, requestId: string = globalThis.crypto.randomUUID(), readOnly?: boolean): ActiveJob {
     verification.value = 'idle'
     revision += 1
     cancelPoll()
     const job: ActiveJob = {
       ...inputs,
-      requestId: globalThis.crypto.randomUUID(),
+      requestId,
+      readOnly,
       revision,
       queryFailures: 0,
       submitting: false,
@@ -885,6 +891,22 @@ export function createChangeSession(
     change.value = { kind: 'calculating', requestId: job.requestId }
     persist(job)
     return job
+  }
+
+  async function resumeChange(requestId: string, inputs: ChangeInputs): Promise<void> {
+    if (destroyed) return
+    if (activeJob?.requestId === requestId && sameInputs(activeJob, inputs)) {
+      activeJob.readOnly = true
+      await refreshChange()
+      return
+    }
+    selectedModelId.value = inputs.modelId
+    slots.before.image.value = inputs.beforeImage
+    slots.after.image.value = inputs.afterImage
+    lastSuccessfulReport.value = null
+    const job = beginJob(inputs, requestId, true)
+    change.value = { kind: 'confirming', requestId, reason: '正在核对原任务状态。' }
+    await poll(job)
   }
 
   async function detectChange(): Promise<void> {
@@ -1019,6 +1041,7 @@ export function createChangeSession(
     }
     const job: ActiveJob = {
       requestId: value.requestId,
+      readOnly: value.readOnly,
       modelId: value.modelId,
       beforeImage: value.beforeImage,
       afterImage: value.afterImage,
@@ -1057,6 +1080,7 @@ export function createChangeSession(
     retryAreas,
     detectChange,
     refreshChange,
+    resumeChange,
     destroy,
   }
 }
