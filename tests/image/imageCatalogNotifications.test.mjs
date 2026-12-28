@@ -427,7 +427,7 @@ test('成功增删改使活跃列表取新数据，缓存列表激活后保留�
   }
 })
 
-test('数据管理显示 TIFF 影像，编辑后按当前关键词和页码重查', async () => {
+test('数据管理有影像文件列且无边界文件列，编辑后保留筛选和分页', async () => {
   const queries = []
   respond = async config => {
     if (config.method === 'put') return reply(config, { id: 7 })
