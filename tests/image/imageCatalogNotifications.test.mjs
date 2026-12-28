@@ -71,12 +71,40 @@ function mountImageForm(image = imageFormRecord) {
   for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
       if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
+      if (name === 'ElUpload') {
+        return () => h(name, attrs, [
+          slots.default?.(),
+          ...attrs['file-list'].map(file => h('span', { key: file.uid }, file.name)),
+        ])
+      }
       return () => h(name, attrs, name === 'ElDialog' && !attrs.modelValue ? [] : [slots.default?.(), slots.footer?.()])
     } }))
   }
   app.mount(root)
   return { app, root, visible }
 }
+
+test('编辑加载详情时保留同一个已上传 TIFF 列表项', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const detail = Promise.withResolvers()
+  respond = async config => reply(config, await detail.promise)
+  const { app, root } = mountImageForm()
+  try {
+    const listedFile = () => descendants(descendants(root, 'ElUpload')[0], 'span')[0]
+    const originalFile = listedFile()
+    assert.equal(originalFile.text, 'sample.tif')
+
+    t.mock.timers.tick(1)
+    detail.resolve({ ...imageFormRecord, image_name: '详情中的影像名称' })
+    await settle()
+
+    assert.equal(descendants(root, 'ElInput')[0].modelValue, '详情中的影像名称')
+    assert.ok(listedFile() === originalFile, '详情到达时不应把同一份 TIFF 当成新的列表项')
+  } finally {
+    app.unmount()
+    detail.resolve(imageFormRecord)
+  }
+})
 
 test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不再提示', async () => {
   const loading = Promise.withResolvers()

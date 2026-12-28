@@ -101,7 +101,7 @@ function getFileExt(fileName = ''): string {
   return fileName.split('.').pop()?.toLowerCase() || ''
 }
 
-function fillForm(image: Partial<ImageRecord>): void {
+function fillForm(image: ImageRecord): void {
   form.value = {
     imageName: image.image_name || '',
     resolution: image.resolution || '',
@@ -114,7 +114,7 @@ function fillForm(image: Partial<ImageRecord>): void {
     name: getFileNameFromPath(image.img_path),
     url: image.img_path,
     status: 'success',
-    uid: Date.now(),
+    uid: image.id,
   }] : []
 }
 
