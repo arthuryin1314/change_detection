@@ -67,14 +67,6 @@ function largeFile(name, totalChunks) {
   }
 }
 
-function boundaryFiles() {
-  return [
-    new File(['shp'], 'boundary.shp'),
-    new File(['dbf'], 'boundary.dbf'),
-    new File(['prj'], 'boundary.prj'),
-  ]
-}
-
 const metadata = {
   imageName: '河流影像',
   resolution: 10,
@@ -84,7 +76,7 @@ const metadata = {
   regionCode: '330100',
 }
 
-test('createImage resumes chunks with three workers and two retries', async () => {
+test('新增影像只提交 TIFF，并保留分片续传与重试', async () => {
   resetCalls()
   const attempts = new Map()
   const progress = []
@@ -118,7 +110,6 @@ test('createImage resumes chunks with three workers and two retries', async () =
   const image = await workflow.createImage({
     ...metadata,
     imageFile: largeFile('river.tif', 4),
-    boundaryFiles: boundaryFiles(),
   }, item => progress.push(item))
 
   assert.equal(image, record)
@@ -134,7 +125,7 @@ test('createImage resumes chunks with three workers and two retries', async () =
   assert.equal(data.get('uploadId'), 'upload-1')
   assert.equal(data.get('imageName'), metadata.imageName)
   assert.equal(data.get('captureDate'), metadata.captureDate)
-  assert.equal(data.getAll('boundaryFiles').length, 3)
+  assert.equal(data.has('boundaryFiles'), false)
   assert.deepEqual(progress.at(-1), {
     phase: 'saving',
     percentage: 100,
@@ -165,7 +156,7 @@ test('editImage omits optional files when metadata alone changes', async () => {
   assert.equal(await workflow.editImage(8, metadata), record)
   assert.equal(calls.update[0].imageId, 8)
   assert.equal(calls.update[0].data.has('uploadId'), false)
-  assert.equal(calls.update[0].data.getAll('boundaryFiles').length, 0)
+  assert.equal(calls.update[0].data.has('boundaryFiles'), false)
 })
 
 test('createImage stops after two chunk retries', async () => {
@@ -190,7 +181,6 @@ test('createImage stops after two chunk retries', async () => {
   await assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('failed.tif', 1),
-    boundaryFiles: boundaryFiles(),
   }), /chunk failed/)
   assert.equal(attempts, 3)
 })
@@ -212,7 +202,6 @@ test('会话切换取消分片时不重试、不再提交后续分片和合并',
   const upload = assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('outgoing.tif', 4),
-    boundaryFiles: boundaryFiles(),
   }), { code: 'ERR_CANCELED' })
   await started.promise
   pending.reject(new CanceledError())
@@ -237,7 +226,7 @@ test('计算指纹时销毁旧页面，完成读文件后也不会发起上传',
   }
 
   const upload = assert.rejects(workflow.createImage({
-    ...metadata, imageFile: file, boundaryFiles: boundaryFiles(),
+    ...metadata, imageFile: file,
   }, undefined, controller.signal), { name: 'AbortError' })
   await hashRead.promise
   controller.abort()
@@ -267,7 +256,6 @@ test('createImage stops all workers before reporting a chunk failure', async () 
   await assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('failed.tif', 6),
-    boundaryFiles: boundaryFiles(),
   }), /chunk failed/)
   await new Promise(resolve => setTimeout(resolve, 30))
 
@@ -312,13 +300,12 @@ test('createImage slices full chunks and the final remainder exactly', async () 
   await workflow.createImage({
     ...metadata,
     imageFile: file,
-    boundaryFiles: boundaryFiles(),
   })
 
   assert.deepEqual(chunkSizes, [CHUNK_SIZE, CHUNK_SIZE, 7])
 })
 
-test('editImage uploads a replacement image and optional boundaries', async () => {
+test('替换影像只提交 TIFF 的上传编号和元数据', async () => {
   resetCalls()
   globalThis.__imageWorkflowApi = {
     async begin(input) {
@@ -340,9 +327,9 @@ test('editImage uploads a replacement image and optional boundaries', async () =
   await workflow.editImage(9, {
     ...metadata,
     imageFile: largeFile('replacement.tif', 1),
-    boundaryFiles: boundaryFiles(),
   })
 
   assert.equal(calls.update[0].data.get('uploadId'), 'upload-2')
-  assert.equal(calls.update[0].data.getAll('boundaryFiles').length, 3)
+  assert.equal(calls.update[0].data.get('imageName'), metadata.imageName)
+  assert.equal(calls.update[0].data.has('boundaryFiles'), false)
 })

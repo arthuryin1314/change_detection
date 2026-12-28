@@ -42,9 +42,6 @@ const beforeImage = {
   bbox: [100, 30, 102, 31],
   layer_name: 'before',
   wms_url: 'http://localhost/geoserver/wms',
-  shp_path: null,
-  dbf_path: null,
-  prj_path: null,
   upload_time: null,
 }
 const afterImage = { ...beforeImage, id: 2, image_name: '变化后影像', layer_name: 'after' }

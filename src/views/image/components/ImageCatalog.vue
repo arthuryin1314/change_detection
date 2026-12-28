@@ -243,15 +243,6 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
         <el-table-column
-          prop="shp_path"
-          label="边界文件"
-          align="center"
-        >
-          <template #default="{ row }">
-            {{ getFileNameFromPath(row.shp_path) }}
-          </template>
-        </el-table-column>
-        <el-table-column
           label="操作"
           align="center"
         >

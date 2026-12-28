@@ -12,9 +12,6 @@ export interface ImageRecord {
   bbox: number[] | null
   layer_name: string | null
   wms_url: string | null
-  shp_path: string | null
-  dbf_path: string | null
-  prj_path: string | null
   upload_time: string | null
 }
 
@@ -43,12 +40,10 @@ export interface ImageMetadata {
 
 export interface CreateImageInput extends ImageMetadata {
   imageFile: File
-  boundaryFiles: [File, File, File]
 }
 
 export interface EditImageInput extends ImageMetadata {
   imageFile?: File
-  boundaryFiles?: [File, File, File]
 }
 
 export interface ImageUploadProgress {

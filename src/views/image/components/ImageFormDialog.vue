@@ -4,7 +4,6 @@ import { ElMessage } from 'element-plus'
 import type {
   FormInstance,
   UploadFile,
-  UploadRawFile,
   UploadUserFile,
 } from 'element-plus'
 import { getImageDetails, queryImages } from '@/api/image/catalog'
@@ -36,15 +35,13 @@ const visible = computed({
 })
 const dialogTitle = computed(() => props.image ? '编辑影像' : '上传影像')
 const formLabelWidth = '88px'
-const requiredBoundaryTypes = ['shp', 'prj', 'dbf']
 const imageFileTypes = ['tif', 'tiff']
 const imgForm = ref<FormInstance | null>(null)
-const boundaryFileList = ref<UploadUserFile[]>([])
 const imageFileList = ref<UploadUserFile[]>([])
 const isPreparing = ref(false)
 const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
-type ImageFormField = keyof ImageMetadata | 'imageFile' | 'boundaryFiles'
+type ImageFormField = keyof ImageMetadata | 'imageFile'
 const formError = ref<{ field?: ImageFormField; message: string } | null>(null)
 const verification = ref<null | { status: 'pending' | 'loading' } | { status: 'error'; message: string }
   | { status: 'ready'; items: ImageRecord[]; total: number; page: number }>(null)
@@ -53,7 +50,7 @@ let hadUncertainSave = false
 const formFields: Readonly<Record<string, ImageFormField>> = {
   imageName: 'imageName', resolution: 'resolution', captureDate: 'captureDate',
   satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode',
-  boundaryFiles: 'boundaryFiles', imageFile: 'imageFile', uploadId: 'imageFile', fileName: 'imageFile',
+  imageFile: 'imageFile', uploadId: 'imageFile', fileName: 'imageFile',
   fileSize: 'imageFile', chunkSize: 'imageFile', totalChunks: 'imageFile',
   fileHash: 'imageFile', chunk: 'imageFile',
 }
@@ -104,19 +101,6 @@ function getFileExt(fileName = ''): string {
   return fileName.split('.').pop()?.toLowerCase() || ''
 }
 
-function createUploadedFileItem(
-  path: string | null | undefined,
-  uidOffset: number,
-): UploadUserFile | null {
-  if (!path) return null
-  return {
-    name: getFileNameFromPath(path),
-    url: path,
-    status: 'success',
-    uid: Date.now() + uidOffset,
-  }
-}
-
 function fillForm(image: Partial<ImageRecord>): void {
   form.value = {
     imageName: image.image_name || '',
@@ -126,11 +110,12 @@ function fillForm(image: Partial<ImageRecord>): void {
     imageType: image.image_type || '',
     regionCode: image.region_code || '',
   }
-  const tifItem = createUploadedFileItem(image.img_path, 0)
-  imageFileList.value = tifItem ? [tifItem] : []
-  boundaryFileList.value = [image.shp_path, image.dbf_path, image.prj_path]
-    .map((path, index) => createUploadedFileItem(path, index + 10))
-    .filter((file): file is UploadUserFile => file !== null)
+  imageFileList.value = image.img_path ? [{
+    name: getFileNameFromPath(image.img_path),
+    url: image.img_path,
+    status: 'success',
+    uid: Date.now(),
+  }] : []
 }
 
 function resetForm(): void {
@@ -139,7 +124,6 @@ function resetForm(): void {
   isSubmitting.value = false
   imgForm.value?.resetFields()
   form.value = emptyMetadata()
-  boundaryFileList.value = []
   imageFileList.value = []
   progress.value = null
   formError.value = null
@@ -179,45 +163,15 @@ function removeFile(file: UploadFile): void {
   ElMessage.info(`已移除 ${file.name}`)
 }
 
-function removeSelectedFile(list: typeof imageFileList, file: UploadFile): void {
-  list.value = list.value.filter(item => item.uid !== file.uid)
-}
-
 function handleImageFileChange(file: UploadFile): void {
   if (!imageFileTypes.includes(getFileExt(file.name))) {
-    removeSelectedFile(imageFileList, file)
+    imageFileList.value = imageFileList.value.filter(item => item.uid !== file.uid)
     ElMessage.warning('遥感影像仅支持 .tif 或 .tiff 文件')
   }
 }
 
-function handleBoundaryFileChange(file: UploadFile): void {
-  const extension = getFileExt(file.name)
-  if (!requiredBoundaryTypes.includes(extension)) {
-    removeSelectedFile(boundaryFileList, file)
-    ElMessage.warning('仅支持上传 .shp、.prj、.dbf 文件')
-    return
-  }
-  const duplicateCount = boundaryFileList.value
-    .filter(item => getFileExt(item.name) === extension)
-    .length
-  if (duplicateCount > 1) {
-    removeSelectedFile(boundaryFileList, file)
-    ElMessage.warning(`已经选过一个 .${extension} 文件。要换文件，请先移除原来的。`)
-  }
-}
-
-function handleBoundaryExceed(): void {
-  ElMessage.warning('最多选择 3 个边界文件。要换文件，请先移除原来的。')
-}
-
 function handleImageExceed(): void {
   ElMessage.warning('只能选择 1 个遥感影像文件。要换文件，请先移除原来的。')
-}
-
-function collectBoundaryFiles(): File[] {
-  return boundaryFileList.value
-    .map(file => file.raw)
-    .filter((file): file is UploadRawFile => Boolean(file))
 }
 
 function showFieldError(field: ImageFormField, message: string): false {
@@ -236,11 +190,6 @@ function validateForm(): boolean {
   if (!form.value.captureDate) return showFieldError('captureDate', '请选择拍摄日期。')
   if (imageFileList.value.length !== 1) {
     return showFieldError('imageFile', '请选择一个 .tif 或 .tiff 影像文件。')
-  }
-  const uploadedTypes = boundaryFileList.value.map(file => getFileExt(file.name))
-  const missing = requiredBoundaryTypes.filter(type => !uploadedTypes.includes(type))
-  if (missing.length > 0) {
-    return showFieldError('boundaryFiles', `缺少 ${missing.map(type => `.${type}`).join('、')}，请选择对应的边界文件。`)
   }
   return true
 }
@@ -282,22 +231,14 @@ async function submit(): Promise<void> {
   const sequence = formLoadSequence
   const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
   const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
-  const boundaryFiles = collectBoundaryFiles()
   const imageFile = imageFileList.value[0]?.raw
   isSubmitting.value = true
   progress.value = null
   try {
     if (props.image) {
-      if (boundaryFiles.length > 0 && boundaryFiles.length !== 3) {
-        showFieldError('boundaryFiles', '替换边界文件时，请重新选择完整的 .shp、.prj、.dbf 文件。')
-        return
-      }
       const input: EditImageInput = {
         ...form.value,
         ...(imageFile ? { imageFile } : {}),
-        ...(boundaryFiles.length === 3
-          ? { boundaryFiles: boundaryFiles as [File, File, File] }
-          : {}),
       }
       await editImage(props.image.id, input, onProgress, signal)
       if (!isCurrent()) return
@@ -310,7 +251,6 @@ async function submit(): Promise<void> {
       const input: CreateImageInput = {
         ...form.value,
         imageFile,
-        boundaryFiles: boundaryFiles as [File, File, File],
       }
       await createImage(input, onProgress, signal)
       if (!isCurrent()) return
@@ -482,35 +422,7 @@ watch(
           </el-button>
         </el-upload>
         <div style="font-size: 12px; color: #909399; margin-top: 6px;">
-          请上传 1 个遥感影像文件：.tif 或 .tiff
-        </div>
-      </el-form-item>
-      <el-form-item
-        label="边界文件"
-        :label-width="formLabelWidth"
-        class="upload-item"
-        prop="boundaryFiles"
-        :error="errorFor('boundaryFiles')"
-      >
-        <el-upload
-          v-model:file-list="boundaryFileList"
-          class="upload-demo"
-          action="#"
-          :auto-upload="false"
-          multiple
-          accept=".shp,.prj,.dbf"
-          :on-change="handleBoundaryFileChange"
-          :on-preview="file => console.log('预览文件:', file.name)"
-          :on-remove="removeFile"
-          :limit="3"
-          :on-exceed="handleBoundaryExceed"
-        >
-          <el-button type="primary">
-            点击上传文件
-          </el-button>
-        </el-upload>
-        <div style="font-size: 12px; color: #909399; margin-top: 6px;">
-          请上传 3 个文件：.shp、.prj、.dbf（每种 1 个）
+          请上传 1 个带坐标系和地理范围的 .tif 或 .tiff 影像文件
         </div>
       </el-form-item>
       <el-form-item
@@ -566,9 +478,6 @@ watch(
             </div>
             <div>
               影像类型 {{ record.image_type || '未填写' }} · 区域代码 {{ record.region_code || '未填写' }}
-            </div>
-            <div>
-              系统保存的边界文件 {{ [record.shp_path, record.prj_path, record.dbf_path].map(getFileNameFromPath).filter(Boolean).join('、') }}
             </div>
           </template>
         </li>

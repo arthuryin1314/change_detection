@@ -30,9 +30,6 @@ const image = {
   bbox: [100, 30, 102, 31],
   layer_name: 'river',
   wms_url: 'http://localhost/geoserver/wms',
-  shp_path: null,
-  dbf_path: null,
-  prj_path: null,
   upload_time: null,
 }
 

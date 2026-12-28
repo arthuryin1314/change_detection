@@ -168,10 +168,6 @@ function buildFormData(metadata: ImageMetadata): FormData {
   return data
 }
 
-function appendBoundaryFiles(data: FormData, files: [File, File, File]): void {
-  files.forEach(file => data.append('boundaryFiles', file))
-}
-
 function saveImage(
   write: (taskId: string) => Promise<ImageRecord>,
   totalChunks: number,
@@ -195,7 +191,6 @@ export async function createImage(
   const session = await uploadFile(input.imageFile, onProgress, signal)
   const data = buildFormData(input)
   data.append('uploadId', session.uploadId)
-  appendBoundaryFiles(data, input.boundaryFiles)
   return saveImage(taskId => createImageRequest(data, signal, taskId), session.totalChunks, onProgress, signal)
 }
 
@@ -209,7 +204,6 @@ export async function editImage(
     ? await uploadFile(input.imageFile, onProgress, signal)
     : undefined
   const data = buildFormData(input)
-  if (input.boundaryFiles) appendBoundaryFiles(data, input.boundaryFiles)
   if (session === undefined) {
     reportProgress(onProgress, 'saving', 0, 0)
     signal?.throwIfAborted()

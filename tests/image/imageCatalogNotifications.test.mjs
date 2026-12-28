@@ -58,7 +58,7 @@ function descendants(node, tag) {
 
 const imageFormRecord = {
   id: 7, image_name: '原始影像', resolution: 5, capture_date: '2026-01-01',
-  img_path: 'sample.tif', shp_path: 'sample.shp', prj_path: 'sample.prj', dbf_path: 'sample.dbf',
+  img_path: 'sample.tif', bbox: [120.82, 31.97, 120.83, 31.98],
 }
 
 function mountImageForm(image = imageFormRecord) {
@@ -146,7 +146,7 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
   }
 })
 
-test('只编辑影像资料时仍显示保存反馈，无需查询重任务', async t => {
+test('无边界附件的影像可以只编辑资料，保存无需查询重任务', async t => {
   const saved = Promise.withResolvers()
   const requests = []
   respond = async config => {
@@ -158,6 +158,9 @@ test('只编辑影像资料时仍显示保存反馈，无需查询重任务', as
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
     await settle()
+    const uploads = descendants(root, 'ElUpload')
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0]['file-list'][0].name, 'sample.tif')
     const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
     const submission = confirm.onClick()
     await settle()
@@ -174,7 +177,7 @@ test('只编辑影像资料时仍显示保存反馈，无需查询重任务', as
   }
 })
 
-test('新增影像按批查询分片的真实状态，进入保存后使用独立编号', async t => {
+test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async t => {
   const chunkRequests = []
   const statusRequests = []
   const chunks = Promise.withResolvers()
@@ -208,14 +211,12 @@ test('新增影像按批查询分片的真实状态，进入保存后使用独�
     name['onUpdate:modelValue']('新影像')
     resolution['onUpdate:modelValue']('5')
     descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
-    const [imageInput, boundaryInput] = descendants(root, 'ElUpload')
+    const uploads = descendants(root, 'ElUpload')
+    assert.equal(uploads.length, 1)
+    const [imageInput] = uploads
     imageInput['onUpdate:fileList']([{
       name: 'large.tif', raw: new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.tif'),
     }])
-    boundaryInput['onUpdate:fileList'](['shp', 'prj', 'dbf'].map(extension => {
-      const name = `boundary.${extension}`
-      return { name, raw: new File(['boundary'], name) }
-    }))
     await settle()
     const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
     const submission = confirm.onClick()
@@ -232,6 +233,8 @@ test('新增影像按批查询分片的真实状态，进入保存后使用独�
     assert.deepEqual(statusRequests.map(request => request.url), Array(3).fill(`/heavy-tasks/${taskId}`))
     chunks.resolve()
     const save = await writeSent.promise
+    assert.equal(save.data.get('uploadId'), 'upload-1')
+    assert.equal(save.data.has('boundaryFiles'), false)
     const saveTaskId = save.headers.get('X-Heavy-Task-Id')
     assert.match(saveTaskId, /^[\da-f-]{36}$/u)
     assert.notEqual(saveTaskId, taskId)
@@ -252,20 +255,24 @@ test('新增影像按批查询分片的真实状态，进入保存后使用独�
   }
 })
 
-test('影像保存回执不明或正忙时先查影像库，影像文件错误定位到原字段', async () => {
+test('影像保存结果不明时先查影像库，TIFF 缺坐标系时在原字段提示', async () => {
+  const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF 上传'
   const failures = [
     { data: { accepted: true }, status: 200 },
     'network',
     { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: false } }, status: 200 },
     { data: { code: 409, message: '影像正在处理中', data: { error_code: 'RESOURCE_BUSY', auto_retry: true } }, status: 200 },
     { data: { code: 409, message: '这次上传已用于其他操作。请先核对影像列表。', data: { actions: ['check_upload'] } }, status: 200 },
-    { data: { code: 422, message: '请选择有效的影像文件', data: { error_code: 'INVALID_FIELD', field: 'imageFile' } }, status: 200 },
+    { data: { code: 422, message: missingCrsMessage, data: { error_code: 'INVALID_FIELD', field: 'imageFile' } }, status: 200 },
   ]
   let saves = 0
   const requests = []
   respond = async config => {
     requests.push(config.method)
     if (config.method === 'get') return reply(config, imageFormRecord)
+    if (config.url === '/images/uploads') {
+      return reply(config, { uploadId: 'no-crs-upload', uploadedChunks: [0], totalChunks: 1 })
+    }
     const failure = failures[saves++]
     if (failure === 'network') throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
     return { config, ...failure }
@@ -289,14 +296,19 @@ test('影像保存回执不明或正忙时先查影像库，影像文件错误�
       await button('查看影像列表').onClick()
       await settle()
       assert.equal(requests.at(-1), 'get')
+      assert.match(descendants(root, 'li')[0].children[0].text, /sample\.tif/u)
       assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
       assert.equal(descendants(root, 'p').some(node => node.role === 'alert'), false)
       await button('确认未保存，返回表单').onClick()
       await settle()
     }
+    const file = new File(['image'], 'no-crs.tif')
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
     await button('确认').onClick()
     await settle()
-    assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, '请选择有效的影像文件')
+    assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, missingCrsMessage)
+    assert.equal(descendants(root, 'ElUpload')[0]['file-list'][0].raw, file)
     assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
     assert.equal(saves, 6)
   } finally { app.unmount() }
@@ -387,16 +399,21 @@ test('成功增删改使活跃列表取新数据，缓存列表激活后保留�
   }
 })
 
-test('数据管理影像变更后按当前关键词和页码重查', async () => {
+test('数据管理显示 TIFF 影像，编辑后按当前关键词和页码重查', async () => {
   const queries = []
   respond = async config => {
     if (config.method === 'put') return reply(config, { id: 7 })
     if (config.params.pageSize === 10) queries.push(config.params)
-    return reply(config, page(config.params, []))
+    return reply(config, page(config.params, [imageFormRecord]))
   }
   const { app, root } = mount({ management: true })
   try {
     await settle()
+    const catalog = descendants(root, 'ElTable').at(-1)
+    assert.deepEqual(catalog.data, [imageFormRecord])
+    const columns = descendants(catalog, 'ElTableColumn')
+    assert.ok(columns.some(column => column.label === '影像文件'))
+    assert.ok(columns.every(column => column.label !== '边界文件'))
     descendants(root, 'ElInput')[0].onInput('湿地')
     await new Promise(resolve => setTimeout(resolve, 420))
     descendants(root, 'ElPagination').at(-1).onCurrentChange(2)
