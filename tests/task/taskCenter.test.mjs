@@ -1,6 +1,7 @@
 /* eslint vue/one-component-per-file: "off" -- Element Plus adapters for the in-memory renderer. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -8,7 +9,7 @@ import { setImmediate, setTimeout as delay } from 'node:timers/promises'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
-const http = { get: null }
+const http = { get: null, post: null }
 globalThis.__taskCenterHttp = http
 const server = await createTestServer({
   plugins: [{
@@ -250,4 +251,321 @@ test('连续查询错误后拉长请求间隔，服务可用时自动显示真�
     app.unmount()
     t.mock.timers.reset()
   }
+})
+
+function mountTaskView(component, props, pinia, router) {
+  const root = { children: [] }
+  const app = renderer.createApp(component, props).use(pinia)
+  if (router) app.use(router)
+  for (const name of ['ElButton', 'ElDialog', 'ElPagination', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const text = (node = root) => nodes(node).map(child => child.text ?? '').join('')
+  const button = (label, position = 0) => nodes(root).filter(node =>
+    ['button', 'ElButton'].includes(node.tag) && text(node).trim() === label,
+  )[position]
+  app.mount(root)
+  return { app, button, text, find: tag => nodes(root).find(node => node.tag === tag) }
+}
+
+test('从任务列表核对原图和独立成果，确认仅移除选中的失败记录', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const failed = { ...row(1, 'FAILED', 'FAILED'), title: '旧失败任务' }
+  const other = { ...failed, id: 35, title: '同图的新失败任务' }
+  const active = { ...row(1, 'QUEUED', 'QUEUED'), id: 36, title: '排队任务' }
+  let tasks = [failed, other, active]
+  let listQueries = 0
+  http.get = async url => {
+    assert.equal(url, '/tasks')
+    listQueries += 1
+    return { items: tasks, total: tasks.length, active_count: 1 }
+  }
+  const posts = []
+  http.post = async (url, body) => {
+    posts.push([url, body])
+    if (url === '/tasks/34/removal-preview') return {
+      confirmation_token: 'test-preview',
+      images: [{ id: 6, name: '南通 2023.tif' }],
+      retained_results: [{ id: 'existing-result', name: '一期分类成果' }],
+    }
+    assert.equal(url, '/tasks/34/remove')
+    assert.deepEqual(body, { confirmation_token: 'test-preview' })
+    tasks = [other, active]
+    return null
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  assert.ok(button('移除失败记录', 1))
+  assert.equal(button('移除失败记录', 2), undefined)
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.deepEqual(posts.map(([url]) => url), ['/tasks/34/removal-preview'])
+  assert.match(text(), /南通 2023\.tif/)
+  assert.match(text(), /一期分类成果/)
+  assert.match(text(), /任务编号 34.*地物分类对比/)
+  assert.match(text(), /不会删除原图/)
+  assert.match(text(), /无法重试/)
+  await button('确认移除').onClick()
+  await setImmediate()
+  assert.doesNotMatch(text(), /旧失败任务/)
+  assert.match(text(), /同图的新失败任务.*排队任务/)
+  assert.ok(listQueries > 1)
+})
+
+test('缺原版本的旧失败详情可以预览，取消后仍可查看该失败记录', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  await router.push('/')
+  http.get = async () => ({
+    ...row(1, 'FAILED', 'FAILED'), attempts: [], legacy_unverified: true,
+    retry_unavailable_reason: '原模型版本不可用，无法重试。',
+  })
+  const posts = []
+  http.post = async url => {
+    posts.push(url)
+    return { confirmation_token: 'legacy-preview', images: [], retained_results: [] }
+  }
+  const { app, button, text } = mountTaskView(TaskDetail, { id: 34, message: null, allowRemoval: true }, pinia, router)
+  t.after(() => app.unmount())
+  await setImmediate()
+  assert.match(text(), /原模型版本不可用/)
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.doesNotMatch(text(), /成果将保留/)
+  assert.match(text(), /没有需要解除的原图引用/)
+  await button('取消').onClick()
+  await nextTick()
+  assert.deepEqual(posts, ['/tasks/34/removal-preview'])
+  assert.match(text(), /原模型版本不可用/)
+  assert.ok(button('移除失败记录'))
+  assert.equal(button('确认移除'), undefined)
+})
+
+test('确认收到预览失效反馈后，需要重新预览和确认', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let tasks = [{ ...row(1, 'FAILED', 'FAILED'), title: '待移除的失败任务' }]
+  http.get = async () => ({ items: tasks, total: tasks.length, active_count: 0 })
+  let previews = 0
+  const confirmed = []
+  http.post = async (url, body) => {
+    if (url === '/tasks/34/removal-preview') return {
+      confirmation_token: `preview-${++previews}`,
+      images: [{ id: previews, name: `原图 ${previews}` }],
+      retained_results: [],
+    }
+    assert.equal(url, '/tasks/34/remove')
+    confirmed.push(body.confirmation_token)
+    if (body.confirmation_token === 'preview-1') throw new AxiosError('conflict', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      data: { code: 409, message: '任务移除预览已失效，请重新预览', data: { error_code: 'TASK_REMOVAL_PREVIEW_EXPIRED' } },
+    })
+    tasks = []
+    return null
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.match(text(), /原图 1/)
+  await button('确认移除').onClick()
+  await nextTick()
+  assert.match(text(), /预览已失效，请重新预览后再确认/)
+  assert.equal(button('确认移除'), undefined)
+  assert.ok(button('移除失败记录'))
+  await button('重新预览').onClick()
+  await nextTick()
+  assert.match(text(), /原图 2/)
+  assert.deepEqual(confirmed, ['preview-1'])
+  await button('确认移除').onClick()
+  await setImmediate()
+  assert.deepEqual(confirmed, ['preview-1', 'preview-2'])
+  assert.doesNotMatch(text(), /待移除的失败任务/)
+})
+
+test('代理返回 404 时可以重新预览，业务确认任务不可见后才将其移出列表', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let tasks = [row(1, 'FAILED', 'FAILED')]
+  http.get = async () => ({ items: tasks, total: tasks.length, active_count: 0 })
+  let previews = 0
+  http.post = async url => {
+    assert.equal(url, '/tasks/34/removal-preview')
+    if (++previews === 1) throw new AxiosError('not found', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 404, data: '<html>Not Found</html>',
+    })
+    tasks = []
+    throw new AxiosError('not found', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 404,
+      data: { code: 404, message: '找不到这条任务，请返回个人任务页核对', data: { error_code: 'TASK_NOT_FOUND' } },
+    })
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.match(text(), /暂时查不到结果/)
+  assert.ok(button('移除失败记录'))
+  assert.equal(button('确认移除'), undefined)
+  await button('重新预览').onClick()
+  await setImmediate()
+  assert.match(text(), /这条任务已不可查看/)
+  assert.equal(button('重新预览'), undefined)
+  assert.equal(button('移除失败记录'), undefined)
+})
+
+test('单期识别仍在处理时显示等待提示，稍后重新预览才能确认移除', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let tasks = [{ ...row(1, 'FAILED', 'FAILED'), title: '仍有关联识别的失败对比' }]
+  http.get = async () => ({ items: tasks, total: tasks.length, active_count: 0 })
+  const waiting = '这条任务的单期识别仍在处理，请稍后重新预览。'
+  const pending = new AxiosError('conflict', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status: 409, data: { code: 409, message: waiting, data: { error_code: 'TASK_REMOVAL_PENDING' } },
+  })
+  let previews = 0
+  const confirmations = []
+  http.post = async (url, body) => {
+    if (url === '/tasks/34/removal-preview') {
+      if (++previews === 1) throw pending
+      return { confirmation_token: `preview-${previews}`, images: [], retained_results: [] }
+    }
+    assert.equal(url, '/tasks/34/remove')
+    confirmations.push(body.confirmation_token)
+    if (body.confirmation_token === 'preview-2') throw pending
+    tasks = []
+    return null
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.ok(text().includes(waiting))
+  assert.equal(button('确认移除'), undefined)
+  assert.deepEqual(confirmations, [])
+  await button('重新预览').onClick()
+  await button('确认移除').onClick()
+  await nextTick()
+  assert.ok(text().includes(waiting))
+  assert.ok(button('移除失败记录'))
+  assert.equal(button('确认移除'), undefined)
+  await button('重新预览').onClick()
+  assert.deepEqual(confirmations, ['preview-2'])
+  await button('确认移除').onClick()
+  await setImmediate()
+  assert.deepEqual(confirmations, ['preview-2', 'preview-3'])
+  assert.doesNotMatch(text(), /仍有关联识别的失败对比/)
+})
+
+test('移除最后一页的唯一任务后回到前一页，迟到的轮询结果不会恢复已移除记录', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const firstPage = Array.from({ length: 20 }, (_, index) => ({
+    ...row(1, 'SUCCEEDED', 'SUCCEEDED'), id: index + 1, title: `已完成任务 ${index + 1}`,
+  }))
+  const lastPage = { ...row(1, 'FAILED', 'FAILED'), title: '最后一页的失败任务' }
+  const pageQueries = []
+  let removed = false
+  let respondToOldPoll
+  http.get = async (url, { params }) => {
+    assert.equal(url, '/tasks')
+    pageQueries.push(params.page)
+    const previousLastPage = { items: [lastPage], total: 21, active_count: 0 }
+    if (params.page === 1) return { items: firstPage, total: removed ? 20 : 21, active_count: 0 }
+    if (removed) return { items: [], total: 20, active_count: 0 }
+    if (pageQueries.length === 2) return previousLastPage
+    return new Promise(resolve => { respondToOldPoll = () => resolve(previousLastPage) })
+  }
+  http.post = async url => {
+    if (url === '/tasks/34/removal-preview') return {
+      confirmation_token: 'last-page', images: [], retained_results: [],
+    }
+    assert.equal(url, '/tasks/34/remove')
+    removed = true
+    return null
+  }
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'] })
+  const { app, button, text, find } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => { app.unmount(); t.mock.timers.reset() })
+  await setImmediate()
+  find('ElPagination')['onUpdate:currentPage'](2)
+  await setImmediate()
+  assert.match(text(), /最后一页的失败任务/)
+  t.mock.timers.tick(7500)
+  await setImmediate()
+  assert.equal(typeof respondToOldPoll, 'function')
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  await button('确认移除').onClick()
+  await setImmediate()
+  assert.match(text(), /已完成任务 1/)
+  assert.doesNotMatch(text(), /最后一页的失败任务/)
+  respondToOldPoll()
+  await setImmediate()
+  assert.doesNotMatch(text(), /最后一页的失败任务/)
+  assert.equal(pageQueries.at(-1), 1)
+})
+
+test('切换账号隔离迟到的移除预览', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  http.get = async () => ({
+    items: [{ ...row(1, 'FAILED', 'FAILED'), id: users.token === 'one' ? 34 : 35 }], total: 1, active_count: 0,
+  })
+  let respondToPreviousAccount
+  http.post = async url => {
+    if (url === '/tasks/34/removal-preview') return new Promise(resolve => {
+      respondToPreviousAccount = () => resolve({
+        confirmation_token: 'old', images: [{ id: 6, name: '前一账号原图' }], retained_results: [],
+      })
+    })
+    assert.equal(url, '/tasks/35/removal-preview')
+    return { confirmation_token: 'current', images: [{ id: 7, name: '当前账号原图' }], retained_results: [] }
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  assert.match(text(), /正在核对.*原图/)
+  users.startSession({ token: 'two', userInfo: { id: 4, username: '乙', is_admin: false } }, users.sessionVersion)
+  await setImmediate()
+  assert.doesNotMatch(text(), /正在核对.*原图/)
+  await button('移除失败记录').onClick()
+  await setImmediate()
+  respondToPreviousAccount()
+  await nextTick()
+  assert.match(text(), /当前账号原图/)
+  assert.doesNotMatch(text(), /前一账号原图/)
+  assert.ok(button('确认移除'))
 })

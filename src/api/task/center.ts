@@ -4,7 +4,7 @@ import { isRecord } from '@/utils/http/apiError'
 import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
 import {
   attemptStatuses, taskKinds, taskStatuses,
-  type PersonalTask, type TaskAttempt, type TaskDetail, type TaskPage, type TaskPageQuery,
+  type PersonalTask, type TaskAttempt, type TaskDetail, type TaskPage, type TaskPageQuery, type TaskRemovalPreview,
 } from '@/types/task/center'
 
 const path = '/tasks'
@@ -80,4 +80,22 @@ export async function getTaskDetail(taskId: number, signal?: AbortSignal): Promi
     throw invalidTaskResponse()
   }
   return { ...data, attempts }
+}
+
+export async function previewTaskRemoval(taskId: number, signal: AbortSignal): Promise<TaskRemovalPreview> {
+  const data: unknown = await request.post(`${path}/${taskId}/removal-preview`, undefined, { ...options, readOnly: true, signal })
+  if (!isRecord(data)) throw invalidTaskResponse()
+  const { confirmation_token, images, retained_results } = data
+  if (typeof confirmation_token !== 'string' || confirmation_token.length === 0
+    || !Array.isArray(images) || !images.every(image => isRecord(image) && id(image.id) && typeof image.name === 'string')
+    || !Array.isArray(retained_results)
+    || !retained_results.every(result => isRecord(result) && typeof result.id === 'string' && typeof result.name === 'string')) {
+    throw invalidTaskResponse()
+  }
+  return { confirmation_token, images, retained_results }
+}
+
+export async function confirmTaskRemoval(taskId: number, confirmationToken: string): Promise<void> {
+  const result: unknown = await request.post(`${path}/${taskId}/remove`, { confirmation_token: confirmationToken }, options)
+  if (result !== null) throw invalidTaskResponse()
 }

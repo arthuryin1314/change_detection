@@ -159,8 +159,9 @@ function showAll(section = tab.value) {
     <TaskDetailDialog
       v-if="detailId !== null"
       :id="detailId"
-      :key="detailId"
+      :key="`${users.sessionVersion}:${detailId}`"
       :message="messageTaskId !== null ? notifications.opened?.item ?? null : null"
+      :allow-removal="route.name === 'TaskCenter'"
       @close="closeDetail"
       @navigate="leaveForTask"
     />

@@ -3,13 +3,15 @@ import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskRoutes } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore, type TaskInspection } from '@/stores/taskCenter'
 import type { NotificationItem } from '@/types/notification/messages'
+import type { PersonalTask } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
 import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskStatusLabels, taskTime } from '@/utils/task/display'
 
-const { id, message } = defineProps<{ id: number; message: NotificationItem | null }>()
+const { id, message, allowRemoval = false } = defineProps<{ id: number; message: NotificationItem | null; allowRemoval?: boolean }>()
 const emit = defineEmits<{ close: []; navigate: [] }>()
 const router = useRouter()
 const center = useTaskCenterStore()
@@ -19,7 +21,9 @@ const error = shallowRef<string | null>(null)
 const navigating = shallowRef(false)
 const navigationError = shallowRef(false)
 const removed = shallowRef(false)
-const task = computed(() => inspection.value === null || removed.value ? undefined : center.task(id))
+const removalTarget = shallowRef<PersonalTask | null>(null)
+const unavailable = computed(() => removed.value || center.unavailableTaskIds.has(id))
+const task = computed(() => inspection.value === null || unavailable.value ? undefined : center.task(id))
 const retryUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
@@ -44,10 +48,10 @@ const { refresh, manualQuerying } = useTaskPolling(() => id, async (taskId, sign
     const failure = getRequestError(cause, '暂时查不到任务详情，请稍后再试')
     if (failure.kind === 'cancelled') return true
     removed.value = failure.status === 404 || failure.status === 403
-    error.value = removed.value ? '对应任务已不可查看。' : failure.message
+    error.value = removed.value ? null : failure.message
     return removed.value
   }
-}, () => !removed.value, () => task.value === undefined || activeTask(task.value) || error.value !== null ? 1500 : 7500)
+}, () => !unavailable.value, () => task.value === undefined || activeTask(task.value) || error.value !== null ? 1500 : 7500)
 
 async function openOriginal() {
   const item = task.value
@@ -85,11 +89,11 @@ async function openOriginal() {
       </p>
     </section>
     <p
-      v-if="error !== null"
+      v-if="unavailable || error !== null"
       class="task-error"
       role="alert"
     >
-      {{ error }}<template v-if="task !== undefined">
+      {{ unavailable ? '对应任务已不可查看。' : error }}<template v-if="task !== undefined">
         ，以下为上次查到的进度。
       </template>
     </p>
@@ -192,11 +196,19 @@ async function openOriginal() {
         关闭
       </el-button>
       <el-button
-        v-if="!removed"
+        v-if="!unavailable"
         :loading="manualQuerying"
         @click="refresh"
       >
         立即查询
+      </el-button>
+      <el-button
+        v-if="allowRemoval && task?.status === 'FAILED'"
+        type="danger"
+        plain
+        @click="removalTarget = task"
+      >
+        移除失败记录
       </el-button>
       <el-button
         v-if="task?.target != null"
@@ -208,6 +220,12 @@ async function openOriginal() {
       </el-button>
     </template>
   </el-dialog>
+  <TaskRemovalDialog
+    v-if="removalTarget !== null"
+    :task="removalTarget"
+    @close="removalTarget = null"
+    @removed="emit('close')"
+  />
 </template>
 
 <style scoped>

@@ -75,6 +75,7 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     TaskDetailDialog: typeof import('./src/components/task/TaskDetailDialog.vue')['default']
     TaskPhaseSteps: typeof import('./src/components/result/TaskPhaseSteps.vue')['default']
+    TaskRemovalDialog: typeof import('./src/components/task/TaskRemovalDialog.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

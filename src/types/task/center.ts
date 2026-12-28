@@ -68,3 +68,9 @@ export interface TaskPage {
   total: number
   active_count: number
 }
+
+export interface TaskRemovalPreview {
+  confirmation_token: string
+  images: { id: number; name: string }[]
+  retained_results: { id: string; name: string }[]
+}

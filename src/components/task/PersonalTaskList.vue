@@ -2,6 +2,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { ArrowRight, Files, Picture } from '@element-plus/icons-vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
@@ -24,6 +25,7 @@ const limit = 20
 const ids = shallowRef<number[] | null>(null)
 const total = shallowRef(0)
 const error = shallowRef<string | null>(null)
+const removalTarget = shallowRef<PersonalTask | null>(null)
 const query = computed<TaskPageQuery>(() => ({
   page: page.value, limit, ...(kind.value ? { kind: kind.value } : {}),
   ...(compact ? { status: 'active' } : status.value ? { status: status.value } : {}),
@@ -49,7 +51,7 @@ watch([query, () => users.sessionVersion], () => {
 })
 
 const { refresh, manualQuerying } = useTaskPolling(
-  () => ({ filters: query.value, session: users.sessionVersion }),
+  () => ({ filters: query.value, session: users.sessionVersion, removed: center.unavailableTaskIds.size }),
   async ({ filters, session }, signal) => {
     if (!users.token) return true
     try {
@@ -213,6 +215,15 @@ function filterByKind(event: Event) {
           aria-hidden="true"
         />
       </button>
+      <button
+        v-if="!compact && task.status === 'FAILED'"
+        type="button"
+        class="task-remove"
+        :aria-label="`移除失败记录，任务编号 ${task.id}`"
+        @click="removalTarget = task"
+      >
+        移除失败记录
+      </button>
     </li>
   </ul>
   <el-pagination
@@ -222,6 +233,11 @@ function filterByKind(event: Event) {
     layout="prev, pager, next"
     :total="total"
     :page-size="limit"
+  />
+  <TaskRemovalDialog
+    v-if="removalTarget !== null"
+    :task="removalTarget"
+    @close="removalTarget = null"
   />
 </template>
 
@@ -282,6 +298,23 @@ function filterByKind(event: Event) {
 
 .task-row:hover {
   background: #f7faff;
+}
+
+.task-remove {
+  display: block;
+  margin: 0 5px 8px auto;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #a13a30;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.task-remove:hover {
+  background: #fff0ee;
 }
 
 .task-copy {

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { shallowReactive, shallowRef, watch } from 'vue'
-import { getTaskDetail, getTaskPage } from '@/api/task/center'
+import { confirmTaskRemoval, getTaskDetail, getTaskPage } from '@/api/task/center'
 import { useUsersStore } from '@/stores/users'
 import type { PersonalTask, TaskAttempt, TaskPageQuery } from '@/types/task/center'
 
@@ -18,6 +18,7 @@ export interface TaskInspection {
 export const useTaskCenterStore = defineStore('task-center', () => {
   const users = useUsersStore()
   const snapshots = shallowReactive(new Map<number, TaskSnapshot>())
+  const unavailableTaskIds = shallowReactive(new Set<number>())
   const activeCount = shallowRef(0)
   const drawerOpen = shallowRef(false)
   const selectedTaskId = shallowRef<number | null>(null)
@@ -26,6 +27,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
 
   watch(() => users.sessionVersion, () => {
     snapshots.clear()
+    unavailableTaskIds.clear()
     activeCount.value = 0
     drawerOpen.value = false
     selectedTaskId.value = null
@@ -36,6 +38,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
   }
 
   function remember(task: PersonalTask, request: number): void {
+    if (unavailableTaskIds.has(task.id)) return
     const current = snapshots.get(task.id)
     if (current === undefined || current.task.revision < task.revision
       || (current.task.revision === task.revision && current.request <= request)) {
@@ -67,5 +70,16 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     return { attempts, updatedAt: item.updated_at, retryUnavailableReason: item.retry_unavailable_reason }
   }
 
-  return { snapshots, activeCount, drawerOpen, selectedTaskId, task, loadPage, loadDetail }
+  function markTaskUnavailable(id: number): void {
+    unavailableTaskIds.add(id)
+    snapshots.delete(id)
+  }
+
+  async function removeFailedTask(id: number, confirmationToken: string): Promise<void> {
+    const session = users.sessionVersion
+    await confirmTaskRemoval(id, confirmationToken)
+    if (session === users.sessionVersion) markTaskUnavailable(id)
+  }
+
+  return { snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, task, loadPage, loadDetail, markTaskUnavailable, removeFailedTask }
 })
