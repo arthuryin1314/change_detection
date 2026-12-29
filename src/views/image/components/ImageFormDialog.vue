@@ -20,6 +20,7 @@ import {
   type ImageMetadata,
   type ImageUploadProgress,
 } from '../imageWorkflow'
+import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
 
 const props = defineProps<{
   modelValue: boolean
@@ -73,6 +74,20 @@ const dialogLifetime = new AbortController()
 const signal = dialogLifetime.signal
 watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' })
 onScopeDispose(() => dialogLifetime.abort())
+const prefill = useImageMetadataPrefill(form, separateResolution, signal)
+const { inspection } = prefill
+const selectedImageFile = computed(() => imageFileList.value[0]?.raw)
+const isReading = computed(() => inspection.value?.status === 'reading')
+const missingCrs = computed(() => inspection.value?.status === 'ready' && inspection.value.metadata.missingCrs)
+const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF，再选择文件。'
+const submitLabel = computed(() => props.image === null ? '确认上传' : selectedImageFile.value ? '确认替换原图' : '确认')
+const captureDateHelp = computed(() => {
+  if (inspection.value === null || inspection.value.status === 'reading') return ''
+  const captureDate = inspection.value.status === 'ready' ? inspection.value.metadata.captureDate : null
+  if (!captureDate) return '未从文件确认拍摄日期，请核对后填写。'
+  const label = captureDate.source.startsWith('ACQUISITION_') ? '影像采集日期' : '原始拍摄时间'
+  return `拍摄日期来自${label}标签（${captureDate.source}）。`
+})
 
 const uploadProgress = computed(() => progress.value?.percentage ?? 0)
 const saving = computed(() => progress.value?.phase === 'saving')
@@ -131,6 +146,7 @@ function fillForm(image: ImageRecord): void {
 
 function resetForm(): void {
   formLoadSequence += 1
+  prefill.reset()
   isPreparing.value = false
   isSubmitting.value = false
   imgForm.value?.resetFields()
@@ -176,16 +192,6 @@ function removeFile(file: UploadFile): void {
   ElMessage.info(`已移除 ${file.name}`)
 }
 
-function handleImageFileChange(file: UploadFile): void {
-  invalidImageFile.value = !/\.tiff?$/iu.test(file.name)
-  if (invalidImageFile.value) {
-    imageFileList.value = imageFileList.value.filter(item => item.uid !== file.uid)
-    showFieldError('imageFile', imageFileTypeError)
-  } else if (formError.value?.field === 'imageFile') {
-    formError.value = null
-  }
-}
-
 function handleImageExceed(): void {
   ElMessage.warning('只能选择 1 个遥感影像文件。要换文件，请先移除原来的。')
 }
@@ -197,10 +203,19 @@ function showFieldError(field: ImageFormField, message: string): false {
 }
 
 function errorFor(field: ImageFormField): string | undefined {
+  if (field === 'imageFile' && missingCrs.value) return missingCrsMessage
   return formError.value?.field === field ? formError.value.message : undefined
 }
 
+function updatePrefillField<Field extends 'imageName' | 'captureDate' | 'resolutionX' | 'resolutionY'>(
+  field: Field, value: ImageMetadata[Field],
+): void {
+  form.value[field] = value
+  prefill.markEdited(field)
+}
+
 function setSeparateResolution(value: CheckboxValueType): void {
+  prefill.markEdited('separateResolution')
   separateResolution.value = value === true
   if (separateResolution.value && !form.value.resolutionY) {
     form.value.resolutionY = form.value.resolutionX
@@ -208,6 +223,19 @@ function setSeparateResolution(value: CheckboxValueType): void {
   if (formError.value?.field === 'resolutionX' || formError.value?.field === 'resolutionY') {
     formError.value = null
   }
+}
+
+function resolutionHelp(axis: 'x' | 'y'): string {
+  const result = inspection.value
+  if (result === null || result.status === 'reading') return ''
+  const raw = result.status === 'ready' ? result.metadata.resolution : null
+  if (!raw) return '未从文件读到可靠的像素大小，请核对后填写。'
+  const source = `原图像素大小 ${raw[axis]} ${raw.unit}。`
+  if (!raw.metres) return `${source}请核对后填写米/像素。`
+  const suggestion = result.status === 'ready' ? result.suggestions?.[axis] : undefined
+  if (!suggestion) return `${source}四舍五入到 4 位小数后为 0，请填写有效值。`
+  if (Number(suggestion) !== raw[axis]) return `${source}建议值 ${suggestion} 米/像素。`
+  return source
 }
 
 function validateResolution(field: 'resolutionX' | 'resolutionY', label: string): boolean {
@@ -222,6 +250,7 @@ function validateResolution(field: 'resolutionX' | 'resolutionY', label: string)
 
 function validateForm(): boolean {
   if (invalidImageFile.value) return showFieldError('imageFile', imageFileTypeError)
+  if (missingCrs.value) return showFieldError('imageFile', missingCrsMessage)
   if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
   for (const [field, label, limit] of metadataLengthLimits) {
     // 后端先按提交原文检查长度，再去掉首尾空格。
@@ -269,13 +298,13 @@ function resumeAfterVerification(): void {
 }
 
 async function submit(): Promise<void> {
-  if (signal.aborted || isPreparing.value || isSubmitting.value || verification.value !== null) return
+  if (signal.aborted || isPreparing.value || isReading.value || isSubmitting.value || verification.value !== null) return
   formError.value = null
   if (!validateForm()) return
   const sequence = formLoadSequence
   const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
   const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
-  const imageFile = imageFileList.value[0]?.raw
+  const imageFile = selectedImageFile.value
   const metadata: ImageMetadata = {
     ...form.value,
     resolutionY: separateResolution.value ? form.value.resolutionY : form.value.resolutionX,
@@ -307,7 +336,7 @@ async function submit(): Promise<void> {
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return
-    const failure = getRequestError(error, '暂时无法保存影像，请稍后再点“确认”。', 'upload')
+    const failure = getRequestError(error, `暂时无法保存影像，请稍后再点“${submitLabel.value}”。`, 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
     const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
     if (field !== undefined) {
@@ -334,9 +363,9 @@ async function submit(): Promise<void> {
             : `${reason}暂时无法确认影像是否已保存。资料和选中的文件都还在，请先点“查看影像列表”核对，避免重复提交。`,
         }
       } else if (failure.kind === 'network') {
-        formError.value = { message: '网络中断，上传未完成。资料和选中的文件都还在。网络恢复后，点“确认”继续上传。' }
+        formError.value = { message: `网络中断，上传未完成。资料和选中的文件都还在。网络恢复后，点“${submitLabel.value}”继续上传。` }
       } else {
-        formError.value = { message: `${failure.message.replace(/[。！]$/, '')}。已保留资料和选中的文件。稍后可点“确认”继续上传。` }
+        formError.value = { message: `${failure.message.replace(/[。！]$/, '')}。已保留资料和选中的文件。稍后可点“${submitLabel.value}”继续上传。` }
       }
     } else {
       formError.value = { message: failure.message }
@@ -359,6 +388,21 @@ watch(
   },
   { immediate: true },
 )
+
+watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
+  if (formError.value?.field === 'imageFile') formError.value = null
+  if (!isOpen || !file) {
+    prefill.clearFile()
+    return
+  }
+  invalidImageFile.value = !/\.tiff?$/iu.test(file.name)
+  if (invalidImageFile.value) {
+    imageFileList.value = imageFileList.value.filter(item => item.raw !== file)
+    showFieldError('imageFile', imageFileTypeError)
+    return
+  }
+  void prefill.inspect(file)
+}, { flush: 'sync' })
 </script>
 
 <template>
@@ -380,16 +424,66 @@ watch(
       class="upload-form"
     >
       <el-form-item
+        :label="image === null ? '遥感影像（必填）' : '替换原图（选填）'"
+        :label-width="formLabelWidth"
+        class="upload-item"
+        prop="imageFile"
+        :error="errorFor('imageFile')"
+      >
+        <el-upload
+          v-model:file-list="imageFileList"
+          class="upload-demo"
+          action="#"
+          :auto-upload="false"
+          accept=".tif,.tiff"
+          :on-preview="file => console.log('预览文件:', file.name)"
+          :on-remove="removeFile"
+          :limit="1"
+          :on-exceed="handleImageExceed"
+        >
+          <el-button type="primary">
+            选择 TIFF 影像
+          </el-button>
+        </el-upload>
+        <div
+          class="field-help"
+          :role="isReading ? 'status' : undefined"
+        >
+          <template v-if="isReading">
+            正在读取 TIFF 文件头，可以先填写资料。
+          </template>
+          <template v-else-if="inspection?.status === 'unreadable'">
+            网页暂时无法读取文件头，请核对并填写资料。提交后服务器会检查原图。
+          </template>
+          <template v-else-if="inspection !== null && !missingCrs">
+            请核对下方资料，确认后才开始上传。
+          </template>
+          <template v-else-if="image !== null && inspection === null">
+            只改资料时直接保存即可。需要替换原图时，先移除列表中的文件，再选择新文件。
+          </template>
+          <template v-else-if="inspection === null">
+            请选择 1 个带坐标系和地理范围的 .tif 或 .tiff 影像文件。
+          </template>
+        </div>
+      </el-form-item>
+      <el-form-item
         label="影像名称（必填）"
         :label-width="formLabelWidth"
         prop="imageName"
         :error="errorFor('imageName')"
       >
         <el-input
-          v-model="form.imageName"
+          :model-value="form.imageName"
           autocomplete="off"
           placeholder="例如 南通市 2025 年影像"
+          @update:model-value="updatePrefillField('imageName', $event)"
         />
+        <div
+          v-if="selectedImageFile"
+          class="field-help"
+        >
+          建议名称来自文件名，可修改。
+        </div>
       </el-form-item>
       <el-form-item
         :label="separateResolution ? '横向分辨率（必填）' : '分辨率（必填）'"
@@ -398,17 +492,18 @@ watch(
         :error="errorFor('resolutionX')"
       >
         <el-input
-          v-model="form.resolutionX"
+          :model-value="form.resolutionX"
           inputmode="decimal"
           autocomplete="off"
           :aria-label="separateResolution ? '横向分辨率（必填）' : '分辨率（必填）'"
           aria-describedby="image-resolution-x-help"
+          @update:model-value="updatePrefillField('resolutionX', $event)"
         />
         <div
           id="image-resolution-x-help"
           class="field-help"
         >
-          米/像素，大于 0，最多 4 位小数。例如 0.8。
+          {{ resolutionHelp('x') || '米/像素，大于 0，最多 4 位小数。例如 0.8。' }}
         </div>
         <el-checkbox
           :model-value="separateResolution"
@@ -425,16 +520,17 @@ watch(
         :error="errorFor('resolutionY')"
       >
         <el-input
-          v-model="form.resolutionY"
+          :model-value="form.resolutionY"
           inputmode="decimal"
           autocomplete="off"
           aria-describedby="image-resolution-y-help"
+          @update:model-value="updatePrefillField('resolutionY', $event)"
         />
         <div
           id="image-resolution-y-help"
           class="field-help"
         >
-          米/像素，大于 0，最多 4 位小数。例如 1.2。
+          {{ resolutionHelp('y') || '米/像素，大于 0，最多 4 位小数。例如 1.2。' }}
         </div>
       </el-form-item>
       <el-form-item
@@ -444,10 +540,19 @@ watch(
         :error="errorFor('captureDate')"
       >
         <el-date-picker
-          v-model="form.captureDate"
+          :model-value="form.captureDate"
           type="date"
+          value-format="YYYY-MM-DD"
+          :value-on-clear="''"
           placeholder="请选择日期，例如 2025-06-15"
+          @update:model-value="updatePrefillField('captureDate', $event)"
         />
+        <div
+          v-if="captureDateHelp"
+          class="field-help"
+        >
+          {{ captureDateHelp }}
+        </div>
       </el-form-item>
       <el-form-item
         label="卫星名称（选填）"
@@ -487,38 +592,6 @@ watch(
           placeholder="例如 320600 或 NT-001"
           clearable
         />
-      </el-form-item>
-      <el-form-item
-        :label="image === null ? '遥感影像（必填）' : '替换原图（选填）'"
-        :label-width="formLabelWidth"
-        class="upload-item"
-        prop="imageFile"
-        :error="errorFor('imageFile')"
-      >
-        <el-upload
-          v-model:file-list="imageFileList"
-          class="upload-demo"
-          action="#"
-          :auto-upload="false"
-          accept=".tif,.tiff"
-          :on-change="handleImageFileChange"
-          :on-preview="file => console.log('预览文件:', file.name)"
-          :on-remove="removeFile"
-          :limit="1"
-          :on-exceed="handleImageExceed"
-        >
-          <el-button type="primary">
-            选择 TIFF 影像
-          </el-button>
-        </el-upload>
-        <div class="field-help">
-          <template v-if="image !== null">
-            只改资料时直接保存即可。需要替换原图时，先移除列表中的文件，再选择新文件。
-          </template>
-          <template v-else>
-            请选择 1 个带坐标系和地理范围的 .tif 或 .tiff 影像文件。
-          </template>
-        </div>
       </el-form-item>
       <el-form-item
         v-if="isSubmitting && progress !== null"
@@ -593,10 +666,10 @@ watch(
           v-if="verification === null"
           type="primary"
           :loading="isSubmitting"
-          :disabled="isPreparing"
+          :disabled="isPreparing || isReading || missingCrs"
           @click="submit"
         >
-          确认
+          {{ submitLabel }}
         </el-button>
         <el-button
           v-else
@@ -645,6 +718,10 @@ watch(
   margin-bottom: 8px;
 }
 
+.upload-demo {
+  width: 100%;
+}
+
 .upload-item :deep(.el-upload) {
   width: 100%;
 }
@@ -676,5 +753,7 @@ watch(
 .upload-dialog :deep(.el-dialog__body) {
   padding-top: 12px;
   padding-bottom: 10px;
+  max-height: calc(100dvh - 130px);
+  overflow-y: auto;
 }
 </style>

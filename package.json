@@ -33,6 +33,7 @@
     "@element-plus/icons-vue": "^2.3.2",
     "axios": "^1.13.6",
     "element-plus": "^2.13.3",
+    "geotiff": "^3.0.5",
     "ol": "^10.8.0",
     "pinia": "^3.0.4",
     "pinia-plugin-persistedstate": "^4.7.1",

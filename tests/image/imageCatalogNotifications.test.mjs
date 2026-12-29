@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
 import axios from 'axios'
+import { writeArrayBuffer } from 'geotiff'
 import { createPinia } from 'pinia'
 import { defineComponent, h, inject, KeepAlive, provide, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -77,12 +78,159 @@ function mountImageForm(image = imageFormRecord) {
           ...attrs['file-list'].map(file => h('span', { key: file.uid }, file.name)),
         ])
       }
-      return () => h(name, attrs, name === 'ElDialog' && !attrs.modelValue ? [] : [slots.default?.(), slots.footer?.()])
+      return () => h(name, {
+        ...attrs,
+        ...(name === 'ElInput' || name === 'ElDatePicker'
+          ? { modelValue: attrs['model-value'] ?? attrs.modelValue }
+          : {}),
+      }, name === 'ElDialog' && !attrs.modelValue ? [] : [slots.default?.(), slots.footer?.()])
     } }))
   }
   app.mount(root)
   return { app, root, visible }
 }
+
+function enterReplacementMetadata(root) {
+  const inputs = descendants(root, 'ElFormItem')
+  for (const axis of ['resolutionX', 'resolutionY']) {
+    const field = inputs.find(item => item.prop === axis)
+    descendants(field, 'ElInput')[0]['onUpdate:modelValue']('5')
+  }
+  descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
+}
+
+test('选图后预填可靠横纵分辨率，确认上传时接受手改数值', async () => {
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, config.url === '/images/uploads'
+      ? { uploadId: 'prefill', uploadedChunks: [0], totalChunks: 1 }
+      : imageFormRecord)
+  }
+  const bytes = writeArrayBuffer(new Uint8Array(4), {
+    width: 2, height: 2, ModelPixelScale: [0.812345, 1.2, 0],
+    GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32651, ProjLinearUnitsGeoKey: 9001,
+    DateTime: '2026:12:18 14:00:00',
+  })
+  const { app, root } = mountImageForm(null)
+  try {
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => descendants(field(prop), 'ElInput')[0]
+    const file = new File([bytes], '南通原图.TIFF')
+    const upload = descendants(root, 'ElUpload')[0]
+    upload['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    assert.equal(requests.length, 0)
+    assert.equal(input('imageName').modelValue, '南通原图')
+    assert.equal(input('resolutionX').modelValue, '0.8123')
+    assert.equal(input('resolutionY').modelValue, '1.2')
+    assert.match(descendants(field('resolutionX'), 'div').map(node => node.text).join(' '), /0\.812345.*建议.*0\.8123/u)
+    const date = descendants(root, 'ElDatePicker')[0]
+    assert.equal(date.modelValue, '')
+    input('resolutionX')['onUpdate:modelValue']('0.9')
+    date['onUpdate:modelValue']('2026-06-15')
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
+    await confirm.onClick()
+    assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images'])
+    assert.equal(requests[1].data.get('resolutionX'), '0.9')
+    assert.equal(requests[1].data.get('resolutionY'), '1.2')
+    assert.equal(requests[1].data.get('captureDate'), '2026-06-15')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('换图后丢弃迟到的读取结果，保留手填值及新文件的角度依据', async () => {
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, imageFormRecord)
+  }
+  const { app, root } = mountImageForm(null)
+  const firstRead = Promise.withResolvers()
+  const finishReading = Promise.withResolvers()
+  try {
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => descendants(field(prop), 'ElInput')[0]
+    const select = file => descendants(root, 'ElUpload')[0]['onUpdate:fileList'](file ? [{ name: file.name, raw: file }] : [])
+    const first = new File([writeArrayBuffer(new Uint8Array(4), {
+      width: 2, height: 2, ModelPixelScale: [3, 4, 0],
+      GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32651, ProjLinearUnitsGeoKey: 9001,
+    })], 'first.tif')
+    const slice = first.slice.bind(first)
+    first.slice = (...range) => {
+      const bytes = slice(...range)
+      return Object.assign(bytes, { arrayBuffer: async () => {
+        firstRead.resolve()
+        await finishReading.promise
+        return Blob.prototype.arrayBuffer.call(bytes)
+      } })
+    }
+    select(first)
+    await firstRead.promise
+    const confirmation = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
+    assert.equal(confirmation().disabled, true)
+    await confirmation().onClick()
+    input('resolutionX')['onUpdate:modelValue']('0.7')
+    select(null)
+    select(new File([writeArrayBuffer(new Uint8Array(4), {
+      width: 2, height: 2, ModelPixelScale: [0.001, 0.002, 0],
+      GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326, GeogAngularUnitsGeoKey: 9102,
+    })], 'second.tif'))
+    await settle()
+    finishReading.resolve()
+    await settle()
+    assert.equal(requests.length, 0)
+    assert.equal(input('imageName').modelValue, 'second')
+    assert.equal(input('resolutionX').modelValue, '0.7')
+    assert.equal(input('resolutionY').modelValue, '')
+    assert.match(descendants(field('resolutionX'), 'div').map(node => node.text).join(' '), /0\.001 度\/像素/u)
+    assert.match(descendants(field('resolutionY'), 'div').map(node => node.text).join(' '), /0\.002 度\/像素/u)
+    assert.equal(confirmation().disabled, false)
+  } finally {
+    finishReading.resolve()
+    app.unmount()
+  }
+})
+
+test('明确缺坐标系时在文件字段阻止上传，换成头信息无法读取的文件仍可确认', async () => {
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, config.url === '/images/uploads'
+      ? { uploadId: 'manual', uploadedChunks: [0], totalChunks: 1 }
+      : imageFormRecord)
+  }
+  const bytes = writeArrayBuffer(new Uint8Array(4), {
+    width: 2, height: 2, GeoKeyDirectory: [1, 1, 0, 1, 1025, 0, 1, 1],
+  })
+  const { app, root } = mountImageForm(null)
+  try {
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => descendants(field(prop), 'ElInput')[0]
+    const select = file => descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
+    select(new File([bytes], 'missing-crs.tiff'))
+    await settle()
+    assert.match(field('imageFile').error, /缺少坐标系.*重新导出/u)
+    assert.equal(confirm().disabled, true)
+    input('resolutionX')['onUpdate:modelValue']('0.8')
+    input('resolutionY')['onUpdate:modelValue']('1.2')
+    descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2025-06-15')
+    await confirm().onClick()
+    assert.equal(requests.length, 0)
+    select(new File(['unsupported header'], 'unknown.tiff'))
+    await settle()
+    assert.equal(field('imageFile').error, undefined)
+    assert.equal(input('resolutionX').modelValue, '0.8')
+    assert.equal(input('resolutionY').modelValue, '1.2')
+    assert.equal(descendants(root, 'ElDatePicker')[0].modelValue, '2025-06-15')
+    await confirm().onClick()
+    assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images'])
+  } finally {
+    app.unmount()
+  }
+})
 
 test('编辑加载详情时保留同一个已上传 TIFF 列表项', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1000 })
@@ -150,8 +298,9 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
       name: 'replacement.tif', raw: new File(['image'], 'replacement.tif'),
     }])
     await settle()
+    enterReplacementMetadata(root)
     const button = label => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === label))
-    const submission = button('确认').onClick()
+    const submission = button('确认替换原图').onClick()
     const config = await save.promise
     const id = config.headers.get('X-Heavy-Task-Id')
     assert.match(id, /^[\da-f-]{36}$/u)
@@ -298,7 +447,8 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
       name: 'large.tif', raw: new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.tif'),
     }])
     await settle()
-    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    descendants(root, 'ElCheckbox')[0]['onUpdate:modelValue'](false)
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
     const submission = confirm.onClick()
     await bothChunksSent.promise
     const taskId = chunkRequests[0].headers.get('X-Heavy-Task-Id')
@@ -354,7 +504,7 @@ test('新增时超长资料要先改正，保留原文和 TIFF 再提交', async
     const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
     const input = prop => descendants(field(prop), 'ElInput')[0]
     const upload = () => descendants(root, 'ElUpload')[0]
-    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
     const metadata = {
       imageName: ` ${'图'.repeat(252)}🌾 `,
       satellite: '星'.repeat(200),
@@ -366,6 +516,7 @@ test('新增时超长资料要先改正，保留原文和 TIFF 再提交', async
     descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
     upload()['onUpdate:fileList']([{ name: file.name, raw: file }])
     await settle()
+    descendants(root, 'ElCheckbox')[0]['onUpdate:modelValue'](false)
 
     for (const [prop, limit] of [['imageName', 255], ['satellite', 200], ['imageType', 50], ['regionCode', 20]]) {
       const tooLong = ` ${metadata[prop]}`
@@ -450,22 +601,22 @@ test('编辑时选错替换文件，在原字段提示并允许重选 TIFF 后�
     await settle()
     const upload = () => descendants(root, 'ElUpload')[0]
     const field = () => descendants(root, 'ElFormItem').find(item => item.prop === 'imageFile')
-    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    const confirm = label => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === label))
     for (const fileName of ['wrong.png', 'replacement.tiff']) {
       const file = { uid: 10, name: fileName, raw: new File(['image'], fileName) }
       upload()['onUpdate:fileList']([file])
-      upload()['on-change'](file)
       await settle()
       if (fileName === 'wrong.png') {
         assert.match(field().error, /\.tif.*\.tiff/u)
-        await confirm().onClick()
+        await confirm('确认').onClick()
         assert.equal(requests.length, 0)
         assert.match(field().error, /\.tif.*\.tiff/u)
       } else {
         assert.equal(field().error, undefined)
       }
     }
-    await confirm().onClick()
+    enterReplacementMetadata(root)
+    await confirm('确认替换原图').onClick()
     assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images/7'])
     assert.equal(requests[1].data.get('uploadId'), 'replacement-ok')
   } finally {
@@ -523,11 +674,12 @@ test('影像保存结果不明时先查影像库，TIFF 缺坐标系时在原字
     const file = new File(['image'], 'no-crs.tif')
     descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
     await settle()
-    await button('确认').onClick()
+    enterReplacementMetadata(root)
+    await button('确认替换原图').onClick()
     await settle()
     assert.equal(descendants(root, 'ElFormItem').find(field => field.prop === 'imageFile').error, missingCrsMessage)
     assert.equal(descendants(root, 'ElUpload')[0]['file-list'][0].raw, file)
-    assert.equal(descendants(root, 'ElInput')[0].modelValue, imageFormRecord.image_name)
+    assert.equal(descendants(root, 'ElInput')[0].modelValue, 'no-crs')
     assert.equal(saves, 6)
   } finally { app.unmount() }
 })
