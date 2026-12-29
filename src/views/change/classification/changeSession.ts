@@ -5,6 +5,7 @@ import type {
   ChangePeriodSnapshot,
   ChangeResultDetail,
   ChangeResultErrorData,
+  ChangeResultInputs,
   ChangeResultReference,
   ChangeResultSnapshot,
   CreateChangeResultPayload,
@@ -173,6 +174,7 @@ type ActiveJob = ChangeInputs & {
 type StoredJob = ChangeInputs & {
   requestId: string
   readOnly?: boolean
+  modelConfirmed?: true
   pauseReason?: string
   progress?: ChangeProgress
   // 旧会话只保留文字，其中的时间是浏览器收到回复的时刻。
@@ -266,6 +268,7 @@ function isStoredJob(value: unknown): value is StoredJob {
   const job = value as Partial<StoredJob>
   return typeof job.requestId === 'string'
     && (job.readOnly === undefined || typeof job.readOnly === 'boolean')
+    && (job.modelConfirmed === undefined || job.modelConfirmed === true)
     && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
     && (job.lastKnownProgress === undefined || typeof job.lastKnownProgress === 'string')
     && (job.progress === undefined || isStoredProgress(job.progress))
@@ -375,6 +378,7 @@ export function createChangeSession(
     const stored: StoredJob = {
       requestId: job.requestId,
       readOnly: job.readOnly,
+      modelConfirmed: selectedModelId.value === job.modelId ? true : undefined,
       modelId: job.modelId,
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
@@ -401,6 +405,27 @@ export function createChangeSession(
     cancelPoll()
     change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress }
     persist(job, reason)
+  }
+
+  function confirmJobInputs(job: ActiveJob, requestId: string | undefined, inputs?: ChangeResultInputs): boolean {
+    if (requestId !== job.requestId || (inputs !== undefined && (
+      inputs.before_image_id !== job.beforeImage.id || inputs.after_image_id !== job.afterImage.id
+      || (inputs.model_id !== null && inputs.model_id !== job.modelId)
+    ))) {
+      pauseQuery(job, MISMATCHED_RESPONSE)
+      return false
+    }
+    if (inputs?.model_id === null) {
+      selectedModelId.value = null
+      clearForSelectionChange()
+      change.value = {
+        kind: 'rejected', requestId: job.requestId, errorCode: null,
+        reason: '原任务使用的旧个人模型已停用。如已保存成果，请到“变化历史”查看。发起新检测前请重新选择模型。',
+      }
+      return false
+    }
+    if (inputs !== undefined) selectedModelId.value = job.modelId
+    return true
   }
 
   function rejectSubmission(job: ActiveJob, reason: string, errorCode: string | null): void {
@@ -632,10 +657,11 @@ export function createChangeSession(
     calculateMissing = true,
   ): Promise<void> {
     if (!current(job)) return
-    if (response.request_id !== job.requestId || !responseMatchesInputs(response, job)) {
+    if (response.inputs === undefined) {
       pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
+    if (!confirmJobInputs(job, response.request_id, response.inputs)) return
     job.resubmission = undefined
     if (response.status === 'PROCESSING') {
       const previousUpdate = job.progress?.updatedAt
@@ -741,8 +767,7 @@ export function createChangeSession(
         return
       }
       if (failure.taskFailed) {
-        if (failure.requestId === job.requestId) failJob(job, failure)
-        else pauseQuery(job, MISMATCHED_RESPONSE)
+        if (confirmJobInputs(job, failure.requestId, failure.inputs)) failJob(job, failure)
         return
       }
       if (job.submitting) return
@@ -981,7 +1006,7 @@ export function createChangeSession(
         return
       }
       if (failure.taskFailed) {
-        failJob(job, failure)
+        if (confirmJobInputs(job, failure.requestId, failure.inputs)) failJob(job, failure)
         return
       }
       await handleSubmissionRejection(job, failure)
@@ -1026,7 +1051,8 @@ export function createChangeSession(
       removeStoredJob()
       return
     }
-    selectedModelId.value = value.modelId
+    // Older storage kept a number without identifying which model catalog it came from.
+    selectedModelId.value = value.modelConfirmed === true ? value.modelId : null
     slots.before.image.value = value.beforeImage
     slots.after.image.value = value.afterImage
     slots.before.state.value = {

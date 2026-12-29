@@ -161,6 +161,7 @@ function backendFailure({
   requestId,
   errorCode = 'IDENTIFICATION_EXECUTION_FAILED',
   retryable = true,
+  inputs,
 } = {}) {
   return {
     isAxiosError: true,
@@ -175,6 +176,7 @@ function backendFailure({
           phase: 'FAILED',
           error_code: errorCode,
           retryable,
+          inputs,
           periods: {
             after: { status: 'FAILED', reason: '模型推理失败' },
           },
@@ -999,6 +1001,62 @@ test('处理中任务按用户写入 sessionStorage，重新创建同用户会�
   assert.equal(restored.session.view.value.change.kind, 'ready')
   assert.equal(storage.values.has('change-analysis:7'), false)
   otherUser.session.destroy()
+})
+
+test('旧个人模型编号碰到同号系统模型时，切换影像也要重新选择模型', async () => {
+  const storage = new MemoryStorage()
+  const key = 'change-analysis:7'
+  const requestId = 'legacy-personal-model'
+  storage.setItem(key, JSON.stringify({ requestId, beforeImage, afterImage, modelId: modelA.id }))
+  const context = setup({
+    storage,
+    getImpl: async id => {
+      const result = succeededChange(id)
+      return { ...result, inputs: { ...result.inputs, model_id: null } }
+    },
+  })
+  assert.equal(context.session.view.value.selectedModelId, null)
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.get, [requestId])
+  assert.match(context.session.view.value.change.reason, /变化历史/)
+  assert.equal(storage.getItem(key), null)
+
+  await context.session.selectImage('after', { ...afterImage, id: 3 })
+  assert.equal(context.session.view.value.canDetectChange, false)
+  await context.session.detectChange()
+  assert.deepEqual(context.calls.create, [])
+  assert.deepEqual(context.calls.retry, [])
+})
+
+test('旧格式存储的系统模型任务仅在服务端确认后恢复模型选择', async () => {
+  const storage = new MemoryStorage()
+  const requestId = 'stored-system-model'
+  storage.setItem('change-analysis:7', JSON.stringify({ requestId, beforeImage, afterImage, modelId: modelA.id }))
+  const context = setup({ storage })
+  assert.equal(context.session.view.value.selectedModelId, null)
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.get, [requestId])
+  assert.equal(context.session.view.value.selectedModelId, modelA.id)
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.deepEqual(context.calls.create, [])
+})
+
+test('恢复的系统模型任务失败时，通过原任务回执保持原模型和重试入口', async () => {
+  const storage = new MemoryStorage()
+  const requestId = 'failed-system-model'
+  storage.setItem('change-analysis:7', JSON.stringify({ requestId, beforeImage, afterImage, modelId: modelA.id }))
+  const context = setup({
+    storage,
+    getImpl: async id => { throw backendFailure({ requestId: id, inputs: processingChange(id).inputs }) },
+  })
+  assert.equal(context.session.view.value.selectedModelId, null)
+  await context.scheduler.runNext()
+  assert.deepEqual(context.calls.get, [requestId])
+  assert.equal(context.session.view.value.selectedModelId, modelA.id)
+  assert.equal(context.session.view.value.change.kind, 'failed')
+  await context.session.detectChange()
+  assert.deepEqual(context.calls.create, [])
+  assert.equal(context.calls.retry[0].requestId, requestId)
 })
 
 test('保存的原任务查阅会话恢复后只读取，旧结果缺面积也不会自动补算', async () => {

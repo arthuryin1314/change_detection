@@ -82,6 +82,10 @@ export function getChangeResultFailure(error: unknown, fallback: string) {
   const submission = envelope?.data === undefined ? undefined : readSubmission(envelope.data, response?.status, envelope.code)
   const periods = envelope?.data?.periods
   const taskFailed = data?.status === 'FAILED' && submission !== 'unconfirmed'
+  const rawInputs = envelope?.data?.inputs
+  const { before_image_id, after_image_id, model_id } = isRecord(rawInputs) ? rawInputs : {}
+  const inputs = typeof before_image_id === 'number' && typeof after_image_id === 'number'
+    && (typeof model_id === 'number' || model_id === null) ? { before_image_id, after_image_id, model_id } : undefined
   const transient = ['network', 'timeout', 'server', 'gateway', 'invalid-response'].includes(kind)
   const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
   const notAccepted = kind === 'business' && (submission === 'resubmit' || submission === 'rejected')
@@ -95,6 +99,7 @@ export function getChangeResultFailure(error: unknown, fallback: string) {
     periods: isRecord(periods) ? { before: readPeriod(periods.before), after: readPeriod(periods.after) } : undefined,
     status: failure.status ?? null,
     taskFailed,
+    inputs,
     requestId: data?.request_id,
     queryRetryable: transient || submission === 'unconfirmed',
     submissionUnconfirmed: !taskFailed && !rejected && !notAccepted && (transient || kind === 'unknown' || submission === 'unconfirmed'),
