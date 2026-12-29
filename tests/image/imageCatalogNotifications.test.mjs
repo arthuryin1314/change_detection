@@ -140,6 +140,33 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
   }
 })
 
+for (const { name, size, keys } of [
+  { name: '明确使用米制单位的自定义投影 GeoTIFF', size: 0.8, keys: {
+    GTModelTypeGeoKey: 32767, GeographicTypeGeoKey: 32767, GeogAngularUnitsGeoKey: 9102,
+    PCSCitationGeoKey: 'ESRI PE String = PROJCS["CGCS2000 / 3-degree Gauss-Kruger zone 40"]',
+    ProjLinearUnitsGeoKey: 9001,
+  } },
+  { name: '未显式声明单位的 WGS84 UTM GeoTIFF', size: 15, keys: {
+    GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32647, GeogAngularUnitsGeoKey: 9102,
+  } },
+]) {
+  test(`预填${name}的分辨率`, async () => {
+    const bytes = writeArrayBuffer(new Uint8Array(4), { width: 2, height: 2, ModelPixelScale: [size, size, 0], ...keys })
+    const { app, root } = mountImageForm(null)
+    try {
+      const file = new File([bytes], 'projected.tif')
+      descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+      await settle()
+      const field = descendants(root, 'ElFormItem').find(item => item.prop === 'resolutionX')
+      assert.equal(descendants(field, 'ElInput')[0].modelValue, String(size))
+      assert.match(descendants(field, 'div').map(node => node.text).join(' '), /米\/像素/u)
+      assert.equal(descendants(root, 'ElCheckbox')[0]['model-value'], false)
+    } finally {
+      app.unmount()
+    }
+  })
+}
+
 test('从 TIFF 的 EXIF 原始拍摄时间预填日期', async () => {
   const tiffBytes = writeArrayBuffer(new Uint8Array(4), {
     width: 2, height: 2, DateTime: '2025:07:19 12:10:47',
@@ -173,7 +200,10 @@ test('从 TIFF 的 EXIF 原始拍摄时间预填日期', async () => {
     await settle()
     assert.equal(descendants(root, 'ElDatePicker')[0].modelValue, '2025-07-19')
     const field = descendants(root, 'ElFormItem').find(item => item.prop === 'captureDate')
-    assert.match(descendants(field, 'div').map(node => node.text).join(' '), /原始拍摄时间标签.*EXIF DateTimeOriginal/u)
+    assert.match(descendants(field, 'div').map(node => node.text).join(' '), /原图拍摄日期 2025-07-19.*原始拍摄时间标签.*EXIF DateTimeOriginal/u)
+    descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2025-07-20')
+    await settle()
+    assert.match(descendants(field, 'div').map(node => node.text).join(' '), /原图拍摄日期 2025-07-19/u)
   } finally {
     app.unmount()
   }
@@ -263,6 +293,7 @@ test('明确缺坐标系时在文件字段阻止上传，换成头信息无法�
     assert.equal(field('imageFile').error, undefined)
     assert.equal(input('resolutionX').modelValue, '0.8')
     assert.equal(input('resolutionY').modelValue, '1.2')
+    assert.match(descendants(field('resolutionX'), 'div').map(node => node.text).join(' '), /大于 0.*米\/像素.*最多 4 位小数/u)
     assert.equal(descendants(root, 'ElDatePicker')[0].modelValue, '2025-06-15')
     await confirm().onClick()
     assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images'])
@@ -622,6 +653,38 @@ test('只改名称仍原样保存大数分辨率中不同的末位小数', async
     assert.equal(save.get('imageName'), '新名称')
     assert.equal(save.get('resolutionX'), resolutionX)
     assert.equal(save.get('resolutionY'), resolutionY)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('取消替换候选图后，只改旧影像名称仍提交原来的横纵分辨率', async () => {
+  const record = { ...imageFormRecord, resolution: null, resolution_x: 0.8, resolution_y: 1.2 }
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, record)
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    const upload = () => descendants(root, 'ElUpload')[0]
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const file = new File(['unreadable header'], 'candidate.tif')
+    upload()['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    descendants(root, 'ElCheckbox')[0]['onUpdate:modelValue'](false)
+    await settle()
+    assert.equal(field('resolutionY'), undefined)
+    upload()['onUpdate:fileList']([])
+    await settle()
+    descendants(field('imageName'), 'ElInput')[0]['onUpdate:modelValue']('修改名称')
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    await confirm.onClick()
+    assert.deepEqual(requests.map(config => [config.method, config.url]), [['get', '/images/7'], ['put', '/images/7']])
+    assert.equal(requests[1].data.get('imageName'), '修改名称')
+    assert.equal(requests[1].data.get('resolutionX'), '0.8')
+    assert.equal(requests[1].data.get('resolutionY'), '1.2')
   } finally {
     app.unmount()
   }

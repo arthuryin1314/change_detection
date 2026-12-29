@@ -36,9 +36,8 @@ export function useImageMetadataPrefill(
     if (!edited.has('captureDate')) form.value.captureDate = previous.captureDate
     if (!edited.has('resolutionX')) form.value.resolutionX = previous.resolutionX
     if (!edited.has('resolutionY')) form.value.resolutionY = previous.resolutionY
-    if (!edited.has('separateResolution') && !edited.has('resolutionY')) {
-      separateResolution.value = beforeSelection.separateResolution
-    }
+    const keptManualY = edited.has('resolutionY') && form.value.resolutionY !== previous.resolutionY
+    separateResolution.value = beforeSelection.separateResolution || keptManualY
     beforeSelection = null
   }
 

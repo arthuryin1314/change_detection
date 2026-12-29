@@ -86,7 +86,7 @@ const captureDateHelp = computed(() => {
   const captureDate = inspection.value.status === 'ready' ? inspection.value.metadata.captureDate : null
   if (!captureDate) return '未从文件确认拍摄日期，请核对后填写。'
   const label = captureDate.source.startsWith('ACQUISITION_') ? '影像采集日期' : '原始拍摄时间'
-  return `拍摄日期来自${label}标签（${captureDate.source}）。`
+  return `原图拍摄日期 ${captureDate.value}（${label}标签，${captureDate.source}）。`
 })
 
 const uploadProgress = computed(() => progress.value?.percentage ?? 0)
@@ -229,7 +229,7 @@ function resolutionHelp(axis: 'x' | 'y'): string {
   const result = inspection.value
   if (result === null || result.status === 'reading') return ''
   const raw = result.status === 'ready' ? result.metadata.resolution : null
-  if (!raw) return '未从文件读到可靠的像素大小，请核对后填写。'
+  if (!raw) return '未从文件读到可靠的像素大小。请填写大于 0 的米/像素数值，最多 4 位小数。'
   const source = `原图像素大小 ${raw[axis]} ${raw.unit}。`
   if (!raw.metres) return `${source}请核对后填写米/像素。`
   const suggestion = result.status === 'ready' ? result.suggestions?.[axis] : undefined

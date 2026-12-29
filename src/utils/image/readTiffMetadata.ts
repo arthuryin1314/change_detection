@@ -1,4 +1,5 @@
 import type { GeoTIFFImage } from 'geotiff'
+import proj4 from 'proj4'
 
 export interface TiffMetadata {
   missingCrs: boolean
@@ -8,7 +9,7 @@ export interface TiffMetadata {
 
 const headerReadBudget = 256 * 1024
 
-function readResolution(image: GeoTIFFImage): TiffMetadata['resolution'] {
+function readResolution(image: GeoTIFFImage, keys: ReturnType<GeoTIFFImage['getGeoKeys']>): TiffMetadata['resolution'] {
   const matrix = image.fileDirectory.getValue('ModelTransformation')
   const scale = image.fileDirectory.getValue('ModelPixelScale')
   let x: number
@@ -24,17 +25,23 @@ function readResolution(image: GeoTIFFImage): TiffMetadata['resolution'] {
   }
   if (!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) return null
 
-  const keys = image.getGeoKeys()
   const model = keys?.GTModelTypeGeoKey
+  const projectedCode: unknown = keys?.ProjectedCSTypeGeoKey
+  const citation: unknown = keys?.PCSCitationGeoKey
   const linear = keys?.ProjLinearUnitsGeoKey
   const angular = keys?.GeogAngularUnitsGeoKey
-  if (model === 1 && linear === 9001) return { x, y, unit: '米/像素', metres: true }
+  const projected = model === 1 || (model === 32767 && typeof citation === 'string'
+    && /^(?:ESRI PE String\s*=\s*)?(?:PROJCS|PROJCRS)\s*\[/iu.test(citation.trim()))
+  if (projected && (linear === 9001 || (linear === undefined && typeof projectedCode === 'number'
+    && proj4.defs(`EPSG:${projectedCode}`)?.units === 'm'))) {
+    return { x, y, unit: '米/像素', metres: true }
+  }
   if (model === 2 && angular === 9102) return { x, y, unit: '度/像素', metres: false }
   if (model === 2 && angular === 9101) return { x, y, unit: '弧度/像素', metres: false }
-  if (model === 1 && (linear === 9002 || linear === 9003)) {
+  if (projected && (linear === 9002 || linear === 9003)) {
     return { x, y, unit: linear === 9002 ? '英尺/像素' : '美国测量英尺/像素', metres: false }
   }
-  const code = model === 1 ? linear : model === 2 ? angular : undefined
+  const code = projected ? linear : model === 2 ? angular : undefined
   const unit = typeof code === 'number' ? `GeoTIFF 单位代码 ${code}/像素` : '单位未知'
   return { x, y, unit, metres: false }
 }
@@ -79,7 +86,7 @@ export async function readTiffMetadata(file: File, signal: AbortSignal): Promise
   const image = await tiff.getImage()
   const keys = image.getGeoKeys()
   const missingCrs = !keys || Object.keys(keys).every(key => key === 'GTRasterTypeGeoKey')
-  const resolution = readResolution(image)
+  const resolution = readResolution(image, keys)
 
   const dateCandidates: { value: string; source: string }[] = []
   try {
