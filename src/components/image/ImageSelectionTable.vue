@@ -4,6 +4,7 @@ import { queryImages } from '@/api/image/catalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import type { ImageQuery, ImageRecord } from '@/types/image/catalog'
+import { formatImageResolution } from '@/utils/image/resolution'
 
 defineOptions({
   name: 'ImageSelectionTable',
@@ -94,11 +95,11 @@ onBeforeUnmount(() => {
         </template>
       </el-table-column>
       <el-table-column
-        property="resolution"
         label="分辨率"
+        min-width="132"
       >
         <template #default="{ row }">
-          {{ row.resolution }}
+          {{ formatImageResolution(row) }}
         </template>
       </el-table-column>
     </el-table>

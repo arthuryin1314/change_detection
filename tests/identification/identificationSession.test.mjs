@@ -227,6 +227,25 @@ test('替换源文件后旧结果不会叠在新影像上，清除结果后显�
   assert.deepEqual(session.state.value.renderGrid.bounds, [101, 31, 102, 32])
 })
 
+test('目录原件换版后已选 ID 必须重新选择，已办识别结果保持可看', async () => {
+  const selected = { ...image, content_version: 'source-v1' }
+  const { session, map, createCalls } = await readySession(selected)
+  await session.identify()
+  const [baseLayer, resultLayer] = map.layers
+
+  session.updateSelectedImage({ ...selected, image_name: '修改名称' })
+  assert.equal(session.view.value.selectedImageId, image.id)
+  assert.deepEqual(map.layers, [baseLayer, resultLayer])
+
+  const replacement = { ...selected, content_version: 'source-v2' }
+  assert.match(session.updateSelectedImage(replacement), /原图已替换.*重新选择/u)
+  assert.equal(session.view.value.selectedImageId, null)
+  assert.equal(session.view.value.hasResult, true)
+  assert.deepEqual(map.layers, [resultLayer])
+  await assert.rejects(session.identify(), /影像/u)
+  assert.equal(createCalls.length, 1)
+})
+
 test('即时识别的 PNG 内部控制点在 Web Mercator 底图上正确定位，重挂地图后仍一致', async () => {
   const context = await readySession({ ...image, bbox: [100, 30, 120, 50] })
   const { session, map, renderCalls } = context

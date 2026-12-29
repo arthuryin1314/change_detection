@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type {
+  CheckboxValueType,
   FormInstance,
   UploadFile,
   UploadUserFile,
@@ -10,6 +11,7 @@ import { getImageDetails, queryImages } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
+import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
 import {
   createImage,
   editImage,
@@ -34,8 +36,9 @@ const visible = computed({
   set: value => emit('update:modelValue', value)
 })
 const dialogTitle = computed(() => props.image ? '编辑影像' : '上传影像')
-const formLabelWidth = '88px'
+const formLabelWidth = '152px'
 const imageFileTypes = ['tif', 'tiff']
+const resolutionPattern = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/u
 const imgForm = ref<FormInstance | null>(null)
 const imageFileList = ref<UploadUserFile[]>([])
 const isPreparing = ref(false)
@@ -48,13 +51,15 @@ const verification = ref<null | { status: 'pending' | 'loading' } | { status: 'e
 const checkPageSize = 10
 let hadUncertainSave = false
 const formFields: Readonly<Record<string, ImageFormField>> = {
-  imageName: 'imageName', resolution: 'resolution', captureDate: 'captureDate',
+  imageName: 'imageName', captureDate: 'captureDate',
+  resolution: 'resolutionX', resolutionX: 'resolutionX', resolutionY: 'resolutionY',
   satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode',
   imageFile: 'imageFile', uploadId: 'imageFile', fileName: 'imageFile',
   fileSize: 'imageFile', chunkSize: 'imageFile', totalChunks: 'imageFile',
   fileHash: 'imageFile', chunk: 'imageFile',
 }
 const form = ref<ImageMetadata>(emptyMetadata())
+const separateResolution = shallowRef(false)
 let formLoadSequence = 0
 const users = useUsersStore()
 const dialogLifetime = new AbortController()
@@ -83,7 +88,8 @@ const uploadProgressText = computed(() => {
 function emptyMetadata(): ImageMetadata {
   return {
     imageName: '',
-    resolution: '',
+    resolutionX: '',
+    resolutionY: '',
     captureDate: '',
     satellite: '',
     imageType: '',
@@ -102,9 +108,12 @@ function getFileExt(fileName = ''): string {
 }
 
 function fillForm(image: ImageRecord): void {
+  const { x, y } = imageResolutionAxes(image)
+  separateResolution.value = x !== y
   form.value = {
     imageName: image.image_name || '',
-    resolution: image.resolution || '',
+    resolutionX: x === null ? '' : String(x),
+    resolutionY: y === null ? '' : String(y),
     captureDate: image.capture_date || '',
     satellite: image.satellite || '',
     imageType: image.image_type || '',
@@ -112,7 +121,6 @@ function fillForm(image: ImageRecord): void {
   }
   imageFileList.value = image.img_path ? [{
     name: getFileNameFromPath(image.img_path),
-    url: image.img_path,
     status: 'success',
     uid: image.id,
   }] : []
@@ -124,6 +132,7 @@ function resetForm(): void {
   isSubmitting.value = false
   imgForm.value?.resetFields()
   form.value = emptyMetadata()
+  separateResolution.value = false
   imageFileList.value = []
   progress.value = null
   formError.value = null
@@ -184,11 +193,32 @@ function errorFor(field: ImageFormField): string | undefined {
   return formError.value?.field === field ? formError.value.message : undefined
 }
 
+function setSeparateResolution(value: CheckboxValueType): void {
+  separateResolution.value = value === true
+  if (separateResolution.value && !form.value.resolutionY) {
+    form.value.resolutionY = form.value.resolutionX
+  }
+  if (formError.value?.field === 'resolutionX' || formError.value?.field === 'resolutionY') {
+    formError.value = null
+  }
+}
+
+function validateResolution(field: 'resolutionX' | 'resolutionY', label: string): boolean {
+  const value = form.value[field].trim()
+  if (!value) return showFieldError(field, `请输入${label}。`)
+  const numeric = Number(value)
+  if (!resolutionPattern.test(value) || !Number.isFinite(numeric) || numeric <= 0) {
+    return showFieldError(field, `请输入大于 0 的${label}数字，最多 4 位小数。`)
+  }
+  return true
+}
+
 function validateForm(): boolean {
   if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
-  if (!form.value.resolution) return showFieldError('resolution', '请输入影像分辨率。')
+  if (!validateResolution('resolutionX', separateResolution.value ? '横向分辨率' : '分辨率')) return false
+  if (separateResolution.value && !validateResolution('resolutionY', '纵向分辨率')) return false
   if (!form.value.captureDate) return showFieldError('captureDate', '请选择拍摄日期。')
-  if (imageFileList.value.length !== 1) {
+  if (props.image === null && imageFileList.value.length !== 1) {
     return showFieldError('imageFile', '请选择一个 .tif 或 .tiff 影像文件。')
   }
   return true
@@ -232,12 +262,16 @@ async function submit(): Promise<void> {
   const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
   const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
   const imageFile = imageFileList.value[0]?.raw
+  const metadata: ImageMetadata = {
+    ...form.value,
+    resolutionY: separateResolution.value ? form.value.resolutionY : form.value.resolutionX,
+  }
   isSubmitting.value = true
   progress.value = null
   try {
     if (props.image) {
       const input: EditImageInput = {
-        ...form.value,
+        ...metadata,
         ...(imageFile ? { imageFile } : {}),
       }
       await editImage(props.image.id, input, onProgress, signal)
@@ -249,7 +283,7 @@ async function submit(): Promise<void> {
         return
       }
       const input: CreateImageInput = {
-        ...form.value,
+        ...metadata,
         imageFile,
       }
       await createImage(input, onProgress, signal)
@@ -263,7 +297,7 @@ async function submit(): Promise<void> {
     if (failure.notified || failure.kind === 'cancelled') return
     const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
     if (field !== undefined) {
-      showFieldError(field, failure.message)
+      showFieldError(field === 'resolutionY' && !separateResolution.value ? 'resolutionX' : field, failure.message)
     } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
       hadUncertainSave = true
       verification.value = { status: 'pending' }
@@ -332,7 +366,7 @@ watch(
       class="upload-form"
     >
       <el-form-item
-        label="影像名称"
+        label="影像名称（必填）"
         :label-width="formLabelWidth"
         prop="imageName"
         :error="errorFor('imageName')"
@@ -340,21 +374,57 @@ watch(
         <el-input
           v-model="form.imageName"
           autocomplete="off"
+          placeholder="例如 南通市 2025 年影像"
         />
       </el-form-item>
       <el-form-item
-        label="影像分辨率"
+        :label="separateResolution ? '横向分辨率（必填）' : '分辨率（必填）'"
         :label-width="formLabelWidth"
-        prop="resolution"
-        :error="errorFor('resolution')"
+        prop="resolutionX"
+        :error="errorFor('resolutionX')"
       >
         <el-input
-          v-model="form.resolution"
+          v-model="form.resolutionX"
+          inputmode="decimal"
           autocomplete="off"
+          :aria-label="separateResolution ? '横向分辨率（必填）' : '分辨率（必填）'"
+          aria-describedby="image-resolution-x-help"
         />
+        <div
+          id="image-resolution-x-help"
+          class="field-help"
+        >
+          米/像素，大于 0，最多 4 位小数。例如 0.8。
+        </div>
+        <el-checkbox
+          :model-value="separateResolution"
+          @update:model-value="setSeparateResolution"
+        >
+          分别填写横向和纵向分辨率
+        </el-checkbox>
       </el-form-item>
       <el-form-item
-        label="拍摄日期"
+        v-if="separateResolution"
+        label="纵向分辨率（必填）"
+        :label-width="formLabelWidth"
+        prop="resolutionY"
+        :error="errorFor('resolutionY')"
+      >
+        <el-input
+          v-model="form.resolutionY"
+          inputmode="decimal"
+          autocomplete="off"
+          aria-describedby="image-resolution-y-help"
+        />
+        <div
+          id="image-resolution-y-help"
+          class="field-help"
+        >
+          米/像素，大于 0，最多 4 位小数。例如 1.2。
+        </div>
+      </el-form-item>
+      <el-form-item
+        label="拍摄日期（必填）"
         :label-width="formLabelWidth"
         prop="captureDate"
         :error="errorFor('captureDate')"
@@ -362,11 +432,11 @@ watch(
         <el-date-picker
           v-model="form.captureDate"
           type="date"
-          placeholder="请选择日期"
+          placeholder="请选择日期，例如 2025-06-15"
         />
       </el-form-item>
       <el-form-item
-        label="卫星名称"
+        label="卫星名称（选填）"
         :label-width="formLabelWidth"
         prop="satellite"
         :error="errorFor('satellite')"
@@ -374,10 +444,12 @@ watch(
         <el-input
           v-model="form.satellite"
           autocomplete="off"
+          placeholder="例如 高分二号"
+          clearable
         />
       </el-form-item>
       <el-form-item
-        label="影像类型"
+        label="影像类型（选填）"
         :label-width="formLabelWidth"
         prop="imageType"
         :error="errorFor('imageType')"
@@ -385,10 +457,12 @@ watch(
         <el-input
           v-model="form.imageType"
           autocomplete="off"
+          placeholder="例如 多光谱"
+          clearable
         />
       </el-form-item>
       <el-form-item
-        label="区域代码"
+        label="区域代码（选填）"
         :label-width="formLabelWidth"
         prop="regionCode"
         :error="errorFor('regionCode')"
@@ -396,10 +470,12 @@ watch(
         <el-input
           v-model="form.regionCode"
           autocomplete="off"
+          placeholder="例如 320600 或 NT-001"
+          clearable
         />
       </el-form-item>
       <el-form-item
-        label="遥感影像"
+        :label="image === null ? '遥感影像（必填）' : '替换原图（选填）'"
         :label-width="formLabelWidth"
         class="upload-item"
         prop="imageFile"
@@ -418,11 +494,16 @@ watch(
           :on-exceed="handleImageExceed"
         >
           <el-button type="primary">
-            上传遥感影像(.tif)
+            选择 TIFF 影像
           </el-button>
         </el-upload>
-        <div style="font-size: 12px; color: #909399; margin-top: 6px;">
-          请上传 1 个带坐标系和地理范围的 .tif 或 .tiff 影像文件
+        <div class="field-help">
+          <template v-if="image !== null">
+            只改资料时直接保存即可。需要替换原图时，先移除列表中的文件，再选择新文件。
+          </template>
+          <template v-else>
+            请选择 1 个带坐标系和地理范围的 .tif 或 .tiff 影像文件。
+          </template>
         </div>
       </el-form-item>
       <el-form-item
@@ -472,9 +553,10 @@ watch(
           :key="record.id"
         >
           {{ record.image_name }} · {{ record.capture_date }} · {{ getFileNameFromPath(record.img_path) }}
+          <div>分辨率 {{ formatImageResolution(record) }}</div>
           <template v-if="image !== null">
             <div>
-              分辨率 {{ record.resolution }} · 卫星 {{ record.satellite || '未填写' }}
+              卫星 {{ record.satellite || '未填写' }}
             </div>
             <div>
               影像类型 {{ record.image_type || '未填写' }} · 区域代码 {{ record.region_code || '未填写' }}
@@ -561,6 +643,14 @@ watch(
   font-size: 12px;
   color: #606266;
   margin-top: 6px;
+}
+
+.field-help {
+  width: 100%;
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .dialog-footer {

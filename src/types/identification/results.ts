@@ -35,6 +35,8 @@ export interface ResultSourceSnapshot {
     capture_date?: string | null
     satellite?: string | null
     resolution?: number | string | null
+    resolution_x?: number | string | null
+    resolution_y?: number | string | null
   }
   model: {
     id: number

@@ -9,6 +9,7 @@ import { imageCatalogFirstPage, useImageCatalogStore } from '@/stores/imageCatal
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
+import { formatImageResolution } from '@/utils/image/resolution'
 
 const props = defineProps<{ refreshKey?: number }>()
 const emit = defineEmits<{
@@ -205,12 +206,12 @@ onBeforeUnmount(() => {
           align="center"
         />
         <el-table-column
-          prop="resolution"
           label="分辨率"
+          min-width="130"
           align="center"
         >
           <template #default="{ row }">
-            {{ row.resolution }} m
+            {{ formatImageResolution(row) }}
           </template>
         </el-table-column>
         <el-table-column

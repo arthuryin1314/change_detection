@@ -160,7 +160,8 @@ function formatDate(value: string | Date): string {
 function buildFormData(metadata: ImageMetadata): FormData {
   const data = new FormData()
   data.append('imageName', metadata.imageName)
-  data.append('resolution', String(metadata.resolution))
+  data.append('resolutionX', metadata.resolutionX.trim())
+  data.append('resolutionY', metadata.resolutionY.trim())
   data.append('captureDate', formatDate(metadata.captureDate))
   data.append('satellite', metadata.satellite)
   data.append('imageType', metadata.imageType)

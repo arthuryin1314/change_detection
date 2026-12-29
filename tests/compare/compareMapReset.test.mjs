@@ -12,14 +12,19 @@ const maps = []
 const selectors = []
 const editedImages = new Map()
 const detailRequests = []
-globalThis.__compareResetTest = { maps, selectors, editedImages, detailRequests }
+const warnings = []
+globalThis.__compareResetTest = { maps, selectors, editedImages, detailRequests, warnings }
 const server = await createTestServer({
+  ssr: { noExternal: ['element-plus'] },
   server: { hmr: false },
   plugins: [{
     name: 'compare-reset-components', enforce: 'pre',
     resolveId(id) { if (id === 'element-plus') return '\0reset-message' },
     load(id) {
-      if (id === '\0reset-message') return 'export const ElMessage = { error(message) { throw new Error(message) } }'
+      if (id === '\0reset-message') return `export const ElMessage = {
+        error(message) { throw new Error(message) },
+        warning(message) { globalThis.__compareResetTest.warnings.push(message) },
+      }`
       if (id.endsWith('/utils/http/request.ts')) return `export default {
         get: async url => {
           globalThis.__compareResetTest.detailRequests.push(url)
@@ -79,6 +84,7 @@ async function mount() {
   maps.push(left, right)
   selectors.length = 0
   detailRequests.length = 0
+  warnings.length = 0
   const root = { children: [] }
   const app = renderer.createApp(Page)
   const pinia = createPinia()
@@ -164,6 +170,40 @@ test('对比页独立更新已选影像和清除被删除的影像', async () =>
     catalog.notify(2, 'deleted')
     await nextTick()
     assert.deepEqual(selectionNames(context.root), ['左图新名', '点击一行选择影像'])
+  } finally {
+    editedImages.clear()
+    context.app.unmount()
+  }
+})
+
+test('比对页按内容版本保留改名后的选择，原图替换或待核实时要求重选', async () => {
+  const context = await mount()
+  const catalog = useImageCatalogStore(context.pinia)
+  const left = { ...image, id: 5, image_name: '左图原名', content_version: 'left-v1' }
+  const right = { ...image, id: 2, image_name: '右图', content_version: 'right-v1' }
+  try {
+    selectors[0](left)
+    selectors[1](right)
+    const renamed = { ...left, image_name: '左图新名' }
+    editedImages.set('/images/5', renamed)
+    catalog.notify(5, 'updated')
+    await setImmediate()
+    assert.deepEqual(selectionNames(context.root), ['左图新名', '右图'])
+    assert.deepEqual(warnings, [])
+
+    const replacement = { ...renamed, content_version: 'left-v2' }
+    editedImages.set('/images/5', replacement)
+    catalog.notify(5, 'updated')
+    await setImmediate()
+    assert.deepEqual(selectionNames(context.root), ['点击一行选择影像', '右图'])
+    assert.match(warnings[0], /左图新名.*原图已替换.*重新选择/u)
+
+    selectors[0](replacement)
+    editedImages.set('/images/2', { ...right, content_version: null })
+    catalog.notify(2, 'updated')
+    await setImmediate()
+    assert.deepEqual(selectionNames(context.root), ['左图新名', '点击一行选择影像'])
+    assert.match(warnings[1], /右图.*原图暂时无法核实.*重新选择/u)
   } finally {
     editedImages.clear()
     context.app.unmount()

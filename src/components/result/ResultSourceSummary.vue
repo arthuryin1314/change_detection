@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ResultSourceSnapshot } from '@/types/identification/results'
+import { formatImageResolution } from '@/utils/image/resolution'
 
 const props = defineProps<{
   title: string
@@ -47,9 +48,9 @@ const resolvedImageId = computed(() => (
         <dt>卫星</dt>
         <dd>{{ source.image.satellite }}</dd>
       </div>
-      <div v-if="source.image.resolution != null">
+      <div>
         <dt>影像分辨率</dt>
-        <dd>{{ source.image.resolution }} 米</dd>
+        <dd>{{ formatImageResolution(source.image) }}</dd>
       </div>
       <div>
         <dt>模型</dt>

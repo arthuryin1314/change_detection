@@ -171,7 +171,9 @@ test('同内容的两条单期识别记录各自显示影像编号、拍摄日�
   first.source.image.capture_date = '2025-04-15'
   second.source.image.capture_date = '2026-02-03'
   second.source.image.satellite = '高分二号'
-  second.source.image.resolution = 0.8
+  second.source.image.resolution = null
+  second.source.image.resolution_x = '0.8000'
+  second.source.image.resolution_y = '1.2000'
   second.source.model.version = '2.1.0'
   api.identificationList = async () => ({ items: [first, second], total: 2, page: 1, page_size: 20 })
   api.identificationDetail = async id => identificationDetail(id === first.result_id ? first : second)
@@ -188,7 +190,7 @@ test('同内容的两条单期识别记录各自显示影像编号、拍摄日�
     assert.match(textOf(detail), /识别影像 2.*影像编号\s+2.*拍摄日期\s+2026-02-03/s)
     assert.match(textOf(detail), /识别模型.*2\.1\.0/s)
     assert.match(textOf(detail), /高分二号/)
-    assert.match(textOf(detail), /0\.8 米/)
+    assert.match(textOf(detail), /0\.8 × 1\.2 米\/像素/)
     assert.doesNotMatch(textOf(detail), /2025-04-15/)
   } finally { context.close() }
 })

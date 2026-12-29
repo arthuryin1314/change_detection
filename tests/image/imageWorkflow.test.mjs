@@ -69,7 +69,8 @@ function largeFile(name, totalChunks) {
 
 const metadata = {
   imageName: '河流影像',
-  resolution: 10,
+  resolutionX: '10',
+  resolutionY: '10',
   captureDate: '2026-08-29',
   satellite: '高分一号',
   imageType: '多光谱',

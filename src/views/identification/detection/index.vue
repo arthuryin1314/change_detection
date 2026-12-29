@@ -149,7 +149,8 @@ const imagesReady = useImageCatalogRefresh(async () => {
       ?? await getImageDetails(id).catch(() => null)
     if (!updated || notice !== imageCatalog.changes.get(id)
       || id !== sessionView.value.selectedImageId) return false
-    session.updateSelectedImage(updated)
+    const warning = session.updateSelectedImage(updated)
+    if (warning !== null) ElMessage.warning(warning)
   }
   return true
 })

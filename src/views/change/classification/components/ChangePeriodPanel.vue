@@ -8,6 +8,7 @@ import type { AreaUnit } from '@/types/common'
 import type { ChangePeriodState } from '../changeSession'
 import { PERIOD_CLASSIFICATION_READY } from '@/utils/change/classificationProgress'
 import { identificationArtifactNotice } from '@/utils/result/identificationArtifacts'
+import { formatImageResolution } from '@/utils/image/resolution'
 
 const props = defineProps<{
   title: string
@@ -48,6 +49,10 @@ const displayImage = computed(() => props.state.kind === 'empty' ? props.selecte
 const captureDate = computed(() => (
   props.source != null ? props.source.image.capture_date : displayImage.value?.capture_date
 ))
+const resolution = computed(() => {
+  const image = props.source?.image ?? displayImage.value
+  return image === null ? '' : formatImageResolution(image)
+})
 const artifactNotice = computed(() => identificationArtifactNotice(props.artifactCheck))
 
 const statusMessage = computed(() => {
@@ -90,7 +95,7 @@ const statusMessage = computed(() => {
           v-if="displayImage !== null"
           class="period-source"
         >
-          影像编号：{{ displayImage.id }} · 拍摄日期：{{ captureDate ?? '未记录' }}
+          影像编号：{{ displayImage.id }} · 拍摄日期：{{ captureDate ?? '未记录' }} · 分辨率 {{ resolution }}
         </p>
         <p
           v-if="source != null"

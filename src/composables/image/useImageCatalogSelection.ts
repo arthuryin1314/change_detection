@@ -1,10 +1,12 @@
 import {
   onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, watchEffect,
 } from 'vue'
+import { ElMessage } from 'element-plus'
 import { getImageDetails } from '@/api/image/catalog'
 import { useImageCatalogStore, type ImageCatalogNotice } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
+import { imageSelectionInvalidation } from '@/utils/image/selection'
 
 export function useImageCatalogSelection<Side extends string>(
   sides: readonly Side[],
@@ -32,10 +34,15 @@ export function useImageCatalogSelection<Side extends string>(
 
     // 请求期间可能交换了左右图，按回包时的位置更新。
     handled.set(image, notice)
+    let warning: string | null = null
     for (const side of sides) {
       const current = selected(side)
-      if (current?.id === id && handled.get(current) !== notice) replace(side, image)
+      if (current?.id !== id || handled.get(current) === notice) continue
+      const reason = imageSelectionInvalidation(current, image)
+      replace(side, reason === null ? image : null)
+      warning ??= reason
     }
+    if (warning !== null) ElMessage.warning(warning)
   }
 
   onMounted(() => { active.value = true })

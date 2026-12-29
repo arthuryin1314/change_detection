@@ -4,7 +4,7 @@ import { after, test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
 import axios from 'axios'
 import { createPinia } from 'pinia'
-import { defineComponent, h, KeepAlive, shallowRef } from 'vue'
+import { defineComponent, h, inject, KeepAlive, provide, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
@@ -68,7 +68,7 @@ function mountImageForm(image = imageFormRecord) {
     image, modelValue: visible.value, 'onUpdate:modelValue': value => { visible.value = value },
   }) }))
   app.use(createPinia())
-  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
+  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElCheckbox', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
       if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
       if (name === 'ElUpload') {
@@ -205,6 +205,58 @@ test('无边界附件的影像可以只编辑资料，保存无需查询重任�
   }
 })
 
+test('编辑回显旧单值，横纵校验通过后保存双值和主动清空的选填项', async () => {
+  const record = { ...imageFormRecord, satellite: '高分二号', image_type: '多光谱', region_code: 'NT-001' }
+  const writes = []
+  respond = async config => {
+    if (config.method === 'put') writes.push(config.data)
+    return reply(config, record)
+  }
+  const { app, root, visible } = mountImageForm(record)
+  try {
+    await settle()
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => {
+      const item = field(prop)
+      assert.ok(item, `表单应显示 ${prop} 输入项`)
+      return descendants(item, 'ElInput')[0]
+    }
+    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+
+    assert.equal(input('resolutionX').modelValue, '5')
+    assert.equal(field('resolutionY'), undefined)
+    descendants(root, 'ElCheckbox')[0]['onUpdate:modelValue'](true)
+    await settle()
+    assert.equal(input('resolutionY').modelValue, '5')
+    await input('resolutionX')['onUpdate:modelValue']('0.8123')
+    for (const invalid of ['0', '-1', '0.81234', '1.2 米']) {
+      await input('resolutionY')['onUpdate:modelValue'](invalid)
+      await confirm().onClick()
+      await settle()
+      assert.match(field('resolutionY').error, /大于 0.*最多 4 位/u)
+      assert.equal(writes.length, 0)
+      assert.equal(visible.value, true)
+      assert.equal(input('resolutionX').modelValue, '0.8123')
+    }
+
+    await input('resolutionY')['onUpdate:modelValue']('10')
+    for (const optional of ['satellite', 'imageType', 'regionCode']) {
+      await input(optional)['onUpdate:modelValue']('')
+    }
+    await confirm().onClick()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].get('resolutionX'), '0.8123')
+    assert.equal(writes[0].get('resolutionY'), '10')
+    assert.equal(writes[0].has('resolution'), false)
+    assert.equal(writes[0].has('uploadId'), false)
+    for (const optional of ['satellite', 'imageType', 'regionCode']) {
+      assert.equal(writes[0].get(optional), '')
+    }
+  } finally {
+    app.unmount()
+  }
+})
+
 test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async t => {
   const chunkRequests = []
   const statusRequests = []
@@ -235,9 +287,9 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
   const { app, root } = mountImageForm(null)
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    const [name, resolution] = descendants(root, 'ElInput')
+    const [name, resolutionX] = descendants(root, 'ElInput')
     name['onUpdate:modelValue']('新影像')
-    resolution['onUpdate:modelValue']('5')
+    resolutionX['onUpdate:modelValue']('0.8')
     descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
     const uploads = descendants(root, 'ElUpload')
     assert.equal(uploads.length, 1)
@@ -262,6 +314,11 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
     chunks.resolve()
     const save = await writeSent.promise
     assert.equal(save.data.get('uploadId'), 'upload-1')
+    assert.equal(save.data.get('resolutionX'), '0.8')
+    assert.equal(save.data.get('resolutionY'), '0.8')
+    for (const optional of ['satellite', 'imageType', 'regionCode']) {
+      assert.equal(save.data.get(optional), '')
+    }
     assert.equal(save.data.has('boundaryFiles'), false)
     const saveTaskId = save.headers.get('X-Heavy-Task-Id')
     assert.match(saveTaskId, /^[\da-f-]{36}$/u)
@@ -279,6 +336,33 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
   } finally {
     chunks.resolve()
     write.resolve()
+    app.unmount()
+  }
+})
+
+test('编辑异轴影像自动展开分辨率，并在服务端拒绝纵向值后保留表单', async () => {
+  const record = { ...imageFormRecord, resolution: null, resolution_x: 0.8, resolution_y: 1.2 }
+  const message = '纵向分辨率请填写大于 0 的数字，最多 4 位小数。'
+  respond = async config => config.method === 'get' ? reply(config, record) : {
+    config,
+    status: 200,
+    data: { code: 422, message, data: { error_code: 'INVALID_FIELD', field: 'resolutionY' } },
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => descendants(field(prop), 'ElInput')[0]
+    assert.equal(descendants(root, 'ElCheckbox')[0]['model-value'], true)
+    assert.equal(input('resolutionX').modelValue, '0.8')
+    assert.equal(input('resolutionY').modelValue, '1.2')
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    await confirm.onClick()
+    await settle()
+    assert.equal(field('resolutionY').error, message)
+    assert.equal(input('resolutionX').modelValue, '0.8')
+    assert.equal(input('resolutionY').modelValue, '1.2')
+  } finally {
     app.unmount()
   }
 })
@@ -363,16 +447,47 @@ function mount({ management = false } = {}) {
     setup: () => () => users.token ? h(content, { key: users.sessionVersion }) : null,
   }))
   app.use(pinia)
+  const tableRows = Symbol('table rows')
   const ui = ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard']
   for (const name of ui) {
-    app.component(name, defineComponent({ setup: (_, { attrs, slots }) => () => h(name, attrs,
-      name === 'ElCard' || name === 'ElTable' ? slots.default?.() : [],
-    ) }))
+    app.component(name, defineComponent({ setup: (_, { attrs, slots }) => {
+      if (name === 'ElTable') provide(tableRows, () => attrs.data)
+      if (name === 'ElTableColumn') {
+        const currentRows = inject(tableRows)
+        return () => h(name, attrs, slots.default && currentRows().map(row =>
+          h('span', { key: row.id }, slots.default({ row })),
+        ))
+      }
+      return () => h(name, attrs, name === 'ElCard' || name === 'ElTable' ? slots.default?.() : [])
+    } }))
   }
   app.directive('loading', {})
   app.mount(root)
   return { app, root, showCached, users }
 }
+
+test('管理和选图列表的分辨率按横、纵显示，兼容旧单值和未知值', async () => {
+  const items = [
+    { ...imageFormRecord, id: 1, resolution: null, resolution_x: 0.8, resolution_y: 1.2 },
+    { ...imageFormRecord, id: 2, resolution: 10, resolution_x: 10, resolution_y: 10 },
+    { ...imageFormRecord, id: 3 },
+    { ...imageFormRecord, id: 4, resolution: null },
+  ]
+  respond = async config => reply(config, page(config.params, items))
+  const { app, root } = mount({ management: true })
+  try {
+    await settle()
+    const [selection, , management] = descendants(root, 'ElTable')
+    for (const table of [selection, management]) {
+      const column = descendants(table, 'ElTableColumn').find(item => item.label.startsWith('分辨率'))
+      assert.deepEqual(descendants(column, 'span').map(span => span.children[0].text.trim()), [
+        '0.8 × 1.2 米/像素', '10 米/像素', '5 米/像素', '未记录',
+      ])
+    }
+  } finally {
+    app.unmount()
+  }
+})
 
 test('成功增删改使活跃列表取新数据，缓存列表激活后保留独立分页和选择', async () => {
   const queries = []

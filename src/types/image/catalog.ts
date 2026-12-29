@@ -4,6 +4,9 @@ export interface ImageRecord {
   id: number
   image_name: string
   resolution: number | null
+  resolution_x?: number | null
+  resolution_y?: number | null
+  content_version?: string | null
   capture_date: string | null
   satellite: string | null
   image_type: string | null
@@ -31,7 +34,8 @@ export interface ImagePage {
 
 export interface ImageMetadata {
   imageName: string
-  resolution: string | number
+  resolutionX: string
+  resolutionY: string
   captureDate: string | Date
   satellite: string
   imageType: string

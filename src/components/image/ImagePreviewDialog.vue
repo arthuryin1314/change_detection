@@ -19,6 +19,7 @@ import {
 import type { ImageRecord } from '@/types/image/catalog'
 import { useMapViewStore } from '@/stores/mapView'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
+import { formatImageResolution } from '@/utils/image/resolution'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -193,9 +194,7 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
       v-if="image !== null"
       class="preview-identity"
     >
-      {{ image.image_name }}<template v-if="image.resolution !== null">
-        · 分辨率 {{ image.resolution }} 米/像素
-      </template>
+      {{ image.image_name }} · 分辨率 {{ formatImageResolution(image) }}
     </p>
     <p class="preview-help">
       拖动地图查看位置，用右侧按钮缩放或恢复全图。关闭预览可返回原页面。

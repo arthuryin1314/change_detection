@@ -12,6 +12,7 @@ import type { LegendName } from '@/utils/identification/classificationLegend'
 import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
+import { imageSelectionInvalidation } from '@/utils/image/selection'
 import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image/catalog'
 import type {
   CreateIdentificationResultPayload,
@@ -119,7 +120,7 @@ export interface IdentificationSession {
   loadImages(): Promise<boolean>
   attachMap(map: Map): void
   selectImage(imageId: number | null): void
-  updateSelectedImage(image: ImageRecord | null): void
+  updateSelectedImage(image: ImageRecord | null): string | null
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
@@ -419,19 +420,22 @@ export function createIdentificationSession(
       && current.image.layer_name !== catalogSelection.value?.layer_name
   })
 
-  function updateSelectedImage(image: ImageRecord | null): void {
+  function updateSelectedImage(image: ImageRecord | null): string | null {
     ensureActive()
+    const previous = catalogSelection.value
+    const reason = previous === null || image === null ? null : imageSelectionInvalidation(previous, image)
+    const updated = reason === null ? image : null
     const kind = state.value.kind
     if (kind === 'identifying' || kind === 'result') {
-      catalogSelection.value = image
+      catalogSelection.value = updated
       if (sourceReplaced.value) removeSelectedImageLayer()
     } else {
-      const previous = catalogSelection.value
-      if (pendingLookupId.value !== null && (image?.id !== previous?.id || image?.layer_name !== previous?.layer_name)) {
+      if (pendingLookupId.value !== null && (updated?.id !== previous?.id || updated?.layer_name !== previous?.layer_name)) {
         invalidate()
       }
-      setSelection(image, selectedModel())
+      setSelection(updated, selectedModel())
     }
+    return reason
   }
 
   function selectModel(modelId: number | null): void {

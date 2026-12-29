@@ -262,11 +262,14 @@ test('影像预览显示操作、分辨率和等待反馈，换图后旧图层�
     assert.match(text(), /拖动地图查看位置/)
     assert.match(text(), /正在加载影像/)
     const [oldLayer] = context.map.layers
-    context.selected.value = { ...image, id: 2, image_name: '南通湿地', layer_name: 'wetlands' }
+    context.selected.value = {
+      ...image, id: 2, image_name: '南通湿地', layer_name: 'wetlands',
+      resolution: null, resolution_x: 0.8, resolution_y: 1.2,
+    }
     await nextTick()
     oldLayer.getSource().dispatchEvent('tileloadend')
     await nextTick()
-    assert.match(text(), /南通湿地/)
+    assert.match(text(), /南通湿地.*0\.8 × 1\.2 米\/像素/s)
     assert.match(text(), /正在加载影像/)
     const [currentLayer] = context.map.layers
     currentLayer.getSource().dispatchEvent('tileloadend')
