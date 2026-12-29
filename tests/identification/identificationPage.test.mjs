@@ -24,7 +24,7 @@ const server = await createTestServer({
         warning(message) { globalThis.__identificationPage.messages.push(message) }
       }`
       if (id === '\0identification-test:vue-router') return `export const useRouter = () => ({ push() {} });
-        export const useRoute = () => ({ name: 'Identification', query: {} })`
+        export const useRoute = () => globalThis.__identificationPage.route`
       if (id.endsWith('/utils/http/request.ts')) return `export default {
         get: (url, config) => globalThis.__identificationPage.get(url, config),
         post: (url, data) => globalThis.__identificationPage.post(url, data),
@@ -42,6 +42,7 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/identification/detection/index.vue')
 const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const { markRequestErrorNotified } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
 const sourceImage = {
   id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
@@ -66,8 +67,9 @@ function clearSelect(select) {
   select.onClear?.()
 }
 
-async function mount(models = [availableModel]) {
+async function mount(models = [availableModel], original = null) {
   runtime.queries = []; runtime.submissions = []; runtime.messages = []
+  runtime.route = { name: 'Identification', query: original === null ? {} : { task: '1' } }
   runtime.render = async () => new Blob(['png'])
   runtime.get = async (url, config) => {
     if (url === '/models/list') {
@@ -76,6 +78,11 @@ async function mount(models = [availableModel]) {
     }
     if (url === '/images') {
       return { items: [sourceImage], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+    }
+    if (original !== null) {
+      if (url === '/tasks/1') return original.task
+      if (url === '/images/1') return sourceImage
+      if (url === '/identification-results/legacy-result') return original.result
     }
     if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
     if (url.endsWith('/render')) return runtime.render()
@@ -91,6 +98,12 @@ async function mount(models = [availableModel]) {
   const app = renderer.createApp(Page)
   const pinia = createPinia()
   app.use(pinia)
+  if (original !== null) {
+    useUsersStore(pinia).startSession({ token: 'token', userInfo: { id: 1, username: '测试用户', telNum: '13800000000' } }, 0)
+  }
+  app.component('RouterLink', defineComponent({ setup(_, { attrs, slots }) {
+    return () => h('router-link-adapter', attrs, slots.default())
+  } }))
   for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
@@ -108,6 +121,32 @@ async function mount(models = [availableModel]) {
   }
 }
 test.after(async () => { await server.close(); delete globalThis.__identificationPage })
+
+test('旧识别任务通过历史打开保存结果，同号系统模型保持未选中', async () => {
+  const resultId = 'legacy-result'
+  const original = {
+    task: {
+      id: 1, kind: 'identification', status: 'SUCCEEDED', phase: 'SUCCEEDED', title: '测试影像',
+      created_at: '2026-10-01T08:00:00Z', updated_at: '2026-10-01T08:00:00Z', revision: 1,
+      periods: null, queue_position: null, wait_reason: null, failure_reason: null,
+      retry_unavailable_reason: null, legacy_unverified: true, attempts: [],
+      target: { kind: 'identification', id: resultId, image_id: 1, model_id: null, model_name: '旧个人模型' },
+    },
+    result: {
+      result_id: resultId, status: 'SUCCEEDED', source_image_id: 1, source_model_id: null,
+      image_content_sha256: 'a'.repeat(64),
+      source: { image: { id: 1 }, model: { id: availableModel.id, name: '旧个人模型' } },
+    },
+  }
+  const { app, root } = await mount([availableModel], original)
+  try {
+    const saved = nodes(root).find(node => node.tag === 'router-link-adapter' && textOf(node).trim() === '查看已保存结果')
+    assert.deepEqual(saved?.to, { name: 'IdentificationHistory', query: { resultId } })
+    assert.equal(selectFor(root, '请选择模型')['model-value'], null)
+    assert.equal(identifyButton(root).disabled, true)
+    assert.deepEqual(runtime.submissions, [])
+  } finally { app.unmount() }
+})
 
 test('识别页刷新候选影像，保留已完成的结果且阻止再提交已删除影像', async () => {
   const { app, root, pinia, select } = await mount()

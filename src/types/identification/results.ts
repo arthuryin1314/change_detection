@@ -106,13 +106,6 @@ export interface IdentificationHistoryPage {
   page_size: number
 }
 
-export type IdentificationResultResolution =
-  | { status: 'MISSING' }
-  | { status: 'PROCESSING' }
-  | { status: 'FAILED'; failure_detail: string | null }
-  | { status: 'UNAVAILABLE' }
-  | { status: 'SUCCEEDED'; result: IdentificationResultDetail }
-
 export interface IdentificationAreaSummary {
   result_id: string
   identity_sha256: string

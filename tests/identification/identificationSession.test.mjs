@@ -41,11 +41,7 @@ const models = [
     business_capabilities: ['land-cover'],
     production_version_id: 1,
     version: { id: 1, status: 'AVAILABLE', version: 'v1' },
-    framework: 'PyTorch',
-    weight: 'a.pth',
-    model_file: 'a.py',
     description: null,
-    update_date: null,
   },
   {
     id: 11,
@@ -54,11 +50,7 @@ const models = [
     business_capabilities: ['land-cover'],
     production_version_id: 2,
     version: { id: 2, status: 'AVAILABLE', version: 'v2' },
-    framework: 'PyTorch',
-    weight: 'b.pth',
-    model_file: 'b.py',
     description: null,
-    update_date: null,
   },
 ]
 

@@ -22,7 +22,7 @@ export interface RetryChangeResultPayload {
 export interface ChangeResultInputs {
   before_image_id: number
   after_image_id: number
-  model_id: number
+  model_id: number | null
 }
 
 export interface ChangePeriodProgress extends Pick<IdentificationResultReference, 'wait_reason' | 'failure'> {
@@ -68,7 +68,7 @@ export interface ChangeResultSnapshot {
   result_id: string
   identity_sha256: string
   source_image_id: number
-  source_model_id: number
+  source_model_id: number | null
   source?: ResultSourceSnapshot | null
   image_content_sha256: string
   weight_content_sha256?: string

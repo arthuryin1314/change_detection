@@ -53,7 +53,7 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
     const saved = await getIdentificationResult(target.id)
     if (signal.aborted) return
     const imageId = target.image_id ?? saved.source_image_id ?? saved.source?.image.id
-    const modelId = target.model_id ?? saved.source_model_id ?? saved.source?.model.id
+    const modelId = saved.source_model_id
     if (imageId == null || modelId == null) throw new IdentificationSessionError('原影像或原模型资料不足，请在任务详情核对记录。')
     const image = await getOriginalTaskImage(imageId, saved.image_content_sha256, signal)
     if (!signal.aborted) {

@@ -22,13 +22,9 @@ const modelA = {
   model_type: 'land-cover', business_capabilities: ['land-cover'],
   production_version_id: 1,
   version: { id: 1, status: 'AVAILABLE', version: 'v1' },
-  framework: 'PyTorch',
-  weight: 'a.pth',
-  model_file: 'a.py',
   description: null,
-  update_date: null,
 }
-const modelB = { ...modelA, id: 11, model_name: '地物模型 B', weight: 'b.pth' }
+const modelB = { ...modelA, id: 11, model_name: '地物模型 B' }
 
 const beforeImage = {
   id: 1,

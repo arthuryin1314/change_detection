@@ -310,7 +310,7 @@ async function mount({
 } = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
-    source_image_id: 1, source_model_id: 145, source,
+    source_image_id: 1, source_model_id: modelAvailable ? 145 : null, source,
     image_content_sha256: 'image-hash', weight_content_sha256: 'weight-hash',
     pipeline_version: 'pipeline-v1', classification_scheme_version: 'scheme-v1',
   }

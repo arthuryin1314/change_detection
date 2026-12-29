@@ -9,7 +9,6 @@ import type {
   IdentificationHistoryDetail,
   IdentificationResultDetail,
   IdentificationResultReference,
-  IdentificationResultResolution,
   RenderIdentificationResultParams,
 } from '@/types/identification/results'
 
@@ -54,17 +53,6 @@ export function createIdentificationResult(
 
 export function getIdentificationResult(resultId: string): Promise<IdentificationResultDetail> {
   return request.get<IdentificationResultDetail>(`/identification-results/${resultId}`, {
-    silentError: true,
-  })
-}
-
-export function resolveIdentificationResult(
-  imageId: number,
-  modelId: number,
-): Promise<IdentificationResultResolution> {
-  return request.get<IdentificationResultResolution>('/identification-results/resolve', {
-    params: { image_id: imageId, model_id: modelId },
-    timeout: 300000,
     silentError: true,
   })
 }
