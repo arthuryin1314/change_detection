@@ -6,13 +6,13 @@ import {
   type ShallowRef,
 } from 'vue'
 import type Map from 'ol/Map.js'
-import TileLayer from 'ol/layer/Tile.js'
-import TileWMS from 'ol/source/TileWMS.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { EventsKey } from 'ol/events.js'
 import { unByKey } from 'ol/Observable.js'
-import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import { fitMapToBbox, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
+import { createImageMapTiles, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
+import type { getImageMap } from '@/api/image/catalog'
 import type { ImageRecord } from '@/types/image/catalog'
 
 export type CompareSide = 'left' | 'right'
@@ -25,6 +25,7 @@ export interface CompareSideView {
   selectedImage: ImageRecord | null
   layerError: string | null
   layerLoading: boolean
+  canRetryLayer: boolean
 }
 
 export interface CompareSessionView {
@@ -62,7 +63,7 @@ type Slot = {
   resetCenter: ShallowRef<Coordinate>
   resetZoom: ShallowRef<number>
   map: ShallowRef<Map | null>
-  layer: ShallowRef<TileLayer<TileWMS> | null>
+  layer: ShallowRef<ImageMapTiles | null>
   selectedImage: ShallowRef<ImageRecord | null>
   layerError: ShallowRef<string | null>
   layerLoading: ShallowRef<boolean>
@@ -75,7 +76,7 @@ function createSlot(): Slot {
     resetCenter: shallowRef<Coordinate>([...DEFAULT_CENTER]),
     resetZoom: shallowRef(DEFAULT_ZOOM),
     map: shallowRef<Map | null>(null),
-    layer: shallowRef<TileLayer<TileWMS> | null>(null),
+    layer: shallowRef<ImageMapTiles | null>(null),
     selectedImage: shallowRef<ImageRecord | null>(null),
     layerError: shallowRef<string | null>(null),
     layerLoading: shallowRef(false),
@@ -84,7 +85,7 @@ function createSlot(): Slot {
   }
 }
 
-export function createCompareSession(): CompareSession {
+export function createCompareSession(requestMap: typeof getImageMap): CompareSession {
   const slots: Record<CompareSide, Slot> = {
     left: createSlot(),
     right: createSlot(),
@@ -110,6 +111,7 @@ export function createCompareSession(): CompareSession {
       selectedImage: slots.left.selectedImage.value,
       layerError: slots.left.layerError.value,
       layerLoading: slots.left.layerLoading.value,
+      canRetryLayer: slots.left.layer.value !== null,
     },
     right: {
       resetCenter: slots.right.resetCenter.value,
@@ -118,6 +120,7 @@ export function createCompareSession(): CompareSession {
       selectedImage: slots.right.selectedImage.value,
       layerError: slots.right.layerError.value,
       layerLoading: slots.right.layerLoading.value,
+      canRetryLayer: slots.right.layer.value !== null,
     },
     comparisonCenter: comparisonCenter.value,
     comparisonZoom: comparisonZoom.value,
@@ -200,7 +203,7 @@ export function createCompareSession(): CompareSession {
     if (map !== null) map.getView().cancelAnimations()
   }
 
-  function removeLayer(side: CompareSide): void {
+  function removeLayer(side: CompareSide, dispose = true): void {
     const slot = slots[side]
     const layer = slot.layer.value
     unByKey(slot.layerEvents)
@@ -209,49 +212,37 @@ export function createCompareSession(): CompareSession {
     slot.layerLoading.value = false
     if (layer === null) return
     const map = slot.map.value
-    if (map !== null) map.removeLayer(layer)
+    if (map !== null) map.removeLayer(layer.layer)
+    if (dispose) layer.dispose()
     slot.layer.value = null
   }
 
-  function addLayer(slot: Slot, map: Map, layer: TileLayer<TileWMS>, loading = true): void {
+  function addLayer(side: CompareSide, map: Map, layer: ImageMapTiles, loading = false): void {
+    const slot = slots[side]
     slot.layer.value = layer
-    const source = layer.getSource()
-    if (source !== null) {
-      slot.layerLoading.value = loading
-      slot.layerEvents = [
-        source.once('tileloadend', () => {
-          if (slot.layer.value === layer) slot.layerLoading.value = false
-        }),
-        source.on('tileloaderror', () => {
-          if (slot.layer.value !== layer || slot.layerError.value !== null) return
-          slot.layerLoading.value = false
+    const { source } = layer
+    slot.layerLoading.value = loading
+    slot.layerEvents = [
+      source.once('tileloadstart', () => { slot.layerLoading.value = true }),
+      source.on('tileloadend', () => { slot.layerLoading.value = false }),
+      source.on('tileloaderror', () => {
+        slot.layerLoading.value = false
+        if (source.getState() === 'error') {
+          removeLayer(side)
+          slot.layerError.value = imageMapUnavailable
+        } else if (slot.layerError.value === null) {
           slot.layerError.value = imageLayerLoadError('重试影像')
-        }),
-      ]
-    }
-    map.addLayer(layer)
+        }
+      }),
+    ]
+    map.addLayer(layer.layer)
   }
 
   function retryLayer(side: CompareSide): void {
     ensureActive()
-    if (slots[side].layerError.value === null) return
+    if (slots[side].layerError.value === null || slots[side].layer.value === null) return
     removeLayer(side)
     restoreLayer(side, false)
-  }
-
-  function createLayer(image: ImageRecord): TileLayer<TileWMS> {
-    const config = parseWmsConfig(image)
-    if (config === null) {
-      throw new CompareSessionError('所选影像缺少有效的 WMS 配置')
-    }
-    return new TileLayer<TileWMS>({
-      source: new TileWMS({
-        url: config.serviceUrl,
-        params: { ...config.params },
-        serverType: 'geoserver',
-        crossOrigin: 'anonymous',
-      }),
-    })
   }
 
   function fitSelectedImage(
@@ -290,9 +281,13 @@ export function createCompareSession(): CompareSession {
     const map = slot.map.value
     const image = slot.selectedImage.value
     if (map === null || image === null) return
-    const layer = createLayer(image)
+    const layer = createImageMapTiles(image, requestMap)
+    if (layer === null) {
+      slot.layerError.value = imageMapUnavailable
+      return
+    }
     const revision = slot.revision
-    addLayer(slot, map, layer)
+    addLayer(side, map, layer)
     if (shouldFit) fitSelectedImage(slot, map, image, revision)
   }
 
@@ -334,18 +329,17 @@ export function createCompareSession(): CompareSession {
       return
     }
 
-    const layer = createLayer(image)
     const slot = slots[side]
+    if (!image.layer_name && slot.selectedImage.value?.id !== image.id) {
+      throw new CompareSessionError('所选影像还没有可用的地图图层')
+    }
     cancelFit(side)
     slot.revision += 1
-    const revision = slot.revision
-    const map = slot.map.value
     removeLayer(side)
-    if (map !== null) addLayer(slot, map, layer)
     slot.selectedImage.value = image
     slot.resetCenter.value = [...DEFAULT_CENTER]
     slot.resetZoom.value = DEFAULT_ZOOM
-    if (map !== null) fitSelectedImage(slot, map, image, revision)
+    restoreLayer(side, true)
   }
 
   function setMode(nextMode: CompareMode): Promise<void> {
@@ -391,13 +385,13 @@ export function createCompareSession(): CompareSession {
     const rightLayer = slots.right.layer.value
     const leftMap = slots.left.map.value
     const rightMap = slots.right.map.value
-    let nextLeftLayer: TileLayer<TileWMS> | null = null
+    let nextLeftLayer: ImageMapTiles | null = null
     if (leftMap !== null && rightImage !== null) {
-      nextLeftLayer = rightLayer === null ? createLayer(rightImage) : rightLayer
+      nextLeftLayer = rightLayer ?? (rightMap === null ? createImageMapTiles(rightImage, requestMap) : null)
     }
-    let nextRightLayer: TileLayer<TileWMS> | null = null
+    let nextRightLayer: ImageMapTiles | null = null
     if (rightMap !== null && leftImage !== null) {
-      nextRightLayer = leftLayer === null ? createLayer(leftImage) : leftLayer
+      nextRightLayer = leftLayer ?? (leftMap === null ? createImageMapTiles(leftImage, requestMap) : null)
     }
 
     cancelFit('left')
@@ -409,8 +403,8 @@ export function createCompareSession(): CompareSession {
     const rightError = slots.right.layerError.value
     const leftLoading = slots.left.layerLoading.value
     const rightLoading = slots.right.layerLoading.value
-    removeLayer('left')
-    removeLayer('right')
+    removeLayer('left', nextRightLayer !== leftLayer)
+    removeLayer('right', nextLeftLayer !== rightLayer)
 
     const leftResetCenter = slots.left.resetCenter.value
     const leftResetZoom = slots.left.resetZoom.value
@@ -421,13 +415,13 @@ export function createCompareSession(): CompareSession {
     slots.left.selectedImage.value = rightImage
     slots.right.selectedImage.value = leftImage
     if (leftMap !== null && nextLeftLayer !== null) {
-      addLayer(slots.left, leftMap, nextLeftLayer, rightLayer === null || rightLoading)
-      slots.left.layerError.value = rightError
+      addLayer('left', leftMap, nextLeftLayer, rightLoading)
     }
     if (rightMap !== null && nextRightLayer !== null) {
-      addLayer(slots.right, rightMap, nextRightLayer, leftLayer === null || leftLoading)
-      slots.right.layerError.value = leftError
+      addLayer('right', rightMap, nextRightLayer, leftLoading)
     }
+    slots.left.layerError.value = rightError
+    slots.right.layerError.value = leftError
   }
 
   function reset(): void {

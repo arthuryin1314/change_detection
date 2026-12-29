@@ -6,25 +6,7 @@ globalThis.window = { location: { origin: 'http://localhost' } }
 await import('../../src/utils/map/projections.ts')
 const mapModule = await import('../../src/utils/map/openlayers.ts')
 const { get: getProjection } = await import('ol/proj.js')
-const { fitMapToBbox, parseWmsConfig } = mapModule.default ?? mapModule
-
-test('parseWmsConfig normalizes GeoServer URLs and layer names', () => {
-  assert.deepEqual(
-    parseWmsConfig({
-      wms_url: 'https://example.com/api/geoserver/wms?LAYERS=water&FORMAT=image/jpeg',
-      layer_name: 'fallback',
-    }),
-    {
-      serviceUrl: '/geoserver/wms',
-      params: {
-        LAYERS: 'change-detection:water',
-        FORMAT: 'image/jpeg',
-        TRANSPARENT: true,
-      },
-    },
-  )
-  assert.equal(parseWmsConfig({ wms_url: '', layer_name: 'water' }), null)
-})
+const { fitMapToBbox } = mapModule.default ?? mapModule
 
 test('fitMapToBbox fits valid extents and ignores invalid ones', () => {
   const calls = []

@@ -1,5 +1,9 @@
 import type { ImageRecord } from '@/types/image/catalog'
 
+export function sameImageContent(first: ImageRecord | null, second: ImageRecord | null): boolean {
+  return first?.id === second?.id && (first?.content_version ?? null) === (second?.content_version ?? null)
+}
+
 export function imageSelectionInvalidation(previous: ImageRecord, updated: ImageRecord, replaced: boolean): string | null {
   const oldVersion = previous.content_version
   const newVersion = updated.content_version

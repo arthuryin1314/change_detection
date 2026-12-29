@@ -9,7 +9,7 @@ import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
 import MapTools from '@/components/map/MapTools.vue'
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
-import { getImageDetails, queryImages } from '@/api/image/catalog'
+import { getImageDetails, getImageMap, queryImages } from '@/api/image/catalog'
 import {
   createIdentificationResult,
   exportIdentificationVector,
@@ -33,6 +33,7 @@ const map = shallowRef<Map | null>(null)
 const router = useRouter()
 const { catalog } = useProductionCatalog('land-cover')
 const session = createIdentificationSession({
+  getImageMap,
   queryImages,
   modelCatalog: () => catalog.value,
   createIdentificationResult,
@@ -49,6 +50,13 @@ function clearSelection() {
   session.selectModel(null)
 }
 watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
+watch(() => imageCatalog.revision, revision => {
+  const id = sessionView.value.selectedImageId
+  if (id === null) return
+  const notice = imageCatalog.changes.get(id)
+  if (notice?.kind === 'deleted') session.updateSelectedImage(null)
+  else if (notice?.replacementRevision === revision) session.updateSelectedImage(null, true)
+}, { flush: 'sync' })
 
 const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
   'identification', async (target, signal) => {
@@ -144,7 +152,6 @@ function identify() {
 const imagesReady = useImageCatalogRefresh(async () => {
   const id = sessionView.value.selectedImageId
   const notice = id === null ? undefined : imageCatalog.changes.get(id)
-  if (notice?.kind === 'deleted') session.updateSelectedImage(null)
   if (!await session.loadImages().catch(() => false)) return false
   if (id !== null && notice?.kind === 'updated') {
     // 新上传的记录可能把当前选择挤出下拉框的前 100 条。
@@ -204,6 +211,7 @@ onBeforeUnmount(() => {
     >
       {{ sessionView.previewError }}
       <el-button
+        v-if="sessionView.canRetryPreview"
         link
         @click="session.retryPreview"
       >

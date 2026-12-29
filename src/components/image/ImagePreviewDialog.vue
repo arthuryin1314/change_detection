@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map'
 import View from 'ol/View.js'
 import type { Coordinate } from 'ol/coordinate'
-import TileLayer from 'ol/layer/Tile'
-import TileWMS from 'ol/source/TileWMS'
 import { unByKey } from 'ol/Observable.js'
 import type { EventsKey } from 'ol/events.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
@@ -14,12 +12,16 @@ import {
   DEFAULT_ZOOM,
   fitMapToBbox,
   fitViewToBbox,
-  parseWmsConfig,
 } from '@/utils/map/openlayers'
 import type { ImageRecord } from '@/types/image/catalog'
 import { useMapViewStore } from '@/stores/mapView'
+import { getImageMap } from '@/api/image/catalog'
+import { useUsersStore } from '@/stores/users'
+import { createImageMapTiles, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
+import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { formatImageResolution } from '@/utils/image/resolution'
+import { sameImageContent } from '@/utils/image/selection'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -44,13 +46,22 @@ const visible = computed({
 const imageViewKey = computed(() => props.image === null ? null : previewViewKey(props.image))
 const mapInstance = shallowRef<Map | null>(null)
 const mapViews = useMapViewStore()
-const wmsLayer = shallowRef<TileLayer<TileWMS> | null>(null)
+const users = useUsersStore()
+const selectedImage = shallowRef<ImageRecord | null>(null)
+const mapLayer = shallowRef<ImageMapTiles | null>(null)
 const layerError = shallowRef<string | null>(null)
 const layerLoading = shallowRef(false)
 const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
 })
+
+const acceptSelection = useImageCatalogSelection(['preview'], () => selectedImage.value, (_, image) => {
+  const previous = selectedImage.value
+  selectedImage.value = image
+  if (image === null) invalidateImage(imageMapUnavailable)
+  else if (!sameImageContent(previous, image) || previous?.layer_name !== image.layer_name) loadPreviewLayer(image)
+}, (_, reason) => invalidateImage(reason))
 
 let dialogOpened = false
 let fitRevision = 0
@@ -65,36 +76,34 @@ function removePreviewLayer(): void {
   layerEvents = []
   layerError.value = null
   layerLoading.value = false
-  if (mapInstance.value && wmsLayer.value) mapInstance.value.removeLayer(wmsLayer.value)
-  wmsLayer.value = null
+  const current = mapLayer.value
+  if (current === null) return
+  mapInstance.value?.removeLayer(current.layer)
+  current.dispose()
+  mapLayer.value = null
 }
 
 function loadPreviewLayer(image: ImageRecord): void {
   removePreviewLayer()
   const map = mapInstance.value
   if (map === null) return
-  const config = parseWmsConfig(image)
-  if (config === null) {
+  const current = createImageMapTiles(image, getImageMap, 0.8)
+  if (current === null) {
     layerError.value = '这张影像暂时无法在地图上显示，影像记录仍在。请关闭预览，稍后再打开。'
     return
   }
 
-  const source = new TileWMS({
-    url: config.serviceUrl,
-    params: { ...config.params, TILED: true },
-    serverType: 'geoserver',
-    crossOrigin: 'anonymous',
-  })
-  const layer = new TileLayer({ source, opacity: 0.8 })
-  wmsLayer.value = layer
-  layerLoading.value = true
-  const isCurrent = () => wmsLayer.value === layer && props.modelValue && props.image === image
+  const { source, layer } = current
+  mapLayer.value = current
   layerEvents = [
-    source.once('tileloadend', () => { if (isCurrent()) layerLoading.value = false }),
+    source.once('tileloadstart', () => { layerLoading.value = true }),
+    source.once('tileloadend', () => { layerLoading.value = false }),
     source.on('tileloaderror', () => {
-      if (!isCurrent() || layerError.value !== null) return
-      layerLoading.value = false
-      layerError.value = imageLayerLoadError('重试预览')
+      if (source.getState() === 'error') invalidateImage(imageMapUnavailable)
+      else if (layerError.value === null) {
+        layerLoading.value = false
+        layerError.value = imageLayerLoadError('重试预览')
+      }
     }),
   ]
   map.addLayer(layer)
@@ -102,7 +111,7 @@ function loadPreviewLayer(image: ImageRecord): void {
 }
 
 function retryPreview(): void {
-  if (layerError.value !== null && props.image !== null) loadPreviewLayer(props.image)
+  if (layerError.value !== null && selectedImage.value !== null) loadPreviewLayer(selectedImage.value)
 }
 
 function fitPreview(image: ImageRecord): void {
@@ -136,7 +145,7 @@ function fitPreview(image: ImageRecord): void {
     callback: isFinished => {
       if (
         !isFinished || !dialogOpened || !props.modelValue
-        || revision !== fitRevision || mapInstance.value !== map || props.image !== image
+        || revision !== fitRevision || mapInstance.value !== map || !sameImageContent(selectedImage.value, image)
       ) return
       const center = view.getCenter()
       const zoom = view.getZoom()
@@ -148,7 +157,7 @@ function fitPreview(image: ImageRecord): void {
 function handleOpened(): void {
   if (!props.modelValue) return
   dialogOpened = true
-  if (props.image !== null) fitPreview(props.image)
+  if (selectedImage.value !== null) fitPreview(selectedImage.value)
 }
 
 function clearPreview(): void {
@@ -159,12 +168,19 @@ function clearPreview(): void {
 
 function handleClose(): void {
   dialogOpened = false
+  selectedImage.value = null
   clearPreview()
+}
+
+function invalidateImage(reason: string): void {
+  selectedImage.value = null
+  clearPreview()
+  layerError.value = reason
 }
 
 function handleMapReady(map: Map): void {
   mapInstance.value = map
-  if (props.modelValue && props.image) loadPreviewLayer(props.image)
+  if (props.modelValue && selectedImage.value !== null) loadPreviewLayer(selectedImage.value)
 }
 
 function handleMapDestroyed(): void {
@@ -173,12 +189,19 @@ function handleMapDestroyed(): void {
 }
 
 watch([() => props.modelValue, () => props.image], ([visible, image]) => {
+  selectedImage.value = visible ? image : null
   if (!visible || image === null) {
     clearPreview()
-  } else if (mapInstance.value) {
-    loadPreviewLayer(image)
+  } else {
+    acceptSelection(image)
+    if (mapInstance.value !== null) loadPreviewLayer(image)
   }
-})
+}, { immediate: true, flush: 'sync' })
+watch(() => users.sessionVersion, () => {
+  handleClose()
+  if (props.modelValue) emit('update:modelValue', false)
+}, { flush: 'sync' })
+onBeforeUnmount(handleClose)
 </script>
 
 <template>
@@ -234,7 +257,7 @@ watch([() => props.modelValue, () => props.image], ([visible, image]) => {
           show-icon
         >
           <el-button
-            v-if="error === null && wmsLayer !== null"
+            v-if="error === null && mapLayer !== null"
             link
             @click="retryPreview"
           >

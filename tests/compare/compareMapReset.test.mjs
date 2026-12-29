@@ -147,6 +147,7 @@ test('影像加载时重复点击不重新加载，已加载后再次点击同�
   try {
     selectors[0](image)
     const [layer] = context.left.layers
+    layer.getSource().dispatchEvent('tileloadstart')
     selectors[0](image)
     assert.deepEqual([...context.left.layers], [layer])
     assert.equal(context.left.fits.length, 1)
@@ -237,6 +238,7 @@ test('缓存的比对页保留首次核实并改名的旧图，隐藏期间换�
     const upload = new FormData()
     upload.set('uploadId', 'replacement-upload')
     await updateImage(2, upload)
+    assert.equal(context.right.layers.size, 0, '原图更换时立即撤掉缓存页面上的旧图层')
     const renamedReplacement = { ...replacement, image_name: '替换后又改名' }
     editedImages.set('/images/2', renamedReplacement)
     await updateImage(2, new FormData())
@@ -246,7 +248,7 @@ test('缓存的比对页保留首次核实并改名的旧图，隐藏期间换�
     await setImmediate()
     assert.deepEqual(selectionNames(context.root), ['核实后改名', '点击一行选择影像'])
     assert.equal(warnings.length, 1)
-    assert.match(warnings[0], /替换后又改名.*原图已替换.*重新选择/u)
+    assert.match(warnings[0], /原图已替换.*重新选择/u)
     selectors[1](renamedReplacement)
     await setImmediate()
     assert.deepEqual(selectionNames(context.root), ['核实后改名', '替换后又改名'])
@@ -254,6 +256,26 @@ test('缓存的比对页保留首次核实并改名的旧图，隐藏期间换�
     editedImages.clear()
     context.app.unmount()
   }
+})
+
+test('退出登录时双图同步撤层，换账号重新进入后不会恢复旧选择', async t => {
+  const context = await mount({ cached: true })
+  t.after(() => context.app.unmount())
+  selectors[0](image)
+  selectors[1]({ ...image, id: 2, layer_name: 'wetlands' })
+  assert.equal(context.left.layers.size, 1)
+  assert.equal(context.right.layers.size, 1)
+  context.visible.value = false
+  await nextTick()
+
+  const users = useUsersStore(context.pinia)
+  users.endSession(users.sessionVersion)
+  assert.equal(context.left.layers.size, 0)
+  assert.equal(context.right.layers.size, 0)
+  users.startSession({ token: 'other-token', userInfo: { id: 2, username: '乙' } }, users.sessionVersion)
+  context.visible.value = true
+  await nextTick()
+  assert.deepEqual(selectionNames(context.root), ['点击一行选择影像', '点击一行选择影像'])
 })
 
 

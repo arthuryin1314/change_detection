@@ -32,7 +32,7 @@ const server = await createTestServer({
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready'], setup(_, { emit }) {
           onMounted(() => emit('ready', { addLayer() {}, removeLayer() {},
-            getView: () => ({ fit() {}, getProjection: () => 'EPSG:3857' }),
+            getView: () => ({ fit() {}, cancelAnimations() {}, getProjection: () => 'EPSG:3857' }),
           }));
           return () => h('map-adapter')
         } })`

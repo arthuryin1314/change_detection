@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { AxiosError } from 'axios'
+import { get as getProjection } from 'ol/proj.js'
+import TileState from 'ol/TileState.js'
 import { createTestServer } from '../support/vite.mjs'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
 
 const server = await createTestServer()
 
-const { createCompareSession } = await server.ssrLoadModule(
+const { createCompareSession: makeCompareSession } = await server.ssrLoadModule(
   '/src/views/compare/compareSession.ts',
 )
+const createCompareSession = (requestMap = async () => assert.fail('本测试未启动地图请求')) => makeCompareSession(requestMap)
 
 test.after(async () => {
   await server.close()
@@ -121,7 +126,7 @@ function fakeMap() {
   }
 }
 
-test('选择有效影像会公开选中项、加载一层 WMS 并按 bbox 定位', () => {
+test('选择有效影像会公开选中项、加载影像图层并按 bbox 定位', () => {
   const session = createCompareSession()
   const map = fakeMap()
 
@@ -131,14 +136,27 @@ test('选择有效影像会公开选中项、加载一层 WMS 并按 bbox 定位
   assert.equal(session.view.value.left.selectedImage, image)
   assert.equal(session.view.value.left.map, map)
   assert.equal(map.layers.length, 1)
-  assert.equal(map.layers[0].getSource().getParams().LAYERS, 'change-detection:river')
+  assert.deepEqual(map.layers[0].getExtent()?.map(Math.round), [11131949, 3503550, 11354588, 3632749])
   assert.equal(map.fitCalls.length, 1)
   assert.deepEqual(map.fitCalls[0][1].padding, [40, 40, 40, 40])
   assert.equal(map.fitCalls[0][1].duration, 500)
   assert.equal(map.fitCalls[0][1].maxZoom, 18)
 })
 
-test('无效 WMS 选择会报错并保留旧选中项与图层', () => {
+test('缺失或无效的影像范围仍可挂载图层，瓦片沿用地图视口范围', () => {
+  const session = createCompareSession()
+  const map = fakeMap()
+  session.attachMap('left', map)
+
+  for (const bbox of [null, [102, 30, 100, 31], [100, 30, 102, 91]]) {
+    session.selectImage('left', { ...image, bbox })
+    assert.equal(map.layers.length, 1)
+    assert.equal(map.layers[0].getExtent(), undefined)
+  }
+  assert.equal(map.fitCalls.length, 0)
+})
+
+test('选择未发布的其他影像会报错并保留旧选中项与图层', () => {
   const session = createCompareSession()
   const map = fakeMap()
 
@@ -148,10 +166,54 @@ test('无效 WMS 选择会报错并保留旧选中项与图层', () => {
 
   assert.throws(
     () => session.selectImage('left', invalidImage),
-    /WMS/,
+    /没有可用的地图图层/,
   )
   assert.equal(session.view.value.left.selectedImage, image)
   assert.deepEqual(map.layers, [oldLayer])
+})
+
+test('切换影像时取消旧瓦片请求，旧响应晚到也不能替换当前图层', async () => {
+  const pending = Promise.withResolvers()
+  const requests = []
+  const session = createCompareSession((target, grid, signal) => {
+    requests.push({ target, grid, signal })
+    return pending.promise
+  })
+  const map = fakeMap()
+  session.attachMap('left', map)
+  session.selectImage('left', { ...image, content_version: 'river-v1' })
+  const tile = map.layers[0].getSource().getTile(1, 1, 0, 1, getProjection('EPSG:3857'))
+  tile.load()
+  await setImmediate()
+  assert.deepEqual(requests[0].target, { id: 1, content_version: 'river-v1', layer_name: 'river' })
+  assert.deepEqual(requests[0].grid, { bbox: [0, 0, 20037508.342789244, 20037508.342789244], width: 256, height: 256 })
+
+  session.selectImage('left', secondImage)
+  assert.equal(requests[0].signal.aborted, true)
+  const newLayer = map.layers[0]
+  pending.resolve(new Blob(['delayed png'], { type: 'image/png' }))
+  await setImmediate()
+  assert.notEqual(tile.getState(), TileState.LOADED)
+  assert.deepEqual(map.layers, [newLayer])
+  assert.equal(session.view.value.left.layerError, null)
+})
+
+test('旧地图地址被拒绝时移除整层并提示重新选择，仍可加载另一张影像', async () => {
+  const session = createCompareSession(async () => {
+    throw new AxiosError('not found', AxiosError.ERR_BAD_REQUEST, undefined, undefined, { status: 404 })
+  })
+  const map = fakeMap()
+  session.attachMap('left', map)
+  session.selectImage('left', image)
+  const tile = map.layers[0].getSource().getTile(1, 1, 0, 1, getProjection('EPSG:3857'))
+  tile.load()
+  await setImmediate()
+  assert.deepEqual(map.layers, [])
+  assert.match(session.view.value.left.layerError, /已失效.*重新选择/u)
+  assert.equal(session.view.value.left.canRetryLayer, false)
+  session.selectImage('left', secondImage)
+  assert.equal(map.layers.length, 1)
+  assert.equal(session.view.value.left.layerError, null)
 })
 
 test('影像图层加载失败保留选中项，重试或换图后忽略旧图层的错误', () => {
@@ -161,6 +223,8 @@ test('影像图层加载失败保留选中项，重试或换图后忽略旧图�
   session.selectImage('left', image)
 
   const source = map.layers[0].getSource()
+  assert.equal(session.view.value.left.layerLoading, false, '视口在影像外时没有瓦片请求')
+  source.dispatchEvent('tileloadstart')
   assert.equal(session.view.value.left.layerLoading, true)
   assert.equal(session.view.value.right.layerLoading, false)
   source.dispatchEvent('tileloaderror')
@@ -176,6 +240,8 @@ test('影像图层加载失败保留选中项，重试或换图后忽略旧图�
   source.dispatchEvent('tileloaderror')
   source.dispatchEvent('tileloadend')
   assert.equal(session.view.value.left.layerError, null)
+  assert.equal(session.view.value.left.layerLoading, false)
+  retrySource.dispatchEvent('tileloadstart')
   assert.equal(session.view.value.left.layerLoading, true)
   assert.equal(session.view.value.left.selectedImage, image)
   assert.notEqual(retrySource, source)
@@ -199,7 +265,6 @@ test('地图重新挂载后会恢复该侧已选影像图层', () => {
   session.attachMap('left', secondMap)
   assert.equal(session.view.value.left.map, secondMap)
   assert.equal(secondMap.layers.length, 1)
-  assert.equal(secondMap.layers[0].getSource().getParams().LAYERS, 'change-detection:river')
 })
 
 test('清空一侧选中项会移除图层但不影响另一侧', () => {
@@ -331,6 +396,8 @@ test('交换会搬运现有图层并保留共同视角，不重复启动 bbox fi
   leftMap.emit('change:center')
   const leftLayer = leftMap.layers[0]
   const rightLayer = rightMap.layers[0]
+  const leftSource = leftLayer.getSource()
+  leftSource.dispatchEvent('tileloadstart')
   const leftFitCount = leftMap.fitCalls.length
   const rightFitCount = rightMap.fitCalls.length
 
@@ -340,6 +407,13 @@ test('交换会搬运现有图层并保留共同视角，不重复启动 bbox fi
   assert.equal(session.view.value.right.selectedImage, image)
   assert.deepEqual(leftMap.layers, [rightLayer])
   assert.deepEqual(rightMap.layers, [leftLayer])
+  assert.equal(session.view.value.left.layerLoading, false)
+  assert.equal(session.view.value.right.layerLoading, true)
+  leftSource.dispatchEvent('tileloadend')
+  assert.equal(session.view.value.right.layerLoading, false)
+  leftSource.dispatchEvent('tileloadstart')
+  leftSource.dispatchEvent('tileloadend')
+  assert.equal(session.view.value.right.layerLoading, false)
   assert.equal(leftMap.fitCalls.length, leftFitCount)
   assert.equal(rightMap.fitCalls.length, rightFitCount)
   assert.deepEqual(rightMap.view.center, [20, 30])

@@ -1,14 +1,21 @@
 /* eslint vue/one-component-per-file: "off" -- Component integration test with local UI stubs. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import axios from 'axios'
 import { createPinia } from 'pinia'
 import { createRenderer, defineComponent, h, nextTick, shallowRef } from 'vue'
 import Observable from 'ol/Observable.js'
 import View from 'ol/View.js'
+import { get as getProjection } from 'ol/proj.js'
+import TileState from 'ol/TileState.js'
 import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
 const runtime = { map: null, dialog: null }
+const originalAdapter = axios.defaults.adapter
+let mapAdapter = () => assert.fail('本测试未启动地图请求')
+axios.defaults.adapter = config => mapAdapter(config)
 globalThis.__previewTest = runtime
 const mapBoundary = '\0preview-test:openlayers'
 const server = await createTestServer({
@@ -24,10 +31,12 @@ const server = await createTestServer({
     enforce: 'pre',
     resolveId(id) {
       if (id === mapBoundary) return id
+      if (id === '@/router' || id.replaceAll('\\', '/').endsWith('/src/router')) return '\0preview-test:router'
     },
     load(id) {
+      if (id === '\0preview-test:router') return 'export default { replace: async () => {} }'
       if (id === mapBoundary) return `
-        export { DEFAULT_CENTER, DEFAULT_ZOOM, fitMapToBbox, fitViewToBbox, parseWmsConfig } from '/src/utils/map/openlayers.ts'
+        export { DEFAULT_CENTER, DEFAULT_ZOOM, fitMapToBbox, fitViewToBbox, projectImageBbox } from '/src/utils/map/openlayers.ts'
         export function createOpenLayersMap(_target, { center, zoom }) {
           const { map } = globalThis.__previewTest
           map.view.setCenter(center)
@@ -40,6 +49,8 @@ const server = await createTestServer({
   }],
 })
 const { default: Preview } = await server.ssrLoadModule('/src/components/image/ImagePreviewDialog.vue')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [], style: {} }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -90,17 +101,18 @@ async function mount() {
       'onUpdate:modelValue': value => { visible.value = value },
     })
   } }))
-  app.use(createPinia())
+  const pinia = createPinia()
+  app.use(pinia)
   app.component('ElDialog', defineComponent({ props: { modelValue: Boolean }, emits: ['opened', 'close', 'update:modelValue'], setup(props, { emit, slots }) {
     runtime.dialog = event => emit(event)
     return () => h('div', props.modelValue ? [slots.default?.(), slots.footer?.()] : [])
   } }))
   app.component('ElButton', defineComponent({ setup(_, { attrs, slots }) { return () => h('button', attrs, slots.default?.()) } }))
-  app.component('ElAlert', defineComponent({ setup() { return () => h('div') } }))
+  app.component('ElAlert', defineComponent({ props: { title: { type: String, required: true } }, setup(props) { return () => h('div', props.title) } }))
   app.directive('loading', {})
   app.mount(root)
   await nextTick()
-  return { map, selected, visible, app, root, reset() { nodes(root).filter(n => n.tag === 'button')[2].onClick() } }
+  return { map, selected, visible, app, root, pinia, reset() { nodes(root).filter(n => n.tag === 'button')[2].onClick() } }
 }
 
 function movePreview(map, { center, zoom }) {
@@ -120,7 +132,11 @@ async function reopenPreview(context, image) {
   await nextTick()
 }
 
-test.after(() => { delete globalThis.__previewTest; return server.close() })
+test.after(() => {
+  delete globalThis.__previewTest
+  axios.defaults.adapter = originalAdapter
+  return server.close()
+})
 test('预览等待弹窗展开更新尺寸后定位到完整影像，复位使用定位结果', async () => {
   const context = await mount()
   try {
@@ -249,7 +265,7 @@ test('切换到仍在加载的来源时移除原影像图层，仅显示新来�
     await nextTick()
     const [layer] = context.map.layers
     assert.equal(context.map.layers.size, 1)
-    assert.equal(layer.getSource().getParams().LAYERS, 'change-detection:wetlands')
+    assert.notEqual(layer, previous)
   } finally { context.app.unmount() }
 })
 
@@ -260,18 +276,23 @@ test('影像预览显示操作、分辨率和等待反馈，换图后旧图层�
     const text = () => nodes(context.root).map(node => node.text ?? '').join(' ')
     assert.match(text(), /南通河道.*5 米\/像素/s)
     assert.match(text(), /拖动地图查看位置/)
-    assert.match(text(), /正在加载影像/)
+    assert.doesNotMatch(text(), /正在加载影像/)
     const [oldLayer] = context.map.layers
+    const oldSource = oldLayer.getSource()
+    oldSource.dispatchEvent('tileloadstart')
+    await nextTick()
+    assert.match(text(), /正在加载影像/)
     context.selected.value = {
       ...image, id: 2, image_name: '南通湿地', layer_name: 'wetlands',
       resolution: null, resolution_x: 0.8, resolution_y: 1.2,
     }
     await nextTick()
-    oldLayer.getSource().dispatchEvent('tileloadend')
+    const [currentLayer] = context.map.layers
+    currentLayer.getSource().dispatchEvent('tileloadstart')
+    oldSource.dispatchEvent('tileloadend')
     await nextTick()
     assert.match(text(), /南通湿地.*0\.8 × 1\.2 米\/像素/s)
     assert.match(text(), /正在加载影像/)
-    const [currentLayer] = context.map.layers
     currentLayer.getSource().dispatchEvent('tileloadend')
     await nextTick()
     assert.doesNotMatch(text(), /正在加载影像/)
@@ -281,4 +302,43 @@ test('影像预览显示操作、分辨率和等待反馈，换图后旧图层�
     assert.equal(context.visible.value, false)
     assert.equal(context.map.layers.size, 0)
   } finally { context.app.unmount() }
+})
+
+test('预览切换账号立即撤层并取消地图请求，旧账号的迟到响应不会成图', async t => {
+  const context = await mount()
+  t.after(() => context.app.unmount())
+  const users = useUsersStore(context.pinia)
+  users.startSession({ token: 'owner-token', userInfo: { id: 1 } }, users.sessionVersion)
+  context.visible.value = false
+  await nextTick()
+  context.visible.value = true
+  await nextTick()
+
+  const pending = Promise.withResolvers()
+  let request
+  mapAdapter = config => { request = config; return pending.promise }
+  const [layer] = context.map.layers
+  const tile = layer.getSource().getTile(1, 1, 0, 1, getProjection('EPSG:3857'))
+  tile.load()
+  await setImmediate()
+  assert.equal(request.url, '/images/1/map')
+  assert.equal(request.headers.get('Authorization'), 'Bearer owner-token')
+
+  users.startSession({ token: 'other-token', userInfo: { id: 2 } }, users.sessionVersion)
+  assert.equal(context.visible.value, false)
+  assert.equal(context.map.layers.size, 0)
+  assert.equal(request.signal.aborted, true)
+  pending.resolve({ data: new Blob(['delayed response']), status: 200, config: request })
+  await setImmediate()
+  assert.notEqual(tile.getState(), TileState.LOADED)
+  assert.equal(context.map.layers.size, 0)
+})
+
+test('预览影像确认删除后立即撤层并在弹窗提示', async t => {
+  const context = await mount()
+  t.after(() => context.app.unmount())
+  useImageCatalogStore(context.pinia).notify(image.id, 'deleted')
+  assert.equal(context.map.layers.size, 0)
+  await nextTick()
+  assert.match(nodes(context.root).map(node => node.text).join(' '), /南通河道.*已删除.*重新选择/u)
 })

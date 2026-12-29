@@ -104,10 +104,6 @@ export default defineConfig({
         },
         // rewrite: (path) => path.replace(/^\/api/, ''), // 不需要，因为你的接口就是 /api 开头
       },
-      '/geoserver': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
     }
   },
   resolve: {

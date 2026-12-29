@@ -176,9 +176,7 @@ test('长时间推理和普通 API 代理各自设置连接超时', () => {
   assert.equal(proxy['/api'].agent.keepAlive, true)
 })
 
-test('GeoServer 代理保持原有目标配置', () => {
-  assert.deepEqual(proxy['/geoserver'], {
-    target: 'http://localhost:8080',
-    changeOrigin: true,
-  })
+test('影像地图经过后端 API，旧 GeoServer 地址无法通过开发代理直通', () => {
+  assert.equal(firstMatchingProxyKey('/api/images/7/map?layer_name=river'), '/api')
+  assert.equal(firstMatchingProxyKey('/geoserver/wms'), undefined)
 })

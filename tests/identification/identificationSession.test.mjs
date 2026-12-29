@@ -4,6 +4,8 @@ import { setImmediate } from 'node:timers/promises'
 import { AxiosError } from 'axios'
 import { get as getProjection, transform } from 'ol/proj.js'
 import ReprojImage from 'ol/reproj/Image.js'
+import ImageState from 'ol/ImageState.js'
+import { pngFile } from '../support/responseFile.mjs'
 import { createTestServer } from '../support/vite.mjs'
 
 globalThis.window = { location: { origin: 'http://localhost' } }
@@ -80,6 +82,7 @@ function fakeMap() {
     getView() {
       return {
         fit(extent) { fits.push(extent) },
+        cancelAnimations() {},
         getCenter() { return [100, 30] },
         getZoom() { return 8 },
         getProjection() { return 'EPSG:3857' },
@@ -88,7 +91,7 @@ function fakeMap() {
   }
 }
 
-function setup(imageRecord = image) {
+function setup(imageRecord = image, requestMap = async () => assert.fail('本测试未启动地图请求')) {
   const createCalls = []
   const statusCalls = []
   const renderCalls = []
@@ -101,6 +104,7 @@ function setup(imageRecord = image) {
   let now = 0
   let waitImpl = async () => {}
   const session = createIdentificationSession({
+    getImageMap: requestMap,
     queryImages: async () => ({
       items: [imageRecord],
       total: 1,
@@ -157,8 +161,8 @@ function setup(imageRecord = image) {
   }
 }
 
-async function readySession(imageRecord = image) {
-  const context = setup(imageRecord)
+async function readySession(imageRecord = image, requestMap) {
+  const context = setup(imageRecord, requestMap)
   await context.session.loadImages()
   const map = fakeMap()
   context.session.attachMap(map)
@@ -213,18 +217,80 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
   assert.equal(context.map.layers.length, 2)
 })
 
-test('替换源文件后旧结果不会叠在新影像上，清除结果后显示新影像', async () => {
-  const { session, map } = await readySession()
+test('同一原图重新发布地图时替换底图并保留已有识别成果', async () => {
+  const original = { ...image, content_version: 'source-v1' }
+  const { session, map } = await readySession(original)
   await session.identify()
-  const resultLayer = map.layers[1]
-  session.updateSelectedImage({ ...image, layer_name: 'replacement', bbox: [101, 31, 102, 32] })
+  const [originalLayer, resultLayer] = map.layers
+  session.updateSelectedImage({ ...original, layer_name: 'republished' })
   assert.equal(session.view.value.selectedImageId, image.id)
-  assert.deepEqual(map.layers, [resultLayer])
-  session.clearResult()
-  assert.equal(map.layers.length, 1)
-  assert.equal(map.layers[0].getSource().getParams().LAYERS, 'change-detection:replacement')
+  assert.equal(session.view.value.hasResult, true)
+  assert.equal(map.layers.length, 2)
+  assert.ok(map.layers.includes(resultLayer))
+  assert.ok(!map.layers.includes(originalLayer))
+  assert.equal(map.fits.length, 1)
+})
+
+test('已识别影像的同一原图从未发布变成已发布时，保留成果并挂上原图', async () => {
+  const original = { ...image, layer_name: null, wms_url: null, content_version: 'source-v1' }
+  const { session, map } = await readySession(original)
   await session.identify()
-  assert.deepEqual(session.state.value.renderGrid.bounds, [101, 31, 102, 32])
+  const result = map.layers[0]
+
+  assert.equal(session.updateSelectedImage({ ...original, layer_name: 'published' }), null)
+  assert.equal(session.state.value.kind, 'result')
+  assert.equal(map.layers.length, 2)
+  assert.ok(map.layers.includes(result))
+})
+
+test('识别原图请求按视口等比取图，底图重发后迟到的旧图不会入图', async () => {
+  const original = { ...image, content_version: 'source-v1' }
+  const pending = deferred()
+  const requests = []
+  const { session, map } = await readySession(original, (target, grid, signal) => {
+    requests.push({ target, grid, signal })
+    return pending.promise
+  })
+  await session.identify()
+  const [oldLayer, resultLayer] = map.layers
+  const bbox = [1000, 2000, 5096, 4048]
+  const oldImage = oldLayer.getSource().getImage(bbox, 1, 1, getProjection('EPSG:3857'))
+  oldImage.load()
+  await setImmediate()
+  assert.deepEqual(requests[0].target, { id: 1, content_version: 'source-v1', layer_name: 'river' })
+  assert.deepEqual(requests[0].grid, { bbox, width: 2048, height: 1024 })
+
+  session.updateSelectedImage({ ...original, layer_name: 'republished' })
+  assert.equal(requests[0].signal.aborted, true)
+  const currentLayers = [...map.layers]
+  pending.resolve(new Blob(['delayed png'], { type: 'image/png' }))
+  await setImmediate()
+  assert.notEqual(oldImage.getState(), ImageState.LOADED)
+  assert.deepEqual(map.layers, currentLayers)
+  assert.ok(map.layers.includes(resultLayer))
+  assert.ok(!map.layers.includes(oldLayer))
+})
+
+test('高分屏上的识别原图按请求范围完整定位', async t => {
+  class DecodedImage {
+    async decode() {}
+  }
+  const browserImages = { Image: DecodedImage, HTMLImageElement: DecodedImage, HTMLCanvasElement: class {}, HTMLVideoElement: class {} }
+  Object.assign(globalThis, browserImages)
+  t.after(() => { for (const name of Object.keys(browserImages)) delete globalThis[name] })
+  let grid
+  const { map } = await readySession(image, async (_target, requestGrid) => {
+    grid = requestGrid
+    return pngFile
+  })
+  const bbox = [1000, 2000, 1800, 2400]
+  const viewImage = map.layers[0].getSource().getImage(bbox, 2, 2, getProjection('EPSG:3857'))
+  viewImage.load()
+  await setImmediate()
+  assert.equal(viewImage.getState(), ImageState.LOADED)
+  assert.deepEqual(grid, { bbox, width: 800, height: 400 })
+  assert.equal(grid.width * viewImage.getResolution()[0] / viewImage.getPixelRatio(), 800)
+  assert.equal(grid.height * viewImage.getResolution()[1] / viewImage.getPixelRatio(), 400)
 })
 
 test('目录原件换版后已选 ID 必须重新选择，已办识别结果保持可看', async () => {

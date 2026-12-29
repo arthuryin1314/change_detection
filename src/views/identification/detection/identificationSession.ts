@@ -1,18 +1,18 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
 import type Map from 'ol/Map.js'
-import ImageLayer from 'ol/layer/Image.js'
-import ImageWMS from 'ol/source/ImageWMS.js'
 import { unByKey } from 'ol/Observable.js'
 import type { EventsKey } from 'ol/events.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
+import { createImageMapViewport, imageMapUnavailable } from '@/composables/image/imageMapLayer'
+import type { getImageMap } from '@/api/image/catalog'
 import type { ClassificationRenderGrid } from '@/utils/map/classificationRender'
 import type { LegendName } from '@/utils/identification/classificationLegend'
-import { fitMapToBbox, parseWmsConfig, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
+import { fitMapToBbox, DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
-import { imageSelectionInvalidation } from '@/utils/image/selection'
+import { imageSelectionInvalidation, sameImageContent } from '@/utils/image/selection'
 import type { ImagePage, ImageQuery, ImageRecord } from '@/types/image/catalog'
 import type {
   CreateIdentificationResultPayload,
@@ -32,6 +32,7 @@ export interface InferenceSize {
 }
 
 export interface IdentificationSessionApi {
+  getImageMap: typeof getImageMap
   queryImages: (query: ImageQuery) => Promise<ImagePage>
   modelCatalog: () => ProductionCatalog
   createIdentificationResult: (
@@ -108,6 +109,7 @@ export interface IdentificationSessionView {
   identificationStatus: string
   identificationFailure: string | null
   previewError: string | null
+  canRetryPreview: boolean
   renderError: string | null
   rendering: boolean
   showingPrevious: boolean
@@ -225,7 +227,7 @@ export function createIdentificationSession(
   const display = useClassificationDisplay(api.renderIdentificationResult, 0.7, runtime)
   const imageCenter = shallowRef<Coordinate>([...DEFAULT_CENTER])
   const imageZoom = shallowRef(DEFAULT_ZOOM)
-  const selectedImageLayer = shallowRef<ImageLayer<ImageWMS> | null>(null)
+  const selectedImageLayer = shallowRef<ReturnType<typeof createImageMapViewport>>(null)
   const previewError = shallowRef<string | null>(null)
   const pendingLookupId = shallowRef<string | null>(null)
   let previewErrorKey: EventsKey | undefined
@@ -271,6 +273,7 @@ export function createIdentificationSession(
     identificationStatus: identificationStatus.value,
     identificationFailure: state.value.kind === 'ready' ? state.value.failureDetail : null,
     previewError: previewError.value,
+    canRetryPreview: selectedImageLayer.value !== null,
     renderError: display.view.value.error,
     rendering: display.view.value.rendering,
     showingPrevious: display.view.value.showingPrevious,
@@ -293,14 +296,7 @@ export function createIdentificationSession(
   }
 
   function setSelection(image: ImageRecord | null, model: SelectedModel | null): void {
-    const replacePreview = sourceReplaced.value
-      || image?.id !== catalogSelection.value?.id
-      || image?.layer_name !== catalogSelection.value?.layer_name
-    catalogSelection.value = image
-    if (replacePreview) {
-      removeSelectedImageLayer()
-      if (image !== null) addImagePreviewLayer(image)
-    }
+    setImagePreview(image)
     if (image === null) {
       state.value = model === null
         ? { kind: 'empty' }
@@ -331,7 +327,8 @@ export function createIdentificationSession(
     previewError.value = null
     const layer = selectedImageLayer.value
     if (layer === null) return
-    if (currentMap !== null) currentMap.removeLayer(layer)
+    if (currentMap !== null) currentMap.removeLayer(layer.layer)
+    layer.dispose()
     selectedImageLayer.value = null
   }
 
@@ -341,36 +338,46 @@ export function createIdentificationSession(
     pendingLookupId.value = null
   }
 
-  function addImagePreviewLayer(image: ImageRecord): void {
-    if (currentMap === null) return
-    const wmsConfig = parseWmsConfig(image)
-    if (wmsConfig !== null) {
-      const source = new ImageWMS({
-        url: wmsConfig.serviceUrl,
-        params: { ...wmsConfig.params },
-        serverType: 'geoserver',
-        crossOrigin: 'anonymous',
-        ratio: 1,
-      })
-      const layer = new ImageLayer<ImageWMS>({ source, opacity: 0.9 })
+  function setImagePreview(image: ImageRecord | null): void {
+    const previous = catalogSelection.value
+    const changedContent = !sameImageContent(previous, image)
+    catalogSelection.value = image
+    if (changedContent || previous?.layer_name !== image?.layer_name) {
+      if (changedContent) currentMap?.getView().cancelAnimations()
+      removeSelectedImageLayer()
+      if (image !== null) addImagePreviewLayer(image, changedContent)
+    }
+  }
+
+  function addImagePreviewLayer(image: ImageRecord, shouldFit = true): void {
+    const map = currentMap
+    if (map === null) return
+    const layer = createImageMapViewport(image, api.getImageMap)
+    if (layer !== null) {
       selectedImageLayer.value = layer
-      previewErrorKey = source.on('imageloaderror', () => {
-        if (selectedImageLayer.value === layer && previewError.value === null) {
+      previewErrorKey = layer.source.on('imageloaderror', () => {
+        if (layer.source.getState() === 'error') {
+          removeSelectedImageLayer()
+          previewError.value = imageMapUnavailable
+        } else if (previewError.value === null) {
           previewError.value = imageLayerLoadError('重试原图')
         }
       })
-      currentMap.addLayer(layer)
+      map.addLayer(layer.layer)
+    } else {
+      previewError.value = '这张影像暂未提供地图图层，仍可使用原图进行识别。'
     }
 
+    if (!shouldFit) return
     const currentBbox = normalizeImageBbox(image)
     if (currentBbox === null) return
-    fitMapToBbox(currentMap, currentBbox, {
+    fitMapToBbox(map, currentBbox, {
       padding: [40, 40, 40, 40],
       duration: 500,
       maxZoom: 11,
       callback: isFinished => {
-        if (!isFinished || currentMap === null) return
-        const view = currentMap.getView()
+        if (!isFinished || currentMap !== map || !sameImageContent(catalogSelection.value, image)) return
+        const view = map.getView()
         const center = view.getCenter()
         if (center !== undefined) imageCenter.value = center
         const zoom = view.getZoom()
@@ -381,9 +388,9 @@ export function createIdentificationSession(
 
   function retryPreview(): void {
     const image = selectedImage()
-    if (image === null || sourceReplaced.value) return
+    if (image === null || selectedImageLayer.value === null) return
     removeSelectedImageLayer()
-    addImagePreviewLayer(image)
+    addImagePreviewLayer(image, false)
   }
 
   function attachMap(map: Map): void {
@@ -392,7 +399,7 @@ export function createIdentificationSession(
     currentMap = map
 
     const image = selectedImage()
-    if (image !== null && !sourceReplaced.value) addImagePreviewLayer(image)
+    if (image !== null) addImagePreviewLayer(image)
     display.attachMap(map)
   }
 
@@ -411,30 +418,29 @@ export function createIdentificationSession(
     const model = selectedModel()
     invalidate()
     setSelection(image, model)
+    if (image === null) previewError.value = null
   }
-
-  // 已提交任务的结果属于提交时的影像，不能叠在替换后的底图上。
-  const sourceReplaced = computed(() => {
-    const current = state.value
-    return (current.kind === 'identifying' || current.kind === 'result')
-      && current.image.layer_name !== catalogSelection.value?.layer_name
-  })
 
   function updateSelectedImage(image: ImageRecord | null, replaced = false): string | null {
     ensureActive()
     const previous = catalogSelection.value
-    const reason = previous === null || image === null ? null : imageSelectionInvalidation(previous, image, replaced)
+    let reason: string | null = null
+    if (previous !== null) {
+      reason = image === null
+        ? replaced ? `“${previous.image_name}”的原图已替换，请重新选择。` : `“${previous.image_name}”已删除，请重新选择影像。`
+        : imageSelectionInvalidation(previous, image, replaced)
+    }
     const updated = reason === null ? image : null
     const kind = state.value.kind
     if (kind === 'identifying' || kind === 'result') {
-      catalogSelection.value = updated
-      if (sourceReplaced.value) removeSelectedImageLayer()
+      setImagePreview(updated)
     } else {
-      if (pendingLookupId.value !== null && (updated?.id !== previous?.id || updated?.layer_name !== previous?.layer_name)) {
+      if (pendingLookupId.value !== null && !sameImageContent(previous, updated)) {
         invalidate()
       }
       setSelection(updated, selectedModel())
     }
+    if (reason !== null) previewError.value = reason
     return reason
   }
 
@@ -497,7 +503,6 @@ export function createIdentificationSession(
     let failureDetail = current.kind === 'ready' ? current.failureDetail : null
     invalidate()
     const currentRequestSeq = requestSeq
-    if (sourceReplaced.value) addImagePreviewLayer(image)
     const startedAt = currentTime()
     const setWaitingStage = (stage: IdentificationStage, waitReason?: InferenceWaitReason | null): void => {
       state.value = {

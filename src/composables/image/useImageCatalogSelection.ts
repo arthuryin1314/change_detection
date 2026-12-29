@@ -1,5 +1,5 @@
 import {
-  onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, watchEffect,
+  onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, watch, watchEffect,
 } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getImageDetails } from '@/api/image/catalog'
@@ -12,6 +12,7 @@ export function useImageCatalogSelection<Side extends string>(
   sides: readonly Side[],
   selected: (side: Side) => ImageRecord | null,
   replace: (side: Side, image: ImageRecord | null) => void,
+  invalidate?: (side: Side, reason: string) => void,
 ) {
   const catalog = useImageCatalogStore()
   const users = useUsersStore()
@@ -52,6 +53,22 @@ export function useImageCatalogSelection<Side extends string>(
   onActivated(() => { active.value = true })
   onDeactivated(() => { active.value = false })
   onBeforeUnmount(() => { active.value = false })
+
+  if (invalidate !== undefined) {
+    watch(() => catalog.revision, revision => {
+      if (users.sessionVersion !== session) return
+      for (const side of sides) {
+        const image = selected(side)
+        if (image === null) continue
+        const notice = catalog.changes.get(image.id)
+        if (notice?.kind === 'deleted') {
+          invalidate(side, `“${image.image_name}”已删除，请重新选择影像。`)
+        } else if (notice?.replacementRevision === revision) {
+          invalidate(side, `“${image.image_name}”的原图已替换，请重新选择。`)
+        }
+      }
+    }, { flush: 'sync' })
+  }
 
   watchEffect(() => {
     if (!active.value || users.sessionVersion !== session) return

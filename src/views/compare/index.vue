@@ -5,6 +5,7 @@ import {
   onDeactivated,
   shallowRef,
   useTemplateRef,
+  watch,
 } from 'vue'
 import { ElMessage } from 'element-plus'
 import type Map from 'ol/Map.js'
@@ -18,13 +19,16 @@ import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
+import { useUsersStore } from '@/stores/users'
+import { getImageMap } from '@/api/image/catalog'
 
 defineOptions({
   name: 'CompareIndexView',
 })
 
-const session = createCompareSession()
+const session = createCompareSession(getImageMap)
 const sessionView = session.view
+const users = useUsersStore()
 const mainRef = useTemplateRef<HTMLElement>('main')
 const isDraggingWipe = shallowRef(false)
 let activePointerId: number | null = null
@@ -89,6 +93,10 @@ const acceptSelection = useImageCatalogSelection(
   ['left', 'right'],
   side => sessionView.value[side].selectedImage,
   handleImageSelected,
+  (side, reason) => {
+    session.selectImage(side, null)
+    ElMessage.warning(reason)
+  },
 )
 
 function selectImage(side: CompareSide, image: ImageRecord): void {
@@ -140,6 +148,10 @@ function stopWipeDrag(event?: PointerEvent): void {
 }
 
 onDeactivated(stopWipeDrag)
+watch(() => users.sessionVersion, () => {
+  stopWipeDrag()
+  session.reset()
+}, { flush: 'sync' })
 
 onBeforeUnmount(() => {
   stopWipeDrag()
@@ -202,6 +214,7 @@ onBeforeUnmount(() => {
     >
       {{ side === 'left' ? '左图' : '右图' }}：{{ sessionView[side].layerError }}
       <el-button
+        v-if="sessionView[side].canRetryLayer"
         link
         @click="session.retryLayer(side)"
       >

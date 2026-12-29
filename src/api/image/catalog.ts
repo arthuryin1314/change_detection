@@ -19,6 +19,27 @@ export function queryImages(query: ImageQuery, options?: { silentError?: boolean
   return request.get<ImagePage>('/images', { params: query, ...options })
 }
 
+export function getImageMap(
+  image: Pick<ImageRecord, 'id' | 'content_version'> & { layer_name: string },
+  grid: { bbox: number[], width: number, height: number },
+  signal: AbortSignal,
+): Promise<Blob> {
+  return request.get<Blob>(`/images/${image.id}/map`, {
+    params: {
+      layer_name: image.layer_name,
+      ...(image.content_version == null ? {} : { content_version: image.content_version }),
+      bbox: grid.bbox.join(','),
+      width: grid.width,
+      height: grid.height,
+    },
+    signal,
+    responseType: 'blob',
+    fileFormat: 'png',
+    silentError: true,
+    errorSource: 'map',
+  })
+}
+
 function isMetadataSuggestion(item: unknown): item is ImageMetadataSuggestion {
   return isRecord(item)
     && typeof item.value === 'string' && typeof item.label === 'string'

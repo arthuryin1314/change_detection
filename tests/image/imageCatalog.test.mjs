@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import axios from 'axios'
+import { pngFile } from '../support/responseFile.mjs'
 import { createTestServer } from '../support/vite.mjs'
 
 const requests = []
@@ -10,7 +11,7 @@ const originalAdapter = axios.defaults.adapter
 axios.defaults.adapter = async config => {
   requests.push(config)
   return {
-    data: { code: 200, message: 'success', data: responseData },
+    data: responseData instanceof Blob ? responseData : { code: 200, message: 'success', data: responseData },
     status: 200,
     statusText: 'OK',
     headers: {},
@@ -29,7 +30,7 @@ const server = await createTestServer({
     },
     load(id) {
       if (id === '\0mock:store') {
-        return 'export const useUsersStore = () => ({ token: null, userInfo: null })'
+        return 'export const useUsersStore = () => ({ token: globalThis.__imageCatalogTestToken, userInfo: null })'
       }
       if (id === '\0mock:router') {
         return 'export default { replace: async () => {} }'
@@ -99,6 +100,24 @@ test('getImageDetails returns the unwrapped record', async () => {
   assert.deepEqual(await images.getImageDetails(7), responseData)
   assert.equal(requests[0].url, '/images/7')
   assert.equal(requests[0].method, 'get')
+})
+
+test('影像地图通过当前账号请求指定图层和范围，旧影像省略内容版本', async t => {
+  requests.length = 0
+  globalThis.__imageCatalogTestToken = 'test-map-session'
+  t.after(() => { delete globalThis.__imageCatalogTestToken })
+  responseData = pngFile
+  const grid = { bbox: [0, 1, 256, 257], width: 256, height: 256 }
+  const signal = new AbortController().signal
+  const version = 'a'.repeat(32)
+  assert.equal(await images.getImageMap({ id: 7, layer_name: 'river', content_version: version }, grid, signal), responseData)
+  assert.equal(requests[0].baseURL, '/api')
+  assert.equal(requests[0].url, '/images/7/map')
+  assert.equal(requests[0].headers.get('Authorization'), 'Bearer test-map-session')
+  assert.equal(requests[0].signal, signal)
+  assert.deepEqual(requests[0].params, { layer_name: 'river', content_version: version, bbox: '0,1,256,257', width: 256, height: 256 })
+  await images.getImageMap({ id: 7, layer_name: 'river', content_version: null }, grid, signal)
+  assert.deepEqual(requests[1].params, { layer_name: 'river', bbox: '0,1,256,257', width: 256, height: 256 })
 })
 
 test('getImageDetails can require the historical content version', async () => {
