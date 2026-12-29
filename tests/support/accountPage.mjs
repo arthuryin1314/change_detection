@@ -231,6 +231,7 @@ async function mountPage(context, page, path, adapter, storedSession, additional
   if (renderCatalog) {
     app.component('ElTable', (_, { attrs }) => h('el-table', attrs,
       attrs.data.length ? attrs.data.map(row => h('span', row.image_name)) : attrs['empty-text']))
+    app.component('ElAutocomplete', (_, { attrs }) => h('el-autocomplete', attrs))
     for (const tag of ['ElTableColumn', 'ElAlert', 'ElTag', 'ElPagination', 'ElSelect', 'ElOption', 'ElDatePicker', 'ElUpload', 'ElProgress']) {
       app.component(tag, (_, { attrs, slots }) => h(tag, attrs, slots.default?.()))
     }

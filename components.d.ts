@@ -20,6 +20,7 @@ declare module 'vue' {
     ChangeResultVisualization: typeof import('./src/components/change/ChangeResultVisualization.vue')['default']
     ClassAreaSummary: typeof import('./src/components/result/ClassAreaSummary.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
+    ElAutocomplete: typeof import('element-plus/es')['ElAutocomplete']
     ElAvatar: typeof import('element-plus/es')['ElAvatar']
     ElBreadcrumb: typeof import('element-plus/es')['ElBreadcrumb']
     ElBreadcrumbItem: typeof import('element-plus/es')['ElBreadcrumbItem']

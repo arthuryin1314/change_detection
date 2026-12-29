@@ -11,6 +11,7 @@ export interface ImageRecord {
   satellite: string | null
   image_type: string | null
   region_code: string | null
+  region_name: string | null
   img_path: string | null
   bbox: number[] | null
   layer_name: string | null
@@ -44,10 +45,24 @@ export interface ImageMetadata {
 
 export interface CreateImageInput extends ImageMetadata {
   imageFile: File
+  regionVersion?: string
 }
 
-export interface EditImageInput extends ImageMetadata {
+export interface EditImageInput extends Omit<ImageMetadata, 'regionCode'> {
   imageFile?: File
+  regionCode?: string
+  regionVersion?: string
+}
+
+export type ImageMetadataField = 'satellite' | 'imageType' | 'regionCode'
+
+export interface ImageMetadataSuggestion {
+  value: string
+  label: string
+  source: 'builtin' | 'personal' | 'division'
+  version: string | null
+  provider: string | null
+  updated_at: string | null
 }
 
 export interface ImageUploadProgress {

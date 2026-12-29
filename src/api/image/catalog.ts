@@ -4,8 +4,11 @@ import { IMAGE_CHUNK_TIMEOUT_MS, IMAGE_SAVE_TIMEOUT_MS } from '@/api/image/uploa
 import request from '@/utils/http/request'
 import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
+import { isRecord } from '@/utils/http/apiError'
 import type {
   BeginImageUploadInput,
+  ImageMetadataField,
+  ImageMetadataSuggestion,
   ImagePage,
   ImageQuery,
   ImageRecord,
@@ -14,6 +17,25 @@ import type {
 
 export function queryImages(query: ImageQuery, options?: { silentError?: boolean; signal?: AbortSignal }): Promise<ImagePage> {
   return request.get<ImagePage>('/images', { params: query, ...options })
+}
+
+function isMetadataSuggestion(item: unknown): item is ImageMetadataSuggestion {
+  return isRecord(item)
+    && typeof item.value === 'string' && typeof item.label === 'string'
+    && (item.source === 'builtin' || item.source === 'personal' || item.source === 'division')
+    && [item.version, item.provider, item.updated_at].every(value => value === null || typeof value === 'string')
+}
+
+export async function queryImageMetadataSuggestions(
+  field: ImageMetadataField,
+  q: string,
+  signal: AbortSignal,
+): Promise<ImageMetadataSuggestion[]> {
+  const data = await request.get<unknown>('/images/suggestions', { params: { field, q }, signal, silentError: true })
+  if (!isRecord(data) || !Array.isArray(data.items) || !data.items.every(isMetadataSuggestion)) {
+    throw new AxiosError('暂时无法读取影像资料候选项。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return data.items
 }
 
 export function beginImageUpload(data: BeginImageUploadInput, signal?: AbortSignal): Promise<ImageUploadSession> {

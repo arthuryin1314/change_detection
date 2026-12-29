@@ -62,13 +62,39 @@ const imageFormRecord = {
   img_path: 'sample.tif', bbox: [120.82, 31.97, 120.83, 31.98],
 }
 
-function mountImageForm(image = imageFormRecord) {
+function mountImageForm(image = imageFormRecord, auth) {
   const root = { children: [] }
   const visible = shallowRef(true)
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  if (auth) users.startSession(auth, users.sessionVersion)
   const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, {
+    key: users.sessionVersion,
     image, modelValue: visible.value, 'onUpdate:modelValue': value => { visible.value = value },
   }) }))
-  app.use(createPinia())
+  app.use(pinia)
+  app.component('ElAutocomplete', defineComponent({ setup: (_, { attrs, slots }) => {
+    const items = shallowRef([])
+    const search = value => new Promise(resolve => {
+      attrs['fetch-suggestions'](value, values => { items.value = values; resolve() })
+    })
+    return () => h('ElAutocomplete', {
+      modelValue: attrs['model-value'],
+      onFocus: () => search(attrs['model-value']),
+      'onUpdate:modelValue': attrs['onUpdate:modelValue'],
+      onInput: value => {
+        attrs['onUpdate:modelValue'](value)
+        return search(value)
+      },
+    }, items.value.map(item => h('li', {
+      role: 'option',
+      onClick() {
+        attrs['onUpdate:modelValue'](item.value)
+        attrs.onSelect(item)
+        items.value = []
+      },
+    }, slots.default?.({ item }))))
+  } }))
   for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElCheckbox', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
       if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
@@ -87,8 +113,180 @@ function mountImageForm(image = imageFormRecord) {
     } }))
   }
   app.mount(root)
-  return { app, root, visible }
+  return { app, root, visible, users }
 }
+
+function imageFormField(root, prop) {
+  return descendants(root, 'ElFormItem').find(item => item.prop === prop)
+}
+
+function imageOptionalInput(root, prop) {
+  return descendants(imageFormField(root, prop), 'ElAutocomplete')[0]
+}
+
+function nodeText(node) {
+  return node.text ?? (node.children ?? []).map(nodeText).join('')
+}
+
+test('从区县名称搜索，候选显示完整层级和代码，选中后随编辑提交区划版本', async () => {
+  const division = { value: '320612', label: '江苏省南通市通州区', source: 'division', version: '2025-12-31', provider: '民政部', updated_at: '2026-12-29' }
+  const sameName = { ...division, value: '110112', label: '北京市通州区' }
+  const writes = []
+  respond = async config => {
+    if (config.url === '/images/suggestions') {
+      assert.deepEqual(config.params, { field: 'regionCode', q: '通州区' })
+      return reply(config, { items: [division, sameName] })
+    }
+    if (config.method === 'put') writes.push(config.data)
+    return reply(config, imageFormRecord)
+  }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const input = () => imageOptionalInput(root, 'regionCode')
+    await input().onInput('通州区')
+    await settle()
+    const options = descendants(input(), 'li')
+    assert.match(nodeText(options[0]), /江苏省.*南通市.*通州区.*320612/u)
+    assert.match(nodeText(options[1]), /北京市.*通州区.*110112/u)
+    options[0].onClick()
+    await settle()
+    assert.equal(input().modelValue, '320612')
+    assert.match(nodeText(imageFormField(root, 'regionCode')), /江苏省.*南通市.*通州区/u)
+    const confirm = descendants(root, 'ElButton').find(node => nodeText(node).trim() === '确认')
+    await confirm.onClick()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].get('regionCode'), '320612')
+    assert.equal(writes[0].get('regionVersion'), '2025-12-31')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('候选查询失败后仍可保存手填项目代码', async () => {
+  const record = { ...imageFormRecord, region_code: '320612', region_name: '江苏省南通市通州区' }
+  const writes = []
+  respond = async config => {
+    if (config.url === '/images/suggestions') throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
+    if (config.method === 'put') writes.push(config.data)
+    return reply(config, record)
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    const field = () => imageFormField(root, 'regionCode')
+    const input = () => imageOptionalInput(root, 'regionCode')
+    await input().onFocus()
+    await settle()
+    assert.match(nodeText(field()), /暂时无法读取候选项，可直接填写/u)
+    assert.equal(input().modelValue, '320612')
+    await input().onInput('NT-001')
+    await settle()
+    assert.equal(input().modelValue, 'NT-001')
+    assert.doesNotMatch(nodeText(field()), /江苏省/u)
+    const confirm = descendants(root, 'ElButton').find(node => nodeText(node).trim() === '确认')
+    await confirm.onClick()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].get('regionCode'), 'NT-001')
+    assert.equal(writes[0].has('regionVersion'), false)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('重选同代码的个人值时不提交前一次区划版本', async () => {
+  const division = { value: '320612', label: '江苏省南通市通州区', source: 'division', version: '2025-12-31', provider: '民政部', updated_at: '2026-12-29' }
+  const personal = { value: '320612', label: '320612', source: 'personal', version: null, provider: null, updated_at: null }
+  let save
+  respond = async config => {
+    if (config.url === '/images/suggestions') return reply(config, { items: [division, personal] })
+    if (config.method === 'put') save = config.data
+    return reply(config, imageFormRecord)
+  }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const input = () => imageOptionalInput(root, 'regionCode')
+    await input().onFocus()
+    await settle()
+    descendants(input(), 'li').find(option => nodeText(option).includes('通州区')).onClick()
+    await settle()
+    await input().onFocus()
+    await settle()
+    descendants(input(), 'li').find(option => nodeText(option).includes('常用')).onClick()
+    await settle()
+    assert.doesNotMatch(nodeText(imageFormField(root, 'regionCode')), /通州区/u)
+    const confirm = descendants(root, 'ElButton').find(node => nodeText(node).trim() === '确认')
+    await confirm.onClick()
+    assert.equal(save.get('regionCode'), '320612')
+    assert.equal(save.has('regionVersion'), false)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('旧影像显式改选同代码的个人值时允许清除原区划快照', async () => {
+  const record = { ...imageFormRecord, region_code: '320612', region_name: '江苏省南通市通州区' }
+  const personal = { value: '320612', label: '320612', source: 'personal', version: null, provider: null, updated_at: null }
+  let save
+  respond = async config => {
+    if (config.url === '/images/suggestions') return reply(config, { items: [personal] })
+    if (config.method === 'put') save = config.data
+    return reply(config, record)
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    const input = () => imageOptionalInput(root, 'regionCode')
+    await input().onFocus()
+    await settle()
+    descendants(input(), 'li')[0].onClick()
+    await settle()
+    assert.equal(input().modelValue, '320612')
+    assert.doesNotMatch(nodeText(imageFormField(root, 'regionCode')), /通州区/u)
+    const confirm = descendants(root, 'ElButton').find(node => nodeText(node).trim() === '确认')
+    await confirm.onClick()
+    assert.equal(save.get('regionCode'), '320612')
+    assert.equal(save.get('regionVersion'), '')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('切换账号清除旧常用值，晚到的候选无法覆盖新账号结果', async () => {
+  const oldSearch = Promise.withResolvers()
+  const oldReply = Promise.withResolvers()
+  const personal = value => ({ value, label: value, source: 'personal', version: null, provider: null, updated_at: null })
+  respond = async config => {
+    if (config.url !== '/images/suggestions') return reply(config, imageFormRecord)
+    assert.deepEqual(config.params, { field: 'satellite', q: '' })
+    if (config.headers.Authorization === 'Bearer first') {
+      oldSearch.resolve(config.signal)
+      return reply(config, await oldReply.promise)
+    }
+    assert.equal(config.headers.Authorization, 'Bearer next')
+    return reply(config, { items: [personal('乙的卫星')] })
+  }
+  const { app, root, users } = mountImageForm(imageFormRecord, { token: 'first', userInfo: { id: 1 } })
+  try {
+    await settle()
+    const input = () => imageOptionalInput(root, 'satellite')
+    void input().onFocus()
+    const oldSignal = await oldSearch.promise
+    users.startSession({ token: 'next', userInfo: { id: 2 } }, users.sessionVersion)
+    await settle()
+    assert.equal(oldSignal.aborted, true)
+    await input().onFocus()
+    oldReply.resolve({ items: [personal('甲的卫星')] })
+    await settle()
+    const options = descendants(input(), 'li').map(nodeText)
+    assert.equal(options.length, 1)
+    assert.match(options[0], /乙的卫星.*常用/u)
+  } finally {
+    oldReply.resolve({ items: [] })
+    app.unmount()
+  }
+})
 
 function enterReplacementMetadata(root) {
   const inputs = descendants(root, 'ElFormItem')
@@ -438,7 +636,7 @@ test('编辑回显旧单值，横纵校验通过后保存双值和主动清空�
     const input = prop => {
       const item = field(prop)
       assert.ok(item, `表单应显示 ${prop} 输入项`)
-      return descendants(item, 'ElInput')[0]
+      return descendants(item, 'ElInput')[0] ?? imageOptionalInput(root, prop)
     }
     const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
 
@@ -572,7 +770,7 @@ test('新增时超长资料要先改正，保留原文和 TIFF 再提交', async
   const { app, root } = mountImageForm(null)
   try {
     const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
-    const input = prop => descendants(field(prop), 'ElInput')[0]
+    const input = prop => descendants(field(prop), 'ElInput')[0] ?? imageOptionalInput(root, prop)
     const upload = () => descendants(root, 'ElUpload')[0]
     const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
     const metadata = {
@@ -653,6 +851,27 @@ test('只改名称仍原样保存大数分辨率中不同的末位小数', async
     assert.equal(save.get('imageName'), '新名称')
     assert.equal(save.get('resolutionX'), resolutionX)
     assert.equal(save.get('resolutionY'), resolutionY)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('只改其他资料时回显历史区划名称和代码，保存时保留历史选择', async () => {
+  const record = { ...imageFormRecord, region_code: '320612', region_name: '江苏省南通市历史名称' }
+  let save
+  respond = async config => {
+    if (config.method === 'put') save = config.data
+    return reply(config, record)
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    assert.match(nodeText(imageFormField(root, 'regionCode')), /历史名称.*320612/u)
+    descendants(root, 'ElInput')[0]['onUpdate:modelValue']('新名称')
+    const confirm = descendants(root, 'ElButton').find(node => nodeText(node).trim() === '确认')
+    await confirm.onClick()
+    assert.equal(save.has('regionCode'), false)
+    assert.equal(save.has('regionVersion'), false)
   } finally {
     app.unmount()
   }

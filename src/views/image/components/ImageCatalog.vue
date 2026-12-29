@@ -231,9 +231,13 @@ onBeforeUnmount(() => {
         />
         <el-table-column
           prop="region_code"
-          label="区域代码"
+          label="区域"
           align="center"
-        />
+        >
+          <template #default="{ row }">
+            {{ row.region_name ? `${row.region_name}（${row.region_code}）` : row.region_code }}
+          </template>
+        </el-table-column>
         <el-table-column
           prop="img_path"
           label="影像文件"

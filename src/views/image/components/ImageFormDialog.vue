@@ -9,7 +9,7 @@ import type {
 } from 'element-plus'
 import { getImageDetails, queryImages } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
-import type { ImageRecord } from '@/types/image/catalog'
+import type { ImageMetadataSuggestion, ImageRecord } from '@/types/image/catalog'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
 import {
@@ -21,6 +21,7 @@ import {
   type ImageUploadProgress,
 } from '../imageWorkflow'
 import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
+import ImageMetadataInput from './ImageMetadataInput.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -61,12 +62,19 @@ let hadUncertainSave = false
 const formFields: Readonly<Record<string, ImageFormField>> = {
   imageName: 'imageName', captureDate: 'captureDate',
   resolution: 'resolutionX', resolutionX: 'resolutionX', resolutionY: 'resolutionY',
-  satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode',
+  satellite: 'satellite', imageType: 'imageType', regionCode: 'regionCode', regionVersion: 'regionCode',
   imageFile: 'imageFile', uploadId: 'imageFile', fileName: 'imageFile',
   fileSize: 'imageFile', chunkSize: 'imageFile', totalChunks: 'imageFile',
   fileHash: 'imageFile', chunk: 'imageFile',
 }
 const form = ref<ImageMetadata>(emptyMetadata())
+const originalRegion = shallowRef<{ code: string; name: string | null } | null>(null)
+const selectedRegion = shallowRef<{ label: string | null; version: string | null } | null>(null)
+const selectedRegionLabel = computed(() => {
+  if (selectedRegion.value !== null) return selectedRegion.value.label
+  if (originalRegion.value?.code === form.value.regionCode) return originalRegion.value.name
+  return null
+})
 const separateResolution = shallowRef(false)
 let formLoadSequence = 0
 const users = useUsersStore()
@@ -127,6 +135,7 @@ function getFileNameFromPath(path: string | null | undefined = ''): string {
 
 function fillForm(image: ImageRecord): void {
   const { x, y } = imageResolutionAxes(image)
+  originalRegion.value = { code: image.region_code ?? '', name: image.region_name }
   separateResolution.value = x !== y
   form.value = {
     imageName: image.image_name || '',
@@ -135,7 +144,7 @@ function fillForm(image: ImageRecord): void {
     captureDate: image.capture_date || '',
     satellite: image.satellite || '',
     imageType: image.image_type || '',
-    regionCode: image.region_code || '',
+    regionCode: originalRegion.value.code,
   }
   imageFileList.value = image.img_path ? [{
     name: getFileNameFromPath(image.img_path),
@@ -151,6 +160,8 @@ function resetForm(): void {
   isSubmitting.value = false
   imgForm.value?.resetFields()
   form.value = emptyMetadata()
+  originalRegion.value = null
+  selectedRegion.value = null
   separateResolution.value = false
   imageFileList.value = []
   invalidImageFile.value = false
@@ -212,6 +223,15 @@ function updatePrefillField<Field extends 'imageName' | 'captureDate' | 'resolut
 ): void {
   form.value[field] = value
   prefill.markEdited(field)
+}
+
+function updateRegionCode(value: string): void {
+  form.value.regionCode = value
+  selectedRegion.value = null
+}
+
+function selectRegion(item: ImageMetadataSuggestion): void {
+  selectedRegion.value = { label: item.version === null ? null : item.label, version: item.version }
 }
 
 function setSeparateResolution(value: CheckboxValueType): void {
@@ -305,9 +325,13 @@ async function submit(): Promise<void> {
   const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
   const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
   const imageFile = selectedImageFile.value
-  const metadata: ImageMetadata = {
-    ...form.value,
+  const { regionCode, ...fields } = form.value
+  const regionVersion = selectedRegion.value?.version
+  const sameRegionCode = regionCode === originalRegion.value?.code
+  const metadata = {
+    ...fields,
     resolutionY: separateResolution.value ? form.value.resolutionY : form.value.resolutionX,
+    ...(regionVersion == null ? {} : { regionVersion }),
   }
   isSubmitting.value = true
   progress.value = null
@@ -315,6 +339,9 @@ async function submit(): Promise<void> {
     if (props.image) {
       const input: EditImageInput = {
         ...metadata,
+        ...(!sameRegionCode || regionVersion !== undefined ? { regionCode } : {}),
+        // 显式改选同码的个人值时，提交空版本以清除原区划快照。
+        ...(sameRegionCode && regionVersion === null ? { regionVersion: '' } : {}),
         ...(imageFile ? { imageFile } : {}),
       }
       await editImage(props.image.id, input, onProgress, signal)
@@ -327,6 +354,7 @@ async function submit(): Promise<void> {
       }
       const input: CreateImageInput = {
         ...metadata,
+        regionCode,
         imageFile,
       }
       await createImage(input, onProgress, signal)
@@ -560,11 +588,13 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
         prop="satellite"
         :error="errorFor('satellite')"
       >
-        <el-input
+        <ImageMetadataInput
+          v-if="modelValue"
           v-model="form.satellite"
-          autocomplete="off"
-          placeholder="例如 高分二号"
-          clearable
+          field="satellite"
+          label="卫星名称（选填）"
+          placeholder="搜索或填写，例如 高分二号"
+          :signal="signal"
         />
       </el-form-item>
       <el-form-item
@@ -573,11 +603,13 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
         prop="imageType"
         :error="errorFor('imageType')"
       >
-        <el-input
+        <ImageMetadataInput
+          v-if="modelValue"
           v-model="form.imageType"
-          autocomplete="off"
-          placeholder="例如 多光谱"
-          clearable
+          field="imageType"
+          label="影像类型（选填）"
+          placeholder="搜索或填写，例如 多光谱"
+          :signal="signal"
         />
       </el-form-item>
       <el-form-item
@@ -586,11 +618,16 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
         prop="regionCode"
         :error="errorFor('regionCode')"
       >
-        <el-input
-          v-model="form.regionCode"
-          autocomplete="off"
-          placeholder="例如 320600 或 NT-001"
-          clearable
+        <ImageMetadataInput
+          v-if="modelValue"
+          :model-value="form.regionCode"
+          field="regionCode"
+          label="区域代码（选填）"
+          placeholder="搜索区划名称或代码，也可填写项目代码"
+          :signal="signal"
+          :selected-label="selectedRegionLabel"
+          @update:model-value="updateRegionCode"
+          @select="selectRegion"
         />
       </el-form-item>
       <el-form-item
@@ -646,7 +683,7 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
               卫星 {{ record.satellite || '未填写' }}
             </div>
             <div>
-              影像类型 {{ record.image_type || '未填写' }} · 区域代码 {{ record.region_code || '未填写' }}
+              影像类型 {{ record.image_type || '未填写' }} · 区域 {{ record.region_name ? `${record.region_name}（${record.region_code}）` : record.region_code || '未填写' }}
             </div>
           </template>
         </li>

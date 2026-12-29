@@ -10,7 +10,6 @@ import type { HeavyTaskStatus } from '@/types/heavyTask/status'
 import type {
   CreateImageInput,
   EditImageInput,
-  ImageMetadata,
   ImageRecord,
   ImageUploadProgress,
   ImageUploadSession,
@@ -157,7 +156,7 @@ function formatDate(value: string | Date): string {
   return `${year}-${month}-${day}`
 }
 
-function buildFormData(metadata: ImageMetadata): FormData {
+function buildFormData(metadata: CreateImageInput | EditImageInput): FormData {
   const data = new FormData()
   data.append('imageName', metadata.imageName)
   data.append('resolutionX', metadata.resolutionX.trim())
@@ -165,7 +164,8 @@ function buildFormData(metadata: ImageMetadata): FormData {
   data.append('captureDate', formatDate(metadata.captureDate))
   data.append('satellite', metadata.satellite)
   data.append('imageType', metadata.imageType)
-  data.append('regionCode', metadata.regionCode)
+  if (metadata.regionCode !== undefined) data.append('regionCode', metadata.regionCode)
+  if (metadata.regionVersion !== undefined) data.append('regionVersion', metadata.regionVersion)
   return data
 }
 
