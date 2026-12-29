@@ -140,6 +140,45 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
   }
 })
 
+test('从 TIFF 的 EXIF 原始拍摄时间预填日期', async () => {
+  const tiffBytes = writeArrayBuffer(new Uint8Array(4), {
+    width: 2, height: 2, DateTime: '2025:07:19 12:10:47',
+  })
+  // 将写入器生成的时间串改为 EXIF 子目录中的 DateTimeOriginal。
+  const bytes = new Uint8Array(tiffBytes.byteLength + 18)
+  bytes.set(new Uint8Array(tiffBytes))
+  const view = new DataView(bytes.buffer)
+  const littleEndian = view.getUint16(0) === 0x4949
+  const firstIfd = view.getUint32(4, littleEndian)
+  const entryCount = view.getUint16(firstIfd, littleEndian)
+  const timestamp = Array.from({ length: entryCount }, (_, index) => firstIfd + 2 + index * 12)
+    .find(offset => view.getUint16(offset, littleEndian) === 306)
+  assert.ok(timestamp)
+  const dateOffset = view.getUint32(timestamp + 8, littleEndian)
+  const exifIfd = tiffBytes.byteLength
+  view.setUint16(timestamp, 34665, littleEndian)
+  view.setUint16(timestamp + 2, 4, littleEndian)
+  view.setUint32(timestamp + 4, 1, littleEndian)
+  view.setUint32(timestamp + 8, exifIfd, littleEndian)
+  view.setUint16(exifIfd, 1, littleEndian)
+  view.setUint16(exifIfd + 2, 36867, littleEndian)
+  view.setUint16(exifIfd + 4, 2, littleEndian)
+  view.setUint32(exifIfd + 6, 20, littleEndian)
+  view.setUint32(exifIfd + 10, dateOffset, littleEndian)
+
+  const { app, root } = mountImageForm(null)
+  try {
+    const file = new File([bytes], 'exif.tif')
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    assert.equal(descendants(root, 'ElDatePicker')[0].modelValue, '2025-07-19')
+    const field = descendants(root, 'ElFormItem').find(item => item.prop === 'captureDate')
+    assert.match(descendants(field, 'div').map(node => node.text).join(' '), /原始拍摄时间标签.*EXIF DateTimeOriginal/u)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('换图后丢弃迟到的读取结果，保留手填值及新文件的角度依据', async () => {
   const requests = []
   respond = async config => {

@@ -95,7 +95,9 @@ export async function readTiffMetadata(file: File, signal: AbortSignal): Promise
     signal.throwIfAborted()
   }
   try {
-    const exifOffset: unknown = await image.fileDirectory.loadValue('ExifIFD')
+    // TIFF 标签 34665 指向 EXIF 子目录，和库中的显示名称无关。
+    const exifPointer: unknown = await image.fileDirectory.loadValue(34665)
+    const exifOffset = typeof exifPointer === 'bigint' ? Number(exifPointer) : exifPointer
     const exif = typeof exifOffset === 'number' && exifOffset > 0
       ? await tiff.parser.parseFileDirectoryAt(exifOffset)
       : image.fileDirectory
