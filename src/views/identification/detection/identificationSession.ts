@@ -120,7 +120,7 @@ export interface IdentificationSession {
   loadImages(): Promise<boolean>
   attachMap(map: Map): void
   selectImage(imageId: number | null): void
-  updateSelectedImage(image: ImageRecord | null): string | null
+  updateSelectedImage(image: ImageRecord | null, replaced?: boolean): string | null
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
@@ -420,10 +420,10 @@ export function createIdentificationSession(
       && current.image.layer_name !== catalogSelection.value?.layer_name
   })
 
-  function updateSelectedImage(image: ImageRecord | null): string | null {
+  function updateSelectedImage(image: ImageRecord | null, replaced = false): string | null {
     ensureActive()
     const previous = catalogSelection.value
-    const reason = previous === null || image === null ? null : imageSelectionInvalidation(previous, image)
+    const reason = previous === null || image === null ? null : imageSelectionInvalidation(previous, image, replaced)
     const updated = reason === null ? image : null
     const kind = state.value.kind
     if (kind === 'identifying' || kind === 'result') {

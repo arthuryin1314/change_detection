@@ -15,6 +15,7 @@ const legendConfigPath = fileURLToPath(new URL('../../src/utils/identification/c
 const classificationColorsPath = fileURLToPath(new URL('../../src/utils/result/classificationColors.ts', import.meta.url))
 const classificationRenderPath = fileURLToPath(new URL('../../src/utils/map/classificationRender.ts', import.meta.url))
 const summaryPath = fileURLToPath(new URL('../../src/components/result/ResultSourceSummary.vue', import.meta.url))
+const resolutionPath = fileURLToPath(new URL('../../src/utils/image/resolution.ts', import.meta.url))
 const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVectorExport.vue', import.meta.url))
 const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
 const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
@@ -50,6 +51,7 @@ const server = await createTestServer({
       if (id === '@/utils/result/classificationColors') return classificationColorsPath
       if (id === '@/utils/map/classificationRender') return classificationRenderPath
       if (id === '@/components/result/ResultSourceSummary.vue') return summaryPath
+      if (id === '@/utils/image/resolution') return resolutionPath
       if (id === '@/components/result/ResultVectorExport.vue') return exportPath
       if (id === '@/utils/file/download') return downloadPath
       if (id === '@/utils/http/apiError') return apiErrorPath

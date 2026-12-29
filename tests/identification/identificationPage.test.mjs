@@ -67,7 +67,7 @@ function clearSelect(select) {
   select.onClear?.()
 }
 
-async function mount(models = [availableModel], original = null) {
+async function mount(models = [availableModel], original = null, image = sourceImage) {
   runtime.queries = []; runtime.submissions = []; runtime.messages = []
   runtime.route = { name: 'Identification', query: original === null ? {} : { task: '1' } }
   runtime.render = async () => new Blob(['png'])
@@ -77,7 +77,7 @@ async function mount(models = [availableModel], original = null) {
       return { items: models, total: models.length, page: 1, pageSize: 100, can_manage: false }
     }
     if (url === '/images') {
-      return { items: [sourceImage], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+      return { items: [image], total: 1, page: 1, pageSize: 100, totalPages: 1 }
     }
     if (original !== null) {
       if (url === '/tasks/1') return original.task
@@ -180,6 +180,30 @@ test('识别页刷新候选影像，保留已完成的结果且阻止再提交�
     assert.equal(selectFor(root, '请选择模型')['model-value'], 10)
     assert.equal(identifyButton(root).disabled, true)
     assert.ok(button(root, '清除结果'))
+  } finally { app.unmount() }
+})
+
+test('旧影像首次核实后仅改名，识别页保留原选择和已办成果', async () => {
+  const old = { ...sourceImage, content_version: null }
+  const { app, root, pinia, select } = await mount([availableModel], null, old)
+  const catalog = useImageCatalogStore(pinia)
+  const get = runtime.get
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.ok(button(root, '清除结果'))
+
+    const renamed = { ...old, image_name: '核实后的影像', content_version: 'first-known-v1' }
+    runtime.get = async (url, config) => url === '/images'
+      ? { items: [renamed], total: 1, page: 1, pageSize: 100, totalPages: 1 }
+      : get(url, config)
+    catalog.notify(old.id, 'updated')
+    await flush()
+    assert.equal(selectFor(root, '请选择影像')['model-value'], old.id)
+    assert.ok(button(root, '清除结果'))
+    assert.deepEqual(runtime.messages, [])
   } finally { app.unmount() }
 })
 

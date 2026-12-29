@@ -414,6 +414,65 @@ test('编辑异轴影像自动展开分辨率，并在服务端拒绝纵向值�
   }
 })
 
+test('只改名称仍原样保存大数分辨率中不同的末位小数', async () => {
+  const resolutionX = '10000000000000.0001'
+  const resolutionY = '10000000000000.0002'
+  const record = { ...imageFormRecord, resolution: null, resolution_x: resolutionX, resolution_y: resolutionY }
+  let save
+  respond = async config => {
+    if (config.method === 'put') save = config.data
+    return reply(config, record)
+  }
+  const { app, root } = mountImageForm(record)
+  try {
+    await settle()
+    descendants(root, 'ElInput')[0]['onUpdate:modelValue']('新名称')
+    const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    await confirm.onClick()
+    assert.equal(save.get('imageName'), '新名称')
+    assert.equal(save.get('resolutionX'), resolutionX)
+    assert.equal(save.get('resolutionY'), resolutionY)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('编辑时选错替换文件，在原字段提示并允许重选 TIFF 后保存', async () => {
+  const requests = []
+  respond = async config => {
+    if (config.method !== 'get') requests.push(config)
+    return reply(config, config.url === '/images/uploads'
+      ? { uploadId: 'replacement-ok', uploadedChunks: [0], totalChunks: 1 }
+      : imageFormRecord)
+  }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const upload = () => descendants(root, 'ElUpload')[0]
+    const field = () => descendants(root, 'ElFormItem').find(item => item.prop === 'imageFile')
+    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    for (const fileName of ['wrong.png', 'replacement.tiff']) {
+      const file = { uid: 10, name: fileName, raw: new File(['image'], fileName) }
+      upload()['onUpdate:fileList']([file])
+      upload()['on-change'](file)
+      await settle()
+      if (fileName === 'wrong.png') {
+        assert.match(field().error, /\.tif.*\.tiff/u)
+        await confirm().onClick()
+        assert.equal(requests.length, 0)
+        assert.match(field().error, /\.tif.*\.tiff/u)
+      } else {
+        assert.equal(field().error, undefined)
+      }
+    }
+    await confirm().onClick()
+    assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images/7'])
+    assert.equal(requests[1].data.get('uploadId'), 'replacement-ok')
+  } finally {
+    app.unmount()
+  }
+})
+
 test('影像保存结果不明时先查影像库，TIFF 缺坐标系时在原字段提示', async () => {
   const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF 上传'
   const failures = [

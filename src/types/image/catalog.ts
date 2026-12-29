@@ -4,8 +4,8 @@ export interface ImageRecord {
   id: number
   image_name: string
   resolution: number | null
-  resolution_x?: number | null
-  resolution_y?: number | null
+  resolution_x?: string | number | null
+  resolution_y?: string | number | null
   content_version?: string | null
   capture_date: string | null
   satellite: string | null

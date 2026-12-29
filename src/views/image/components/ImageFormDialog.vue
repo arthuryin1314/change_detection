@@ -37,7 +37,7 @@ const visible = computed({
 })
 const dialogTitle = computed(() => props.image ? '编辑影像' : '上传影像')
 const formLabelWidth = '152px'
-const imageFileTypes = ['tif', 'tiff']
+const imageFileTypeError = '请选择 .tif 或 .tiff 影像文件。'
 const resolutionPattern = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/u
 const metadataLengthLimits = [
   ['imageName', '影像名称', 255],
@@ -47,6 +47,7 @@ const metadataLengthLimits = [
 ] as const
 const imgForm = ref<FormInstance | null>(null)
 const imageFileList = ref<UploadUserFile[]>([])
+const invalidImageFile = shallowRef(false)
 const isPreparing = ref(false)
 const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
@@ -109,17 +110,13 @@ function getFileNameFromPath(path: string | null | undefined = ''): string {
   return segments[segments.length - 1] || ''
 }
 
-function getFileExt(fileName = ''): string {
-  return fileName.split('.').pop()?.toLowerCase() || ''
-}
-
 function fillForm(image: ImageRecord): void {
   const { x, y } = imageResolutionAxes(image)
   separateResolution.value = x !== y
   form.value = {
     imageName: image.image_name || '',
-    resolutionX: x === null ? '' : String(x),
-    resolutionY: y === null ? '' : String(y),
+    resolutionX: x ?? '',
+    resolutionY: y ?? '',
     captureDate: image.capture_date || '',
     satellite: image.satellite || '',
     imageType: image.image_type || '',
@@ -140,6 +137,7 @@ function resetForm(): void {
   form.value = emptyMetadata()
   separateResolution.value = false
   imageFileList.value = []
+  invalidImageFile.value = false
   progress.value = null
   formError.value = null
   verification.value = null
@@ -179,9 +177,12 @@ function removeFile(file: UploadFile): void {
 }
 
 function handleImageFileChange(file: UploadFile): void {
-  if (!imageFileTypes.includes(getFileExt(file.name))) {
+  invalidImageFile.value = !/\.tiff?$/iu.test(file.name)
+  if (invalidImageFile.value) {
     imageFileList.value = imageFileList.value.filter(item => item.uid !== file.uid)
-    ElMessage.warning('遥感影像仅支持 .tif 或 .tiff 文件')
+    showFieldError('imageFile', imageFileTypeError)
+  } else if (formError.value?.field === 'imageFile') {
+    formError.value = null
   }
 }
 
@@ -220,6 +221,7 @@ function validateResolution(field: 'resolutionX' | 'resolutionY', label: string)
 }
 
 function validateForm(): boolean {
+  if (invalidImageFile.value) return showFieldError('imageFile', imageFileTypeError)
   if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
   for (const [field, label, limit] of metadataLengthLimits) {
     // 后端先按提交原文检查长度，再去掉首尾空格。

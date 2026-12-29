@@ -37,8 +37,11 @@ export function useImageCatalogSelection<Side extends string>(
     let warning: string | null = null
     for (const side of sides) {
       const current = selected(side)
-      if (current?.id !== id || handled.get(current) === notice) continue
-      const reason = imageSelectionInvalidation(current, image)
+      if (current?.id !== id) continue
+      const previousNotice = handled.get(current)
+      if (previousNotice === notice) continue
+      const replaced = notice.replacementRevision > (previousNotice?.replacementRevision ?? 0)
+      const reason = imageSelectionInvalidation(current, image, replaced)
       replace(side, reason === null ? image : null)
       warning ??= reason
     }

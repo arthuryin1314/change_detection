@@ -66,7 +66,7 @@ export function getImageDetails(
 }
 
 export function updateImage(imageId: number, data: FormData, signal?: AbortSignal, taskId?: string): Promise<ImageRecord> {
-  return notifyAfterWrite('updated', () =>
+  return notifyAfterWrite(data.has('uploadId') ? 'replaced' : 'updated', () =>
     request.put<ImageRecord>(`/images/${imageId}`, data, {
       signal, headers: heavyTaskHeaders(taskId), timeout: IMAGE_SAVE_TIMEOUT_MS, silentError: true, errorSource: 'upload',
     }))

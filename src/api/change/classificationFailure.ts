@@ -13,6 +13,10 @@ function readArtifactCheck(value: unknown): IdentificationArtifactCheck | undefi
   return { status, missing: missing.filter(file => file === 'classes.tif' || file === 'valid_mask.tif') }
 }
 
+function readResolutionValue(value: unknown): number | string | null {
+  return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? value : null
+}
+
 function readResultSource(value: unknown): ResultSourceSnapshot | null | undefined {
   if (value === null) return null
   if (!isRecord(value) || !isRecord(value.image) || !isRecord(value.model)) return
@@ -22,7 +26,12 @@ function readResultSource(value: unknown): ResultSourceSnapshot | null | undefin
     || (imageName !== null && typeof imageName !== 'string')
     || (modelName !== null && typeof modelName !== 'string')) return
   return {
-    image: { id: imageId, name: imageName, capture_date: typeof captureDate === 'string' ? captureDate : null },
+    image: {
+      id: imageId, name: imageName, capture_date: typeof captureDate === 'string' ? captureDate : null,
+      resolution: readResolutionValue(value.image.resolution),
+      resolution_x: readResolutionValue(value.image.resolution_x),
+      resolution_y: readResolutionValue(value.image.resolution_y),
+    },
     model: { id: modelId, name: modelName, version: typeof version === 'string' ? version : undefined },
   }
 }

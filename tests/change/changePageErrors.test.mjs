@@ -317,7 +317,10 @@ test('对比任务失败后仍显示已完成期次的影像资料和已知面�
           before: {
             ...finished.periods.before, classes: finished.classes,
             result_source: {
-              image: { id: 1, name: '提交时的前期影像', capture_date: '2025-03-06' },
+              image: {
+                id: 1, name: '提交时的前期影像', capture_date: '2025-03-06',
+                resolution: null, resolution_x: '0.8000', resolution_y: '1.2000',
+              },
               model: { id: 10, name: '提交时的模型', version: '1.4' },
             },
             artifact_check: { status: 'BUSY', missing: [] },
@@ -331,7 +334,7 @@ test('对比任务失败后仍显示已完成期次的影像资料和已知面�
     await context.detect()
     const [before, after] = nodes(context.root).filter(node => node.class === 'period-panel')
     const text = node => nodes(node).map(child => child.text || '').join(' ')
-    assert.match(text(before), /提交时的前期影像.*2025-03-06.*提交时的模型.*暂时被占用.*耕地\s+1\s+公顷/s)
+    assert.match(text(before), /提交时的前期影像.*2025-03-06.*0\.8 × 1\.2 米\/像素.*提交时的模型.*暂时被占用.*耕地\s+1\s+公顷/s)
     assert.doesNotMatch(text(after), /提交时的前期影像|耕地\s+1\s+公顷/)
     assert.deepEqual(runtime.requests.map(request => request.method), ['POST'])
   } finally { context.app.unmount() }

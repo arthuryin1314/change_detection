@@ -41,6 +41,8 @@ const session = createIdentificationSession({
 })
 const sessionView = session.view
 const users = useUsersStore()
+const imageCatalog = useImageCatalogStore()
+let selectionRevision = imageCatalog.revision
 function clearSelection() {
   if (session.state.value.kind === 'destroyed') return
   session.selectImage(null)
@@ -57,6 +59,7 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
     if (imageId == null || modelId == null) throw new IdentificationSessionError('原影像或原模型资料不足，请在任务详情核对记录。')
     const image = await getOriginalTaskImage(imageId, saved.image_content_sha256, signal)
     if (!signal.aborted) {
+      selectionRevision = imageCatalog.revision
       void session.resume({ resultId: target.id, image, modelId }).catch(cause => {
         if (!signal.aborted && sessionView.value.identificationFailure === null) {
           ElMessage.warning(getRequestError(cause, '暂时无法恢复识别进度').message)
@@ -95,6 +98,7 @@ function handleImageSelected(imageId: number | null) {
   if (!imagesReady.value) return
   try {
     session.selectImage(imageId)
+    selectionRevision = imageCatalog.revision
   } catch (error) {
     ElMessage.error(error instanceof IdentificationSessionError ? error.message : '未能选中影像，请重新选择。')
   }
@@ -137,7 +141,6 @@ function identify() {
   })
 }
 
-const imageCatalog = useImageCatalogStore()
 const imagesReady = useImageCatalogRefresh(async () => {
   const id = sessionView.value.selectedImageId
   const notice = id === null ? undefined : imageCatalog.changes.get(id)
@@ -149,7 +152,7 @@ const imagesReady = useImageCatalogRefresh(async () => {
       ?? await getImageDetails(id).catch(() => null)
     if (!updated || notice !== imageCatalog.changes.get(id)
       || id !== sessionView.value.selectedImageId) return false
-    const warning = session.updateSelectedImage(updated)
+    const warning = session.updateSelectedImage(updated, notice.replacementRevision > selectionRevision)
     if (warning !== null) ElMessage.warning(warning)
   }
   return true

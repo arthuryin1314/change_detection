@@ -1,8 +1,9 @@
+/* eslint vue/one-component-per-file: "off" -- The test mounts the page inside a local KeepAlive and UI adapters. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createPinia } from 'pinia'
-import { createRenderer, defineComponent, h, nextTick } from 'vue'
+import { createRenderer, defineComponent, h, KeepAlive, nextTick, shallowRef } from 'vue'
 import View from 'ol/View.js'
 import { createTestRouter } from '../support/router.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -30,6 +31,7 @@ const server = await createTestServer({
           globalThis.__compareResetTest.detailRequests.push(url)
           return globalThis.__compareResetTest.editedImages.get(url)
         },
+        put: async url => globalThis.__compareResetTest.editedImages.get(url),
       }`
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready', 'destroyed'], setup(_, { emit }) {
@@ -47,6 +49,8 @@ const server = await createTestServer({
 })
 const { default: Page } = await server.ssrLoadModule('/src/views/compare/index.vue')
 const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCatalog.ts')
+const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { updateImage } = await server.ssrLoadModule('/src/api/image/catalog.ts')
 const renderer = createRenderer({
   createElement: tag => ({ tag, children: [], style: {} }),
   createText: text => ({ text }), createComment: text => ({ text }),
@@ -79,16 +83,20 @@ function descendants(node, predicate, seen = new Set()) {
   for (const child of node.children || []) matches.push(...descendants(child, predicate, seen))
   return matches
 }
-async function mount() {
+async function mount({ cached = false } = {}) {
   const left = mapFixture(), right = mapFixture()
   maps.push(left, right)
   selectors.length = 0
   detailRequests.length = 0
   warnings.length = 0
   const root = { children: [] }
-  const app = renderer.createApp(Page)
+  const visible = shallowRef(true)
+  const app = renderer.createApp(cached ? defineComponent({
+    setup: () => () => h(KeepAlive, null, { default: () => visible.value ? h(Page) : null }),
+  }) : Page)
   const pinia = createPinia()
   app.use(pinia)
+  if (cached) useUsersStore(pinia).startSession({ token: 'token', userInfo: { id: 1, username: '测试用户' } }, 0)
   app.use(createTestRouter([{ path: '/database', component: { render: () => null } }]))
   for (const name of ['el-button', 'el-switch', 'el-radio-group', 'el-radio', 'el-divider']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
@@ -99,7 +107,7 @@ async function mount() {
   await nextTick()
   const tools = descendants(root, node => node.class === 'tool-button')
   return {
-    app, root, left, right, pinia,
+    app, root, left, right, pinia, visible,
     resetLeft: () => tools[2].onClick(), resetRight: () => tools[5].onClick(),
   }
 }
@@ -204,6 +212,44 @@ test('比对页按内容版本保留改名后的选择，原图替换或待核�
     await setImmediate()
     assert.deepEqual(selectionNames(context.root), ['左图新名', '点击一行选择影像'])
     assert.match(warnings[1], /右图.*原图暂时无法核实.*重新选择/u)
+  } finally {
+    editedImages.clear()
+    context.app.unmount()
+  }
+})
+
+test('缓存的比对页保留首次核实并改名的旧图，隐藏期间换图再改名也要重选', async () => {
+  const context = await mount({ cached: true })
+  const left = { ...image, id: 5, image_name: '待核实左图', content_version: null }
+  const right = { ...image, id: 2, image_name: '待核实右图', content_version: null }
+  try {
+    selectors[0](left)
+    selectors[1](right)
+    context.visible.value = false
+    await nextTick()
+
+    const renamed = { ...left, image_name: '核实后改名', content_version: 'first-known-v1' }
+    editedImages.set('/images/5', renamed)
+    await updateImage(5, new FormData())
+
+    const replacement = { ...right, image_name: '替换后右图', content_version: 'replacement-v1' }
+    editedImages.set('/images/2', replacement)
+    const upload = new FormData()
+    upload.set('uploadId', 'replacement-upload')
+    await updateImage(2, upload)
+    const renamedReplacement = { ...replacement, image_name: '替换后又改名' }
+    editedImages.set('/images/2', renamedReplacement)
+    await updateImage(2, new FormData())
+    assert.deepEqual(detailRequests, [], '缓存页面返回前无需逐次读取详情')
+
+    context.visible.value = true
+    await setImmediate()
+    assert.deepEqual(selectionNames(context.root), ['核实后改名', '点击一行选择影像'])
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], /替换后又改名.*原图已替换.*重新选择/u)
+    selectors[1](renamedReplacement)
+    await setImmediate()
+    assert.deepEqual(selectionNames(context.root), ['核实后改名', '替换后又改名'])
   } finally {
     editedImages.clear()
     context.app.unmount()

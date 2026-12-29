@@ -4,10 +4,11 @@ import type { ImagePage } from '@/types/image/catalog'
 
 export const imageCatalogFirstPage: Readonly<{ page: number, pageSize: number }> = { page: 1, pageSize: 10 }
 
-export type ImageCatalogChange = 'created' | 'updated' | 'deleted'
+export type ImageCatalogChange = 'created' | 'updated' | 'replaced' | 'deleted'
 
 export interface ImageCatalogNotice {
-  kind: ImageCatalogChange
+  kind: Exclude<ImageCatalogChange, 'replaced'>
+  replacementRevision: number
 }
 
 export const useImageCatalogStore = defineStore('imageCatalog', () => {
@@ -40,7 +41,11 @@ export const useImageCatalogStore = defineStore('imageCatalog', () => {
 
   function notify(imageId: number, change: ImageCatalogChange): void {
     discardFirstPage()
-    changes.set(imageId, { kind: change })
+    // 缓存页面恢复时只看到最近一条通知，资料更新仍需保留原图替换的时间点。
+    changes.set(imageId, {
+      kind: change === 'replaced' ? 'updated' : change,
+      replacementRevision: change === 'replaced' ? revision.value + 1 : changes.get(imageId)?.replacementRevision ?? 0,
+    })
     revision.value++
   }
 
