@@ -340,6 +340,53 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
   }
 })
 
+test('新增时超长资料要先改正，保留原文和 TIFF 再提交', async () => {
+  const file = new File(['image'], 'sample.tif')
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, config.url === '/images/uploads'
+      ? { uploadId: 'length-check', uploadedChunks: [0], totalChunks: 1 }
+      : imageFormRecord)
+  }
+  const { app, root } = mountImageForm(null)
+  try {
+    const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
+    const input = prop => descendants(field(prop), 'ElInput')[0]
+    const upload = () => descendants(root, 'ElUpload')[0]
+    const confirm = () => descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认'))
+    const metadata = {
+      imageName: ` ${'图'.repeat(252)}🌾 `,
+      satellite: '星'.repeat(200),
+      imageType: '多'.repeat(50),
+      regionCode: ` ${'区'.repeat(18)} `,
+    }
+    for (const [prop, value] of Object.entries(metadata)) input(prop)['onUpdate:modelValue'](value)
+    input('resolutionX')['onUpdate:modelValue']('0.8')
+    descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
+    upload()['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+
+    for (const [prop, limit] of [['imageName', 255], ['satellite', 200], ['imageType', 50], ['regionCode', 20]]) {
+      const tooLong = ` ${metadata[prop]}`
+      input(prop)['onUpdate:modelValue'](tooLong)
+      await confirm().onClick()
+      await settle()
+      assert.equal(requests.length, 0, `${prop} 超长时不应开始传输`)
+      assert.match(field(prop).error, new RegExp(`最多 ${limit} 个字符`, 'u'))
+      assert.equal(input(prop).modelValue, tooLong)
+      assert.equal(upload()['file-list'][0].raw, file)
+      input(prop)['onUpdate:modelValue'](metadata[prop])
+    }
+
+    await confirm().onClick()
+    assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images'])
+    for (const [prop, value] of Object.entries(metadata)) assert.equal(requests[1].data.get(prop), value)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('编辑异轴影像自动展开分辨率，并在服务端拒绝纵向值后保留表单', async () => {
   const record = { ...imageFormRecord, resolution: null, resolution_x: 0.8, resolution_y: 1.2 }
   const message = '纵向分辨率请填写大于 0 的数字，最多 4 位小数。'

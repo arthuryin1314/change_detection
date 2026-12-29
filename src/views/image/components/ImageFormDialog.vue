@@ -39,6 +39,12 @@ const dialogTitle = computed(() => props.image ? '编辑影像' : '上传影像'
 const formLabelWidth = '152px'
 const imageFileTypes = ['tif', 'tiff']
 const resolutionPattern = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/u
+const metadataLengthLimits = [
+  ['imageName', '影像名称', 255],
+  ['satellite', '卫星名称', 200],
+  ['imageType', '影像类型', 50],
+  ['regionCode', '区域代码', 20],
+] as const
 const imgForm = ref<FormInstance | null>(null)
 const imageFileList = ref<UploadUserFile[]>([])
 const isPreparing = ref(false)
@@ -215,6 +221,12 @@ function validateResolution(field: 'resolutionX' | 'resolutionY', label: string)
 
 function validateForm(): boolean {
   if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
+  for (const [field, label, limit] of metadataLengthLimits) {
+    // 后端先按提交原文检查长度，再去掉首尾空格。
+    if ([...form.value[field]].length > limit) {
+      return showFieldError(field, `${label}最多 ${limit} 个字符，请缩短后再保存。`)
+    }
+  }
   if (!validateResolution('resolutionX', separateResolution.value ? '横向分辨率' : '分辨率')) return false
   if (separateResolution.value && !validateResolution('resolutionY', '纵向分辨率')) return false
   if (!form.value.captureDate) return showFieldError('captureDate', '请选择拍摄日期。')
