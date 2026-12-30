@@ -49,6 +49,8 @@ test('正在查看的任务每轮自动跟进真实阶段，并保留真实队�
   app.component('ElPagination', { render: () => null })
   app.component('ElSteps', { render: () => null })
   app.component('ElStep', { render: () => null })
+  app.component('ElButton', { render: () => null })
+  app.component('ElDialog', { render: () => null })
   const textOf = node => (node.text || '') + (node.children || []).map(textOf).join('')
   app.mount(root)
   try {
@@ -386,6 +388,8 @@ test('连续查询错误后拉长请求间隔，服务可用时自动显示真�
   app.component('ElPagination', unusedPart)
   app.component('ElSteps', unusedPart)
   app.component('ElStep', unusedPart)
+  app.component('ElButton', unusedPart)
+  app.component('ElDialog', unusedPart)
   const textOf = node => (node.text || '') + (node.children || []).map(textOf).join('')
   app.mount(root)
   try {
@@ -427,6 +431,136 @@ function mountTaskView(component, props, pinia, router) {
   app.mount(root)
   return { app, button, text, find: tag => nodes(root).find(node => node.tag === tag) }
 }
+
+test('列表仅允许取消服务端标为可取消的任务，确认后保留其记录与其它任务', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let queued = { ...row(1, 'QUEUED', 'QUEUED'), title: '2023 对 2024', can_cancel: true, current_attempt_no: 1 }
+  const shared = { ...row(1, 'QUEUED', 'QUEUED'), id: 35, title: '2024 对 2025', can_cancel: false }
+  http.get = async url => {
+    assert.equal(url, '/tasks')
+    return { items: [queued, shared], total: 2, active_count: queued.can_cancel ? 2 : 1 }
+  }
+  const posts = []
+  http.post = async (url, body) => {
+    posts.push([url, body])
+    queued = { ...queued, status: 'CANCELLED', phase: 'CANCELLED', revision: 2, can_cancel: false }
+    return null
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+
+  assert.equal(button('取消排队', 1), undefined)
+  await button('取消排队').onClick()
+  await nextTick()
+  assert.match(text(), /仅取消本项任务.*其他任务仍需要的计算会继续/)
+  assert.deepEqual(posts, [])
+  await button('确认取消').onClick()
+  await setImmediate()
+  assert.deepEqual(posts, [['/tasks/34/cancel', { expected_attempt_no: 1 }]])
+  assert.match(text(), /2023 对 2024.*已取消.*2024 对 2025.*排队中/)
+  assert.equal(button('取消排队'), undefined)
+  assert.ok(button('移除已取消记录'))
+})
+
+test('较旧的取消确认遇到并发开跑后刷新状态，保留提示而且没有停止请求', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let item = { ...row(1, 'QUEUED', 'QUEUED'), can_cancel: true, current_attempt_no: 1 }
+  http.get = async () => ({ items: [item], total: 1, active_count: 1 })
+  const posts = []
+  http.post = async (path, body) => {
+    posts.push([path, body])
+    item = { ...item, status: 'RUNNING', phase: 'INFERENCING', revision: 2, can_cancel: false, current_attempt_no: 2 }
+    throw Object.assign(new AxiosError('Conflict'), { response: { status: 409,
+      data: { code: 409, data: { error_code: 'TASK_NOT_CANCELLABLE' } } } })
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('取消排队').onClick()
+  await nextTick()
+  await button('确认取消').onClick()
+  await setImmediate()
+
+  assert.match(text(), /进行中.*任务进度已变化.*已开始的任务需要另行确认停止/)
+  assert.deepEqual(posts, [['/tasks/34/cancel', { expected_attempt_no: 1 }]])
+  assert.equal(button('取消排队'), undefined)
+  assert.equal(button('确认取消'), undefined)
+})
+
+test('已取消消息打开包含已取消尝试的最新详情，只提供查看和移除', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const pinia = createPinia()
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  await router.push('/')
+  const item = {
+    ...row(2, 'CANCELLED', 'CANCELLED'), kind: 'identification', title: '测试地物识别任务',
+    can_cancel: false, current_attempt_no: 1, target: { kind: 'identification', id: 'result-1' },
+    attempts: [{ number: 1, status: 'CANCELLED', started_at: row().created_at, finished_at: row().updated_at, failure_reason: null }],
+  }
+  http.get = async url => {
+    assert.equal(url, '/tasks/34')
+    return item
+  }
+  http.post = () => assert.fail('打开消息时不能发起写操作')
+  const message = { id: 17, operation_type: 'identification', outcome: 'cancelled', title: '地物识别任务 #34 已取消',
+    reason: null, created_at: item.updated_at, read_at: null }
+  const { app, button, text } = mountTaskView(TaskDetail, { id: 34, message, allowRemoval: true }, pinia, router)
+  t.after(() => app.unmount())
+  await setImmediate()
+  assert.match(text(), /测试地物识别任务.*已取消排队/)
+  assert.ok(button('回到原任务'))
+  assert.ok(button('移除已取消记录'))
+  assert.equal(button('重试原任务…'), undefined)
+})
+
+test('取消尚未返回时切换账号，关闭旧确认并隔离迟到的取消结果', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  const login = (id, username) => users.startSession({ token: `token-${id}`, userInfo: { id, username, is_admin: false } }, users.sessionVersion)
+  login(3, '甲')
+  const first = { ...row(1, 'QUEUED', 'QUEUED'), title: '甲的排队任务', can_cancel: true, current_attempt_no: 1 }
+  const second = { ...first, id: 35, title: '乙的排队任务' }
+  let secondReads = 0
+  http.get = async () => {
+    if (users.userInfo.id === 3) return { items: [first], total: 1, active_count: 1 }
+    secondReads++
+    return { items: [second], total: 1, active_count: 1 }
+  }
+  const pending = Promise.withResolvers()
+  http.post = async (url, body) => {
+    assert.equal(url, '/tasks/34/cancel')
+    assert.deepEqual(body, { expected_attempt_no: 1 })
+    return pending.promise
+  }
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('取消排队').onClick()
+  await nextTick()
+  const submission = button('确认取消').onClick()
+  login(4, '乙')
+  await setImmediate()
+  assert.match(text(), /乙的排队任务/)
+  assert.doesNotMatch(text(), /甲的排队任务|仅取消本项任务/)
+  assert.equal(button('确认取消'), undefined)
+  const initialSecondReads = secondReads
+  pending.resolve(null)
+  await submission
+  await setImmediate()
+  assert.equal(secondReads, initialSecondReads)
+  assert.match(text(), /乙的排队任务.*排队中/)
+})
 
 test('从任务列表核对原图和独立成果，确认仅移除选中的失败记录', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')

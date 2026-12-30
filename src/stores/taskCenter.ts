@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { shallowReactive, shallowRef, watch } from 'vue'
-import { confirmTaskRemoval, getTaskDetail, getTaskPage } from '@/api/task/center'
+import { cancelQueuedTask, confirmTaskRemoval, getTaskDetail, getTaskPage } from '@/api/task/center'
 import { useUsersStore } from '@/stores/users'
 import type { PersonalTask, TaskAttempt, TaskPageQuery, TaskTarget } from '@/types/task/center'
 
@@ -24,6 +24,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
   const activeCount = shallowRef(0)
   const drawerOpen = shallowRef(false)
   const selectedTaskId = shallowRef<number | null>(null)
+  const cancellationCheck = shallowRef<{ taskId: number } | null>(null)
   let requestNumber = 0
   let countRequest = 0
 
@@ -33,6 +34,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     activeCount.value = 0
     drawerOpen.value = false
     selectedTaskId.value = null
+    cancellationCheck.value = null
   }, { flush: 'sync' })
 
   function task(id: number): PersonalTask | undefined {
@@ -83,11 +85,23 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     snapshots.delete(id)
   }
 
-  async function removeFailedTask(id: number, confirmationToken: string): Promise<void> {
+  async function cancelTask(id: number, attemptNo: number): Promise<void> {
+    const session = users.sessionVersion
+    try {
+      await cancelQueuedTask(id, attemptNo)
+    } finally {
+      if (session === users.sessionVersion) cancellationCheck.value = { taskId: id }
+    }
+  }
+
+  async function removeTerminalTask(id: number, confirmationToken: string): Promise<void> {
     const session = users.sessionVersion
     await confirmTaskRemoval(id, confirmationToken)
     if (session === users.sessionVersion) markTaskUnavailable(id)
   }
 
-  return { snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, task, loadPage, loadDetail, markTaskUnavailable, removeFailedTask }
+  return {
+    snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, cancellationCheck,
+    task, loadPage, loadDetail, markTaskUnavailable, removeTerminalTask, cancelTask,
+  }
 })

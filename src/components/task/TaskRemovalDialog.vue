@@ -6,7 +6,7 @@ import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import type { PersonalTask, TaskRemovalPreview } from '@/types/task/center'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
-import { taskKindLabels, taskTime } from '@/utils/task/display'
+import { taskKindLabels, taskRemovalLabel, taskTime } from '@/utils/task/display'
 
 const { task } = defineProps<{ task: PersonalTask }>()
 const emit = defineEmits<{ close: []; removed: [] }>()
@@ -60,7 +60,7 @@ async function submit() {
   if (current.step !== 'ready' || !isCurrent()) return
   state.value = { step: 'confirming', preview: current.preview }
   try {
-    await center.removeFailedTask(task.id, current.preview.confirmation_token)
+    await center.removeTerminalTask(task.id, current.preview.confirmation_token)
   } catch (cause) {
     showFailure(cause, true)
     return
@@ -68,7 +68,7 @@ async function submit() {
   if (!isCurrent()) return
   emit('removed')
   emit('close')
-  ElMessage({ type: 'success', message: '已移除失败记录。' })
+  ElMessage({ type: 'success', message: task.status === 'CANCELLED' ? '已移除取消记录。' : '已移除失败记录。' })
 }
 
 function close() {
@@ -85,7 +85,7 @@ watch(() => users.sessionVersion, () => emit('close'), { flush: 'sync' })
 <template>
   <el-dialog
     :model-value="true"
-    title="移除失败记录"
+    :title="taskRemovalLabel(task) ?? undefined"
     width="min(520px, calc(100vw - 24px))"
     append-to-body
     :show-close="!confirming"

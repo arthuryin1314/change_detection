@@ -12,6 +12,7 @@ export const outcomeDisplay = {
 } satisfies Record<NotificationOutcome, { label: string; icon: typeof InfoFilled }>
 
 export function messageAction(outcome: NotificationOutcome | null): string {
+  if (outcome === 'cancelled') return '查看任务'
   return outcome === 'failed' ? '查看原因' : '查看结果'
 }
 

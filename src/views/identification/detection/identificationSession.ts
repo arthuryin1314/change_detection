@@ -73,6 +73,9 @@ type OriginalIdentification = { resultId: string; image: ImageRecord; modelId: n
 
 export interface IdentificationTaskView {
   taskId: number | null
+  attemptNo: number | null
+  canCancel: boolean
+  cancelled: boolean
   actualModel: string | null
   originallySelectedVersion: string | null
   pendingVersion: string | null
@@ -339,11 +342,15 @@ export function createIdentificationSession(
   const taskView = computed<IdentificationTaskView>(() => {
     const result = latestResult.value
     const failed = result?.status === 'FAILED' && result.task_id != null
+    const cancelled = result?.status === 'CANCELLED'
     const inputReason = result?.input_unavailable_reason ?? (catalogSelection.value === null
       ? '原影像已不可用，请重新选择影像。' : null)
     const busy = isIdentifying.value || needsQuery.value
     return {
       taskId: result?.task_id ?? null,
+      attemptNo: result?.current_attempt_no ?? null,
+      canCancel: result?.can_cancel === true,
+      cancelled,
       actualModel: latestProgress.value?.actualModel ?? null,
       originallySelectedVersion: latestProgress.value?.selectedVersion ?? null,
       pendingVersion: state.value.kind === 'identifying' || pendingSubmission.value !== null
@@ -355,8 +362,8 @@ export function createIdentificationSession(
       canRetry: failed && result.retryable === true && result.attempt_no != null && inputReason === null && !busy,
       retryReason: result?.retry_unavailable_reason ?? null,
       currentVersion: newTaskModel.value?.version ?? null,
-      canCreate: failed && newTaskModel.value !== null && inputReason === null && !busy,
-      inputReason: failed ? inputReason : null,
+      canCreate: (failed || cancelled) && newTaskModel.value !== null && inputReason === null && !busy,
+      inputReason: failed || cancelled ? inputReason : null,
       canRefresh: failed && catalogSelection.value !== null && !busy,
     }
   })
@@ -801,6 +808,10 @@ export function createIdentificationSession(
         now: currentTime,
       })
       if (currentRequestSeq !== requestSeq || outcome.kind === 'abandoned') return null
+      if (outcome.kind === 'cancelled') {
+        setSelection(selectedImage(), model)
+        return null
+      }
       if (outcome.kind !== 'succeeded') {
         if (outcome.kind === 'paused') {
           pendingLookup.value = outcome.lookup

@@ -21,6 +21,7 @@ import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageMapPublication } from '@/composables/image/useImageMapPublication'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
+import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import { useOriginalTask } from '@/composables/task/useOriginalTask'
 import { getRequestError } from '@/utils/http/apiError'
@@ -45,6 +46,7 @@ const storageScope = computed(() => {
   return historyResultId.value === null ? undefined : `result:${historyResultId.value}`
 })
 const users = useUsersStore()
+const taskCenter = useTaskCenterStore()
 const { catalog } = useProductionCatalog('land-cover')
 const session = createIdentificationSession({
   getImageMap,
@@ -58,6 +60,12 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 }, undefined, () => identificationSubmissionStorage(users.userInfo?.id, storageScope.value))
 const sessionView = session.view
+watch(() => taskCenter.cancellationCheck, check => {
+  if (check !== null && check.taskId === sessionView.value.task.taskId) {
+    if (sessionView.value.canContinueQuery) observeIdentification(session.identify())
+    else session.queryNow()
+  }
+})
 useImageMapPublication(
   () => sessionView.value.selectedImage,
   image => session.updateSelectedImage(image), reason => session.updateSelectedImage(null, false, reason),

@@ -56,7 +56,7 @@ function selectTask(id: number) {
         </h2>
         <NotificationInbox />
         <p class="message-note">
-          任务完成或失败时会收到消息。
+          任务完成、失败或取消时会收到消息。
         </p>
       </section>
     </div>

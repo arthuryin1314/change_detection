@@ -1,4 +1,4 @@
-export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
+export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
 
 import type {
   IdentificationAreaStatus,
@@ -45,6 +45,8 @@ export interface ChangeTaskMetadata {
   latest_request_id?: string | null
   canonical_request_id?: string | null
   task_id?: number | null
+  current_attempt_no?: number | null
+  can_cancel?: boolean
   disposition?: 'ACCEPTED' | 'MERGED' | 'REUSED'
   model?: ChangeResultModel | null
   current_model?: ChangeResultModel | null

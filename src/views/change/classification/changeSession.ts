@@ -66,6 +66,7 @@ export type ChangeMatrixState =
     progress?: ChangeProgress
   }
   | { kind: 'rejected' | 'deleted'; requestId: string; reason: string; errorCode: string | null }
+  | { kind: 'cancelled'; requestId: string }
   | {
     kind: 'failed'
     requestId: string
@@ -119,6 +120,8 @@ export interface ChangeSessionView {
   selectedVersion: ChangeModelSelection | null
   actualModel: ChangeResultModel | null
   taskId: number | null
+  attemptNo: number | null
+  canCancel: boolean
   disposition: ChangeTaskMetadata['disposition']
   currentVersion: ChangeModelSelection | null
   retryUnavailableReason: string | null
@@ -276,6 +279,7 @@ export function createChangeSession(
   const retryFeedback = shallowRef<string | null>(null)
   const inputUnavailableReason = shallowRef<string | null>(null)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
+  const cancellationAttempt = shallowRef<number | null>(null)
   const verification = shallowRef<ChangeSessionView['verification']>('idle')
   const activeQuery = shallowRef<{ job: ActiveJob } | null>(null)
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
@@ -298,7 +302,7 @@ export function createChangeSession(
   const selectedModel = computed(() => api.modelCatalog().models.find(model => model.id === selectedModelId.value))
   const currentVersion = computed<ChangeModelSelection | null>(() => {
     const serverModel = currentModel.value
-    if (change.value.kind === 'failed' && serverModel !== undefined) {
+    if ((change.value.kind === 'failed' || change.value.kind === 'cancelled') && serverModel !== undefined) {
       return serverModel?.status === 'CURRENT' && serverModel.version_id !== null && serverModel.version !== null
         ? { version_id: serverModel.version_id, version: serverModel.version }
         : null
@@ -324,6 +328,8 @@ export function createChangeSession(
     selectedVersion: selectedVersion.value,
     actualModel: actualModel.value,
     taskId: activeJob?.taskId ?? null,
+    attemptNo: cancellationAttempt.value,
+    canCancel: (change.value.kind === 'confirming' || change.value.kind === 'query-paused') && cancellationAttempt.value !== null,
     disposition: disposition.value,
     currentVersion: currentVersion.value,
     retryUnavailableReason: retryUnavailableReason.value,
@@ -406,6 +412,7 @@ export function createChangeSession(
     verification.value = 'idle'
     revision += 1
     activeJob = null
+    cancellationAttempt.value = null
     cancelPoll()
     storage.remove()
     slots.before.state.value = { kind: 'empty' }
@@ -723,6 +730,7 @@ export function createChangeSession(
         schedulePoll(job)
         return
       }
+      cancellationAttempt.value = response.can_cancel === true ? response.current_attempt_no ?? null : null
       const checking = response.checking === true
       const previousPeriods = job.progress?.periods
       const periods = acceptPeriodFeedback(job, response.periods)
@@ -747,6 +755,17 @@ export function createChangeSession(
       }
       persist(job)
       schedulePoll(job)
+      return
+    }
+    if (response.status === 'CANCELLED') {
+      job.submitting = false
+      job.readOnly = true
+      cancelPoll()
+      slots.before.state.value = { kind: 'empty' }
+      slots.after.state.value = { kind: 'empty' }
+      change.value = { kind: 'cancelled', requestId: job.requestId }
+      job.progress = { phase: 'CANCELLED', updatedAt: response.completed_at ?? response.heartbeat_at }
+      persist(job)
       return
     }
     if (response.status === 'FAILED') {
@@ -964,6 +983,7 @@ export function createChangeSession(
     retryUnavailableReason.value = null
     inputUnavailableReason.value = null
     verification.value = 'idle'
+    cancellationAttempt.value = null
     revision += 1
     cancelPoll()
     const job: ActiveJob = {
@@ -1025,7 +1045,7 @@ export function createChangeSession(
     const inputs = currentInputs()
     const current = currentVersion.value
     if (inputs === null || current === null) return
-    const version = change.value.kind === 'failed' || inputs.selectedVersion === undefined
+    const version = change.value.kind === 'failed' || change.value.kind === 'cancelled' || inputs.selectedVersion === undefined
       ? current
       : inputs.selectedVersion
     retryFeedback.value = null

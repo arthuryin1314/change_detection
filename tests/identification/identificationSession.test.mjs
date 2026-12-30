@@ -252,6 +252,38 @@ test('识别共用计算成果时，第二个任务的轮询和重试仍使用�
   assert.deepEqual(statusCalls, [])
 })
 
+test('识别轮询收到取消终态后保留选择，只能按原选择明确新建', async () => {
+  const initial = deferred()
+  let firstRequestId
+  const { session, createCalls, renderCalls, setCreateImpl } = await readySession(image, undefined, {
+    async getIdentificationRequest(requestId) {
+      return requestId === firstRequestId ? { request_id: requestId, ...await initial.promise }
+        : { request_id: requestId, result_id: 'new-result', status: 'SUCCEEDED' }
+    },
+  })
+  setCreateImpl(async ({ request_id }) => {
+    firstRequestId = request_id
+    return { result_id: 'cancelled-result', task_id: 34, current_attempt_no: 1,
+      status: 'PROCESSING', task_status: 'QUEUED', can_cancel: true }
+  })
+  const run = session.identify()
+  await setImmediate()
+  assert.equal(session.view.value.task.canCancel, true)
+  initial.resolve({ result_id: 'cancelled-result', task_id: 34, current_attempt_no: 1,
+    status: 'CANCELLED', task_status: 'CANCELLED', can_cancel: false })
+  assert.equal(await run, null)
+  assert.equal(session.view.value.task.progress.label, '已取消排队')
+  assert.equal(session.view.value.task.canRetry, false)
+  assert.equal(session.view.value.task.canCreate, true)
+  assert.equal(session.view.value.isIdentifying, false)
+  assert.equal(session.view.value.selectedImageId, image.id)
+  assert.deepEqual(renderCalls, [])
+  assert.equal(createCalls.length, 1)
+  setCreateImpl(async () => ({ result_id: 'new-result', status: 'SUCCEEDED' }))
+  assert.equal(await session.createWithCurrentVersion(), 'new-result')
+  assert.notEqual(createCalls[0].request_id, createCalls[1].request_id)
+})
+
 test('识别会话要求先选择影像和模型', async () => {
   const context = setup()
   const { session } = context

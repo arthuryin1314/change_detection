@@ -74,6 +74,7 @@ declare module 'vue' {
     ResultVectorExport: typeof import('./src/components/result/ResultVectorExport.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    TaskCancellationButton: typeof import('./src/components/task/TaskCancellationButton.vue')['default']
     TaskDetailDialog: typeof import('./src/components/task/TaskDetailDialog.vue')['default']
     TaskPhaseSteps: typeof import('./src/components/result/TaskPhaseSteps.vue')['default']
     TaskRemovalDialog: typeof import('./src/components/task/TaskRemovalDialog.vue')['default']

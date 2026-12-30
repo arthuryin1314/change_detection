@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
+import TaskCancellationButton from '@/components/task/TaskCancellationButton.vue'
 import type { ProductionModel } from '@/types/model/productionCatalog'
 import type { ImageRecord } from '@/types/image/catalog'
 import { taskTime } from '@/utils/task/display'
@@ -143,6 +144,13 @@ function identify() {
         {{ props.identificationStatus }}
       </p>
       <p
+        v-else-if="props.task.cancelled"
+        class="identification-status"
+        role="status"
+      >
+        {{ props.task.progress?.label }}
+      </p>
+      <p
         v-if="props.submissionUnconfirmed"
         class="identification-status"
       >
@@ -173,12 +181,18 @@ function identify() {
         {{ props.task.inputReason }}
       </p>
       <p
-        v-else-if="props.task.failed && props.task.currentVersion === null"
+        v-else-if="(props.task.failed || props.task.cancelled) && props.task.currentVersion === null"
         class="identification-status"
       >
         当前没有可用版本，可以等模型可用后再新建识别。
       </p>
       <template #footer>
+        <TaskCancellationButton
+          v-if="props.task.taskId !== null"
+          :task-id="props.task.taskId"
+          :attempt-no="props.task.attemptNo"
+          :can-cancel="props.task.canCancel"
+        />
         <el-button
           v-if="props.isIdentifying && props.task.needsQuery"
           @click="emit('queryNow')"
@@ -186,7 +200,7 @@ function identify() {
           立即查询
         </el-button>
         <el-button
-          v-if="!props.task.failed || props.canContinueQuery"
+          v-if="!props.task.failed && !props.task.cancelled || props.canContinueQuery"
           type="primary"
           :icon="Pointer"
           :loading="props.isIdentifying"
@@ -206,6 +220,7 @@ function identify() {
             立即查询
           </el-button>
           <el-button
+            v-if="props.task.failed"
             id="identification-retry"
             :disabled="!props.task.canRetry"
             @click="emit('retryOriginal')"

@@ -129,7 +129,7 @@ async function mount(models = [availableModel], original = null, image = sourceI
   app.component('RouterLink', defineComponent({ setup(_, { attrs, slots }) {
     return () => h('router-link-adapter', attrs, slots.default())
   } }))
-  for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
+  for (const name of ['el-card', 'el-button', 'el-select', 'el-option', 'el-checkbox', 'el-checkbox-group', 'el-slider', 'el-dialog']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : []])
     } }))

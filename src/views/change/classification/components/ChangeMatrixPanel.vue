@@ -35,7 +35,7 @@ const canQuery = computed(() => (
   || props.state.kind === 'query-paused' || props.state.kind === 'failed'
 ))
 const detectLabel = computed(() => {
-  if (props.state.kind === 'failed') return '使用当前版本新建检测'
+  if (props.state.kind === 'failed' || props.state.kind === 'cancelled') return '使用当前版本新建检测'
   if (props.state.kind === 'ready' || props.state.kind === 'deleted') return '重新检测'
   return '开始检测'
 })
@@ -71,6 +71,7 @@ const progress = computed(() => {
   if (state.kind === 'failed') {
     return { phase: 'FAILED', message: state.reason, periods: state.periods }
   }
+  if (state.kind === 'cancelled') return { phase: 'CANCELLED', message: '已取消排队' }
   return null
 })
 </script>
@@ -86,6 +87,7 @@ const progress = computed(() => {
         <p>行表示变化前，列表示变化后；统计范围为两期共同有效区域。</p>
       </div>
       <div class="matrix-actions">
+        <slot name="task-actions" />
         <el-button
           v-if="canQuery"
           plain

@@ -9,6 +9,7 @@ const phases = {
   SUCCEEDED: { active: steps.length, message: '检测完成' },
   FAILED: { active: -1, message: '检测失败' },
   TIMEOUT: { active: -1, message: '检测超时' },
+  CANCELLED: { active: -1, message: '已取消排队' },
 }
 
 export function binaryProgress(

@@ -1,7 +1,7 @@
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
-export type BinaryChangeStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+export type BinaryChangeStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT' | 'CANCELLED'
 export type BinaryChangeRasterStatus = 'available' | 'temporarily_unreadable' | 'pending_verification' | 'missing' | 'corrupt'
 
 export interface BinaryChangeInput {
@@ -30,7 +30,7 @@ type BinaryChangeFailure = { code: string; message: string }
 
 export interface BinaryChangeAttempt {
   attempt_no: number
-  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT' | 'CANCELLED'
   started_at: string
   finished_at: string | null
   failure: BinaryChangeFailure | null
@@ -66,6 +66,7 @@ export interface BinaryChangeTask {
   selected_version_id?: number | null
   selected_version?: string | null
   status: BinaryChangeStatus
+  can_cancel?: boolean
   wait_reason?: InferenceWaitReason | null
   source: {
     before: BinaryChangeImageSource

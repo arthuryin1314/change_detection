@@ -32,7 +32,7 @@ function period(value: unknown): boolean {
   return isRecord(value)
     && ['PENDING', 'PROCESSING', 'SUCCEEDED'].some(status => status === value.status)
     && (value.source == null || ['REUSED', 'CREATED', 'WAITING'].some(source => source === value.source))
-    && (value.task_status == null || ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT'].some(status => status === value.task_status))
+    && (value.task_status == null || ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED'].some(status => status === value.task_status))
     && (value.wait_reason == null || inferenceWaitReasons.some(reason => reason === value.wait_reason))
     && (value.execution_stage == null || ['PREPARING', 'INFERENCING', 'RECOVERING'].some(stage => stage === value.execution_stage))
     && (value.queue_position == null || id(value.queue_position))
@@ -44,6 +44,7 @@ function personalTask(value: unknown): value is PersonalTask {
   const { target, periods } = value
   return id(value.id) && taskKinds.some(kind => kind === value.kind) && typeof value.title === 'string'
     && taskStatuses.some(status => status === value.status) && typeof value.phase === 'string'
+    && (value.can_cancel === undefined || typeof value.can_cancel === 'boolean')
     && date(value.created_at) && date(value.updated_at) && count(value.revision)
     && (value.current_attempt_no == null || id(value.current_attempt_no))
     && (periods === null || isRecord(periods) && period(periods.before) && period(periods.after))
@@ -108,6 +109,11 @@ export async function previewTaskRemoval(taskId: number, signal: AbortSignal): P
     throw invalidTaskResponse()
   }
   return { confirmation_token, images, retained_results }
+}
+
+export async function cancelQueuedTask(taskId: number, attemptNo: number): Promise<void> {
+  const result: unknown = await request.post(`${path}/${taskId}/cancel`, { expected_attempt_no: attemptNo }, options)
+  if (result !== null) throw invalidTaskResponse()
 }
 
 export async function confirmTaskRemoval(taskId: number, confirmationToken: string): Promise<void> {

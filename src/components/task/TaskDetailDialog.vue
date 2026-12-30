@@ -3,6 +3,7 @@ import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import TaskCancellationButton from './TaskCancellationButton.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
@@ -12,7 +13,7 @@ import type { PersonalTask } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { vectorExportReadyMessage } from '@/utils/result/vectorExport'
-import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskStatusLabels, taskTime } from '@/utils/task/display'
+import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskRemovalLabel, taskStatusLabels, taskTime } from '@/utils/task/display'
 
 const { id, message, allowRemoval = false } = defineProps<{ id: number; message: NotificationItem | null; allowRemoval?: boolean }>()
 const emit = defineEmits<{ close: []; navigate: [] }>()
@@ -27,6 +28,7 @@ const removed = shallowRef(false)
 const removalTarget = shallowRef<PersonalTask | null>(null)
 const unavailable = computed(() => removed.value || center.unavailableTaskIds.has(id))
 const task = computed(() => inspection.value === null || unavailable.value ? undefined : center.task(id))
+const removalLabel = computed(() => task.value === undefined ? null : taskRemovalLabel(task.value))
 const exportItem = computed(() => task.value?.export_item ?? null)
 const exportMessage = computed(() => message?.operation_type === 'vector_export' ? message : null)
 const title = computed(() => task.value?.kind === 'vector_export' ? task.value.title : exportMessage.value?.title ?? '任务详情')
@@ -52,10 +54,11 @@ const inputUnavailableReason = computed(() => {
     ? checked.inputUnavailableReason
     : item.input_unavailable_reason) ?? null
 })
-const periodRows = computed(() => taskPeriods(task.value?.periods ?? null))
-const attemptStatus = { PROCESSING: '进行中', SUCCEEDED: '已完成', FAILED: '失败', TIMEOUT: '超时' }
+const periodRows = computed(() => task.value?.status === 'CANCELLED' ? [] : taskPeriods(task.value?.periods ?? null))
+const attemptStatus = { PROCESSING: '进行中', SUCCEEDED: '已完成', FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消' }
+const cancellationCheck = computed(() => center.cancellationCheck?.taskId === id ? center.cancellationCheck : null)
 
-const { refresh, manualQuerying } = useTaskPolling(() => id, async (taskId, signal) => {
+const { refresh, manualQuerying } = useTaskPolling(() => [id, cancellationCheck.value] as const, async ([taskId], signal) => {
   try {
     const result = await center.loadDetail(taskId, signal)
     if (result === null || taskId !== id) return true
@@ -280,14 +283,20 @@ async function openOriginal(action?: 'retry' | 'create') {
       >
         立即查询
       </el-button>
+      <TaskCancellationButton
+        v-if="task !== undefined"
+        :task-id="task.id"
+        :attempt-no="task.current_attempt_no ?? null"
+        :can-cancel="task.can_cancel === true"
+      />
       <el-button
-        v-if="allowRemoval && task?.kind !== 'vector_export' && task?.status === 'FAILED'"
+        v-if="allowRemoval && task !== undefined && removalLabel !== null"
         key="remove-task"
         type="danger"
         plain
         @click="removalTarget = task"
       >
-        移除失败记录
+        {{ removalLabel }}
       </el-button>
       <el-button
         v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.model != null"

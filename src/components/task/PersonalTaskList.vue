@@ -2,13 +2,14 @@
 import { computed, shallowRef, watch } from 'vue'
 import { ArrowRight, Files, Picture } from '@element-plus/icons-vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import TaskCancellationButton from './TaskCancellationButton.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import { taskKinds, type PersonalTask, type TaskKind, type TaskPageQuery } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
-import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskStatusLabels, taskTime } from '@/utils/task/display'
+import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskRemovalLabel, taskStatusLabels, taskTime } from '@/utils/task/display'
 
 const { compact = false } = defineProps<{ compact?: boolean }>()
 const emit = defineEmits<{ select: [id: number] }>()
@@ -34,7 +35,7 @@ const query = computed<TaskPageQuery>(() => ({
 const rows = computed(() => (ids.value ?? []).flatMap(id => {
   const task = center.task(id)
   if (task === undefined || !included(task)) return []
-  return [{ task, progress: taskProgress(task), periods: activeTask(task) ? taskPeriods(task.periods) : [] }]
+  return [{ task, progress: taskProgress(task), periods: activeTask(task) ? taskPeriods(task.periods) : [], removalLabel: taskRemovalLabel(task) }]
 }))
 
 function included(task: PersonalTask): boolean {
@@ -51,7 +52,7 @@ watch([query, () => users.sessionVersion], () => {
 })
 
 const { refresh, manualQuerying } = useTaskPolling(
-  () => ({ filters: query.value, session: users.sessionVersion, removed: center.unavailableTaskIds.size }),
+  () => ({ filters: query.value, session: users.sessionVersion, removed: center.unavailableTaskIds.size, cancellation: center.cancellationCheck }),
   async ({ filters, session }, signal) => {
     if (!users.token) return true
     try {
@@ -161,7 +162,7 @@ function filterByKind(event: Event) {
     class="task-list"
   >
     <li
-      v-for="{ task, progress, periods } in rows"
+      v-for="{ task, progress, periods, removalLabel } in rows"
       :key="task.id"
       class="task-entry"
     >
@@ -215,14 +216,19 @@ function filterByKind(event: Event) {
           aria-hidden="true"
         />
       </button>
+      <TaskCancellationButton
+        :task-id="task.id"
+        :attempt-no="task.current_attempt_no ?? null"
+        :can-cancel="task.can_cancel === true"
+      />
       <button
-        v-if="!compact && task.kind !== 'vector_export' && task.status === 'FAILED'"
+        v-if="!compact && removalLabel !== null"
         type="button"
         class="task-remove"
-        :aria-label="`移除失败记录，任务编号 ${task.id}`"
+        :aria-label="`${removalLabel}，任务编号 ${task.id}`"
         @click="removalTarget = task"
       >
-        移除失败记录
+        {{ removalLabel }}
       </button>
     </li>
   </ul>
@@ -298,6 +304,11 @@ function filterByKind(event: Event) {
 
 .task-row:hover {
   background: #f7faff;
+}
+
+.task-entry :deep(.task-cancel-button) {
+  display: flex;
+  margin: 0 5px 8px auto;
 }
 
 .task-remove {

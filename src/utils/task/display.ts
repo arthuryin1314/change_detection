@@ -12,12 +12,12 @@ export const taskKindLabels: Record<TaskKind, string> = {
 }
 
 export const taskStatusLabels: Record<TaskStatus, string> = {
-  QUEUED: '排队中', RUNNING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败',
+  QUEUED: '排队中', RUNNING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', CANCELLED: '已取消',
 }
 
 const inferenceSteps = ['排队', '准备任务', '处理', '完成']
 const finalMessages: Partial<Record<TaskStatus, string>> = {
-  SUCCEEDED: '任务结果已生成', PARTIAL: '任务部分完成', FAILED: '任务失败，暂无具体原因',
+  SUCCEEDED: '任务结果已生成', PARTIAL: '任务部分完成', FAILED: '任务失败，暂无具体原因', CANCELLED: '已取消排队',
 }
 const inferencePhases = new Map([
   ['QUEUED', { step: 0, message: '正在排队' }],
@@ -34,6 +34,12 @@ export function taskTime(time: string): string {
 
 export function activeTask(task: PersonalTask): boolean {
   return task.status === 'QUEUED' || task.status === 'RUNNING'
+}
+
+export function taskRemovalLabel(task: PersonalTask): string | null {
+  if (task.kind === 'vector_export') return null
+  if (task.status === 'CANCELLED') return '移除已取消记录'
+  return task.status === 'FAILED' ? '移除失败记录' : null
 }
 
 export function taskProgress(task: PersonalTask) {

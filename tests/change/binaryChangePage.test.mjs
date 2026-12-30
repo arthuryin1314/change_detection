@@ -206,6 +206,54 @@ test('二值检测从提交确认、排队、检测到完成依次反馈，完�
   assert.doesNotMatch(textOf(root), /检测完成，未发现变化/)
 })
 
+test('原二值检测页取消排队后显示终态，相同输入只能明确新建', async t => {
+  runtime.route.query = {}
+  let current = { ...task, personal_task_id: 34, attempt_no: 1, can_cancel: true,
+    status: 'QUEUED', started_at: null, finished_at: null }
+  const requests = []
+  runtime.post = async (path, body) => {
+    if (path === '/tasks/34/cancel') {
+      assert.deepEqual(body, { expected_attempt_no: 1 })
+      current = { ...current, status: 'CANCELLED', can_cancel: false }
+      return null
+    }
+    assert.equal(path, '/binary-change-tasks')
+    requests.push(body)
+    return { ...current, request_id: body.request_id }
+  }
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    if (path === `/tasks/${current.personal_task_id}`) return {
+      id: current.personal_task_id, kind: 'binary_change', title: '前期 → 后期', status: current.status,
+      phase: current.status, revision: 1, created_at: '2026-12-02T11:00:00Z', updated_at: '2026-12-02T11:00:00Z',
+      periods: null, queue_position: null, wait_reason: null, failure_reason: null,
+      retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
+      target: { kind: 'binary_change', id: current.task_id, before_sha256: 'a'.repeat(64), after_sha256: 'b'.repeat(64) },
+    }
+    if (path === '/images/10') return { id: 10, image_name: '前期' }
+    if (path === '/images/11') return { id: 11, image_name: '后期' }
+    assert.equal(path, taskPath)
+    return current
+  }
+  const { root, app } = await mountPage()
+  t.after(() => app.unmount())
+  const button = label => nodes(root).find(node => ['el-button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
+  await (await fillDetectionForm(root)).onClick()
+  await flush()
+  await button('取消排队').onClick()
+  await nextTick()
+  await button('确认取消').onClick()
+  await flush()
+  assert.match(textOf(root), /已取消排队/)
+  assert.equal(button('使用原版本和阈值重试'), undefined)
+  assert.equal(requests.length, 1)
+  current = { ...current, personal_task_id: 35, status: 'QUEUED', can_cancel: true }
+  await button('使用当前版本 v1.3.2 新建').onClick()
+  await flush()
+  assert.equal(requests.length, 2)
+  assert.notEqual(requests[0].request_id, requests[1].request_id)
+})
+
 test('二值查询出错时保留已知阶段，手动查询与退避共用同一轮轮询并自动恢复', async t => {
   const manualResponse = Promise.withResolvers()
   let queries = 0

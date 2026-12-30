@@ -118,7 +118,7 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
   app.component('ElStep', defineComponent({ setup(_, { attrs }) {
     return () => h('li', attrs, attrs.title)
   } }))
-  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag', 'el-dialog']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
     } }))

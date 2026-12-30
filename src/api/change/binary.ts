@@ -14,7 +14,9 @@ function binaryTaskPath(taskId: string): string {
 
 function readBinaryChangeTask(task: unknown): BinaryChangeTask {
   if (!isRecord(task) || typeof task.task_id !== 'string' || !isBinaryChangeTaskId(task.task_id)
-    || !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT'].some(status => status === task.status)
+    || !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED'].some(status => status === task.status)
+    || (task.can_cancel !== undefined && typeof task.can_cancel !== 'boolean')
+    || ![task.personal_task_id, task.attempt_no].every(id => id == null || typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
     || !isRecord(task.source) || !isRecord(task.source.before) || !isRecord(task.source.after) || !isRecord(task.source.model)
     || (task.failure !== null && (!isRecord(task.failure)
       || typeof task.failure.code !== 'string' || typeof task.failure.message !== 'string'))) {

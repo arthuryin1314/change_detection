@@ -20,6 +20,8 @@ import ModelInputRequirements from '@/components/model/ModelInputRequirements.vu
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import TaskCancellationButton from '@/components/task/TaskCancellationButton.vue'
+import { useTaskCenterStore } from '@/stores/taskCenter'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
@@ -46,6 +48,10 @@ const createSession = () => createChangeSession(sessionApi, {
 })
 const session = shallowRef(createSession())
 const sessionView = computed(() => session.value.view.value)
+const taskCenter = useTaskCenterStore()
+watch(() => taskCenter.cancellationCheck, check => {
+  if (check !== null && check.taskId === sessionView.value.taskId) void session.value.refreshChange()
+})
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 const selectionRequests = shallowRef<Partial<Record<ChangePeriod, AbortController>>>({})
 const selectionErrors = shallowRef<Partial<Record<ChangePeriod, string>>>({})
@@ -348,7 +354,16 @@ const acceptSelection = useImageCatalogSelection(
       @detect="detectChange"
       @retry="session.retryChange()"
       @refresh="refreshChange"
-    />
+    >
+      <template #task-actions>
+        <TaskCancellationButton
+          v-if="sessionView.taskId !== null"
+          :task-id="sessionView.taskId"
+          :attempt-no="sessionView.attemptNo"
+          :can-cancel="sessionView.canCancel"
+        />
+      </template>
+    </ChangeMatrixPanel>
     <section
       v-if="sessionView.lastSuccessfulReport !== null"
       class="report-card"

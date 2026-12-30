@@ -8,9 +8,11 @@ import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import TaskCancellationButton from '@/components/task/TaskCancellationButton.vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import { taskIdFromQuery } from '@/router/taskNavigation'
+import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import type { BinaryChangeImageSource, BinaryChangePreparation, BinaryChangeTask } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -24,6 +26,7 @@ import { binarySubmissionKey, forgetBinarySubmission } from './binaryChangeSubmi
 const router = useRouter()
 const route = useRoute()
 const users = useUsersStore()
+const taskCenter = useTaskCenterStore()
 const personalTaskId = computed(() => taskIdFromQuery(route.query.task))
 const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
 const storageKey = computed(() => users.userInfo === null ? null : binarySubmissionKey(users.userInfo.id, personalTaskId.value))
@@ -31,6 +34,9 @@ const {
   task, submission, awaitingReceipt, progress, waitSeconds, pending, submitting, refreshing, requestError,
   submit, refresh, reset, clear, restore, resume,
 } = useBinaryChangeTask(() => storageKey.value)
+watch(() => taskCenter.cancellationCheck, check => {
+  if (check !== null && check.taskId === task.value?.personal_task_id) void refresh()
+})
 const progressPanel = useTemplateRef<HTMLElement>('progress-panel')
 const modelId = shallowRef<number | null>(null)
 const chosenVersion = shallowRef<{ id: number; version: string } | null>(null)
@@ -113,6 +119,7 @@ const selectedModel = computed(() => catalog.value.models.find(model => model.id
 const modelUnavailable = computed(() => catalog.value.status === 'ready' && visibleModelId.value !== null && selectedModel.value === undefined)
 const currentModel = computed(() => selectedModel.value?.version)
 const originalFailed = computed(() => task.value?.status === 'FAILED' || task.value?.status === 'TIMEOUT')
+const originalCancelled = computed(() => task.value?.status === 'CANCELLED')
 const beforeLabel = computed(() => before.value?.image_name ?? submission.value?.beforeName ?? task.value?.source.before.name)
 const afterLabel = computed(() => after.value?.image_name ?? submission.value?.afterName ?? task.value?.source.after.name)
 const beforeId = computed(() => before.value?.id ?? submission.value?.input.before_image_id ?? task.value?.source.before.id ?? null)
@@ -294,7 +301,7 @@ async function retryOriginal(): Promise<void> {
           </el-select>
         </label>
         <el-button
-          v-if="!originalFailed"
+          v-if="!originalFailed && !originalCancelled"
           type="primary"
           :disabled="preparation === null || formLocked"
           :loading="submitting"
@@ -373,6 +380,12 @@ async function retryOriginal(): Promise<void> {
         <p v-if="pending && !task.cleanup_pending">
           检测任务已提交，可以离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。
         </p>
+        <TaskCancellationButton
+          v-if="task.personal_task_id != null"
+          :task-id="task.personal_task_id"
+          :attempt-no="task.attempt_no ?? null"
+          :can-cancel="task.can_cancel === true"
+        />
       </section>
       <p
         v-if="taskFailure !== null"
@@ -399,10 +412,11 @@ async function retryOriginal(): Promise<void> {
         </ol>
       </section>
       <div
-        v-if="originalFailed"
+        v-if="originalFailed || originalCancelled"
         class="task-controls"
       >
         <el-button
+          v-if="originalFailed"
           id="binary-retry"
           :disabled="!canRetry || formLocked || requestError !== null"
           :loading="submitting"

@@ -202,6 +202,34 @@ test('相同输入的失败任务再次提交时新建检测，仍可单独选�
   assert.deepEqual(context.calls.retry, [])
 })
 
+test('分类对比查询到取消后停止轮询，保留两期选择供明确新建', async () => {
+  const context = setup({
+    createImpl: async payload => ({
+      ...processingChange(payload.request_id), task_id: 34, current_attempt_no: 1, can_cancel: true,
+    }),
+    getImpl: async requestId => ({
+      ...processingChange(requestId), status: 'CANCELLED', phase: 'CANCELLED', task_id: 34,
+      current_attempt_no: 1, can_cancel: false, completed_at: '2026-09-10T00:00:03Z',
+    }),
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const originalRequestId = context.calls.create[0].request_id
+  assert.equal(context.session.view.value.canCancel, true)
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'cancelled')
+  assert.equal(context.session.view.value.canCancel, false)
+  assert.equal(context.session.view.value.canRetryChange, false)
+  assert.equal(context.session.view.value.canDetectChange, true)
+  assert.equal(context.session.view.value.beforeImage.id, 1)
+  assert.equal(context.session.view.value.afterImage.id, 2)
+  assert.deepEqual(context.calls.get, [originalRequestId])
+  await context.session.detectChange()
+  assert.equal(context.calls.create.length, 2)
+  assert.notEqual(context.calls.create[1].request_id, originalRequestId)
+  assert.deepEqual(context.calls.retry, [])
+})
+
 test('提交保留选择时的模型与影像内容版本，并展示服务端实际受理的模型', async () => {
   const models = shallowReactive([modelA])
   const context = setup({

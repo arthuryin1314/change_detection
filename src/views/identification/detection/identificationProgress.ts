@@ -19,6 +19,7 @@ export function identificationProgress(result: IdentificationResultReference, fa
     return { ...update, label: '识别失败', failureReason }
   }
   if (result.status === 'SUCCEEDED') return { ...update, label: '识别完成' }
+  if (result.status === 'CANCELLED') return { ...update, label: '已取消排队' }
   const position = result.queue_position
   const waiting = inferenceWaitLabel(result.wait_reason)
   if (result.task_status === 'QUEUED') {
@@ -40,6 +41,7 @@ export interface IdentificationLookup {
 type ProgressOutcome =
   | { kind: 'succeeded'; resultId: string }
   | { kind: 'abandoned' }
+  | { kind: 'cancelled' }
   | { kind: 'failed' | 'mismatch' | 'deleted'; reason: string }
   | { kind: 'paused'; lookup: IdentificationLookup; reason: string; cause?: unknown }
 
@@ -123,6 +125,7 @@ export async function followIdentificationProgress(
       return { kind: 'failed', reason }
     }
     if (result.status === 'SUCCEEDED') return { kind: 'succeeded', resultId: result.result_id }
+    if (result.status === 'CANCELLED') return { kind: 'cancelled' }
     reconnectDeadline = flow.now() + timeout
     reconnectDelay = 1000
     await flow.wait()
