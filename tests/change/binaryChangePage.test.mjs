@@ -154,7 +154,7 @@ async function fillDetectionForm(root) {
 test('二值检测从提交确认、排队、检测到完成依次反馈，完成后显示结果', async t => {
   const accepted = Promise.withResolvers()
   let current = { ...task, status: 'RUNNING', finished_at: null }
-  runtime.post = () => accepted.promise
+  runtime.post = async (_path, { request_id }) => ({ ...await accepted.promise, request_id })
   runtime.get = async path => {
     if (path === '/models/list') return modelPage
     if (path === taskPath) return current
@@ -203,7 +203,7 @@ test('二值检测从提交确认、排队、检测到完成依次反馈，完�
 test('二值查询出错时保留已知阶段，手动查询与退避共用同一轮轮询并自动恢复', async t => {
   const manualResponse = Promise.withResolvers()
   let queries = 0
-  runtime.post = async () => ({ ...task, status: 'QUEUED', started_at: null, finished_at: null })
+  runtime.post = async (_path, { request_id }) => ({ ...task, request_id, status: 'QUEUED', started_at: null, finished_at: null })
   runtime.get = async path => {
     if (path === '/models/list') return modelPage
     assert.equal(path, taskPath)
@@ -256,7 +256,7 @@ test('二值任务超时收尾时保留失败原因，收尾完成后停止查�
     ...task, status: 'TIMEOUT', cleanup_pending: true, finished_at: null,
     failure: { code: 'TIMEOUT', message: '检测耗时超过上限。' },
   }
-  runtime.post = async () => ({ ...task, status: 'RUNNING', finished_at: null })
+  runtime.post = async (_path, { request_id }) => ({ ...task, request_id, status: 'RUNNING', finished_at: null })
   runtime.get = async path => {
     if (path === '/models/list') return modelPage
     assert.equal(path, taskPath)
@@ -362,7 +362,10 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
     return new Blob(['restored-preview'], { type: 'image/png' })
   }
   const submissions = []
-  runtime.post = async (path, payload) => { submissions.push([path, payload]); return task }
+  runtime.post = async (path, payload) => {
+    submissions.push([path, payload])
+    return { ...task, request_id: payload.request_id }
+  }
   const { root, app } = await mountPage()
   t.after(() => app.unmount())
   nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
@@ -397,7 +400,7 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   })
 })
 
-test('二值历史详情按任务读取原版本、阈值、有效范围和预览，并下载原 GeoTIFF', async () => {
+test('二值历史详情显示原版本已停用，仍可查看原统计和预览并下载原 GeoTIFF', async () => {
   const { default: Detail } = await server.ssrLoadModule(fileURLToPath(
     new URL('../../src/components/change/BinaryChangeResultDetail.vue', import.meta.url),
   ))
@@ -405,7 +408,7 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
   runtime.get = async (path, options) => {
     calls.push(path)
     if (path === resultPath) return {
-      ...detail, changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08,
+      ...detail, original_version_status: 'OFFLINE', changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08,
     }
     assert.equal(options.responseType, 'blob')
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
@@ -425,11 +428,13 @@ test('二值历史详情按任务读取原版本、阈值、有效范围和预�
       assert.ok(visible.includes(text), text)
     }
     assert.match(visible, /变化面积\s+8 公顷/)
+    assert.match(visible, /实际版本\s+v1\.3\.2.*原版本已停用/)
     assert.match(visible, /两期共同有效面积\s+100 公顷/)
     assert.match(visible, /变化占比\s+8%/)
     const preview = nodes(root).find(node => node.tag === 'img').src
     assert.equal(await resolveObjectURL(preview).text(), 'preview')
     const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('下载 GeoTIFF'))
+    assert.equal(button.disabled, false)
     await button.onClick()
     assert.deepEqual(calls, [resultPath, resultPath + '/preview', resultPath + '/raster'])
     assert.equal(downloads[0].filename, `binary-change-${task.task_id}.tif`)
@@ -522,7 +527,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
   runtime.post = async (path, payload) => {
     assert.equal(path, '/binary-change-tasks')
     submissions.push(payload)
-    return { ...task, status: 'RUNNING', finished_at: null }
+    return { ...task, request_id: payload.request_id, status: 'RUNNING', finished_at: null }
   }
   const destinations = []
   runtime.push = destination => { destinations.push(destination) }
@@ -664,7 +669,7 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
   const submissions = []
   runtime.post = async (_path, payload) => {
     submissions.push(payload)
-    return { ...task, status: 'QUEUED', finished_at: null }
+    return { ...task, request_id: payload.request_id, status: 'QUEUED', finished_at: null }
   }
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -703,9 +708,9 @@ test('二值检测说明服务等待原因并自动跟进，期间只提交一�
   ]
   let submissions = 0
   let current = 0
-  runtime.post = async () => {
+  runtime.post = async (_path, { request_id }) => {
     submissions += 1
-    return { ...task, status: 'QUEUED', wait_reason: 'WORKER_OFFLINE', finished_at: null }
+    return { ...task, request_id, status: 'QUEUED', wait_reason: 'WORKER_OFFLINE', finished_at: null }
   }
   runtime.get = async path => {
     if (path === '/models/list') return modelPage
@@ -749,7 +754,7 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
     requests.push({ path, signal: options.signal })
     return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(task)))
   }
-  runtime.post = async () => ({ ...task, status: 'RUNNING', finished_at: null })
+  runtime.post = async (_path, { request_id }) => ({ ...task, request_id, status: 'RUNNING', finished_at: null })
   const { root, app } = await mountPage()
   t.mock.timers.enable({ apis: ['setTimeout'] })
   nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
@@ -828,6 +833,45 @@ function receiptFailure(requestId, status, code, resubmissionAllowed, message) {
       error_code: code, request_id: requestId, resubmission_allowed: resubmissionAllowed,
     } } },
   }
+}
+
+for (const [label, requestId] of [['缺少编号', undefined], ['编号不匹配', '93b8f8ce-7e21-4b90-bcef-d0a75c7a2653']]) {
+  test(`提交回执${label}时，二值页继续核对原请求`, async t => {
+    const submissions = []
+    const lookups = []
+    let confirmed = false
+    runtime.post = async (_path, payload) => {
+      submissions.push(payload)
+      return { ...task, status: 'RUNNING', request_id: requestId }
+    }
+    runtime.get = async path => {
+      if (path === '/models/list') return modelPage
+      if (path === resultPath) return detail
+      if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+      const requestId = submissions[0].request_id
+      assert.equal(path, `/binary-change-tasks/requests/${requestId}`)
+      lookups.push(requestId)
+      if (confirmed) return { ...task, request_id: requestId }
+      throw receiptFailure(requestId, 404, 'BINARY_REQUEST_UNKNOWN', false, '尚未查到这次提交')
+    }
+    const { root, app } = await mountPage()
+    t.after(() => app.unmount())
+    const start = await fillDetectionForm(root)
+    await start.onClick()
+    await flush()
+    assert.equal(start.disabled, true)
+    assert.match(textOf(root), /暂时无法确认.*继续查询/)
+    assert.doesNotMatch(textOf(root), /检测任务已提交/)
+    assert.deepEqual(lookups, [submissions[0].request_id])
+
+    confirmed = true
+    const continueButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('继续查询'))
+    await continueButton.onClick()
+    await flush()
+    assert.match(textOf(root), /检测完成/)
+    assert.deepEqual(lookups, [submissions[0].request_id, submissions[0].request_id])
+    assert.equal(submissions.length, 1)
+  })
 }
 
 test('只有同号明确可补交才重发一次，刷新后的永久拒绝允许重新选择', async t => {
@@ -941,7 +985,7 @@ test('原版重试回执在刷新后找回，本次失败仍可在同一任务�
   runtime.post = async (path, input) => {
     writes.push({ path, input })
     if (path.endsWith('/retry')) throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
-    return newTask
+    return { ...newTask, request_id: input.request_id }
   }
   const initial = await mountPage()
   const action = (tree, id) => nodes(tree).find(node => node.id === id)
@@ -988,7 +1032,7 @@ test('后续二值执行排队和失败期间，仍可查看已保存的成功�
   const executionId = 'fedcba9876543210fedcba9876543210'
   const running = { ...task, task_id: executionId, status: 'QUEUED', history_succeeded: true, history_task_id: task.task_id }
   const reads = []
-  runtime.post = async () => running
+  runtime.post = async (_path, { request_id }) => ({ ...running, request_id })
   runtime.get = async path => {
     if (path === '/models/list') return modelPage
     reads.push(path)

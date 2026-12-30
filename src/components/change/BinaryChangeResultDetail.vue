@@ -12,6 +12,7 @@ import { usePreferencesStore } from '@/stores/preferences'
 import { isUnavailableBinaryRasterStatus } from '@/utils/change/binaryRasterStatus'
 import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError, getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 
@@ -288,7 +289,11 @@ async function download(): Promise<void> {
         </div>
         <div>
           <dt>实际版本</dt>
-          <dd>{{ result.source.model.version }}</dd>
+          <dd>
+            {{ result.source.model.version }}<template v-if="result.original_version_status != null">
+              · {{ resultModelVersionLabels[result.original_version_status] }}
+            </template>
+          </dd>
         </div>
         <div>
           <dt>判定阈值</dt>

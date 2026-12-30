@@ -364,7 +364,7 @@ async function retryOriginal(): Promise<void> {
         <p v-if="selectedVersion != null && selectedVersion !== task.source.model.version">
           选择时版本 {{ selectedVersion }}，本次按实际受理版本 {{ task.source.model.version }} 处理。
         </p>
-        <p v-if="originalModelStatus !== null">
+        <p v-if="originalModelStatus !== null && resultTaskId === null">
           {{ originalModelStatus }}
         </p>
         <p v-if="waitSeconds !== null">
