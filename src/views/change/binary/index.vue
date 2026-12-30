@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { getImageDetails } from '@/api/image/catalog'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
@@ -9,41 +10,59 @@ import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
+import { taskIdFromQuery } from '@/router/taskNavigation'
 import { useUsersStore } from '@/stores/users'
-import type { BinaryChangeInput } from '@/types/change/binary'
+import type { BinaryChangeImageSource, BinaryChangePreparation, BinaryChangeTask } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
 import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
+import { taskTime } from '@/utils/task/display'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import { useBinaryChangeTask } from './binaryChangeTask'
+import { binarySubmissionKey, forgetBinarySubmission } from './binaryChangeSubmission'
 
 const router = useRouter()
+const route = useRoute()
+const users = useUsersStore()
+const personalTaskId = computed(() => taskIdFromQuery(route.query.task))
 const { catalog, refresh: loadModels } = useProductionCatalog('binary-change')
-const { task, progress, waitSeconds, pending, submitting, refreshing, requestError, submit, refresh, reset, resume } = useBinaryChangeTask()
+const storageKey = computed(() => users.userInfo === null ? null : binarySubmissionKey(users.userInfo.id, personalTaskId.value))
+const {
+  task, submission, awaitingReceipt, progress, waitSeconds, pending, submitting, refreshing, requestError,
+  submit, refresh, reset, clear, restore, resume,
+} = useBinaryChangeTask(() => storageKey.value)
 const progressPanel = useTemplateRef<HTMLElement>('progress-panel')
 const modelId = shallowRef<number | null>(null)
+const chosenVersion = shallowRef<{ id: number; version: string } | null>(null)
 const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
-const users = useUsersStore()
 function clearSelection() {
   reset()
   before.value = null
   after.value = null
   modelId.value = null
+  chosenVersion.value = null
 }
 watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
+watch(personalTaskId, clearSelection, { flush: 'sync' })
+watch([storageKey, () => users.sessionVersion], () => {
+  if (route.name === 'BinaryChange' && personalTaskId.value === null) restore()
+}, { immediate: true })
 
 const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
   'binary_change', async (target, signal) => {
-    const original = await resume(target.id, signal)
+    const id = personalTaskId.value
+    if (id === null || task.value === null && restore(id)) return
+    const original = await resume(target.id, id, signal)
     if (original === null || signal.aborted) return
     modelId.value = original.source.model.id
     before.value = null
     after.value = null
     const [earlier, later] = await Promise.all([
-      getOriginalTaskImage(original.source.before.id, target.before_sha256, signal),
-      getOriginalTaskImage(original.source.after.id, target.after_sha256, signal),
+      loadOriginalImage(original.source.before, target.before_sha256, target.before_image_content_version, signal),
+      loadOriginalImage(original.source.after, target.after_sha256, target.after_image_content_version, signal),
     ])
     if (!signal.aborted) {
       before.value = earlier
@@ -51,7 +70,34 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
     }
   },
 )
-watch(originalTaskId, clearSelection, { flush: 'sync' })
+
+async function loadOriginalImage(
+  image: BinaryChangeImageSource, sha256: string | null | undefined, fallbackVersion: string | null | undefined,
+  signal: AbortSignal,
+): Promise<ImageRecord> {
+  const version = image.content_version ?? fallbackVersion
+  const record = !sha256 && version != null
+    ? await getImageDetails(image.id, undefined, { signal, silentError: true })
+    : await getOriginalTaskImage(image.id, sha256, signal)
+  if (version != null && record.content_version !== version) throw new Error('原任务影像的内容已变化，请重新选择影像。')
+  return record
+}
+
+watch([() => task.value?.personal_task_id, () => submission.value?.accepted], async ([id]) => {
+  const saved = submission.value
+  const key = storageKey.value
+  if (saved?.accepted !== true || id == null) return
+  if (id === personalTaskId.value) {
+    forgetBinarySubmission(key, saved.requestId)
+    if (before.value === null || after.value === null) refreshOriginalTask()
+    return
+  }
+  try {
+    if (!await router.replace({ name: 'BinaryChange', query: { task: id } })) forgetBinarySubmission(key, saved.requestId)
+  } catch {
+    // The saved request still provides recovery if navigation fails.
+  }
+})
 
 const selections = { before, after }
 const acceptSelection = useImageCatalogSelection(
@@ -60,47 +106,121 @@ const acceptSelection = useImageCatalogSelection(
   (period, image) => { selections[period].value = image },
 )
 
-const formLocked = computed(() => submitting.value || pending.value || restoringTask.value)
+const formLocked = computed(() => submitting.value || pending.value || awaitingReceipt.value || restoringTask.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
-const selectedModel = computed(() => catalog.value.models.find(model => model.id === modelId.value))
-const modelUnavailable = computed(() => catalog.value.status === 'ready' && modelId.value !== null && selectedModel.value === undefined)
-const input = computed<BinaryChangeInput | null>(() => {
-  if (before.value === null || after.value === null || modelId.value === null || isSameRecord.value
-    || catalog.value.status !== 'ready' || modelUnavailable.value) return null
-  return { before_image_id: before.value.id, after_image_id: after.value.id, model_id: modelId.value }
+const visibleModelId = computed(() => modelId.value ?? submission.value?.input.model_id ?? null)
+const selectedModel = computed(() => catalog.value.models.find(model => model.id === visibleModelId.value))
+const modelUnavailable = computed(() => catalog.value.status === 'ready' && visibleModelId.value !== null && selectedModel.value === undefined)
+const currentModel = computed(() => selectedModel.value?.version)
+const originalFailed = computed(() => task.value?.status === 'FAILED' || task.value?.status === 'TIMEOUT')
+const beforeLabel = computed(() => before.value?.image_name ?? submission.value?.beforeName ?? task.value?.source.before.name)
+const afterLabel = computed(() => after.value?.image_name ?? submission.value?.afterName ?? task.value?.source.after.name)
+const beforeId = computed(() => before.value?.id ?? submission.value?.input.before_image_id ?? task.value?.source.before.id ?? null)
+const afterId = computed(() => after.value?.id ?? submission.value?.input.after_image_id ?? task.value?.source.after.id ?? null)
+const selectedVersion = computed(() => task.value?.selected_version ?? submission.value?.input.selected_version)
+const resultTaskId = computed(() => task.value?.history_task_id ?? (task.value?.status === 'SUCCEEDED' ? task.value.task_id : null))
+const originalModelStatus = computed(() => {
+  const status = task.value?.original_version_status
+  return status == null ? null : resultModelVersionLabels[status]
 })
 
-const taskFailure = computed(() => {
-  if (task.value === null || task.value.failure === null) return null
-  if (task.value.failure.code === 'NO_COMMON_VALID_PIXELS') {
+function describeFailure(failure: NonNullable<BinaryChangeTask['failure']>): string {
+  if (failure.code === 'NO_COMMON_VALID_PIXELS') {
     return '两张影像没有能同时用于检测的区域。请选两张覆盖同一地区、重叠处都有可用数据的影像。'
   }
-  return getPublicErrorMessage(task.value.failure.message) ?? '检测未完成，原因不明，请联系开发人员。'
+  return getPublicErrorMessage(failure.message) ?? '检测未完成，原因不明，请联系开发人员。'
+}
+
+const taskFailure = computed(() => task.value?.failure == null ? null : describeFailure(task.value.failure))
+const failedAttempts = computed(() => task.value?.attempts?.filter(attempt => attempt.status === 'FAILED' || attempt.status === 'TIMEOUT') ?? [])
+const canRetry = computed(() => task.value?.retry_original_allowed === true
+  && task.value.personal_task_id != null && task.value.attempt_no != null)
+const retryReason = computed(() => task.value?.retry_unavailable_reason ?? null)
+
+function captureSelection(
+  earlier: ImageRecord | BinaryChangeImageSource,
+  later: ImageRecord | BinaryChangeImageSource,
+  modelId: number,
+  version: { id: number; version: string },
+): BinaryChangePreparation {
+  return {
+    beforeName: 'image_name' in earlier ? earlier.image_name : earlier.name,
+    afterName: 'image_name' in later ? later.image_name : later.name,
+    input: {
+      before_image_id: earlier.id,
+      after_image_id: later.id,
+      before_content_version: earlier.content_version ?? undefined,
+      after_content_version: later.content_version ?? undefined,
+      model_id: modelId,
+      selected_version_id: version.id,
+      selected_version: version.version,
+    },
+  }
+}
+
+function prepare(version: { id: number; version: string } | undefined): BinaryChangePreparation | null {
+  const model = selectedModel.value
+  const earlier = before.value
+  const later = after.value
+  if (model === undefined || catalog.value.status !== 'ready' || version === undefined
+    || earlier === null || later === null || isSameRecord.value) return null
+  return captureSelection(earlier, later, model.id, version)
+}
+
+const preparation = computed(() => prepare(chosenVersion.value ?? currentModel.value))
+const currentPreparation = computed(() => {
+  const original = task.value
+  const version = currentModel.value
+  if (original?.input_unavailable_reason != null || restoreError.value !== null) return null
+  const selected = prepare(version)
+  if (selected !== null || original === null || submission.value?.accepted !== true
+    || catalog.value.status !== 'ready' || version === undefined) return selected
+  const { source } = original
+  if (source.before.content_version == null || source.after.content_version == null) return null
+  return captureSelection(source.before, source.after, source.model.id, version)
 })
+
+watch([() => route.hash, originalFailed], ([hash, failed]) => {
+  if (failed && (hash === '#binary-retry' || hash === '#binary-create')) globalThis.document?.getElementById(hash.slice(1))?.focus()
+}, { flush: 'post' })
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
   if (formLocked.value) return
   const selection = selections[period]
-  if (selection.value !== null && selection.value.id === image.id) return
+  if (selection.value?.id === image.id && selection.value.content_version === image.content_version) return
   selection.value = image
   acceptSelection(image)
-  reset()
+  clear()
 }
 
 function selectModel(id: number | null): void {
   if (formLocked.value || modelId.value === id) return
   modelId.value = id
-  reset()
+  chosenVersion.value = catalog.value.models.find(model => model.id === id)?.version ?? null
+  clear()
 }
 
-async function start(): Promise<void> {
-  if (input.value === null || formLocked.value) return
-  const started = await submit(input.value)
+async function start(prepared: BinaryChangePreparation | null): Promise<void> {
+  if (prepared === null || formLocked.value) return
+  const started = await submit(prepared)
   if (started === null) return
   await nextTick()
   if (task.value === started) progressPanel.value?.scrollIntoView({ block: 'nearest' })
 }
 
+async function retryOriginal(): Promise<void> {
+  const original = task.value
+  if (original?.personal_task_id == null || original.attempt_no == null || !canRetry.value || formLocked.value) return
+  const { source } = original
+  const originalInput = captureSelection(source.before, source.after, source.model.id, {
+    id: source.model.version_id, version: source.model.version,
+  })
+  await submit(originalInput, {
+    task_id: original.task_id,
+    personal_task_id: original.personal_task_id,
+    expected_attempt_no: original.attempt_no,
+  })
+}
 </script>
 
 <template>
@@ -130,21 +250,21 @@ async function start(): Promise<void> {
     <div class="image-panels">
       <section class="image-panel">
         <h2>前期影像</h2>
-        <p v-if="before !== null">
-          {{ before.image_name }}
+        <p v-if="beforeLabel !== undefined">
+          {{ beforeLabel }}
         </p>
         <ImageSelectionTable
-          :selected-image-id="before === null ? null : before.id"
+          :selected-image-id="beforeId"
           @select="selectImage('before', $event)"
         />
       </section>
       <section class="image-panel">
         <h2>后期影像</h2>
-        <p v-if="after !== null">
-          {{ after.image_name }}
+        <p v-if="afterLabel !== undefined">
+          {{ afterLabel }}
         </p>
         <ImageSelectionTable
-          :selected-image-id="after === null ? null : after.id"
+          :selected-image-id="afterId"
           @select="selectImage('after', $event)"
         />
       </section>
@@ -158,7 +278,7 @@ async function start(): Promise<void> {
         <label class="model-control">
           <span>检测模型与版本</span>
           <el-select
-            :model-value="modelUnavailable ? null : modelId"
+            :model-value="modelUnavailable ? null : visibleModelId"
             :disabled="formLocked"
             :loading="catalog.status === 'loading'"
             placeholder="请选择检测模型"
@@ -174,10 +294,11 @@ async function start(): Promise<void> {
           </el-select>
         </label>
         <el-button
+          v-if="!originalFailed"
           type="primary"
-          :disabled="input === null || formLocked"
+          :disabled="preparation === null || formLocked"
           :loading="submitting"
-          @click="start"
+          @click="start(preparation)"
         >
           开始检测
         </el-button>
@@ -216,6 +337,12 @@ async function start(): Promise<void> {
       >
         正在提交检测任务，请留在本页等待确认。
       </p>
+      <p
+        v-if="awaitingReceipt && submission !== null && requestError === null"
+        role="status"
+      >
+        正在核对原提交，请留在本页。选择时版本 {{ submission.input.selected_version }}。
+      </p>
       <section
         v-if="task !== null && progress !== null"
         ref="progress-panel"
@@ -229,9 +356,16 @@ async function start(): Promise<void> {
         />
         <p role="status">
           {{ progress.message }} · {{ task.source.model.name }} · {{ task.source.model.version }}
+          · 实际判断阈值 {{ task.source.model.threshold }}
           <template v-if="task.cleanup_pending">
             · 系统正在完成最后的处理。
           </template>
+        </p>
+        <p v-if="selectedVersion != null && selectedVersion !== task.source.model.version">
+          选择时版本 {{ selectedVersion }}，本次按实际受理版本 {{ task.source.model.version }} 处理。
+        </p>
+        <p v-if="originalModelStatus !== null">
+          {{ originalModelStatus }}
         </p>
         <p v-if="waitSeconds !== null">
           本页已等待 {{ waitSeconds }} 秒
@@ -246,24 +380,70 @@ async function start(): Promise<void> {
       >
         {{ taskFailure }}
       </p>
+      <p v-if="originalFailed && retryReason !== null">
+        {{ retryReason }}
+      </p>
+      <section v-if="failedAttempts.length > 0">
+        <h3>历史尝试</h3>
+        <ol>
+          <li
+            v-for="attempt in failedAttempts"
+            :key="attempt.attempt_no"
+          >
+            第 {{ attempt.attempt_no }} 次 · {{ attempt.status === 'TIMEOUT' ? '超时' : '失败' }}
+            · <time :datetime="attempt.finished_at ?? attempt.started_at">{{ taskTime(attempt.finished_at ?? attempt.started_at) }}</time>
+            <template v-if="attempt.failure !== null">
+              · {{ describeFailure(attempt.failure) }}
+            </template>
+          </li>
+        </ol>
+      </section>
+      <div
+        v-if="originalFailed"
+        class="task-controls"
+      >
+        <el-button
+          id="binary-retry"
+          :disabled="!canRetry || formLocked || requestError !== null"
+          :loading="submitting"
+          @click="retryOriginal"
+        >
+          使用原版本和阈值重试
+        </el-button>
+        <el-button
+          id="binary-create"
+          :disabled="currentPreparation === null || formLocked"
+          :loading="submitting"
+          @click="start(currentPreparation)"
+        >
+          使用当前版本 {{ currentModel?.version }} 新建
+        </el-button>
+      </div>
       <div
         v-if="requestError !== null"
         role="alert"
       >
         <p>{{ requestError }}</p>
         <el-button
-          v-if="pending"
+          v-if="awaitingReceipt || pending || originalFailed"
           :loading="refreshing"
           @click="refresh"
         >
-          刷新任务状态
+          {{ awaitingReceipt ? '继续查询' : '刷新任务状态' }}
+        </el-button>
+        <el-button
+          v-else-if="originalTaskId !== null && task === null"
+          :loading="restoringTask"
+          @click="refreshOriginalTask"
+        >
+          查询原任务
         </el-button>
       </div>
     </section>
 
     <BinaryChangeResultDetail
-      v-if="task !== null && task.status === 'SUCCEEDED'"
-      :task-id="task.task_id"
+      v-if="resultTaskId !== null"
+      :task-id="resultTaskId"
     />
   </main>
 </template>

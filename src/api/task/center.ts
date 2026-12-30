@@ -51,6 +51,8 @@ function personalTask(value: unknown): value is PersonalTask {
     && (target === null || isRecord(target) && target.kind === value.kind && typeof target.id === 'string'
       && (target.result_id == null || typeof target.result_id === 'string')
       && (target.request_id == null || typeof target.request_id === 'string')
+      && (target.threshold == null || typeof target.threshold === 'number' && Number.isFinite(target.threshold))
+      && (target.history_succeeded == null || typeof target.history_succeeded === 'boolean')
       && [target.model_name, target.model_version, target.selected_model_version]
         .every(value => value == null || typeof value === 'string')
       && [target.model, target.current_model].every(value => value === undefined || readChangeModel(value) !== undefined)

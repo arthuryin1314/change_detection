@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { taskRoutes } from '@/router/taskNavigation'
+import { taskActionPrefixes, taskRoutes } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
@@ -36,13 +36,13 @@ const state = computed(() => task.value === undefined ? null : taskProgress(task
 const versionedTask = computed(() => {
   const item = task.value
   const checked = inspection.value
-  if (item?.kind !== 'classification_change' && item?.kind !== 'identification') return null
+  if (item === undefined) return null
   return checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id ? checked.target : item.target
 })
 const inputUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
-  if (item?.kind !== 'classification_change' && item?.kind !== 'identification') return null
+  if (item === undefined) return null
   return (checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id
     ? checked.inputUnavailableReason
     : item.input_unavailable_reason) ?? null
@@ -78,7 +78,7 @@ async function openOriginal(action?: 'retry' | 'create') {
     if (await router.push({
       name: taskRoutes[item.kind],
       query: { task: item.id },
-      ...(action === undefined ? {} : { hash: `#${item.kind === 'identification' ? 'identification' : 'classification'}-${action}` }),
+      ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[item.kind]}-${action}` }),
     })) navigationError.value = true
     else emit('navigate')
   } catch {
@@ -136,18 +136,32 @@ async function openOriginal(action?: 'retry' | 'create') {
       >
         实际受理模型 {{ [versionedTask.model.name, versionedTask.model.version].filter(Boolean).join(' · ') }}
         · {{ resultModelVersionLabels[versionedTask.model.status] }}
+        <template v-if="versionedTask.threshold != null">
+          · 实际判断阈值 {{ versionedTask.threshold }}
+        </template>
       </p>
       <p
         v-else-if="versionedTask?.model_version"
         class="task-meta"
       >
         实际受理模型 {{ [versionedTask.model_name, versionedTask.model_version].filter(Boolean).join(' · ') }}
+        <template v-if="versionedTask.threshold != null">
+          · 实际判断阈值 {{ versionedTask.threshold }}
+        </template>
       </p>
       <p
         v-if="versionedTask?.selected_model_version && versionedTask.selected_model_version !== (versionedTask.model?.version ?? versionedTask.model_version)"
         class="task-meta"
       >
         选择时版本为 {{ versionedTask.selected_model_version }}，任务已按实际受理版本处理。
+      </p>
+      <p
+        v-if="versionedTask?.kind === 'binary_change' && versionedTask.history_succeeded && versionedTask.result_id != null"
+        class="task-meta"
+      >
+        <RouterLink :to="{ name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${versionedTask.result_id}` } }">
+          查看已保存结果
+        </RouterLink>
       </p>
       <section
         class="task-note"

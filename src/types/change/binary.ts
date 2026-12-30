@@ -1,4 +1,5 @@
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
 export type BinaryChangeStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
 export type BinaryChangeRasterStatus = 'available' | 'temporarily_unreadable' | 'pending_verification' | 'missing' | 'corrupt'
@@ -7,12 +8,39 @@ export interface BinaryChangeInput {
   before_image_id: number
   after_image_id: number
   model_id: number
+  before_content_version?: string
+  after_content_version?: string
+  selected_version_id: number
+  selected_version: string
+}
+
+export interface BinaryChangePreparation {
+  input: BinaryChangeInput
+  beforeName: string
+  afterName: string
+}
+
+export interface BinaryChangeRetry {
+  task_id: string
+  personal_task_id: number
+  expected_attempt_no: number
+}
+
+type BinaryChangeFailure = { code: string; message: string }
+
+export interface BinaryChangeAttempt {
+  attempt_no: number
+  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
+  started_at: string
+  finished_at: string | null
+  failure: BinaryChangeFailure | null
 }
 
 export interface BinaryChangeImageSource {
   id: number
   name: string
   capture_date: string | null
+  content_version?: string | null
 }
 
 export interface BinaryChangeModelSource {
@@ -25,6 +53,18 @@ export interface BinaryChangeModelSource {
 
 export interface BinaryChangeTask {
   task_id: string
+  request_id?: string | null
+  personal_task_id?: number | null
+  attempt_no?: number | null
+  attempts?: BinaryChangeAttempt[]
+  history_succeeded?: boolean
+  history_task_id?: string | null
+  retry_original_allowed?: boolean
+  retry_unavailable_reason?: string | null
+  input_unavailable_reason?: string | null
+  original_version_status?: ResultModelVersion['status'] | null
+  selected_version_id?: number | null
+  selected_version?: string | null
   status: BinaryChangeStatus
   wait_reason?: InferenceWaitReason | null
   source: {
@@ -32,7 +72,7 @@ export interface BinaryChangeTask {
     after: BinaryChangeImageSource
     model: BinaryChangeModelSource
   }
-  failure: { code: string; message: string } | null
+  failure: BinaryChangeFailure | null
   cleanup_pending: boolean
   started_at: string | null
   finished_at: string | null
@@ -49,7 +89,6 @@ type BinaryChangeAreaStatistics = {
 }
 
 export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics & {
-  status: 'SUCCEEDED'
   raster_status: BinaryChangeRasterStatus
   raster_message: string | null
   changed_pixels: number | null

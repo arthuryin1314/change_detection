@@ -28,6 +28,8 @@ export interface TaskTarget {
   model_id?: number | null
   model_name?: string | null
   model_version?: string | null
+  threshold?: number | null
+  history_succeeded?: boolean | null
   selected_model_version_id?: number | null
   selected_model_version?: string | null
   model?: ResultModelVersion | null

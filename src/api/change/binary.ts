@@ -1,10 +1,12 @@
+import { AxiosError } from 'axios'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
 import { exportResultVector } from '@/api/result/vectorExport'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
-import type { BinaryChangeInput, BinaryChangeResult, BinaryChangeTask } from '@/types/change/binary'
+import type { BinaryChangeInput, BinaryChangeResult, BinaryChangeRetry, BinaryChangeTask } from '@/types/change/binary'
 import type { AreaUnit } from '@/types/common'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
-import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
+import { isBinaryChangeRequestId, isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
+import { isRecord } from '@/utils/http/apiError'
 import request from '@/utils/http/request'
 
 function binaryTaskPath(taskId: string): string {
@@ -12,12 +14,53 @@ function binaryTaskPath(taskId: string): string {
   return `/binary-change-tasks/${taskId}`
 }
 
-export function createBinaryChangeTask(input: BinaryChangeInput): Promise<BinaryChangeTask> {
-  return request.post('/binary-change-tasks', input, { silentError: true })
+function readBinaryChangeTask(task: unknown, requestId?: string): BinaryChangeTask {
+  if (!isRecord(task) || typeof task.task_id !== 'string' || !isBinaryChangeTaskId(task.task_id)
+    || !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT'].some(status => status === task.status)
+    || !isRecord(task.source) || !isRecord(task.source.before) || !isRecord(task.source.after) || !isRecord(task.source.model)
+    || (requestId !== undefined && task.request_id != null && task.request_id !== requestId)
+    || (task.failure !== null && (!isRecord(task.failure)
+      || typeof task.failure.code !== 'string' || typeof task.failure.message !== 'string'))) {
+    throw new AxiosError('暂时无法读取二值检测任务。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return task as unknown as BinaryChangeTask
 }
 
-export async function getBinaryChangeTask(taskId: string, signal: AbortSignal): Promise<BinaryChangeTask> {
-  return request.get(binaryTaskPath(taskId), { signal, silentError: true })
+export async function createBinaryChangeTask(
+  input: BinaryChangeInput, requestId: string, signal: AbortSignal,
+): Promise<BinaryChangeTask> {
+  return readBinaryChangeTask(await request.post(
+    '/binary-change-tasks', { ...input, request_id: requestId }, { signal, silentError: true },
+  ), requestId)
+}
+
+export async function getBinaryChangeRequest(requestId: string, signal: AbortSignal): Promise<BinaryChangeTask> {
+  if (!isBinaryChangeRequestId(requestId)) throw new Error('二值检测提交编号无效。')
+  const task = readBinaryChangeTask(await request.get(`/binary-change-tasks/requests/${requestId}`, { signal, silentError: true }))
+  if (task.request_id !== requestId) {
+    throw new AxiosError('暂时无法确认二值检测提交。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return task
+}
+
+export async function retryBinaryChangeTask(
+  { task_id, ...context }: BinaryChangeRetry, requestId: string, signal: AbortSignal,
+): Promise<BinaryChangeTask> {
+  return readBinaryChangeTask(await request.post(
+    `${binaryTaskPath(task_id)}/retry`, { ...context, request_id: requestId }, { signal, silentError: true },
+  ), requestId)
+}
+
+export async function getBinaryChangeTask(
+  taskId: string, signal: AbortSignal, personalTaskId?: number,
+): Promise<BinaryChangeTask> {
+  const task = readBinaryChangeTask(await request.get(binaryTaskPath(taskId), {
+    signal, silentError: true, ...(personalTaskId === undefined ? {} : { params: { personal_task_id: personalTaskId } }),
+  }))
+  if (personalTaskId !== undefined && task.personal_task_id != null && task.personal_task_id !== personalTaskId) {
+    throw new AxiosError('暂时无法核对原来的二值检测任务。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return task
 }
 
 export async function getBinaryChangeResult(taskId: string, signal: AbortSignal): Promise<BinaryChangeResult> {

@@ -202,6 +202,66 @@ test('分类任务详情说明原版停用并保留当前版本新建入口，�
   assert.deepEqual(requests, ['/tasks/34'])
 })
 
+test('旧二值消息打开当前任务详情，显示原阈值和失败历史并可进入明确操作', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const target = {
+    kind: 'binary_change', id: '0123456789abcdef0123456789abcdef', threshold: 0.61,
+    model: { id: 10, name: '二值模型', version_id: 1, version: '1.0.1', status: 'RETAINED' },
+    current_model: { id: 10, name: '二值模型', version_id: 2, version: '1.0.2', status: 'CURRENT' },
+    selected_model_version: '1.0.0',
+  }
+  http.get = async url => {
+    assert.equal(url, '/tasks/34')
+    return {
+      ...row(2, 'FAILED', 'FAILED'), kind: 'binary_change', target, failure_reason: '最近一次检测失败',
+      attempts: [{ number: 1, status: 'FAILED', started_at: row().created_at, finished_at: row().updated_at, failure_reason: '首次检测失败' }],
+    }
+  }
+  http.post = async () => assert.fail('进入原版重试页面时不能自动提交')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { render: () => null } },
+      { path: '/binary-change', name: 'BinaryChange', component: { render: () => null } },
+    ],
+  })
+  await router.push('/')
+  const root = { children: [] }
+  const message = { title: '原检测消息', reason: '当时的结果', created_at: row().created_at }
+  const app = renderer.createApp(TaskDetail, { id: 34, message }).use(pinia).use(router)
+  for (const name of ['ElButton', 'ElDialog', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, slots.footer === undefined ? slots.default?.() : [
+        h('div', slots.default?.()),
+        h('footer', slots.footer()),
+      ])
+    } })
+  }
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const textOf = node => nodes(node).map(child => child.text ?? '').join('')
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  assert.match(textOf(root), /当时的结果.*二值模型 · 1\.0\.1.*阈值 0\.61.*选择时版本为 1\.0\.0.*最近一次检测失败.*首次检测失败/s)
+  const buttons = nodes(root).filter(node => node.tag === 'ElButton')
+  const retry = buttons.find(node => textOf(node).includes('重试原任务'))
+  const create = buttons.find(node => textOf(node).includes('1.0.2'))
+  assert.equal(retry.disabled, false)
+  assert.equal(create.disabled, false)
+  await retry.onClick()
+  assert.equal(router.currentRoute.value.query.task, '34')
+  assert.equal(router.currentRoute.value.hash, '#binary-retry')
+  await create.onClick()
+  assert.equal(router.currentRoute.value.query.task, '34')
+  assert.equal(router.currentRoute.value.hash, '#binary-create')
+})
+
 test('列表迟到的阶段不能覆盖立即查询取得的较新阶段，账号切换后则清除并隔离两者', async () => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { useTaskCenterStore } = await server.ssrLoadModule('/src/stores/taskCenter.ts')

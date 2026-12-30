@@ -13,6 +13,7 @@ import { renderer } from '../support/vueRenderer.mjs'
 const runtime = {}
 test.beforeEach(context => {
   installTestStorage(context)
+  installTestStorage(context, 'sessionStorage')
   runtime.route = shallowReactive({ name: 'BinaryChange', query: {} })
 })
 globalThis.__binaryChangePageTest = runtime
@@ -27,7 +28,16 @@ const server = await createTestServer({
     },
     load(id) {
       if (id === '\0binary-change:router') return `
-        export const useRouter = () => ({ push: (...args) => globalThis.__binaryChangePageTest.push(...args) })
+        export const useRouter = () => {
+          const route = globalThis.__binaryChangePageTest.route
+          return {
+            push: (...args) => globalThis.__binaryChangePageTest.push(...args),
+            replace: async location => {
+              route.query = Object.fromEntries(Object.entries(location.query).map(([key, value]) => [key, String(value)]))
+              route.hash = location.hash ?? ''
+            },
+          }
+        }
         export const useRoute = () => globalThis.__binaryChangePageTest.route
       `
       if (id.endsWith('/utils/http/request.ts')) {
@@ -71,7 +81,7 @@ function mount(Component, props) {
     },
   }))
   app.mount(root)
-  return { root, app }
+  return { root, app, users }
 }
 
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
@@ -269,7 +279,7 @@ test('二值任务超时收尾时保留失败原因，收尾完成后停止查�
   await flush()
   assert.match(textOf(root), /检测超时.*检测耗时超过上限/)
   assert.doesNotMatch(textOf(root), /系统正在完成最后的处理|变化面积/)
-  assert.equal(button.disabled, false)
+  assert.equal(nodes(root).find(node => node.id === 'binary-create').disabled, false)
   t.mock.timers.tick(6000)
   await flush()
   assert.equal(queries, 2)
@@ -378,7 +388,13 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.equal(button('下载 GeoTIFF').disabled, false)
   assert.equal(await resolveObjectURL(nodes(root).find(node => node.tag === 'img').src).text(), 'restored-preview')
   assert.deepEqual(reads, [resultPath, resultPath, resultPath + '/preview'])
-  assert.deepEqual(submissions, [['/binary-change-tasks', { before_image_id: 10, after_image_id: 11, model_id: 12 }]])
+  assert.equal(submissions.length, 1)
+  const [[path, { request_id, ...payload }]] = submissions
+  assert.equal(path, '/binary-change-tasks')
+  assert.match(request_id, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
+    before_image_id: 10, after_image_id: 11, model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
+  })
 })
 
 test('二值历史详情按任务读取原版本、阈值、有效范围和预览，并下载原 GeoTIFF', async () => {
@@ -535,7 +551,12 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.equal(button().disabled, false)
     await button().onClick()
     await flush()
-    assert.deepEqual(submissions, [{ before_image_id: 10, after_image_id: 11, model_id: 12 }])
+    assert.equal(submissions.length, 1)
+    const [{ request_id, ...payload }] = submissions
+    assert.match(request_id, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
+      before_image_id: 10, after_image_id: 11, model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
+    })
     assert.match(textOf(root), /正在检测/)
     t.mock.timers.tick(2000)
     await flush()
@@ -660,7 +681,7 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
     t.mock.timers.tick(2000)
     await flush()
     assert.match(textOf(root), /没有能同时用于检测的区域.*覆盖同一地区、重叠处都有可用数据/)
-    assert.equal(button().disabled, false)
+    assert.equal(nodes(root).find(node => node.id === 'binary-create').disabled, false)
     after.onSelect({ id: 21, image_name: '丙' })
     await nextTick()
     await button().onClick()
@@ -747,31 +768,252 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
   assert.equal(requests[0].signal.aborted, true)
 })
 
-test('二值提交断网时保留所选内容，并告知历史暂时没记录时也不要连续提交', async () => {
+test('二值提交断网后刷新，以原编号核对迟到的受理回执', async t => {
+  const submissions = []
+  const lookups = []
+  let accepted = false
   runtime.get = async path => {
-    assert.equal(path, '/models/list')
-    return modelPage
+    if (path === '/models/list') return modelPage
+    if (path === resultPath) return detail
+    if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
+    assert.match(path, /^\/binary-change-tasks\/requests\//)
+    const requestId = path.split('/').at(-1)
+    lookups.push(requestId)
+    if (accepted) return { ...task, request_id: requestId }
+    throw {
+      isAxiosError: true,
+      response: { status: 404, data: { code: 404, data: { error_code: 'BINARY_REQUEST_UNKNOWN', request_id: requestId } } },
+    }
   }
-  let submissions = 0
-  runtime.post = async () => {
-    submissions += 1
+  runtime.post = async (path, input) => {
+    assert.equal(path, '/binary-change-tasks')
+    submissions.push(input)
     throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
   }
   const { root, app } = await mountPage()
+  t.after(() => { if (!accepted) app.unmount() })
+  const select = nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')
+  select['onUpdate:modelValue'](12)
+  const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  before.onSelect({ id: 10, image_name: '前期保留', content_version: 'before-v1' })
+  after.onSelect({ id: 11, image_name: '后期保留', content_version: 'after-v1' })
+  await nextTick()
+  const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+  await button.onClick()
+  await flush()
+  assert.match(textOf(root), /前期保留.*后期保留/)
+  assert.match(textOf(root), /暂时无法确认.*继续查询/)
+  assert.equal(button.disabled, true)
+  assert.equal(submissions.length, 1)
+  const [submitted] = submissions
+  assert.match(submitted.request_id, /^[0-9a-f-]{36}$/)
+  assert.equal(submitted.before_content_version, 'before-v1')
+  assert.equal(submitted.after_content_version, 'after-v1')
+  assert.equal(submitted.selected_version_id, 13)
+  assert.deepEqual(lookups, [submitted.request_id])
+
+  app.unmount()
+  accepted = true
+  const reloaded = await mountPage()
+  t.after(() => reloaded.app.unmount())
+  assert.match(textOf(reloaded.root), /前期保留.*后期保留.*检测完成/)
+  assert.deepEqual(lookups, [submitted.request_id, submitted.request_id])
+  assert.equal(submissions.length, 1)
+})
+
+function receiptFailure(requestId, status, code, resubmissionAllowed, message) {
+  return {
+    isAxiosError: true,
+    response: { status, data: { code: status, message, data: {
+      error_code: code, request_id: requestId, resubmission_allowed: resubmissionAllowed,
+    } } },
+  }
+}
+
+test('只有同号明确可补交才重发一次，刷新后的永久拒绝允许重新选择', async t => {
+  const submissions = []
+  let result = 'waiting'
+  let lookups = 0
+  runtime.post = async (_path, input) => {
+    submissions.push(input)
+    throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
+  }
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    lookups++
+    const requestId = path.split('/').at(-1)
+    assert.equal(requestId, submissions[0].request_id)
+    if (result === 'changed') {
+      throw receiptFailure(requestId, 409, 'INPUT_VERSION_UNAVAILABLE', false, '原提交使用的影像已更新，请核对后新建任务')
+    }
+    throw receiptFailure(requestId, 409, 'BINARY_REQUEST_NOT_ACCEPTED', result === 'ready', '原提交暂未受理')
+  }
+  const { root, app } = await mountPage()
+  const confirm = tree => nodes(tree).find(node => node.tag === 'el-button' && textOf(node).includes('继续查询'))
+  const start = await fillDetectionForm(root)
   try {
-    const select = nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')
-    select['onUpdate:modelValue'](12)
-    const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-    before.onSelect({ id: 10, image_name: '前期保留' })
-    after.onSelect({ id: 11, image_name: '后期保留' })
-    await nextTick()
-    const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
-    await button.onClick()
-    await nextTick()
-    assert.match(textOf(root), /前期保留.*后期保留/)
-    assert.match(textOf(root), /网络已断开，暂时无法确认检测任务是否已提交。已保留所选影像和模型。网络恢复后请查看“变化历史”，暂时查不到也不要重复提交。/)
-    assert.equal(submissions, 1)
+    await start.onClick()
+    await flush()
+    assert.match(textOf(root), /原提交暂未受理.*等待条件恢复/)
+    assert.equal(submissions.length, 1)
+    result = 'ready'
+    await confirm(root).onClick()
+    await flush()
+    assert.deepEqual(submissions, [submissions[0], submissions[0]])
   } finally { app.unmount() }
+
+  const reloaded = await mountPage()
+  t.after(() => reloaded.app.unmount())
+  assert.equal(lookups, 3)
+  assert.equal(submissions.length, 2)
+  result = 'changed'
+  await confirm(reloaded.root).onClick()
+  await flush()
+  assert.match(textOf(reloaded.root), /原提交使用的影像已更新/)
+  assert.equal(confirm(reloaded.root), undefined)
+  const newStart = await fillDetectionForm(reloaded.root)
+  assert.equal(newStart.disabled, false)
+  assert.equal(submissions.length, 2)
+})
+
+test('原版重试回执在刷新后找回，本次失败仍可在同一任务入口用当前版本新建', async t => {
+  const oldRoute = runtime.route
+  oldRoute.query = { task: '34' }
+  const laterTaskId = 'fedcba9876543210fedcba9876543210'
+  const earlier = { id: 10, image_name: '前期原图', content_version: 'a'.repeat(32) }
+  const later = { id: 11, image_name: '后期原图', content_version: 'b'.repeat(32) }
+  const currentCatalog = { ...modelPage, items: [{
+    ...modelPage.items[0], production_version_id: 14, version: { ...modelPage.items[0].version, id: 14, version: 'v1.4.0' },
+  }] }
+  const failed = {
+    ...task, status: 'FAILED', personal_task_id: 34, attempt_no: 1, retry_original_allowed: true,
+    original_version_status: 'RETAINED', selected_version: 'v1.3.1',
+    failure: { code: 'DETECT_FAILED', message: '首次执行失败' },
+    source: {
+      ...task.source,
+      before: { ...task.source.before, content_version: earlier.content_version },
+      after: { ...task.source.after, content_version: later.content_version },
+    },
+  }
+  const failedAgain = {
+    ...failed, attempt_no: 2, failure: { code: 'DETECT_FAILED', message: '原版重试仍失败' },
+    attempts: [
+      { attempt_no: 1, status: 'FAILED', started_at: task.started_at, finished_at: task.finished_at, failure: failed.failure },
+      { attempt_no: 2, status: 'FAILED', started_at: task.started_at, finished_at: task.finished_at,
+        failure: { code: 'DETECT_FAILED', message: '原版重试仍失败' } },
+    ],
+  }
+  const newTask = {
+    ...task, task_id: laterTaskId, personal_task_id: 35, attempt_no: 1, status: 'QUEUED',
+    source: { ...failed.source, model: { ...task.source.model, version_id: 14, version: 'v1.4.0', threshold: 0.54 } },
+  }
+  const writes = []
+  let retryConfirmed = false
+  runtime.get = async (path, options) => {
+    if (path === '/models/list') return currentCatalog
+    if (path === '/images/10') return earlier
+    if (path === '/images/11') return later
+    if (path === '/tasks/34' || path === '/tasks/35') {
+      const newItem = path.endsWith('/35')
+      return {
+        id: newItem ? 35 : 34, kind: 'binary_change', title: '前期 → 后期',
+        status: newItem ? 'QUEUED' : 'FAILED', phase: newItem ? 'QUEUED' : 'FAILED', revision: 1,
+        created_at: task.started_at, updated_at: task.finished_at,
+        periods: null, queue_position: null, wait_reason: null, failure_reason: null,
+        retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
+        target: { kind: 'binary_change', id: newItem ? laterTaskId : task.task_id,
+          before_image_content_version: earlier.content_version, after_image_content_version: later.content_version },
+      }
+    }
+    if (path === taskPath) {
+      assert.equal(options.params.personal_task_id, 34)
+      return retryConfirmed ? failedAgain : failed
+    }
+    if (path === `/binary-change-tasks/${laterTaskId}`) {
+      assert.equal(options.params.personal_task_id, 35)
+      return newTask
+    }
+    const requestId = writes[0].input.request_id
+    assert.equal(path, `/binary-change-tasks/requests/${requestId}`)
+    if (retryConfirmed) return { ...failedAgain, request_id: requestId }
+    throw receiptFailure(requestId, 404, 'BINARY_REQUEST_UNKNOWN', false, '尚未查到这次提交')
+  }
+  runtime.post = async (path, input) => {
+    writes.push({ path, input })
+    if (path.endsWith('/retry')) throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
+    return newTask
+  }
+  const initial = await mountPage()
+  const action = (tree, id) => nodes(tree).find(node => node.id === id)
+  try {
+    assert.match(textOf(initial.root), /前期原图.*后期原图.*v1\.3\.2.*实际判断阈值 0\.67.*选择时版本 v1\.3\.1/s)
+    await action(initial.root, 'binary-retry').onClick()
+    await flush()
+    assert.match(textOf(initial.root), /暂时无法确认.*继续查询/)
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].path, taskPath + '/retry')
+    assert.equal(writes[0].input.personal_task_id, 34)
+    assert.equal(writes[0].input.expected_attempt_no, 1)
+  } finally { initial.app.unmount() }
+
+  retryConfirmed = true
+  const reloaded = await mountPage()
+  t.after(() => reloaded.app.unmount())
+  assert.match(textOf(reloaded.root), /原版重试仍失败.*历史尝试.*首次执行失败/s)
+  assert.equal(action(reloaded.root, 'binary-create').disabled, false)
+  await action(reloaded.root, 'binary-create').onClick()
+  await flush()
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1].path, '/binary-change-tasks')
+  assert.notEqual(writes[1].input.request_id, writes[0].input.request_id)
+  assert.equal(writes[1].input.selected_version_id, 14)
+  assert.equal(writes[1].input.before_content_version, earlier.content_version)
+  assert.equal(oldRoute.query.task, '35')
+  assert.match(textOf(reloaded.root), /v1\.4\.0.*实际判断阈值 0\.54/)
+
+  runtime.route = shallowReactive({ name: 'BinaryChange', query: { task: '34' } })
+  const oldTaskTab = await mountPage()
+  t.after(() => oldTaskTab.app.unmount())
+  assert.equal(oldTaskTab.users.endSession(oldTaskTab.users.sessionVersion), true)
+  await flush()
+  assert.doesNotMatch(textOf(oldTaskTab.root), /原版重试仍失败/)
+  oldTaskTab.users.startSession({ token: 'new-token', userInfo: user }, oldTaskTab.users.sessionVersion)
+  await flush()
+  assert.match(textOf(oldTaskTab.root), /前期原图.*后期原图.*实际判断阈值 0\.67.*原版重试仍失败/s)
+  assert.match(textOf(reloaded.root), /实际判断阈值 0\.54/)
+  assert.equal(writes.length, 2)
+})
+
+test('后续二值执行排队和失败期间，仍可查看已保存的成功统计与原图斑文件', async t => {
+  const executionId = 'fedcba9876543210fedcba9876543210'
+  const running = { ...task, task_id: executionId, status: 'QUEUED', history_succeeded: true, history_task_id: task.task_id }
+  const reads = []
+  runtime.post = async () => running
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    reads.push(path)
+    if (path === resultPath) return { ...detail, status: 'RUNNING', history_succeeded: true, changed_pixels: 2, changed_area_m2: 80_000 }
+    if (path === resultPath + '/preview') return new Blob(['saved'], { type: 'image/png' })
+    assert.equal(path, `/binary-change-tasks/${executionId}`)
+    return { ...running, status: 'FAILED', failure: { code: 'DETECT_FAILED', message: '后续执行失败' } }
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { root, app } = await mountPage()
+  t.after(() => app.unmount())
+  const start = await fillDetectionForm(root)
+  await start.onClick()
+  await flush()
+  assert.match(textOf(root), /正在排队.*下载 GeoTIFF.*变化面积 8 公顷/s)
+  const preview = () => nodes(root).find(node => node.tag === 'img')
+  const download = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('下载 GeoTIFF'))
+  assert.equal(await resolveObjectURL(preview().src).text(), 'saved')
+  assert.equal(download().disabled, false)
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.match(textOf(root), /后续执行失败.*下载 GeoTIFF.*变化面积 8 公顷/s)
+  assert.equal(await resolveObjectURL(preview().src).text(), 'saved')
+  assert.equal(download().disabled, false)
+  assert.deepEqual(reads, [resultPath, resultPath + '/preview', `/binary-change-tasks/${executionId}`])
 })
 
 test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任务 ID', async () => {

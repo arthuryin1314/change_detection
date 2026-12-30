@@ -21,8 +21,13 @@ export function useOriginalTask(
   const authorizedTask = shallowRef<PersonalTask | null>(null)
   const savedResult = computed<RouteLocationRaw | null>(() => {
     const task = authorizedTask.value
-    if (task?.target == null || (task.status !== 'SUCCEEDED' && task.status !== 'PARTIAL')) return null
+    if (task?.target == null) return null
     const { target } = task
+    if (target.kind === 'binary_change') {
+      if (!target.history_succeeded && task.status !== 'SUCCEEDED') return null
+      return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.result_id ?? target.id}` } }
+    }
+    if (task.status !== 'SUCCEEDED' && task.status !== 'PARTIAL') return null
     if (target.kind === 'identification') return {
       name: 'IdentificationHistory',
       query: {
@@ -30,7 +35,6 @@ export function useOriginalTask(
         ...(target.request_id == null ? {} : { sourceRequest: target.request_id, sourceResult: target.id }),
       },
     }
-    if (target.kind === 'binary_change') return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.id}` } }
     return target.result_id == null ? null : { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
   })
   const savedModel = computed(() => {
