@@ -5,7 +5,7 @@ import type { EventsKey } from 'ol/events.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
-import { createImageMapViewport, imageMapUnavailable } from '@/composables/image/imageMapLayer'
+import { createImageMapViewport, imageMapPublishing, imageMapUnavailable } from '@/composables/image/imageMapLayer'
 import type { getImageDetails, getImageMap } from '@/api/image/catalog'
 import type { ClassificationRenderGrid } from '@/utils/map/classificationRender'
 import type { LegendName } from '@/utils/identification/classificationLegend'
@@ -126,6 +126,7 @@ export type IdentificationSessionState =
 export interface IdentificationSessionView {
   images: ImageRecord[]
   models: ProductionModel[]
+  selectedImage: ImageRecord | null
   selectedImageId: number | null
   selectedModelId: number | null
   canIdentify: boolean
@@ -139,6 +140,7 @@ export interface IdentificationSessionView {
   identificationStatus: string
   identificationFailure: string | null
   previewError: string | null
+  previewLoading: boolean
   canRetryPreview: boolean
   renderError: string | null
   rendering: boolean
@@ -154,7 +156,7 @@ export interface IdentificationSession {
   loadImages(): Promise<boolean>
   attachMap(map: Map): void
   selectImage(imageId: number | null): void
-  updateSelectedImage(image: ImageRecord | null, replaced?: boolean): string | null
+  updateSelectedImage(image: ImageRecord | null, replaced?: boolean, unavailableReason?: string): string | null
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
   setResultOpacity(value: number): void
@@ -271,13 +273,14 @@ export function createIdentificationSession(
   const imageZoom = shallowRef(DEFAULT_ZOOM)
   const selectedImageLayer = shallowRef<ReturnType<typeof createImageMapViewport>>(null)
   const previewError = shallowRef<string | null>(null)
+  const previewLoading = shallowRef(false)
   const pendingLookup = shallowRef<IdentificationLookup | null>(null)
   const pendingSubmission = shallowRef<IdentificationSubmission | null>(null)
   const latestResult = shallowRef<IdentificationResultReference | null>(null)
   const latestProgress = shallowRef<IdentificationSubmission['progress']>()
   const sourceFailure = shallowRef<string | null>(null)
   const trackedSubmission = shallowRef<IdentificationSubmission | null>(null)
-  let previewErrorKey: EventsKey | undefined
+  let previewEvents: EventsKey[] = []
   let currentMap: Map | null = null
   let requestSeq = 0
   let imageRequestSeq = 0
@@ -368,6 +371,7 @@ export function createIdentificationSession(
     images: catalogSelection.value !== null && !images.value.some(image => image.id === catalogSelection.value?.id)
       ? [catalogSelection.value, ...images.value] : images.value,
     models: api.modelCatalog().models,
+    selectedImage: catalogSelection.value,
     selectedImageId: selectedImageId.value,
     selectedModelId: selectedModelId.value,
     canIdentify: !isIdentifying.value && (needsQuery.value
@@ -382,6 +386,7 @@ export function createIdentificationSession(
     identificationStatus: identificationStatus.value,
     identificationFailure: state.value.kind === 'ready' ? state.value.failureDetail : sourceFailure.value,
     previewError: previewError.value,
+    previewLoading: previewLoading.value,
     canRetryPreview: selectedImageLayer.value !== null,
     renderError: display.view.value.error,
     rendering: display.view.value.rendering,
@@ -435,9 +440,10 @@ export function createIdentificationSession(
   }
 
   function removeSelectedImageLayer(): void {
-    if (previewErrorKey !== undefined) unByKey(previewErrorKey)
-    previewErrorKey = undefined
+    unByKey(previewEvents)
+    previewEvents = []
     previewError.value = null
+    previewLoading.value = false
     const layer = selectedImageLayer.value
     if (layer === null) return
     if (currentMap !== null) currentMap.removeLayer(layer.layer)
@@ -464,7 +470,8 @@ export function createIdentificationSession(
     const previous = catalogSelection.value
     const changedContent = !sameImageContent(previous, image)
     catalogSelection.value = image
-    if (changedContent || previous?.layer_name !== image?.layer_name) {
+    if (changedContent || previous?.layer_name !== image?.layer_name
+      || imageMapPublishing(previous) !== imageMapPublishing(image) || previous?.map_error !== image?.map_error) {
       if (changedContent) currentMap?.getView().cancelAnimations()
       removeSelectedImageLayer()
       if (image !== null) addImagePreviewLayer(image, changedContent)
@@ -477,17 +484,27 @@ export function createIdentificationSession(
     const layer = createImageMapViewport(image, api.getImageMap)
     if (layer !== null) {
       selectedImageLayer.value = layer
-      previewErrorKey = layer.source.on('imageloaderror', () => {
-        if (layer.source.getState() === 'error') {
-          removeSelectedImageLayer()
-          previewError.value = imageMapUnavailable
-        } else if (previewError.value === null) {
-          previewError.value = imageLayerLoadError('重试原图')
-        }
-      })
+      previewLoading.value = true
+      previewEvents = [
+        layer.source.on('imageloadend', () => {
+          previewLoading.value = false
+          previewError.value = null
+        }),
+        layer.source.on('imageloaderror', () => {
+          previewLoading.value = false
+          if (layer.source.getState() === 'error') {
+            removeSelectedImageLayer()
+            previewError.value = imageMapUnavailable
+          } else if (previewError.value === null) {
+            previewError.value = imageLayerLoadError('重试原图')
+          }
+        }),
+      ]
       map.addLayer(layer.layer)
+    } else if (imageMapPublishing(image)) {
+      previewLoading.value = true
     } else {
-      previewError.value = '这张影像暂未提供地图图层，仍可使用原图进行识别。'
+      previewError.value = `${image.map_error || '这张影像暂未提供地图图层。'} 原图仍可用于识别。`
     }
 
     if (!shouldFit) return
@@ -545,16 +562,17 @@ export function createIdentificationSession(
     if (image === null) previewError.value = null
   }
 
-  function updateSelectedImage(image: ImageRecord | null, replaced = false): string | null {
+  function updateSelectedImage(image: ImageRecord | null, replaced = false, unavailableReason?: string): string | null {
     ensureActive()
     const previous = catalogSelection.value
     let reason: string | null = null
     if (previous !== null) {
       reason = image === null
-        ? replaced ? `“${previous.image_name}”的原图已替换，请重新选择。` : `“${previous.image_name}”已删除，请重新选择影像。`
+        ? unavailableReason ?? (replaced ? `“${previous.image_name}”的原图已替换，请重新选择。` : `“${previous.image_name}”已删除，请重新选择影像。`)
         : imageSelectionInvalidation(previous, image, replaced)
     }
     const updated = reason === null ? image : null
+    if (updated !== null) images.value = images.value.map(item => item.id === updated.id ? updated : item)
     const kind = state.value.kind
     if (kind === 'identifying' || kind === 'result') {
       setImagePreview(updated)

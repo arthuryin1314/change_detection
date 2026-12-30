@@ -312,15 +312,25 @@ test('同一原图重新发布地图时替换底图并保留已有识别成果',
 })
 
 test('已识别影像的同一原图从未发布变成已发布时，保留成果并挂上原图', async () => {
-  const original = { ...image, layer_name: null, wms_url: null, content_version: 'source-v1' }
+  const original = { ...image, layer_name: null, wms_url: null, content_version: 'source-v1', map_status: 'publishing' }
   const { session, map } = await readySession(original)
+  assert.equal(session.view.value.previewError, null)
+  assert.equal(session.view.value.previewLoading, true)
+  assert.equal(session.view.value.canIdentify, true)
+  assert.deepEqual(map.layers, [])
   await session.identify()
   const result = map.layers[0]
 
-  assert.equal(session.updateSelectedImage({ ...original, layer_name: 'published' }), null)
+  assert.equal(session.updateSelectedImage({ ...original, map_status: 'ready', layer_name: 'published' }), null)
   assert.equal(session.state.value.kind, 'result')
   assert.equal(map.layers.length, 2)
-  assert.ok(map.layers.includes(result))
+  const [resultLayer, originalLayer] = map.layers
+  assert.equal(resultLayer, result)
+  assert.ok(resultLayer.getZIndex() > (originalLayer.getZIndex() ?? 0))
+  assert.equal(map.fits.length, 1)
+  assert.equal(session.view.value.previewLoading, true)
+  originalLayer.getSource().dispatchEvent('imageloadend')
+  assert.equal(session.view.value.previewLoading, false)
 })
 
 test('识别原图请求按视口等比取图，底图重发后迟到的旧图不会入图', async () => {

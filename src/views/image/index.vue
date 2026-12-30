@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onActivated, onDeactivated, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { onActivated, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import type { ImageUploadDraft } from '@/types/image/uploads'
@@ -7,6 +7,7 @@ import ImageCatalog from './components/ImageCatalog.vue'
 import ImageFormDialog from './components/ImageFormDialog.vue'
 import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import { listImageUploadDrafts } from './imageUploadDrafts'
+import { useImageCatalogPreview } from './useImageCatalogPreview'
 
 defineOptions({
   name: 'DatabasePage'
@@ -14,7 +15,10 @@ defineOptions({
 
 const formVisible = ref(false)
 const editingImage = ref<ImageRecord | null>(null)
-const previewImage = ref<ImageRecord | null>(null)
+const {
+  image: previewImage, visible: previewVisible, loading: previewLoading, error: previewError,
+  open: openPreviewDialog, close: closePreview,
+} = useImageCatalogPreview()
 const refreshKey = ref(0)
 const users = useUsersStore()
 const recoveringUpload = shallowRef<ImageUploadDraft | null>(null)
@@ -47,14 +51,6 @@ function openUploadRecovery(draft: ImageUploadDraft): void {
   formVisible.value = true
 }
 
-function openPreviewDialog(image: ImageRecord) {
-  previewImage.value = image
-}
-
-function updatePreviewVisibility(visible: boolean): void {
-  if (!visible) previewImage.value = null
-}
-
 watch(() => users.sessionVersion, () => {
   formVisible.value = false
   recoveringUpload.value = null
@@ -64,7 +60,6 @@ watch(() => users.userInfo?.id, refreshUploadDrafts, { immediate: true })
 onMounted(() => storageEvents?.addEventListener('storage', refreshUploadDrafts))
 onActivated(refreshUploadDrafts)
 onScopeDispose(() => storageEvents?.removeEventListener('storage', refreshUploadDrafts))
-onDeactivated(() => { previewImage.value = null })
 </script>
 
 <template>
@@ -117,9 +112,11 @@ onDeactivated(() => { previewImage.value = null })
     @upload-drafts-changed="refreshUploadDrafts"
   />
   <ImagePreviewDialog
-    :model-value="previewImage !== null"
+    :model-value="previewVisible"
     :image="previewImage"
-    @update:model-value="updatePreviewVisibility"
+    :loading="previewLoading"
+    :error="previewError"
+    @update:model-value="closePreview"
   />
 </template>
 

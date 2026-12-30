@@ -92,6 +92,10 @@ export function openNotification(id: number) {
     if (!isRecord(data) || !isItem(data.item) || data.item.id !== id || !isCount(data.unread_count)) return false
     const target = data.target
     if (!isRecord(target) || !targetStatuses.some(status => status === target.status)) return false
+    if (data.item.operation_type === 'image_map_publication') {
+      return target.status !== 'available' || isId(target.image_id)
+        && (target.content_version === null || typeof target.content_version === 'string' && target.content_version.length > 0)
+    }
     if ('task_id' in target) return target.status === 'available' && isId(target.task_id)
     return (target.model_id === null || isId(target.model_id))
       && (target.version_id === null || isId(target.version_id))

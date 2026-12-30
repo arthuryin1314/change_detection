@@ -42,5 +42,12 @@ const targetActions = new Map<string, (target: NotificationModelTarget) => Targe
 ])
 
 export function notificationTarget({ item, target }: OpenedNotification): TargetAction | null {
-  return target.status === 'available' && 'model_id' in target ? targetActions.get(item.operation_type)?.(target) ?? null : null
+  if (target.status !== 'available') return null
+  if (item.operation_type === 'image_map_publication' && 'image_id' in target) {
+    return {
+      label: '查看影像预览',
+      location: { name: 'Database', query: { imageId: target.image_id, imageVersion: target.content_version } },
+    }
+  }
+  return 'model_id' in target ? targetActions.get(item.operation_type)?.(target) ?? null : null
 }

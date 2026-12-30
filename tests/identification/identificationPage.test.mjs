@@ -457,6 +457,31 @@ test('从无任务编号的历史成果换影像提交，后续打开历史仍�
   }
 })
 
+test('发布中的原图可在识别页提交，地图失败原因和已完成成果同时保留', async t => {
+  const pending = { ...sourceImage, content_version: 'c'.repeat(32), map_status: 'publishing', map_error: null }
+  const { app, root, select } = await mount([availableModel], null, pending, 1)
+  t.after(() => app.unmount())
+  const details = Promise.withResolvers()
+  const get = runtime.get
+  runtime.get = (url, config) => url === '/images/1' ? details.promise : get(url, config)
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  await select()
+  assert.match(textOf(root), /原图已保存，图层加载中/u)
+  assert.equal(identifyButton(root).disabled, false)
+  identifyButton(root).onClick()
+  await flush()
+  assert.equal(runtime.submissions.length, 1)
+  assert.equal(runtime.submissions[0].image_content_version, pending.content_version)
+  assert.ok(button(root, '清除结果'))
+  details.resolve({ ...pending, map_status: 'failed', map_error: '地图服务暂不可用。' })
+  await flush()
+  assert.match(textOf(root), /地图服务暂不可用.*原图仍可用于识别/u)
+  assert.doesNotMatch(textOf(root), /图层加载中/u)
+  assert.ok(button(root, '清除结果'))
+  assert.equal(selectFor(root, '请选择影像')['model-value'], pending.id)
+  assert.equal(runtime.submissions.length, 1)
+})
+
 test('识别页刷新候选影像，保留已完成的结果且阻止再提交已删除影像', async () => {
   const { app, root, pinia, select } = await mount()
   const catalog = useImageCatalogStore(pinia)

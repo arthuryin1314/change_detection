@@ -6,6 +6,8 @@ import type { ImageUploadDraft, ImageUploadSession } from '@/types/image/uploads
 import { getRequestError } from '@/utils/http/apiError'
 import { forgetImageUploadDraft, saveImageUploadDraft } from './imageUploadDrafts'
 
+export const imageSavedNextSteps = '可离开本页，稍后从影像库查看，或直接开始地物识别。'
+
 export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () => void) {
   const users = useUsersStore()
   const catalog = useImageCatalogStore()
@@ -31,7 +33,7 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     case 'saved':
       if (receipt.value.resultState === 'deleted') return `本次上传保存的影像（编号 ${receipt.value.resultImageId}）已删除。`
       if (receipt.value.resultState === 'replaced') return `本次上传已保存。影像（编号 ${receipt.value.resultImageId}）的原图后来已被替换。`
-      return `影像已保存（编号 ${receipt.value.resultImageId}）。`
+      return `影像已保存（编号 ${receipt.value.resultImageId}）。${imageSavedNextSteps}`
     case 'cancelled':
       return '本次上传已取消。'
     case 'expired':

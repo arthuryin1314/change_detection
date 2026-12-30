@@ -16,16 +16,24 @@ export interface NotificationItem {
   read_at: string | null
 }
 
+type UnavailableTarget = { status: 'deleted' | 'forbidden' | 'expired' }
+
 export interface NotificationModelTarget {
-  status: 'available' | 'deleted' | 'forbidden' | 'expired'
+  status: 'available'
   model_id: number | null
   version_id: number | null
+}
+
+interface NotificationImageTarget {
+  status: 'available'
+  image_id: number
+  content_version: string | null
 }
 
 export interface OpenedNotification {
   item: NotificationItem
   unread_count: number
-  target: NotificationModelTarget | { status: 'available'; task_id: number }
+  target: NotificationModelTarget | NotificationImageTarget | UnavailableTarget | { status: 'available'; task_id: number }
 }
 
 export interface ReadNotificationsPreview {

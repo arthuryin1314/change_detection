@@ -1,3 +1,5 @@
+export type ImageMapStatus = 'pending' | 'publishing' | 'ready' | 'failed' | 'unavailable'
+
 export interface ImageRecord {
   id: number
   image_name: string
@@ -14,6 +16,8 @@ export interface ImageRecord {
   bbox: number[] | null
   layer_name: string | null
   wms_url: string | null
+  map_status?: ImageMapStatus
+  map_error?: string | null
   upload_time: string | null
 }
 

@@ -25,7 +25,7 @@ import {
 } from '../imageWorkflow'
 import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
 import { useImageUploadControl } from '../useImageUploadControl'
-import { useImageUploadRecovery } from '../useImageUploadRecovery'
+import { imageSavedNextSteps, useImageUploadRecovery } from '../useImageUploadRecovery'
 import ImageMetadataInput from './ImageMetadataInput.vue'
 import ImageUploadProgressPanel from './ImageUploadProgress.vue'
 
@@ -425,7 +425,7 @@ async function submit(automatic = false): Promise<void> {
       await editImage(target, input, onProgress, submissionSignal)
       if (!isCurrent()) return
     } else return
-    ElMessage.success(target === null ? '影像上传成功' : '影像编辑成功')
+    ElMessage.success(imageFile ? `${target === null ? '影像上传成功' : '原图替换成功'}。${imageSavedNextSteps}` : '影像编辑成功')
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return

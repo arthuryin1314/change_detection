@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { Loading } from '@element-plus/icons-vue'
 import type Map from 'ol/Map'
 import View from 'ol/View.js'
 import type { Coordinate } from 'ol/coordinate'
+import { intersects } from 'ol/extent.js'
 import { unByKey } from 'ol/Observable.js'
 import type { EventsKey } from 'ol/events.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
@@ -17,8 +19,9 @@ import type { ImageRecord } from '@/types/image/catalog'
 import { useMapViewStore } from '@/stores/mapView'
 import { getImageMap } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
-import { createImageMapTiles, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
+import { createImageMapTiles, imageMapPublishing, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
+import { useImageMapPublication } from '@/composables/image/useImageMapPublication'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { formatImageResolution } from '@/utils/image/resolution'
 import { sameImageContent } from '@/utils/image/selection'
@@ -51,17 +54,17 @@ const selectedImage = shallowRef<ImageRecord | null>(null)
 const mapLayer = shallowRef<ImageMapTiles | null>(null)
 const layerError = shallowRef<string | null>(null)
 const layerLoading = shallowRef(false)
+const showLayerLoading = shallowRef(false)
 const previewView = shallowRef<{ center: Coordinate; zoom: number }>({
   center: DEFAULT_CENTER,
   zoom: DEFAULT_ZOOM,
 })
 
 const acceptSelection = useImageCatalogSelection(['preview'], () => selectedImage.value, (_, image) => {
-  const previous = selectedImage.value
-  selectedImage.value = image
   if (image === null) invalidateImage(imageMapUnavailable)
-  else if (!sameImageContent(previous, image) || previous?.layer_name !== image.layer_name) loadPreviewLayer(image)
+  else updatePreview(image)
 }, (_, reason) => invalidateImage(reason))
+useImageMapPublication(() => selectedImage.value, updatePreview, invalidateImage)
 
 let dialogOpened = false
 let fitRevision = 0
@@ -87,17 +90,33 @@ function loadPreviewLayer(image: ImageRecord): void {
   removePreviewLayer()
   const map = mapInstance.value
   if (map === null) return
+  if (imageMapPublishing(image)) {
+    layerLoading.value = true
+    return
+  }
   const current = createImageMapTiles(image, getImageMap, 0.8)
   if (current === null) {
-    layerError.value = '这张影像暂时无法在地图上显示，影像记录仍在。请关闭预览，稍后再打开。'
+    layerError.value = image.map_error || '这张影像暂时无法在地图上显示，影像记录仍在。请关闭预览，稍后再打开。'
     return
   }
 
   const { source, layer } = current
   mapLayer.value = current
+  let firstScreenLoaded = false
+  const updateLoading = () => {
+    const extent = layer.getExtent()
+    const size = map.getSize()
+    layerLoading.value = !firstScreenLoaded && layerError.value === null
+      && (extent === undefined || size === undefined || intersects(extent, map.getView().calculateExtent(size)))
+  }
+  updateLoading()
   layerEvents = [
-    source.once('tileloadstart', () => { layerLoading.value = true }),
-    source.once('tileloadend', () => { layerLoading.value = false }),
+    map.on('moveend', updateLoading),
+    source.on('tileloadstart', updateLoading),
+    source.on('tileloadend', () => {
+      firstScreenLoaded = true
+      layerLoading.value = false
+    }),
     source.on('tileloaderror', () => {
       if (source.getState() === 'error') invalidateImage(imageMapUnavailable)
       else if (layerError.value === null) {
@@ -107,7 +126,18 @@ function loadPreviewLayer(image: ImageRecord): void {
     }),
   ]
   map.addLayer(layer)
-  if (dialogOpened) fitPreview(image)
+}
+
+function updatePreview(image: ImageRecord): void {
+  const previous = selectedImage.value
+  selectedImage.value = image
+  const changedContent = previous === null || !sameImageContent(previous, image)
+    || previewViewKey(previous) !== previewViewKey(image)
+  if (changedContent || previous.layer_name !== image.layer_name
+    || imageMapPublishing(previous) !== imageMapPublishing(image) || previous.map_error !== image.map_error) {
+    loadPreviewLayer(image)
+  }
+  if (dialogOpened && changedContent) fitPreview(image)
 }
 
 function retryPreview(): void {
@@ -189,14 +219,22 @@ function handleMapDestroyed(): void {
 }
 
 watch([() => props.modelValue, () => props.image], ([visible, image]) => {
-  selectedImage.value = visible ? image : null
   if (!visible || image === null) {
+    selectedImage.value = null
     clearPreview()
   } else {
     acceptSelection(image)
-    if (mapInstance.value !== null) loadPreviewLayer(image)
+    updatePreview(image)
   }
 }, { immediate: true, flush: 'sync' })
+watch(() => layerLoading.value || props.loading, (waiting, _, onCleanup) => {
+  if (!waiting) {
+    showLayerLoading.value = false
+    return
+  }
+  const timer = setTimeout(() => { showLayerLoading.value = true }, 300)
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true })
 watch(() => users.sessionVersion, () => {
   handleClose()
   if (props.modelValue) emit('update:modelValue', false)
@@ -223,7 +261,6 @@ onBeforeUnmount(handleClose)
       拖动地图查看位置，用右侧按钮缩放或恢复全图。关闭预览可返回原页面。
     </p>
     <div
-      v-loading="loading"
       class="preview-map-wrap"
     >
       <MapTools
@@ -240,11 +277,17 @@ onBeforeUnmount(handleClose)
         @destroyed="handleMapDestroyed"
       />
       <p
-        v-if="layerLoading || loading"
+        v-if="showLayerLoading"
         role="status"
         class="preview-status"
       >
-        正在加载影像…
+        <i
+          class="el-icon is-loading"
+          aria-hidden="true"
+        >
+          <Loading />
+        </i>
+        图层加载中…
       </p>
       <div
         v-if="error !== null || layerError !== null"
@@ -289,10 +332,19 @@ onBeforeUnmount(handleClose)
   position: absolute;
   top: 12px;
   left: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   padding: 6px 10px;
   border-radius: 6px;
-  background: var(--el-bg-color);
+  background: rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.preview-status .el-icon {
+  color: var(--el-color-primary);
 }
 
 .preview-map-wrap {

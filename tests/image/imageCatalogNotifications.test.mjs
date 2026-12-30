@@ -5,6 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises'
 import axios from 'axios'
 import { writeArrayBuffer } from 'geotiff'
 import { createPinia } from 'pinia'
+import { ElMessage } from 'element-plus'
 import { defineComponent, h, inject, KeepAlive, provide, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
@@ -1017,6 +1018,7 @@ test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不�
 })
 
 test('替换影像等待磁盘时解释排队和留页要求，开始保存后更新提示', async t => {
+  const success = t.mock.method(ElMessage, 'success')
   const save = Promise.withResolvers()
   const statusRequests = []
   const record = Promise.withResolvers()
@@ -1057,10 +1059,11 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
     }
     assert.deepEqual(statusRequests.map(status => status.url), [`/heavy-tasks/${id}`, `/heavy-tasks/${id}`])
     assert.equal(button('关闭').disabled, true)
-    record.resolve(imageFormRecord)
+    record.resolve({ ...imageFormRecord, map_status: 'pending', map_error: null, layer_name: null })
     await submission
     await settle()
     assert.equal(descendants(root, 'div').some(node => node.role === 'status'), false)
+    assert.match(success.mock.calls.at(-1).arguments[0], /原图替换成功.*可离开.*影像库.*地物识别/u)
   } finally {
     record.resolve(imageFormRecord)
     app.unmount()
@@ -1151,6 +1154,7 @@ test('编辑回显旧单值，横纵校验通过后保存双值和主动清空�
 })
 
 test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async t => {
+  const success = t.mock.method(ElMessage, 'success')
   const chunkRequests = []
   const statusRequests = []
   const chunks = Promise.withResolvers()
@@ -1177,7 +1181,7 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
     if (config.url === '/images') {
       writeSent.resolve(config)
       await write.promise
-      return reply(config, imageFormRecord)
+      return reply(config, { ...imageFormRecord, map_status: 'pending', map_error: null, layer_name: null })
     }
     statusRequests.push(config)
     if (statusRequests.length === 1) return reply(config, null)
@@ -1235,6 +1239,7 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
     await settle()
     assert.equal(statusText(), undefined)
     assert.equal(statusRequests.length, 4)
+    assert.match(success.mock.calls.at(-1).arguments[0], /影像上传成功.*可离开.*影像库.*地物识别/u)
   } finally {
     chunks.resolve()
     write.resolve()

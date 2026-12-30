@@ -131,7 +131,9 @@ export const useNotificationStore = defineStore('notification', () => {
         const withRead = item.read_at === null && readAt ? { ...item, read_at: readAt } : applyBulkRead(item)
         return redact(withRead)
       })
-      const visible = arrivals.filter(item => item.outcome !== null && item.read_at === null)
+      // Upload already acknowledged the saved image. Keep map success in the message list without a second pop-up.
+      const visible = arrivals.filter(item => item.outcome !== null && item.read_at === null
+        && !(item.operation_type === 'image_map_publication' && item.outcome === 'success'))
       reminders.value = [...reminders.value, ...visible]
       const newest = arrivals.reverse()
       if (loading.value) incomingDuringLoad = joinPages(newest, incomingDuringLoad)

@@ -20,6 +20,7 @@ import {
 } from '@/api/identification/results'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
+import { useImageMapPublication } from '@/composables/image/useImageMapPublication'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import { useOriginalTask } from '@/composables/task/useOriginalTask'
@@ -58,6 +59,10 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 }, undefined, () => identificationSubmissionStorage(users.userInfo?.id, storageScope.value))
 const sessionView = session.view
+useImageMapPublication(
+  () => sessionView.value.selectedImage,
+  image => session.updateSelectedImage(image), reason => session.updateSelectedImage(null, false, reason),
+)
 const imageCatalog = useImageCatalogStore()
 let selectionRevision = imageCatalog.revision
 function clearSelection() {
@@ -260,6 +265,13 @@ onBeforeUnmount(() => {
         重试原图
       </el-button>
     </div>
+    <p
+      v-else-if="sessionView.previewLoading"
+      class="result-refresh original-map-loading"
+      role="status"
+    >
+      原图已保存，图层加载中…
+    </p>
     <div
       v-if="sessionView.renderError !== null"
       class="preview-error result-error"
@@ -346,6 +358,11 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   background: white;
   color: #344054;
+}
+
+.original-map-loading {
+  bottom: 24px;
+  pointer-events: none;
 }
 
 .map-wrap {

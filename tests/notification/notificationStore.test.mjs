@@ -50,6 +50,47 @@ function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
 function textOf(node) { return (node.text || '') + (node.children || []).map(textOf).join('') }
 async function flush() { await setImmediate(); await nextTick() }
 
+test('地图发布消息按点击时核实的影像版本跳转，已删除时只显示历史消息', async () => {
+  const { notifications } = await start()
+  const { notificationTarget } = await server.ssrLoadModule('/src/utils/notification/display.ts')
+  const message = { ...item(19, 'failed'), operation_type: 'image_map_publication', title: '原图已保存，地图预览失败' }
+  let target = { status: 'available', image_id: 7, content_version: 'current-version' }
+  http.post = async url => {
+    assert.equal(url, '/notifications/19/open')
+    return { item: message, unread_count: 0, target }
+  }
+  const opened = await notifications.open(19)
+  assert.equal(opened.item.title, message.title)
+  assert.deepEqual(notificationTarget(opened), {
+    label: '查看影像预览', location: { name: 'Database', query: { imageId: 7, imageVersion: 'current-version' } },
+  })
+  target = { status: 'deleted', image_id: null, content_version: null }
+  const deleted = await notifications.open(19)
+  assert.equal(deleted.target.status, 'deleted')
+  assert.equal(notificationTarget(deleted), null)
+})
+
+test('地图成功仅入消息列表，失败仍在线提醒，两条都保留为未读', async () => {
+  const { notifications } = await start()
+  const success = { ...item(1), operation_type: 'image_map_publication', title: '地图预览已就绪' }
+  const failure = { ...item(2, 'failed'), operation_type: 'image_map_publication', title: '原图已保存，地图预览失败' }
+  let delivered = false
+  http.get = async url => url === '/notifications/unread'
+    ? unread(delivered ? 2 : 0, delivered ? 2 : 0, ['image_map_publication'])
+    : { items: [], next_before_id: null }
+  http.post = async (_, { mode }) => mode === 'offline'
+    ? { cursor: 0, has_more: false, items: [], counts }
+    : { cursor: 2, has_more: false, items: [success, failure], counts }
+  await notifications.refresh()
+  await notifications.loadList()
+  delivered = true
+  await notifications.refresh()
+
+  assert.deepEqual(notifications.reminders, [failure])
+  assert.deepEqual(notifications.items, [failure, success])
+  assert.equal(notifications.unreadCount, 2)
+})
+
 async function mountCenter(pinia) {
   const { default: Center } = await server.ssrLoadModule('/src/views/notification/NotificationCenter.vue')
   const { default: TaskPage } = await server.ssrLoadModule('/src/views/task/index.vue')

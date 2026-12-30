@@ -16,6 +16,10 @@ const maxImageSize = 2048
 
 export const imageMapUnavailable = '这张影像的地图已失效或当前账号无权查看，请重新选择影像。'
 
+export function imageMapPublishing(image: ImageRecord | null): image is ImageRecord & { map_status: 'pending' | 'publishing' } {
+  return image?.map_status === 'pending' || image?.map_status === 'publishing'
+}
+
 export interface ImageMapTiles {
   layer: TileLayer<ImageTileSource>
   source: ImageTileSource
@@ -24,7 +28,7 @@ export interface ImageMapTiles {
 
 function createImageLoader(image: ImageRecord, request: typeof getImageMap, onUnavailable: () => void) {
   const layerName = image.layer_name
-  if (!layerName) return null
+  if (!layerName || (image.map_status !== undefined && image.map_status !== 'ready')) return null
   const target = { id: image.id, layer_name: layerName, content_version: image.content_version }
   const controller = new AbortController()
   const signal = controller.signal
