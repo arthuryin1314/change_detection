@@ -146,6 +146,62 @@ test('二值任务在列表、抽屉和详情使用三步进度，详情保留�
   assert.equal(router.currentRoute.value.query.task, '34')
 })
 
+test('分类任务详情说明原版停用并保留当前版本新建入口，打开时只查询', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const offline = '原任务使用的模型版本已停用'
+  const target = {
+    kind: 'classification_change', id: 'attempt-uuid', model_id: 10,
+    model_name: '地物模型', model_version: '1.0.1', selected_model_version: '1.0.0',
+    model: { id: 10, name: '地物模型', version_id: 1, version: '1.0.1', status: 'OFFLINE' },
+    current_model: { id: 10, name: '地物模型', version_id: 2, version: '1.0.2', status: 'CURRENT' },
+  }
+  const requests = []
+  http.get = async url => {
+    requests.push(url)
+    return { ...row(1, 'FAILED', 'FAILED'), target, attempts: [], retry_unavailable_reason: offline, input_unavailable_reason: null }
+  }
+  http.post = async () => assert.fail('opening the action must not submit it')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { render: () => null } },
+      { path: '/change', name: 'Change', component: { render: () => null } },
+    ],
+  })
+  await router.push('/')
+  const root = { children: [] }
+  const app = renderer.createApp(TaskDetail, { id: 34, message: null }).use(pinia).use(router)
+  for (const name of ['ElButton', 'ElDialog', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, slots.footer === undefined ? slots.default?.() : [
+        h('div', slots.default?.()),
+        h('footer', slots.footer()),
+      ])
+    } })
+  }
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const textOf = node => nodes(node).map(child => child.text ?? '').join('')
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  assert.match(textOf(root), /地物模型 · 1\.0\.1.*原版本已停用.*选择时版本为 1\.0\.0/s)
+  const buttons = nodes(root).filter(node => node.tag === 'ElButton')
+  assert.equal(buttons.find(node => textOf(node).includes('重试原任务')).disabled, true)
+  const create = buttons.find(node => textOf(node).includes('1.0.2'))
+  assert.equal(create.disabled, false)
+  await create.onClick()
+  assert.equal(router.currentRoute.value.name, 'Change')
+  assert.equal(router.currentRoute.value.query.task, '34')
+  assert.equal(router.currentRoute.value.hash, '#classification-create')
+  assert.deepEqual(requests, ['/tasks/34'])
+})
+
 test('列表迟到的阶段不能覆盖立即查询取得的较新阶段，账号切换后则清除并隔离两者', async () => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { useTaskCenterStore } = await server.ssrLoadModule('/src/stores/taskCenter.ts')

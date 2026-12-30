@@ -7,7 +7,6 @@ const props = defineProps<{
   phase: string
   message: string
   periods?: ChangePeriodFeedback
-  retryable?: boolean
   notice?: string
   updatedAt?: string
 }>()
@@ -92,12 +91,6 @@ const periodRows = computed(() => {
         </dd>
       </div>
     </dl>
-    <p
-      v-if="retryable"
-      class="analysis-message"
-    >
-      点“重试任务”可按原来的选择再次检测，原任务记录会保留。
-    </p>
   </section>
 </template>
 

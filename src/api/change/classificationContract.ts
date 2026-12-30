@@ -1,0 +1,84 @@
+import type { ChangeResultInputs, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
+import { getPublicErrorMessage, isRecord } from '@/utils/http/apiError'
+
+function readId(value: unknown): number | null | undefined {
+  if (value === null) return null
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
+}
+
+function readNullableText(value: unknown): string | null | undefined {
+  return value === null || typeof value === 'string' ? value : undefined
+}
+
+function readRequestId(value: unknown): string | null | undefined {
+  if (value === null) return null
+  if (typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) return value
+}
+
+export function readContentVersion(value: unknown): string | null | undefined {
+  if (value === null) return null
+  if (typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)) return value
+}
+
+export function readChangeInputs(value: unknown): ChangeResultInputs | undefined {
+  if (!isRecord(value)) return
+  const before = readId(value.before_image_id)
+  const after = readId(value.after_image_id)
+  const model = readId(value.model_id)
+  if (before == null || after == null || model === undefined) return
+  const beforeVersion = readContentVersion(value.before_image_content_version)
+  const afterVersion = readContentVersion(value.after_image_content_version)
+  const selectedVersion = readId(value.selected_model_version_id)
+  const selectedVersionName = readNullableText(value.selected_model_version)
+  if ((value.before_image_content_version !== undefined && beforeVersion === undefined)
+    || (value.after_image_content_version !== undefined && afterVersion === undefined)
+    || (value.selected_model_version_id !== undefined && selectedVersion === undefined)
+    || (value.selected_model_version !== undefined && selectedVersionName === undefined)) return
+  return {
+    before_image_id: before,
+    after_image_id: after,
+    model_id: model,
+    before_image_content_version: beforeVersion,
+    after_image_content_version: afterVersion,
+    selected_model_version_id: selectedVersion,
+    selected_model_version: selectedVersionName,
+  }
+}
+
+export function readChangeModel(value: unknown): ChangeResultModel | null | undefined {
+  if (value === null) return null
+  if (!isRecord(value)) return
+  const id = readId(value.id)
+  const name = readNullableText(value.name)
+  const versionId = readId(value.version_id)
+  const version = readNullableText(value.version)
+  const { status } = value
+  if (id === undefined || name === undefined || versionId === undefined || version === undefined
+    || (status !== 'CURRENT' && status !== 'RETAINED' && status !== 'OFFLINE'
+      && status !== 'UNAVAILABLE' && status !== 'MISSING' && status !== 'LEGACY_UNVERIFIED')) return
+  return { id, name, version_id: versionId, version, status }
+}
+
+export function readChangeTaskMetadata(value: Record<string, unknown>): ChangeTaskMetadata | undefined {
+  const latest = readRequestId(value.latest_request_id)
+  const canonical = readRequestId(value.canonical_request_id)
+  const taskId = readId(value.task_id)
+  const model = readChangeModel(value.model)
+  const current = readChangeModel(value.current_model)
+  const reason = readNullableText(value.retry_unavailable_reason)
+  const inputReason = readNullableText(value.input_unavailable_reason)
+  const { disposition } = value
+  if ((value.latest_request_id !== undefined && latest === undefined)
+    || (value.canonical_request_id !== undefined && canonical === undefined)
+    || (value.task_id !== undefined && taskId === undefined)
+    || (value.model !== undefined && model === undefined)
+    || (value.current_model !== undefined && current === undefined)
+    || (value.retry_unavailable_reason !== undefined && reason === undefined)
+    || (value.input_unavailable_reason !== undefined && inputReason === undefined)
+    || (disposition !== undefined && disposition !== 'ACCEPTED' && disposition !== 'MERGED' && disposition !== 'REUSED')) return
+  return {
+    latest_request_id: latest, canonical_request_id: canonical, task_id: taskId, model, current_model: current, disposition,
+    retry_unavailable_reason: reason === null ? null : getPublicErrorMessage(reason),
+    input_unavailable_reason: inputReason === null ? null : getPublicErrorMessage(inputReason),
+  }
+}

@@ -29,6 +29,7 @@ const modelB = { ...modelA, id: 11, model_name: '地物模型 B' }
 const beforeImage = {
   id: 1,
   image_name: '变化前影像',
+  content_version: 'a'.repeat(32),
   resolution: 10,
   capture_date: '2026-01-01',
   satellite: '高分一号',
@@ -40,7 +41,7 @@ const beforeImage = {
   wms_url: 'http://localhost/geoserver/wms',
   upload_time: null,
 }
-const afterImage = { ...beforeImage, id: 2, image_name: '变化后影像', layer_name: 'after' }
+const afterImage = { ...beforeImage, id: 2, content_version: 'b'.repeat(32), image_name: '变化后影像', layer_name: 'after' }
 
 const classes = [
   { id: 0, name: '其他／背景' },
@@ -186,6 +187,179 @@ function backendFailure({
   }
 }
 
+test('相同输入的失败任务再次提交时新建检测，仍可单独选择重试原任务', async () => {
+  const context = setup({
+    getImpl: requestId => { throw backendFailure({ requestId }) },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const originalRequestId = context.calls.create[0].request_id
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'failed')
+  await context.session.detectChange()
+  assert.equal(context.calls.create.length, 2)
+  assert.notEqual(context.calls.create[1].request_id, originalRequestId)
+  assert.deepEqual(context.calls.retry, [])
+})
+
+test('提交保留选择时的模型与影像内容版本，并展示服务端实际受理的模型', async () => {
+  const models = shallowReactive([modelA])
+  const context = setup({
+    models,
+    createImpl: async payload => ({
+      ...processingChange(payload.request_id),
+      model: { id: 10, name: '地物模型 A', version_id: 2, version: 'v2', status: 'CURRENT' },
+    }),
+  })
+  await context.session.selectModel(10)
+  await context.session.selectImage('before', { ...beforeImage, content_version: 'a'.repeat(32) })
+  await context.session.selectImage('after', { ...afterImage, content_version: 'b'.repeat(32) })
+  models[0] = { ...modelA, production_version_id: 2, version: { id: 2, status: 'AVAILABLE', version: 'v2' } }
+  await context.session.detectChange()
+
+  const [submission] = context.calls.create
+  assert.equal(submission.selected_model_version_id, 1)
+  assert.equal(submission.before_image_content_version, 'a'.repeat(32))
+  assert.equal(submission.after_image_content_version, 'b'.repeat(32))
+  assert.equal(context.session.view.value.selectedVersion?.version, 'v1')
+  assert.equal(context.session.view.value.actualModel?.version, 'v2')
+})
+
+test('失败任务刷新后查回同一任务的最新尝试并显示最新进度', async () => {
+  const failedModel = { id: 10, name: '地物模型 A', version_id: 1, version: 'v1', status: 'RETAINED' }
+  const first = setup({
+    getImpl: requestId => ({
+      ...processingChange(requestId), status: 'FAILED', error_data: { retryable: true },
+      error_message: '后期识别失败', model: failedModel, task_id: 62,
+    }),
+  })
+  await selectInputs(first.session)
+  await first.session.detectChange()
+  await first.scheduler.runNext()
+  const original = first.calls.create[0].request_id
+  first.session.destroy()
+
+  const second = setup({
+    storage: first.storage,
+    getImpl: requestId => requestId === original
+      ? {
+        ...processingChange(requestId), status: 'FAILED', error_data: { retryable: true },
+        latest_request_id: 'latest-attempt', task_id: 62, model: failedModel,
+      }
+      : { ...processingChange(requestId), task_id: 62, model: failedModel },
+  })
+  await second.scheduler.runNext()
+  assert.deepEqual(second.calls.get, [original, 'latest-attempt'])
+  assert.deepEqual(second.calls.create, [])
+  assert.deepEqual(second.calls.retry, [])
+  assert.equal(second.session.view.value.change.kind, 'confirming')
+  assert.equal(second.session.view.value.change.requestId, 'latest-attempt')
+  assert.equal(second.session.view.value.actualModel?.version, 'v1')
+})
+
+test('原版本刚停用而拒绝重试时仍显示原失败记录，可用当前版本新建', async () => {
+  let enabled = true
+  const current = { id: 10, name: '地物模型 A', version_id: 2, version: 'v2', status: 'CURRENT' }
+  const context = setup({
+    getImpl: requestId => ({
+      ...processingChange(requestId), status: 'FAILED', error_data: { retryable: enabled },
+      error_message: '后期识别失败', task_id: 62, current_model: current,
+      model: { ...current, version_id: 1, version: 'v1', status: enabled ? 'RETAINED' : 'OFFLINE' },
+    }),
+    retryImpl: (_requestId, payload) => {
+      enabled = false
+      throw queryHttpError(409, { request_id: payload.request_id, error_code: 'MODEL_VERSION_UNAVAILABLE' })
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const original = context.calls.create[0].request_id
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.canRetryChange, true)
+
+  await context.session.retryChange()
+  assert.equal(context.session.view.value.change.kind, 'failed')
+  assert.equal(context.session.view.value.change.reason, '后期识别失败')
+  assert.equal(context.session.view.value.change.requestId, original)
+  assert.equal(context.session.view.value.canRetryChange, false)
+  assert.equal(context.session.view.value.actualModel?.status, 'OFFLINE')
+  await context.session.detectChange()
+  assert.equal(context.calls.create[1].selected_model_version_id, 2)
+})
+
+test('从任务页新建后刷新优先查新编号，其他任务和账号各自恢复', async () => {
+  const original = 'failed-from-task-center'
+  const inputs = { beforeImage, afterImage, modelId: 10 }
+  const first = setup({
+    taskId: 62,
+    createImpl: () => { throw new AxiosError('Network Error', 'ERR_NETWORK') },
+    getImpl: requestId => {
+      if (requestId === original) {
+        return { ...processingChange(requestId), status: 'FAILED', task_id: 62, error_data: { retryable: true } }
+      }
+      throw new AxiosError('Network Error', 'ERR_NETWORK')
+    },
+  })
+  await first.session.resumeChange(original, inputs)
+  await first.session.detectChange()
+  const [submission] = first.calls.create
+  first.session.destroy()
+
+  const otherTask = setup({ taskId: 63, storage: first.storage })
+  const otherUser = setup({ taskId: 62, userId: 8, storage: first.storage })
+  assert.equal(otherTask.session.view.value.change.kind, 'idle')
+  assert.equal(otherUser.session.view.value.change.kind, 'idle')
+
+  const restored = setup({ taskId: 62, storage: first.storage })
+  await restored.session.resumeChange(original, inputs)
+  assert.deepEqual(restored.calls.get, [submission.request_id])
+  assert.deepEqual(restored.calls.create, [])
+  assert.deepEqual(restored.calls.retry, [])
+  assert.equal(restored.session.view.value.change.kind, 'ready')
+})
+
+test('重试共享在途结果时显示复用任务，重新打开原任务仍查询自己的记录', async () => {
+  const original = 'original-failed'
+  const inputs = { beforeImage, afterImage, modelId: 10 }
+  const failure = requestId => ({
+    ...processingChange(requestId), status: 'FAILED', task_id: 62, error_data: { retryable: true },
+  })
+  const context = setup({
+    taskId: 62,
+    getImpl: failure,
+    retryImpl: (_requestId, payload) => ({
+      ...processingChange(payload.request_id), task_id: 63, disposition: 'MERGED', canonical_request_id: 'shared-active',
+    }),
+  })
+  await context.session.resumeChange(original, inputs)
+  await context.session.retryChange()
+  assert.equal(context.session.view.value.change.kind, 'confirming')
+  assert.equal(context.session.view.value.taskId, 63)
+  assert.equal(context.session.view.value.disposition, 'MERGED')
+  context.session.destroy()
+
+  const reopened = setup({ taskId: 62, storage: context.storage, getImpl: failure })
+  await reopened.session.resumeChange(original, inputs)
+  assert.deepEqual(reopened.calls.get, [original])
+  assert.equal(reopened.session.view.value.change.kind, 'failed')
+})
+
+test('已完成的对比刷新后按原提交找回两期顺序和结果，只读取成品', async () => {
+  const first = setup({ createImpl: payload => succeededChange(payload.request_id) })
+  await selectInputs(first.session)
+  await first.session.detectChange()
+  first.session.destroy()
+  const [original] = first.calls.create
+  const restored = setup({ storage: first.storage })
+  await restored.scheduler.runNext()
+  assert.deepEqual(restored.calls.get, [original.request_id])
+  assert.deepEqual(restored.calls.area, [])
+  assert.deepEqual(restored.calls.create, [])
+  assert.equal(restored.session.view.value.change.kind, 'ready')
+  assert.equal(restored.session.view.value.beforeImage.id, beforeImage.id)
+  assert.equal(restored.session.view.value.afterImage.id, afterImage.id)
+})
+
 function setup({
   createImpl,
   getImpl,
@@ -194,6 +368,7 @@ function setup({
   scheduler = new ManualScheduler(),
   storage = new MemoryStorage(),
   userId = 7,
+  taskId,
   models = [modelA, modelB],
 } = {}) {
   const calls = {
@@ -236,7 +411,7 @@ function setup({
         : areaImpl(resultId, identitySha256)
     },
   }
-  const session = createChangeSession(api, { userId, scheduler, storage })
+  const session = createChangeSession(api, { userId, taskId, scheduler, storage })
   return { session, scheduler, storage, calls }
 }
 
@@ -280,7 +455,7 @@ test('选定共用模型和两期影像后即可一键检测，无需预先解�
   assert.equal(context.session.view.value.canDetectChange, true)
 })
 
-test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵和面积就绪', async () => {
+test('提交两期影像、模型和选择时版本，并轮询至矩阵与面积就绪', async () => {
   const responses = []
   const context = setup({
     getImpl: async requestId => responses.shift() ?? succeededChange(requestId),
@@ -303,6 +478,10 @@ test('只提交三个输入 ID，并自动轮询逐期生成进度直至矩阵�
     before_image_id: 1,
     after_image_id: 2,
     model_id: 10,
+    before_image_content_version: 'a'.repeat(32),
+    after_image_content_version: 'b'.repeat(32),
+    selected_model_version_id: 1,
+    selected_model_version: 'v1',
   })
   assert.equal(context.session.view.value.change.kind, 'confirming')
   assert.equal(context.scheduler.tasks.size, 1)
@@ -611,6 +790,34 @@ test('提交回执丢失后若查询明确允许补交，沿用原输入和编�
   assert.equal(context.session.view.value.change.kind, 'ready')
 })
 
+test('刷新先查询原提交，明确许可后补交一次，再刷新仍只查原编号', async () => {
+  const disconnected = () => { throw new AxiosError('Network Error', 'ERR_NETWORK') }
+  const first = setup({ createImpl: disconnected, getImpl: disconnected })
+  await selectInputs(first.session)
+  await first.session.detectChange()
+  const [original] = first.calls.create
+  first.session.destroy()
+
+  let successfulQueries = 0
+  const second = setup({
+    storage: first.storage,
+    createImpl: disconnected,
+    getImpl: requestId => {
+      if (successfulQueries++ === 0) throw submissionRejection(requestId, true)
+      return disconnected()
+    },
+  })
+  await second.scheduler.runNext()
+  assert.deepEqual(second.calls.create, [original])
+  second.session.destroy()
+
+  const third = setup({ storage: first.storage })
+  await third.scheduler.runNext()
+  assert.deepEqual(third.calls.get, [original.request_id])
+  assert.deepEqual(third.calls.create, [])
+  assert.equal(third.session.view.value.change.kind, 'ready')
+})
+
 test('已自动补交一次后再次收到补交通知，停止补交并提示可发起新检测', async () => {
   const context = setup({
     createImpl: async payload => { throw submissionRejection(payload.request_id, true) },
@@ -636,7 +843,7 @@ test('重试失败任务收到明确补交许可时，沿用原重试接口和�
   })
   await selectInputs(context.session)
   await context.session.detectChange()
-  await context.session.detectChange()
+  await context.session.retryChange()
 
   const [firstRetryRequest, repeatedRetryRequest] = context.calls.retry
   assert.equal(firstRetryRequest.requestId, context.calls.create[0].request_id)
@@ -715,7 +922,7 @@ for (const error of [
     assert.deepEqual(context.calls.get, [requestId, requestId])
     assert.equal(context.calls.create.length, 1)
     assert.equal(context.calls.retry.length, 0)
-    assert.equal(context.storage.getItem('change-analysis:7'), null)
+    assert.equal(JSON.parse(context.storage.getItem('change-analysis:7')).requestId, requestId)
   })
 }
 
@@ -812,7 +1019,7 @@ test('任务明确失败即使使用 HTTP 500 也不作为临时查询错误重�
   assert.equal(context.session.view.value.change.periods.after.failed, true)
   assert.equal(context.session.view.value.change.periods.after.reason, '模型推理失败')
   assert.equal(context.scheduler.tasks.size, 0)
-  assert.equal(context.storage.getItem('change-analysis:7'), null)
+  assert.equal(JSON.parse(context.storage.getItem('change-analysis:7')).requestId, context.calls.create[0].request_id)
 })
 
 test('变化面积异常的查询和重放都说明影响，不暴露服务器诊断', async () => {
@@ -937,7 +1144,7 @@ test('失败任务展示逐期原因，重试端点使用新 request_id 后继�
   assert.equal(context.session.view.value.after.kind, 'failed')
 
   shouldFail = false
-  await context.session.detectChange()
+  await context.session.retryChange()
   assert.equal(context.calls.retry.length, 1)
   assert.equal(context.calls.retry[0].requestId, originalRequestId)
   assert.notEqual(context.calls.retry[0].payload.request_id, originalRequestId)
@@ -999,7 +1206,7 @@ test('处理中任务按用户写入 sessionStorage，重新创建同用户会�
 
   assert.deepEqual(restored.calls.get, [requestId])
   assert.equal(restored.session.view.value.change.kind, 'ready')
-  assert.equal(storage.values.has('change-analysis:7'), false)
+  assert.equal(JSON.parse(storage.getItem('change-analysis:7')).requestId, requestId)
   otherUser.session.destroy()
 })
 
@@ -1054,7 +1261,7 @@ test('恢复的系统模型任务失败时，通过原任务回执保持原模�
   assert.deepEqual(context.calls.get, [requestId])
   assert.equal(context.session.view.value.selectedModelId, modelA.id)
   assert.equal(context.session.view.value.change.kind, 'failed')
-  await context.session.detectChange()
+  await context.session.retryChange()
   assert.deepEqual(context.calls.create, [])
   assert.equal(context.calls.retry[0].requestId, requestId)
 })

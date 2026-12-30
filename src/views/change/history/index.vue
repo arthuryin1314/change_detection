@@ -9,6 +9,7 @@ import {
 } from '@/api/change/classification'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/change/classification'
+import { comparisonVersionLabels } from '@/utils/change/classificationModel'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
@@ -87,7 +88,11 @@ const isBinaryView = computed(() => {
 const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
   const binary = item.mode === 'binary'
-  const modelUnavailable = !binary && !item.model_available
+  const version = binary ? null : item.model
+  const modelLabel = binary ? model.name : version?.name ?? model.name
+  const modelStatus = binary ? null : version == null
+    ? (item.model_available ? null : '原模型不可用')
+    : comparisonVersionLabels[version.status]
   const deleteId: ChangeHistoryDeletionId = binary
     ? `${binaryIdPrefix}${item.result_id}`
     : item.result_id
@@ -96,7 +101,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     id: String(deleteId),
     deleteId,
     title: `${before.name ?? '未记录影像名称'} → ${after.name ?? '未记录影像名称'}`,
-    subtitle: `${modeLabels[item.mode]} · ${model.name ?? '未记录模型名称'}${modelUnavailable ? ' · 原模型不可用' : ''}`,
+    subtitle: [modeLabels[item.mode], modelLabel ?? '未记录模型名称', version?.version, modelStatus].filter(Boolean).join(' · '),
     completedAt: item.completed_at,
     statusLabel,
     statusType: binary || item.result_status === 'AVAILABLE' ? 'success' : 'warning',

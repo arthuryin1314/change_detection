@@ -157,7 +157,7 @@ test('分页读取识别历史并按保存结果标识读取详情', async () =>
 })
 
 
-test('变化任务仅提交输入标识，并使用短提交超时和静默错误', async () => {
+test('变化任务提交与查询使用原请求编号、短提交超时和静默错误', async () => {
   requests.length = 0
   const payload = {
     request_id: '90f0bdba-6b7e-4a45-a078-dce12340f6d2',
@@ -165,9 +165,15 @@ test('变化任务仅提交输入标识，并使用短提交超时和静默错�
     after_image_id: 2,
     model_id: 10,
   }
-  responseData = { request_id: payload.request_id, status: 'PROCESSING' }
+  responseData = {
+    request_id: payload.request_id, status: 'PROCESSING',
+    inputs: { before_image_id: 1, after_image_id: 2, model_id: 10 },
+    periods: { before: { status: 'PENDING' }, after: { status: 'PENDING' } },
+  }
 
-  assert.deepEqual(await changeResults.createChangeResult(payload), responseData)
+  const receipt = await changeResults.createChangeResult(payload)
+  assert.equal(receipt.request_id, payload.request_id)
+  assert.equal(receipt.status, 'PROCESSING')
   assert.equal(requests[0].url, '/change-results')
   assert.equal(requests[0].method, 'post')
   assert.deepEqual(JSON.parse(requests[0].data), payload)

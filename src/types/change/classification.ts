@@ -13,6 +13,10 @@ export interface CreateChangeResultPayload {
   before_image_id: number
   after_image_id: number
   model_id: number
+  before_image_content_version?: string
+  after_image_content_version?: string
+  selected_model_version_id?: number
+  selected_model_version?: string
 }
 
 export interface RetryChangeResultPayload {
@@ -23,6 +27,34 @@ export interface ChangeResultInputs {
   before_image_id: number
   after_image_id: number
   model_id: number | null
+  before_image_content_version?: string | null
+  after_image_content_version?: string | null
+  selected_model_version_id?: number | null
+  selected_model_version?: string | null
+}
+
+export interface ChangeModelSelection {
+  version_id: number
+  version: string
+}
+
+export interface ChangeResultModel {
+  id: number | null
+  name: string | null
+  version_id: number | null
+  version: string | null
+  status: 'CURRENT' | 'RETAINED' | 'OFFLINE' | 'UNAVAILABLE' | 'MISSING' | 'LEGACY_UNVERIFIED'
+}
+
+export interface ChangeTaskMetadata {
+  latest_request_id?: string | null
+  canonical_request_id?: string | null
+  task_id?: number | null
+  disposition?: 'ACCEPTED' | 'MERGED' | 'REUSED'
+  model?: ChangeResultModel | null
+  current_model?: ChangeResultModel | null
+  retry_unavailable_reason?: string | null
+  input_unavailable_reason?: string | null
 }
 
 export interface ChangePeriodProgress extends Pick<IdentificationResultReference, 'wait_reason' | 'failure'> {
@@ -45,7 +77,7 @@ export interface ChangePeriodSnapshot extends Omit<ChangePeriodProgress, 'status
   reason?: string
 }
 
-export interface ChangeResultReference {
+export interface ChangeResultReference extends ChangeTaskMetadata {
   result_id: number
   request_id: string
   status: ChangeResultStatus
@@ -165,7 +197,7 @@ interface ChangeHistoryItemBase {
 }
 
 export type ChangeHistoryItem = ChangeHistoryItemBase & (
-  | { mode: 'classification'; result_id: number; model_available: boolean }
+  | { mode: 'classification'; result_id: number; model_available: boolean; model?: ChangeResultModel | null }
   | { mode: 'binary'; result_id: string }
 )
 

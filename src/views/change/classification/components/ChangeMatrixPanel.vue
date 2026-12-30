@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/types/common'
+import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
+import { comparisonVersionLabels } from '@/utils/change/classificationModel'
 import { changeProcessingPhases } from '@/utils/change/classificationProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
@@ -11,21 +13,39 @@ const props = defineProps<{
   state: ChangeMatrixState
   unit: AreaUnit
   canDetect: boolean
+  canRetry: boolean
   querying: boolean
+  selectedVersion: ChangeModelSelection | null
+  actualModel: ChangeResultModel | null
+  disposition: ChangeTaskMetadata['disposition']
+  currentVersion: ChangeModelSelection | null
+  retryUnavailableReason: string | null
+  retryFeedback: string | null
+  inputUnavailableReason: string | null
 }>()
 
 const emit = defineEmits<{
   detect: []
+  retry: []
   refresh: []
 }>()
 
 const canQuery = computed(() => (
-  props.state.kind === 'calculating' || props.state.kind === 'confirming' || props.state.kind === 'query-paused'
+  props.state.kind === 'calculating' || props.state.kind === 'confirming'
+  || props.state.kind === 'query-paused' || props.state.kind === 'failed'
 ))
 const detectLabel = computed(() => {
-  if (props.state.kind === 'failed' && props.state.retryable) return '重试任务'
-  if (props.state.kind === 'ready' || props.state.kind === 'failed' || props.state.kind === 'deleted') return '重新检测'
+  if (props.state.kind === 'failed') return '使用当前版本新建检测'
+  if (props.state.kind === 'ready' || props.state.kind === 'deleted') return '重新检测'
   return '开始检测'
+})
+const retryNotice = computed(() => {
+  const { retryFeedback, retryUnavailableReason, inputUnavailableReason } = props
+  if (retryFeedback === null) return null
+  const sentence = retryFeedback.replace(/[。！]$/, '')
+  return [retryUnavailableReason, inputUnavailableReason].some(reason => reason?.replace(/[。！]$/, '') === sentence)
+    ? null
+    : retryFeedback
 })
 
 const progress = computed(() => {
@@ -34,7 +54,13 @@ const progress = computed(() => {
     return { phase: 'SUBMITTING', message: '正在提交变化分析任务，请暂时留在本页。' }
   }
   if ((state.kind === 'confirming' || state.kind === 'query-paused') && state.progress !== undefined) {
-    const { phase, periods, updatedAt } = state.progress
+    const { phase, periods, updatedAt, failureReason } = state.progress
+    if (failureReason !== undefined) {
+      return { phase, message: `上次查到检测失败。 ${failureReason}`, periods, updatedAt, notice: state.reason }
+    }
+    if (phase === 'SUCCEEDED') {
+      return { phase, message: '检测已完成，正在查询已保存结果。', periods, updatedAt, notice: state.reason }
+    }
     const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
     const message = `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
     return { phase, message, periods, updatedAt, notice: state.reason }
@@ -43,7 +69,7 @@ const progress = computed(() => {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
   }
   if (state.kind === 'failed') {
-    return { phase: 'FAILED', message: state.reason, periods: state.periods, retryable: state.retryable }
+    return { phase: 'FAILED', message: state.reason, periods: state.periods }
   }
   return null
 })
@@ -69,6 +95,16 @@ const progress = computed(() => {
           立即查询
         </el-button>
         <el-button
+          v-if="state.kind === 'failed'"
+          id="classification-retry"
+          plain
+          :disabled="!canRetry || querying"
+          @click="emit('retry')"
+        >
+          重试原任务
+        </el-button>
+        <el-button
+          id="classification-create"
           type="primary"
           :loading="state.kind === 'calculating'"
           :disabled="!canDetect"
@@ -78,6 +114,60 @@ const progress = computed(() => {
         </el-button>
       </div>
     </div>
+
+    <p
+      v-if="disposition === 'MERGED' || disposition === 'REUSED'"
+      class="model-status"
+      role="status"
+    >
+      {{ disposition === 'MERGED' ? '已关联正在处理的相同任务。' : '已使用符合条件的完整成果。' }}
+    </p>
+    <p
+      v-if="actualModel !== null"
+      class="model-status"
+    >
+      实际受理模型 {{ [actualModel.name, actualModel.version].filter(Boolean).join(' · ') || '未记录名称' }}
+      · {{ comparisonVersionLabels[actualModel.status] }}
+    </p>
+    <p
+      v-if="selectedVersion !== null && actualModel?.version_id != null && selectedVersion.version_id !== actualModel.version_id"
+      class="model-status"
+    >
+      选择时版本为 {{ selectedVersion.version }}，任务已按实际受理版本处理。
+    </p>
+    <p
+      v-else-if="selectedVersion !== null && actualModel === null && state.kind !== 'idle'"
+      class="model-status"
+    >
+      选择时版本为 {{ selectedVersion.version }}。
+    </p>
+    <div
+      v-if="state.kind === 'failed'"
+      class="model-status"
+    >
+      <p v-if="canRetry">
+        重试沿用原任务和原版本，只补未完成的部分。
+      </p>
+      <p v-else-if="inputUnavailableReason === null || retryUnavailableReason !== inputUnavailableReason">
+        {{ retryUnavailableReason ?? '暂时无法按原任务重试。' }}
+      </p>
+      <p v-if="currentVersion !== null && canDetect">
+        新建将沿用两期影像和顺序，统一使用 {{ currentVersion.version }}，并保留原失败记录。
+      </p>
+      <p v-else-if="currentVersion === null">
+        暂无可用的当前版本，请查询最新状态或选择可用模型。
+      </p>
+      <p v-if="inputUnavailableReason !== null">
+        {{ inputUnavailableReason }}
+      </p>
+    </div>
+    <p
+      v-if="retryNotice !== null"
+      class="model-status"
+      role="alert"
+    >
+      {{ retryNotice }}
+    </p>
 
     <ChangeAnalysisProgress
       v-if="progress !== null"
@@ -173,7 +263,13 @@ const progress = computed(() => {
 
 .matrix-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.model-status {
+  color: #435c79;
+  font-size: 14px;
 }
 
 .matrix-result {

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { shallowReactive, shallowRef, watch } from 'vue'
 import { confirmTaskRemoval, getTaskDetail, getTaskPage } from '@/api/task/center'
 import { useUsersStore } from '@/stores/users'
-import type { PersonalTask, TaskAttempt, TaskPageQuery } from '@/types/task/center'
+import type { PersonalTask, TaskAttempt, TaskPageQuery, TaskTarget } from '@/types/task/center'
 
 interface TaskSnapshot {
   task: PersonalTask
@@ -13,6 +13,8 @@ export interface TaskInspection {
   attempts: TaskAttempt[]
   updatedAt: string
   retryUnavailableReason: string | null
+  inputUnavailableReason?: string | null
+  target: TaskTarget | null
 }
 
 export const useTaskCenterStore = defineStore('task-center', () => {
@@ -67,7 +69,13 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     const { attempts, ...item } = await getTaskDetail(id, signal)
     if (session !== users.sessionVersion || signal?.aborted) return null
     remember(item, request)
-    return { attempts, updatedAt: item.updated_at, retryUnavailableReason: item.retry_unavailable_reason }
+    return {
+      attempts,
+      updatedAt: item.updated_at,
+      retryUnavailableReason: item.retry_unavailable_reason,
+      inputUnavailableReason: item.input_unavailable_reason,
+      target: item.target,
+    }
   }
 
   function markTaskUnavailable(id: number): void {

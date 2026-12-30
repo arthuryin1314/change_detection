@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { taskIdFromQuery } from '@/router/taskNavigation'
 import { calculateIdentificationResultAreas } from '@/api/identification/results'
+import { getImageDetails } from '@/api/image/catalog'
+import { readContentVersion } from '@/api/change/classificationContract'
 import {
   createChangeResult,
   exportClassificationChangeVector,
@@ -24,6 +26,7 @@ import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
 import ChangeMatrixPanel from './components/ChangeMatrixPanel.vue'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import { createChangeSession, type ChangePeriod } from './changeSession'
+import { getRequestError } from '@/utils/http/apiError'
 
 const usersStore = useUsersStore()
 const preferences = usePreferencesStore()
@@ -39,16 +42,24 @@ const sessionApi = {
 }
 const userId = computed(() => usersStore.userInfo?.id)
 const createSession = () => createChangeSession(sessionApi, {
-  // The task link itself restores explicit lookups without replacing this tab's ordinary pending submission.
-  userId: taskIdFromQuery(route.query.task) === null ? userId.value : undefined,
+  userId: userId.value,
+  taskId: taskIdFromQuery(route.query.task) ?? undefined,
 })
 const session = shallowRef(createSession())
 const sessionView = computed(() => session.value.view.value)
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
+const selectionRequests = shallowRef<Partial<Record<ChangePeriod, AbortController>>>({})
+const selectionErrors = shallowRef<Partial<Record<ChangePeriod, string>>>({})
+const selectionPending = computed(() => Object.values(selectionRequests.value).some(controller => controller !== undefined))
+const selectionError = computed(() => selectionErrors.value.before ?? selectionErrors.value.after)
+const missingContentVersion = computed(() => [sessionView.value.beforeImage, sessionView.value.afterImage]
+  .some(image => image !== null && readContentVersion(image.content_version) == null))
 let pageActive = true
 let needsSessionReset = false
 
 function resetSession(): void {
+  cancelSelections()
+  selectionErrors.value = {}
   session.value.destroy()
   session.value = createSession()
 }
@@ -63,6 +74,7 @@ watch(userId, () => {
 
 const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
   'classification_change', async (target, signal) => {
+    const originalSession = session.value
     const { before_image_id, after_image_id, model_id, id } = target
     if (before_image_id == null || after_image_id == null || model_id == null) {
       throw new Error('原任务的影像或模型资料不足，请在任务详情核对记录。')
@@ -71,12 +83,31 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
       getOriginalTaskImage(before_image_id, target.before_sha256, signal),
       getOriginalTaskImage(after_image_id, target.after_sha256, signal),
     ])
-    if (!signal.aborted) await session.value.resumeChange(id, { beforeImage, afterImage, modelId: model_id })
+    if (!signal.aborted && originalSession === session.value) {
+      const { selected_model_version_id: versionId, selected_model_version: version } = target
+      await originalSession.resumeChange(id, {
+        beforeImage: { ...beforeImage, content_version: target.before_image_content_version ?? beforeImage.content_version },
+        afterImage: { ...afterImage, content_version: target.after_image_content_version ?? afterImage.content_version },
+        modelId: model_id,
+        selectedVersion: versionId == null || version == null ? undefined : { version_id: versionId, version },
+      })
+    }
   },
 )
 watch(originalTaskId, id => {
   if (id !== null || route.name === 'Change') resetSession()
 }, { flush: 'sync' })
+
+watch(() => sessionView.value.taskId, taskId => {
+  if (taskId === null || originalTaskId.value === null || taskId === originalTaskId.value) return
+  void router.replace({ name: 'Change', query: { task: taskId } })
+})
+
+watch([() => route.hash, () => sessionView.value.change.kind], async ([hash, kind]) => {
+  if (kind !== 'failed' || (hash !== '#classification-retry' && hash !== '#classification-create')) return
+  await nextTick()
+  document.getElementById(hash.slice(1))?.focus()
+})
 
 const selectedModelId = computed<number | null>({
   get: () => sessionView.value.modelUnavailable ? null : sessionView.value.selectedModelId,
@@ -88,9 +119,41 @@ const selectedModelId = computed<number | null>({
 })
 const selectedModel = computed(() => sessionView.value.models.find(model => model.id === selectedModelId.value))
 
-function selectImage(period: ChangePeriod, image: ImageRecord): void {
-  void session.value.selectImage(period, image)
-  acceptSelection(image)
+function cancelSelections(): void {
+  for (const controller of Object.values(selectionRequests.value)) controller?.abort()
+  selectionRequests.value = {}
+}
+
+async function selectImage(period: ChangePeriod, image: ImageRecord): Promise<void> {
+  selectionRequests.value[period]?.abort()
+  selectionRequests.value = { ...selectionRequests.value, [period]: undefined }
+  const currentSession = session.value
+  selectionErrors.value = { ...selectionErrors.value, [period]: undefined }
+  if (readContentVersion(image.content_version) != null) {
+    await currentSession.selectImage(period, image)
+    acceptSelection(image)
+    return
+  }
+  const controller = new AbortController()
+  selectionRequests.value = { ...selectionRequests.value, [period]: controller }
+  try {
+    const details = await getImageDetails(image.id, undefined, { silentError: true, signal: controller.signal })
+    if (controller.signal.aborted || currentSession !== session.value) return
+    if (details.id !== image.id || readContentVersion(details.content_version) == null) {
+      selectionErrors.value = { ...selectionErrors.value, [period]: '暂时无法核对所选影像的内容版本，请重新选择。' }
+      return
+    }
+    await currentSession.selectImage(period, details)
+    acceptSelection(details)
+  } catch (cause) {
+    if (controller.signal.aborted || currentSession !== session.value) return
+    const reason = getRequestError(cause, '暂时无法核对所选影像，请重新选择')
+    selectionErrors.value = { ...selectionErrors.value, [period]: reason.message }
+  } finally {
+    if (selectionRequests.value[period] === controller) {
+      selectionRequests.value = { ...selectionRequests.value, [period]: undefined }
+    }
+  }
 }
 
 function refresh(): void {
@@ -106,7 +169,7 @@ function detectChange(): void {
 }
 
 function refreshChange(): void {
-  void session.value.refreshChange()
+  void session.value.refresh()
 }
 
 function openReport(): void {
@@ -124,6 +187,7 @@ onActivated(() => {
 })
 onDeactivated(() => {
   pageActive = false
+  cancelSelections()
   const { kind } = sessionView.value.change
   if (kind === 'calculating' || kind === 'confirming') {
     session.value.destroy()
@@ -132,6 +196,7 @@ onDeactivated(() => {
 })
 onBeforeUnmount(() => {
   pageActive = false
+  cancelSelections()
   session.value.destroy()
 })
 
@@ -236,7 +301,9 @@ const acceptSelection = useImageCatalogSelection(
       v-if="sessionView.verification === 'failed'"
       role="status"
     >
-      暂时无法核对文件状态。已显示的面积仍可查看，请稍后点“重新查询”。
+      {{ sessionView.change.kind === 'failed'
+        ? '暂时无法查询任务的最新状态。当前显示上次查到的失败原因，请稍后点“立即查询”。'
+        : '暂时无法核对文件状态。已显示的面积仍可查看，请稍后点“重新查询”。' }}
     </p>
 
     <p
@@ -253,13 +320,34 @@ const acceptSelection = useImageCatalogSelection(
     >
       当前无法选用原模型。提交新任务前，请选择可用模型。
     </p>
+    <p
+      v-if="selectionPending"
+      role="status"
+    >
+      正在核对所选影像的内容版本…
+    </p>
+    <p
+      v-else-if="selectionError !== undefined || missingContentVersion"
+      role="alert"
+    >
+      {{ selectionError ?? '原选择缺少可核对的影像内容版本。新建检测前请重新选择影像。' }}
+    </p>
 
     <ChangeMatrixPanel
       :state="sessionView.change"
       :unit="preferences.areaUnit"
-      :can-detect="sessionView.canDetectChange"
-      :querying="sessionView.queryingChange"
+      :can-detect="sessionView.canDetectChange && !selectionPending && selectionError === undefined"
+      :can-retry="sessionView.canRetryChange && !selectionPending && selectionError === undefined"
+      :querying="sessionView.queryingChange || sessionView.verification === 'checking'"
+      :selected-version="sessionView.selectedVersion"
+      :actual-model="sessionView.actualModel"
+      :disposition="sessionView.disposition"
+      :current-version="sessionView.currentVersion"
+      :retry-unavailable-reason="sessionView.retryUnavailableReason"
+      :retry-feedback="sessionView.retryFeedback"
+      :input-unavailable-reason="sessionView.inputUnavailableReason"
       @detect="detectChange"
+      @retry="session.retryChange()"
       @refresh="refreshChange"
     />
     <section

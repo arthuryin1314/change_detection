@@ -1,13 +1,17 @@
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from 'vue'
 import { getChangeResultFailure } from '@/api/change/classificationFailure'
+import { readContentVersion } from '@/api/change/classificationContract'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import type {
   ChangePeriodSnapshot,
+  ChangeModelSelection,
   ChangeResultDetail,
   ChangeResultErrorData,
   ChangeResultInputs,
+  ChangeResultModel,
   ChangeResultReference,
   ChangeResultSnapshot,
+  ChangeTaskMetadata,
   CreateChangeResultPayload,
   RetryChangeResultPayload,
 } from '@/types/change/classification'
@@ -18,8 +22,16 @@ import type {
   IdentificationClassDefinition,
   ResultSourceSnapshot,
 } from '@/types/identification/results'
-import { getPublicErrorMessage, getRequestError, isRecord } from '@/utils/http/apiError'
+import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
 import { describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from '@/utils/change/classificationProgress'
+
+import {
+  changeSessionStorage,
+  type ChangeInputs,
+  type ChangeProgress,
+  type ChangeSessionStorage,
+  type PendingSubmission,
+} from './changeSessionStorage'
 
 export type ChangePeriod = 'before' | 'after'
 
@@ -43,12 +55,6 @@ export type ChangePeriodState =
   | ({ kind: 'calculating' } & MatchedResult)
   | ({ kind: 'area-failed'; reason: string } & MatchedResult)
   | ({ kind: 'ready'; classAreaM2: number[] } & MatchedResult)
-
-type ChangeProgress = {
-  phase: string
-  updatedAt?: string
-  periods?: ChangePeriodFeedback
-}
 
 export type ChangeMatrixState =
   | { kind: 'idle' }
@@ -93,14 +99,9 @@ export interface ChangeSessionScheduler {
   clearTimeout(handle: unknown): void
 }
 
-export interface ChangeSessionStorage {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-  removeItem(key: string): void
-}
-
 export interface ChangeSessionOptions {
   userId?: number
+  taskId?: number
   scheduler?: ChangeSessionScheduler
   storage?: ChangeSessionStorage
 }
@@ -115,6 +116,15 @@ export interface ChangeReportReference {
 export interface ChangeSessionView {
   models: ProductionModel[]
   selectedModelId: number | null
+  selectedVersion: ChangeModelSelection | null
+  actualModel: ChangeResultModel | null
+  taskId: number | null
+  disposition: ChangeTaskMetadata['disposition']
+  currentVersion: ChangeModelSelection | null
+  retryUnavailableReason: string | null
+  retryFeedback: string | null
+  inputUnavailableReason: string | null
+  canRetryChange: boolean
   beforeImage: ImageRecord | null
   afterImage: ImageRecord | null
   isLoadingModels: boolean
@@ -139,6 +149,7 @@ export interface ChangeSession {
   refresh(): Promise<void>
   retryAreas(period: ChangePeriod): Promise<void>
   detectChange(): Promise<void>
+  retryChange(): Promise<void>
   refreshChange(): Promise<void>
   resumeChange(requestId: string, inputs: ChangeInputs): Promise<void>
   destroy(): void
@@ -152,33 +163,16 @@ type PeriodSlot = {
 
 type PeriodFacts = { source?: ResultSourceSnapshot | null; artifactCheck?: IdentificationArtifactCheck }
 
-type ChangeInputs = {
-  modelId: number
-  beforeImage: ImageRecord
-  afterImage: ImageRecord
-}
-
-type SendSubmission = () => Promise<ChangeResultDetail | ChangeResultReference>
-
 type ActiveJob = ChangeInputs & {
   requestId: string
+  taskId?: number
   revision: number
   queryFailures: number
   submitting: boolean
   readOnly?: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
   progress?: ChangeProgress
-  resubmission?: { send: SendSubmission; versionId: number }
-}
-
-type StoredJob = ChangeInputs & {
-  requestId: string
-  readOnly?: boolean
-  modelConfirmed?: true
-  pauseReason?: string
-  progress?: ChangeProgress
-  // 旧会话只保留文字，其中的时间是浏览器收到回复的时刻。
-  lastKnownProgress?: string
+  submission?: PendingSubmission
 }
 
 const POLL_INTERVAL_MS = 2000
@@ -199,10 +193,6 @@ const defaultScheduler: ChangeSessionScheduler = {
   clearTimeout(handle) {
     globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>)
   },
-}
-
-function browserStorage(): ChangeSessionStorage | undefined {
-  return typeof sessionStorage === 'undefined' ? undefined : sessionStorage
 }
 
 function createSlot(): PeriodSlot {
@@ -227,6 +217,8 @@ function sameInputs(left: ChangeInputs, right: ChangeInputs): boolean {
   return left.modelId === right.modelId
     && left.beforeImage.id === right.beforeImage.id
     && left.afterImage.id === right.afterImage.id
+    && left.beforeImage.content_version === right.beforeImage.content_version
+    && left.afterImage.content_version === right.afterImage.content_version
 }
 
 function responseMatchesInputs(
@@ -236,6 +228,14 @@ function responseMatchesInputs(
   return response.inputs.model_id === inputs.modelId
     && response.inputs.before_image_id === inputs.beforeImage.id
     && response.inputs.after_image_id === inputs.afterImage.id
+    && versionsMatch(response.inputs, inputs)
+}
+
+function versionsMatch(response: ChangeResultInputs, inputs: ChangeInputs): boolean {
+  return (response.before_image_content_version == null || inputs.beforeImage.content_version == null
+    || response.before_image_content_version === inputs.beforeImage.content_version)
+    && (response.after_image_content_version == null || inputs.afterImage.content_version == null
+      || response.after_image_content_version === inputs.afterImage.content_version)
 }
 
 function validChangeResult(
@@ -263,40 +263,18 @@ function validChangeResult(
     && result.common_valid_area_m2 > 0
 }
 
-function isStoredJob(value: unknown): value is StoredJob {
-  if (typeof value !== 'object' || value === null) return false
-  const job = value as Partial<StoredJob>
-  return typeof job.requestId === 'string'
-    && (job.readOnly === undefined || typeof job.readOnly === 'boolean')
-    && (job.modelConfirmed === undefined || job.modelConfirmed === true)
-    && (job.pauseReason === undefined || typeof job.pauseReason === 'string')
-    && (job.lastKnownProgress === undefined || typeof job.lastKnownProgress === 'string')
-    && (job.progress === undefined || isStoredProgress(job.progress))
-    && typeof job.modelId === 'number'
-    && typeof job.beforeImage === 'object'
-    && job.beforeImage !== null
-    && typeof job.beforeImage.id === 'number'
-    && typeof job.afterImage === 'object'
-    && job.afterImage !== null
-    && typeof job.afterImage.id === 'number'
-}
-
-function isStoredProgress(value: unknown): value is ChangeProgress {
-  if (!isRecord(value) || typeof value.phase !== 'string'
-    || (value.updatedAt !== undefined && typeof value.updatedAt !== 'string')) return false
-  const { periods } = value
-  return periods === undefined || (isRecord(periods) && [periods.before, periods.after].every(period => (
-    isRecord(period) && typeof period.status === 'string' && typeof period.failed === 'boolean'
-      && (period.source === undefined || typeof period.source === 'string')
-      && (period.reason === undefined || typeof period.reason === 'string')
-  )))
-}
-
 export function createChangeSession(
   api: ChangeSessionApi,
   options: ChangeSessionOptions = {},
 ): ChangeSession {
   const selectedModelId = shallowRef<number | null>(null)
+  const selectedVersion = shallowRef<ChangeModelSelection | null>(null)
+  const actualModel = shallowRef<ChangeResultModel | null>(null)
+  const disposition = shallowRef<ChangeTaskMetadata['disposition']>()
+  const currentModel = shallowRef<ChangeResultModel | null>()
+  const retryUnavailableReason = shallowRef<string | null>(null)
+  const retryFeedback = shallowRef<string | null>(null)
+  const inputUnavailableReason = shallowRef<string | null>(null)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
   const verification = shallowRef<ChangeSessionView['verification']>('idle')
   const activeQuery = shallowRef<{ job: ActiveJob } | null>(null)
@@ -306,10 +284,7 @@ export function createChangeSession(
     after: createSlot(),
   }
   const scheduler = options.scheduler || defaultScheduler
-  const storage = options.storage || browserStorage()
-  const storageKey = options.userId === undefined
-    ? undefined
-    : `change-analysis:${options.userId}`
+  const storage = changeSessionStorage(options.userId, options.taskId, options.storage)
   let destroyed = false
   let revision = 0
   let activeJob: ActiveJob | null = null
@@ -321,10 +296,40 @@ export function createChangeSession(
     return before !== null && after !== null && before.id === after.id
   })
   const selectedModel = computed(() => api.modelCatalog().models.find(model => model.id === selectedModelId.value))
+  const currentVersion = computed<ChangeModelSelection | null>(() => {
+    const serverModel = currentModel.value
+    if (change.value.kind === 'failed' && serverModel !== undefined) {
+      return serverModel?.status === 'CURRENT' && serverModel.version_id !== null && serverModel.version !== null
+        ? { version_id: serverModel.version_id, version: serverModel.version }
+        : null
+    }
+    const model = selectedModel.value
+    return model === undefined || api.modelCatalog().status !== 'ready'
+      ? null
+      : { version_id: model.version.id, version: model.version.version }
+  })
+  const canRetryChange = computed(() => {
+    const inputs = currentInputs()
+    const status = actualModel.value?.status
+    return change.value.kind === 'failed' && change.value.retryable
+      && activeJob !== null && inputs !== null && sameInputs(activeJob, inputs)
+      && retryUnavailableReason.value === null
+      && inputUnavailableReason.value === null
+      && (status === undefined || status === 'CURRENT' || status === 'RETAINED')
+  })
 
   const view = computed<ChangeSessionView>(() => ({
     models: api.modelCatalog().models,
     selectedModelId: selectedModelId.value,
+    selectedVersion: selectedVersion.value,
+    actualModel: actualModel.value,
+    taskId: activeJob?.taskId ?? null,
+    disposition: disposition.value,
+    currentVersion: currentVersion.value,
+    retryUnavailableReason: retryUnavailableReason.value,
+    retryFeedback: retryFeedback.value,
+    inputUnavailableReason: inputUnavailableReason.value,
+    canRetryChange: canRetryChange.value,
     beforeImage: slots.before.image.value,
     afterImage: slots.after.image.value,
     isLoadingModels: api.modelCatalog().status === 'loading',
@@ -335,7 +340,9 @@ export function createChangeSession(
     afterFacts: slots.after.facts.value,
     change: change.value,
     queryingChange: activeQuery.value !== null && activeQuery.value.job === activeJob,
-    canDetectChange: api.modelCatalog().status === 'ready' && selectedModel.value !== undefined
+    canDetectChange: currentVersion.value !== null && inputUnavailableReason.value === null
+      && readContentVersion(slots.before.image.value?.content_version) != null
+      && readContentVersion(slots.after.image.value?.content_version) != null
       && currentInputs() !== null && !sameImageSelected.value
       && change.value.kind !== 'calculating' && change.value.kind !== 'confirming'
       && change.value.kind !== 'query-paused',
@@ -349,7 +356,7 @@ export function createChangeSession(
     const beforeImage = slots.before.image.value
     const afterImage = slots.after.image.value
     if (modelId === null || beforeImage === null || afterImage === null) return null
-    return { modelId, beforeImage, afterImage }
+    return { modelId, beforeImage, afterImage, selectedVersion: selectedVersion.value ?? undefined }
   }
 
   function current(job: ActiveJob): boolean {
@@ -367,33 +374,40 @@ export function createChangeSession(
     pollHandle = undefined
   }
 
-  function removeStoredJob(): void {
-    if (storage !== undefined && storageKey !== undefined) {
-      storage.removeItem(storageKey)
-    }
-  }
-
   function persist(job: ActiveJob, pauseReason?: string): void {
-    if (storage === undefined || storageKey === undefined) return
-    const stored: StoredJob = {
+    if (options.taskId !== undefined && job.taskId !== undefined && job.taskId !== options.taskId) {
+      // The page can now open the other accepted task by its own route.
+      storage.remove()
+      return
+    }
+    storage.write({
       requestId: job.requestId,
+      taskId: job.taskId,
+      model: actualModel.value ?? undefined,
       readOnly: job.readOnly,
       modelConfirmed: selectedModelId.value === job.modelId ? true : undefined,
       modelId: job.modelId,
       beforeImage: job.beforeImage,
       afterImage: job.afterImage,
+      selectedVersion: job.selectedVersion,
       pauseReason,
       progress: job.progress,
-    }
-    storage.setItem(storageKey, JSON.stringify(stored))
+      submission: job.submission,
+    })
   }
 
   function clearForSelectionChange(): void {
+    actualModel.value = null
+    disposition.value = undefined
+    currentModel.value = undefined
+    retryUnavailableReason.value = null
+    retryFeedback.value = null
+    inputUnavailableReason.value = null
     verification.value = 'idle'
     revision += 1
     activeJob = null
     cancelPoll()
-    removeStoredJob()
+    storage.remove()
     slots.before.state.value = { kind: 'empty' }
     slots.after.state.value = { kind: 'empty' }
     slots.before.facts.value = {}
@@ -410,7 +424,7 @@ export function createChangeSession(
   function confirmJobInputs(job: ActiveJob, requestId: string | undefined, inputs?: ChangeResultInputs): boolean {
     if (requestId !== job.requestId || (inputs !== undefined && (
       inputs.before_image_id !== job.beforeImage.id || inputs.after_image_id !== job.afterImage.id
-      || (inputs.model_id !== null && inputs.model_id !== job.modelId)
+      || (inputs.model_id !== null && inputs.model_id !== job.modelId) || !versionsMatch(inputs, job)
     ))) {
       pauseQuery(job, MISMATCHED_RESPONSE)
       return false
@@ -425,6 +439,42 @@ export function createChangeSession(
       return false
     }
     if (inputs !== undefined) selectedModelId.value = job.modelId
+    if (inputs?.selected_model_version_id != null) {
+      const label = inputs.selected_model_version ?? (job.selectedVersion?.version_id === inputs.selected_model_version_id
+        ? job.selectedVersion.version
+        : `编号 ${inputs.selected_model_version_id}`)
+      job.selectedVersion = { version_id: inputs.selected_model_version_id, version: label }
+      selectedVersion.value = job.selectedVersion
+    }
+    return true
+  }
+
+  function acceptTaskMetadata(job: ActiveJob, metadata: ChangeTaskMetadata | undefined): boolean {
+    const shared = metadata?.disposition === 'MERGED' || metadata?.disposition === 'REUSED'
+    if (metadata?.task_id != null && job.taskId !== undefined && job.taskId !== metadata.task_id
+      && (!shared || metadata.canonical_request_id == null)) {
+      pauseQuery(job, MISMATCHED_RESPONSE)
+      return false
+    }
+    if (metadata?.model?.id != null && metadata.model.id !== job.modelId) {
+      pauseQuery(job, MISMATCHED_RESPONSE)
+      return false
+    }
+    job.taskId = metadata?.task_id ?? job.taskId
+    disposition.value = metadata?.disposition
+    if (metadata?.model !== undefined) actualModel.value = metadata.model
+    currentModel.value = metadata?.current_model
+    retryUnavailableReason.value = metadata?.retry_unavailable_reason ?? null
+    inputUnavailableReason.value = metadata?.input_unavailable_reason ?? null
+    return true
+  }
+
+  async function followLatest(job: ActiveJob, metadata: ChangeTaskMetadata | undefined): Promise<boolean> {
+    const latest = metadata?.latest_request_id
+    if (latest == null || latest === job.requestId || job.taskId === undefined) return false
+    const next = beginJob(job, latest, true, undefined, job.taskId)
+    change.value = { kind: 'confirming', requestId: latest, reason: '正在查询这项任务的最新尝试。' }
+    await poll(next)
     return true
   }
 
@@ -432,7 +482,7 @@ export function createChangeSession(
     const deleted = errorCode === 'CHANGE_RESULT_DELETED'
     cancelPoll()
     activeJob = null
-    removeStoredJob()
+    storage.remove()
     slots.before.state.value = { kind: 'empty' }
     slots.after.state.value = { kind: 'empty' }
     slots.before.facts.value = {}
@@ -529,13 +579,14 @@ export function createChangeSession(
       retryable: boolean
       periods: ChangeResultErrorData['periods']
       progress?: ChangeResultReference['periods']
+      completedAt?: string | null
     },
   ): void {
     if (!current(job)) return
     job.submitting = false
+    job.submission = undefined
     const failureReason = failure.reasonCode === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.reason
     cancelPoll()
-    removeStoredJob()
     // GET 失败直接返回分期快照，POST 重放还会单独返回常规进度。
     function snapshot(period: ChangePeriod): ChangePeriodSnapshot {
       const state = slots[period].state.value
@@ -564,6 +615,8 @@ export function createChangeSession(
       retryable: failure.retryable,
       periods,
     }
+    job.progress = { phase: 'FAILED', periods, failureReason, updatedAt: failure.completedAt ?? job.progress?.updatedAt }
+    persist(job)
   }
 
   async function calculateAreas(
@@ -661,8 +714,9 @@ export function createChangeSession(
       pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
-    if (!confirmJobInputs(job, response.request_id, response.inputs)) return
-    job.resubmission = undefined
+    if (!confirmJobInputs(job, response.request_id, response.inputs) || !acceptTaskMetadata(job, response)) return
+    if (await followLatest(job, response) || !current(job)) return
+    job.submission = undefined
     if (response.status === 'PROCESSING') {
       const previousUpdate = job.progress?.updatedAt
       if (previousUpdate !== undefined && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate)) {
@@ -703,6 +757,7 @@ export function createChangeSession(
         retryable: response.error_data?.retryable === true,
         periods: response.error_data?.periods,
         progress: response.periods,
+        completedAt: response.completed_at,
       })
       return
     }
@@ -713,9 +768,12 @@ export function createChangeSession(
 
     job.submitting = false
     cancelPoll()
-    removeStoredJob()
     const result = response as ChangeResultDetail
-    change.value = { kind: 'ready', requestId: job.requestId, result, periods: acceptPeriodFeedback(job, result.periods) }
+    const periods = acceptPeriodFeedback(job, result.periods)
+    change.value = { kind: 'ready', requestId: job.requestId, result, periods }
+    job.progress = { phase: 'SUCCEEDED', updatedAt: result.completed_at, periods }
+    job.readOnly = true
+    persist(job)
     lastSuccessfulReport.value = {
       changeResultId: result.result_id,
       beforeImageName: result.before.source == null ? job.beforeImage.image_name : result.before.source.image.name ?? '未记录名称',
@@ -767,7 +825,8 @@ export function createChangeSession(
         return
       }
       if (failure.taskFailed) {
-        if (confirmJobInputs(job, failure.requestId, failure.inputs)) failJob(job, failure)
+        if (confirmJobInputs(job, failure.requestId, failure.inputs)
+          && acceptTaskMetadata(job, failure.metadata) && !await followLatest(job, failure.metadata)) failJob(job, failure)
         return
       }
       if (job.submitting) return
@@ -811,18 +870,22 @@ export function createChangeSession(
 
   async function selectModel(modelId: number | null): Promise<void> {
     if (modelId === selectedModelId.value) return
-    if (modelId !== null && !api.modelCatalog().models.some(model => model.id === modelId)) {
+    const model = api.modelCatalog().models.find(item => item.id === modelId)
+    if (modelId !== null && model === undefined) {
       throw new Error('列表里已找不到这个模型，请重新选择。')
     }
     clearForSelectionChange()
     selectedModelId.value = modelId
+    selectedVersion.value = model === undefined ? null : { version_id: model.version.id, version: model.version.version }
   }
 
   async function selectImage(
     period: ChangePeriod,
     image: ImageRecord | null,
   ): Promise<void> {
-    if (image?.id === slots[period].image.value?.id) return
+    const chosen = slots[period].image.value
+    if (image?.id === chosen?.id && image?.content_version === chosen?.content_version
+      && inputUnavailableReason.value === null) return
     clearForSelectionChange()
     slots[period].image.value = image
   }
@@ -842,7 +905,7 @@ export function createChangeSession(
       if (!current(job)) return
       const matches = response.request_id === job.requestId && responseMatchesInputs(response, job)
       const sameTerminalResult = previous.kind === 'failed'
-        ? response.status === 'FAILED'
+        ? response.status === 'FAILED' || job.taskId !== undefined
         : response.status === 'SUCCEEDED' && 'before' in response && validChangeResult(response, job)
           && response.result_id === previous.result.result_id
           && response.before.result_id === previous.result.before.result_id
@@ -863,7 +926,8 @@ export function createChangeSession(
         rejectSubmission(job, failure.reason, failure.errorCode)
       } else if (previous.kind === 'failed' && failure.taskFailed && failure.requestId === job.requestId) {
         verification.value = 'idle'
-        failJob(job, failure)
+        if (confirmJobInputs(job, failure.requestId, failure.inputs)
+          && acceptTaskMetadata(job, failure.metadata) && !await followLatest(job, failure.metadata)) failJob(job, failure)
       } else {
         verification.value = 'failed'
       }
@@ -887,14 +951,30 @@ export function createChangeSession(
     await calculateAreas(period, job, matched)
   }
 
-  function beginJob(inputs: ChangeInputs, requestId: string = globalThis.crypto.randomUUID(), readOnly?: boolean): ActiveJob {
+  function beginJob(
+    inputs: ChangeInputs,
+    requestId: string = globalThis.crypto.randomUUID(),
+    readOnly?: boolean,
+    submission?: PendingSubmission,
+    taskId?: number,
+  ): ActiveJob {
+    actualModel.value = null
+    disposition.value = undefined
+    currentModel.value = undefined
+    retryUnavailableReason.value = null
+    inputUnavailableReason.value = null
     verification.value = 'idle'
     revision += 1
     cancelPoll()
     const job: ActiveJob = {
-      ...inputs,
+      modelId: inputs.modelId,
+      beforeImage: inputs.beforeImage,
+      afterImage: inputs.afterImage,
+      selectedVersion: inputs.selectedVersion,
       requestId,
+      taskId,
       readOnly,
+      submission,
       revision,
       queryFailures: 0,
       submitting: false,
@@ -920,16 +1000,22 @@ export function createChangeSession(
 
   async function resumeChange(requestId: string, inputs: ChangeInputs): Promise<void> {
     if (destroyed) return
+    // The task link can still refer to the original attempt while a newer operation awaits a receipt.
+    if (options.taskId !== undefined && activeJob !== null) {
+      await refresh()
+      return
+    }
     if (activeJob?.requestId === requestId && sameInputs(activeJob, inputs)) {
       activeJob.readOnly = true
       await refreshChange()
       return
     }
     selectedModelId.value = inputs.modelId
+    selectedVersion.value = inputs.selectedVersion ?? null
     slots.before.image.value = inputs.beforeImage
     slots.after.image.value = inputs.afterImage
     lastSuccessfulReport.value = null
-    const job = beginJob(inputs, requestId, true)
+    const job = beginJob(inputs, requestId, true, undefined, options.taskId)
     change.value = { kind: 'confirming', requestId, reason: '正在核对原任务状态。' }
     await poll(job)
   }
@@ -937,46 +1023,71 @@ export function createChangeSession(
   async function detectChange(): Promise<void> {
     if (destroyed || !view.value.canDetectChange) return
     const inputs = currentInputs()
-    const model = selectedModel.value
-    if (inputs === null || model === undefined) return
-    const failed = change.value.kind === 'failed' && change.value.retryable
-      && activeJob !== null && sameInputs(activeJob, inputs)
-      ? activeJob
-      : null
-    const job = beginJob(inputs)
-    const payload: CreateChangeResultPayload = {
-      request_id: job.requestId,
-      before_image_id: inputs.beforeImage.id,
-      after_image_id: inputs.afterImage.id,
-      model_id: inputs.modelId,
-    }
-    const send = failed === null
-      ? () => api.createChangeResult(payload)
-      : () => api.retryChangeResult(failed.requestId, { request_id: payload.request_id })
-    job.resubmission = { send, versionId: model.version.id }
-    await submit(job, send)
+    const current = currentVersion.value
+    if (inputs === null || current === null) return
+    const version = change.value.kind === 'failed' || inputs.selectedVersion === undefined
+      ? current
+      : inputs.selectedVersion
+    retryFeedback.value = null
+    selectedVersion.value = version
+    const job = beginJob({ ...inputs, selectedVersion: version }, undefined, false, {})
+    await submit(job)
+  }
+
+  async function retryChange(): Promise<void> {
+    const failed = activeJob
+    if (failed === null || !current(failed) || !canRetryChange.value) return
+    retryFeedback.value = null
+    const job = beginJob(failed, undefined, false, { retryOf: failed.requestId }, failed.taskId)
+    await submit(job)
   }
 
   async function handleSubmissionRejection(job: ActiveJob, failure: ReturnType<typeof getChangeResultFailure>): Promise<void> {
-    const resubmission = job.resubmission
-    if (resubmission !== undefined && failure.canResubmit && failure.errorCode !== 'CHANGE_RESULT_DELETED') {
+    const submission = job.submission
+    if (submission !== undefined && submission.resubmitted !== true && failure.canResubmit) {
       const inputs = currentInputs()
-      if (inputs !== null && sameInputs(job, inputs) && api.modelCatalog().status === 'ready'
-        && selectedModel.value?.version.id === resubmission.versionId) {
-        job.resubmission = undefined
+      const sameVersion = submission.retryOf !== undefined || (job.selectedVersion !== undefined
+        && readContentVersion(job.beforeImage.content_version) != null
+        && readContentVersion(job.afterImage.content_version) != null
+        && api.modelCatalog().status === 'ready' && selectedModel.value?.version.id === job.selectedVersion.version_id)
+      if (inputs !== null && sameInputs(job, inputs) && sameVersion) {
+        submission.resubmitted = true
         change.value = { kind: 'calculating', requestId: job.requestId }
-        await submit(job, resubmission.send)
+        persist(job)
+        await submit(job)
         return
       }
     }
     const reason = failure.canResubmit ? '本次检测未受理。确认影像和模型后可重新检测' : failure.reason
+    if (submission?.retryOf !== undefined && failure.errorCode !== 'CHANGE_RESULT_DELETED') {
+      retryFeedback.value = reason
+      const previous = beginJob(job, submission.retryOf, true, undefined, job.taskId)
+      change.value = {
+        kind: 'confirming', requestId: previous.requestId, reason: '正在查询原失败任务。',
+      }
+      await poll(previous)
+      return
+    }
     rejectSubmission(job, reason, failure.errorCode)
   }
 
-  async function submit(job: ActiveJob, send: SendSubmission): Promise<void> {
+  async function submit(job: ActiveJob): Promise<void> {
     job.submitting = true
     try {
-      const response = await send()
+      const requestId = job.requestId
+      const original = job.submission?.retryOf
+      const response = original === undefined
+        ? await api.createChangeResult({
+          request_id: requestId,
+          before_image_id: job.beforeImage.id,
+          after_image_id: job.afterImage.id,
+          model_id: job.modelId,
+          ...(job.beforeImage.content_version == null ? {} : { before_image_content_version: job.beforeImage.content_version }),
+          ...(job.afterImage.content_version == null ? {} : { after_image_content_version: job.afterImage.content_version }),
+          selected_model_version_id: job.selectedVersion?.version_id,
+          selected_model_version: job.selectedVersion?.version,
+        })
+        : await api.retryChangeResult(original, { request_id: requestId })
       if (!current(job) || !job.submitting) return
       await acceptResponse(response, job)
       job.submitting = false
@@ -1006,7 +1117,8 @@ export function createChangeSession(
         return
       }
       if (failure.taskFailed) {
-        if (confirmJobInputs(job, failure.requestId, failure.inputs)) failJob(job, failure)
+        if (confirmJobInputs(job, failure.requestId, failure.inputs)
+          && acceptTaskMetadata(job, failure.metadata) && !await followLatest(job, failure.metadata)) failJob(job, failure)
         return
       }
       await handleSubmissionRejection(job, failure)
@@ -1037,22 +1149,12 @@ export function createChangeSession(
   }
 
   function restore(): void {
-    if (storage === undefined || storageKey === undefined) return
-    const raw = storage.getItem(storageKey)
-    if (raw === null) return
-    let value: unknown
-    try {
-      value = JSON.parse(raw)
-    } catch {
-      removeStoredJob()
-      return
-    }
-    if (!isStoredJob(value)) {
-      removeStoredJob()
-      return
-    }
+    const value = storage.read()
+    if (value === null) return
     // Older storage kept a number without identifying which model catalog it came from.
     selectedModelId.value = value.modelConfirmed === true ? value.modelId : null
+    selectedVersion.value = value.selectedVersion ?? null
+    actualModel.value = value.model ?? null
     slots.before.image.value = value.beforeImage
     slots.after.image.value = value.afterImage
     slots.before.state.value = {
@@ -1067,10 +1169,13 @@ export function createChangeSession(
     }
     const job: ActiveJob = {
       requestId: value.requestId,
+      taskId: value.taskId,
       readOnly: value.readOnly,
       modelId: value.modelId,
       beforeImage: value.beforeImage,
       afterImage: value.afterImage,
+      selectedVersion: value.selectedVersion,
+      submission: value.submission,
       progress: value.progress ?? (value.lastKnownProgress === undefined ? undefined : { phase: 'PROCESSING' }),
       revision,
       queryFailures: 0,
@@ -1105,6 +1210,7 @@ export function createChangeSession(
     refresh,
     retryAreas,
     detectChange,
+    retryChange,
     refreshChange,
     resumeChange,
     destroy,

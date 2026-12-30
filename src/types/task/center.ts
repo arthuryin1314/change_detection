@@ -1,4 +1,4 @@
-import type { ChangePeriodSnapshot } from '@/types/change/classification'
+import type { ChangePeriodSnapshot, ChangeResultModel } from '@/types/change/classification'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 
 export const taskKinds = ['identification', 'binary_change', 'classification_change'] as const
@@ -25,8 +25,14 @@ export interface TaskTarget {
   model_id?: number | null
   model_name?: string | null
   model_version?: string | null
+  selected_model_version_id?: number | null
+  selected_model_version?: string | null
+  model?: ChangeResultModel | null
+  current_model?: ChangeResultModel | null
   before_sha256?: string | null
   after_sha256?: string | null
+  before_image_content_version?: string | null
+  after_image_content_version?: string | null
 }
 
 export interface TaskPeriod extends ChangePeriodSnapshot {
@@ -48,6 +54,7 @@ export interface PersonalTask {
   target: TaskTarget | null
   failure_reason: string | null
   retry_unavailable_reason: string | null
+  input_unavailable_reason?: string | null
   legacy_unverified: boolean
 }
 

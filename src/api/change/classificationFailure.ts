@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios'
 import type { ChangePeriodSnapshot } from '@/types/change/classification'
 import type { IdentificationArtifactCheck, ResultSourceSnapshot } from '@/types/identification/results'
 import { getRequestError, isRecord, readApiErrorEnvelope } from '@/utils/http/apiError'
+import { readChangeInputs, readChangeTaskMetadata } from './classificationContract'
 
 const TEMPORARY_REJECTION = 'CHANGE_SUBMISSION_TEMPORARILY_REJECTED'
 
@@ -90,14 +91,14 @@ export function getChangeResultFailure(error: unknown, fallback: string) {
   const envelope = readApiErrorEnvelope(response?.data)
   const submission = envelope?.data === undefined ? undefined : readSubmission(envelope.data, response?.status, envelope.code)
   const periods = envelope?.data?.periods
-  const taskFailed = data?.status === 'FAILED' && submission !== 'unconfirmed'
-  const rawInputs = envelope?.data?.inputs
-  const { before_image_id, after_image_id, model_id } = isRecord(rawInputs) ? rawInputs : {}
-  const inputs = typeof before_image_id === 'number' && typeof after_image_id === 'number'
-    && (typeof model_id === 'number' || model_id === null) ? { before_image_id, after_image_id, model_id } : undefined
+  const inputs = readChangeInputs(envelope?.data?.inputs)
+  const metadata = envelope?.data === undefined ? undefined : readChangeTaskMetadata(envelope.data)
+  const invalidReceipt = envelope?.data !== undefined
+    && (metadata === undefined || (envelope.data.inputs !== undefined && inputs === undefined))
+  const taskFailed = !invalidReceipt && data?.status === 'FAILED' && submission !== 'unconfirmed'
   const transient = ['network', 'timeout', 'server', 'gateway', 'invalid-response'].includes(kind)
   const rejected = ['CHANGE_DETECTION_DISABLED', 'INFERENCE_UNAVAILABLE', 'RESOURCE_BUSY'].includes(errorCode ?? '')
-  const notAccepted = kind === 'business' && (submission === 'resubmit' || submission === 'rejected')
+  const notAccepted = !invalidReceipt && kind === 'business' && (submission === 'resubmit' || submission === 'rejected')
   return {
     reason: failure.message,
     reasonCode: data?.reason_code,
@@ -109,9 +110,11 @@ export function getChangeResultFailure(error: unknown, fallback: string) {
     status: failure.status ?? null,
     taskFailed,
     inputs,
+    metadata,
     requestId: data?.request_id,
-    queryRetryable: transient || submission === 'unconfirmed',
-    submissionUnconfirmed: !taskFailed && !rejected && !notAccepted && (transient || kind === 'unknown' || submission === 'unconfirmed'),
+    queryRetryable: transient || invalidReceipt || submission === 'unconfirmed',
+    submissionUnconfirmed: !taskFailed && !rejected && !notAccepted
+      && (transient || invalidReceipt || kind === 'unknown' || submission === 'unconfirmed'),
     notAccepted,
     canResubmit: notAccepted && submission === 'resubmit',
   }

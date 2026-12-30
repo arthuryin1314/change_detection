@@ -1,6 +1,7 @@
 import type { AreaUnit } from '@/types/common'
-import type { AxiosRequestConfig } from 'axios'
+import { AxiosError, type AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
+import { isRecord } from '@/utils/http/apiError'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
 import { exportResultVector } from '@/api/result/vectorExport'
 import type { VectorExportFormat } from '@/types/result/vectorExport'
@@ -17,6 +18,21 @@ import type {
   RetryChangeResultPayload,
   ChangeResultArtifacts,
 } from '@/types/change/classification'
+import { readChangeInputs, readChangeModel, readChangeTaskMetadata } from './classificationContract'
+
+function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReference) {
+  if (!isRecord(result) || typeof result.request_id !== 'string'
+    || (result.status !== 'PROCESSING' && result.status !== 'SUCCEEDED' && result.status !== 'FAILED')
+    || !isRecord(result.periods) || !isRecord(result.periods.before) || !isRecord(result.periods.after)) {
+    throw new AxiosError('暂时无法读取检测任务回执。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  const inputs = readChangeInputs(result.inputs)
+  const metadata = readChangeTaskMetadata(result)
+  if (inputs === undefined || metadata === undefined) {
+    throw new AxiosError('暂时无法核对检测任务的输入或版本。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return { ...result, inputs, ...metadata }
+}
 
 export function listChangeHistory(
   page: number,
@@ -26,13 +42,18 @@ export function listChangeHistory(
   return request.get<ChangeHistoryPage>('/change-results/history/unified', {
     params: { page, page_size: pageSize, mode },
     silentError: true,
-  })
+  }).then(result => ({
+    ...result,
+    items: result.items.map(item => item.mode === 'classification' && item.model !== undefined
+      ? { ...item, model: readChangeModel(item.model) }
+      : item),
+  }))
 }
 
 export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail> {
   return request.get<ChangeHistoryDetail>(`/change-results/history/${resultId}`, {
     silentError: true,
-  })
+  }).then(result => result.model === undefined ? result : { ...result, model: readChangeModel(result.model) })
 }
 
 export function previewChangeHistoryDeletion(
@@ -63,7 +84,7 @@ export function createChangeResult(
   return request.post<ChangeResultDetail | ChangeResultReference>('/change-results', data, {
     timeout: 15000,
     silentError: true,
-  })
+  }).then(readSubmissionReceipt)
 }
 
 export function retryChangeResult(
@@ -77,7 +98,7 @@ export function retryChangeResult(
       timeout: 15000,
       silentError: true,
     },
-  )
+  ).then(readSubmissionReceipt)
 }
 
 export function getChangeResult(
@@ -85,7 +106,7 @@ export function getChangeResult(
 ): Promise<ChangeResultDetail | ChangeResultReference> {
   return request.get<ChangeResultDetail | ChangeResultReference>(`/change-results/${requestId}`, {
     silentError: true,
-  })
+  }).then(readSubmissionReceipt)
 }
 
 export function getChangeReport(

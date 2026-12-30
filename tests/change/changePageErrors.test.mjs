@@ -36,6 +36,8 @@ axios.defaults.adapter = async config => {
       } else if (method === 'get' && /^\/change-results\/[0-9a-f-]+$/.test(url)) {
         data = await runtime.query(url)
         if (data.status === 'PROCESSING') status = 202
+      } else if (method === 'get' && /^\/images\/\d+$/.test(url)) {
+        data = await runtime.image(Number(url.split('/').at(-1)))
       } else {
         throw new Error(`Unexpected ${method}: ${url}`)
       }
@@ -128,8 +130,8 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
   if (selectInputs) {
     selects[0]['onUpdate:modelValue'](10)
     await flush()
-    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
-    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    runtime.selectors[0]({ id: 1, content_version: 'a'.repeat(32), image_name: '变化前', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 2, content_version: 'b'.repeat(32), image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
   }
   const detectButton = () => {
@@ -144,6 +146,12 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
     },
     async detect() {
       const button = detectButton()
+      assert.equal(button.disabled, false)
+      button.onClick()
+      await flush()
+    },
+    async retryChange() {
+      const button = nodes(root).find(node => node.id === 'classification-retry')
       assert.equal(button.disabled, false)
       button.onClick()
       await flush()
@@ -179,17 +187,59 @@ test('分类对比显示模型生产版本，同日的不同影像可按模型 I
     const options = nodes(modelSelect).filter(node => node.tag === 'el-option')
     assert.deepEqual(options.map(node => [node.label, node.value]), [['地物模型 · v1', 10]])
 
-    runtime.selectors[1]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 1, content_version: 'a'.repeat(32), image_name: '变化前', capture_date: '2026-09-10' })
     await flush()
     assert.equal(context.detectButton().disabled, true)
     assert.ok(nodes(context.root).some(node => typeof node.text === 'string'
       && node.text.trim() === '两期影像不能选择同一条记录，请重新选择。'))
     assert.deepEqual(submitted, [])
 
-    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 2, content_version: 'b'.repeat(32), image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
     await context.detect()
     assert.deepEqual(submitted.map(payload => [payload.before_image_id, payload.after_image_id, payload.model_id]), [[1, 2, 10]])
+  } finally { context.app.unmount() }
+})
+
+test('实际模型版本回执异常时只查询原编号，查询成功后显示实际版本', async () => {
+  let submitted
+  const model = { id: 10, name: '地物模型', version_id: 2, version: 'v2', status: 'CURRENT' }
+  const context = await mount(async payload => {
+    submitted = payload
+    return { ...completedChange(payload, 5000), model: { ...model, version_id: '2' } }
+  }, {
+    query: async () => ({
+      ...completedChange(submitted, 5000),
+      model,
+    }),
+  })
+  try {
+    await context.detect()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['POST', '/change-results'], ['GET', `/change-results/${submitted.request_id}`],
+    ])
+    const text = nodes(context.root).map(node => node.text || '').join(' ')
+    assert.match(text, /实际受理模型 地物模型 · v2/)
+    assert.match(text, /选择时版本为 v1/)
+  } finally { context.app.unmount() }
+})
+
+test('目录未带内容版本时等单图核对，过期核对不覆盖重新选择的同编号影像', async () => {
+  const pending = Promise.withResolvers()
+  runtime.image = () => pending.promise
+  const context = await mount(async payload => completedChange(payload, 5000))
+  try {
+    runtime.selectors[1]({ id: 2, image_name: '旧目录记录', content_version: null })
+    await flush()
+    assert.equal(context.detectButton().disabled, true)
+    runtime.selectors[1]({ id: 2, image_name: '刚重新选择的记录', content_version: 'b'.repeat(32) })
+    pending.resolve({ id: 2, image_name: '旧目录记录', content_version: 'a'.repeat(32) })
+    await flush()
+    await context.detect()
+    assert.equal(runtime.requests.at(-1).payload.after_image_content_version, 'b'.repeat(32))
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', '/images/2'], ['POST', '/change-results'],
+    ])
   } finally { context.app.unmount() }
 })
 
@@ -226,8 +276,8 @@ test('对比按员工的前后选择显示各期影像编号和提交时的资�
     return result
   })
   try {
-    runtime.selectors[0]({ id: 2, image_name: '乙登记', capture_date: '2026-09-10' })
-    runtime.selectors[1]({ id: 1, image_name: '甲登记', capture_date: '2025-01-02' })
+    runtime.selectors[0]({ id: 2, content_version: 'b'.repeat(32), image_name: '乙登记', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 1, content_version: 'a'.repeat(32), image_name: '甲登记', capture_date: '2025-01-02' })
     await flush()
     const [before, after] = nodes(context.root).filter(node => node.class === 'period-panel')
     const text = node => nodes(node).map(child => child.text || '').join(' ')
@@ -686,7 +736,7 @@ test('稀疏失败响应保留本请求确认的两期来源，重试时按新�
     assert.match(failed, /变化后\s+本次需要生成分类结果\s+分类失败\s+推理未产生完整分类掩膜/)
     assert.doesNotMatch(failed, /正在排队，轮到后会自动开始|正在分类/)
 
-    await context.detect()
+    await context.retryChange()
     assert.doesNotMatch(matrixProgress(context.root), /使用已有的分类结果|本次需要生成分类结果|推理未产生/)
     assert.notEqual(runtime.requests.at(-1).payload.request_id, submitted.request_id)
   } finally { context.app.unmount() }
@@ -835,7 +885,10 @@ test('分类矩阵全为对角项时提示零变化并展示成功结果，等�
       assert.ok(rendered.some(node => node.tag === 'table'))
       assert.ok(rendered.some(node => node.class === 'report-card'))
       assert.deepEqual(runtime.messages, [])
-    } finally { context.app.unmount() }
+    } finally {
+      context.app.unmount()
+      sessionStorage.removeItem('change-analysis:7')
+    }
   }
 })
 
@@ -1038,7 +1091,7 @@ test('提交超时立即按原编号确认，持续 404 达到自动查询上限
     assert.equal(context.detectButton().disabled, true)
     assert.deepEqual(runtime.messages, [])
 
-    runtime.selectors[1]({ id: 2, image_name: '变化后', capture_date: '2026-09-10' })
+    runtime.selectors[1]({ id: 2, content_version: 'b'.repeat(32), image_name: '变化后', capture_date: '2026-09-10' })
     await flush()
     assert.match(text(status()), /暂未查到任务.*立即查询/)
     const modelSelect = nodes(context.root).find(node => node.tag === 'el-select' && node.placeholder === '请选择模型')
@@ -1074,7 +1127,7 @@ test('提交核对期间保留原编号，换图才允许开启另一项检测',
     assert.equal(context.detectButton().disabled, true)
     runtime.create = async payload => completedChange(payload, 5000)
     assert.equal(runtime.requests.length, 2)
-    runtime.selectors[1]({ id: 3, image_name: '新影像', capture_date: '2026-09-11' })
+    runtime.selectors[1]({ id: 3, content_version: 'c'.repeat(32), image_name: '新影像', capture_date: '2026-09-11' })
     await flush()
     t.mock.timers.tick(60_000)
     await flush()
@@ -1082,7 +1135,10 @@ test('提交核对期间保留原编号，换图才允许开启另一项检测',
     const { request_id: secondId, ...secondInputs } = runtime.requests[2].payload
     assert.notEqual(secondId, first.request_id)
     assert.equal(runtime.requests.length, 3)
-    assert.deepEqual(secondInputs, { before_image_id: 1, after_image_id: 3, model_id: 10 })
+    assert.deepEqual(secondInputs, { before_image_id: 1, after_image_id: 3, model_id: 10,
+      before_image_content_version: 'a'.repeat(32), after_image_content_version: 'c'.repeat(32),
+      selected_model_version_id: 1, selected_model_version: 'v1',
+    })
     assert.equal(runtime.requests[2].url, '/change-results')
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
   } finally { context.app.unmount() }
@@ -1123,7 +1179,10 @@ test('旧编号已删除时停止查询，员工重新检测才用新编号提�
     await context.detect()
     const { request_id: newId, ...inputs } = runtime.requests[2].payload
     assert.notEqual(newId, first.request_id)
-    assert.deepEqual(inputs, { before_image_id: 1, after_image_id: 2, model_id: 10 })
+    assert.deepEqual(inputs, { before_image_id: 1, after_image_id: 2, model_id: 10,
+      before_image_content_version: 'a'.repeat(32), after_image_content_version: 'b'.repeat(32),
+      selected_model_version_id: 1, selected_model_version: 'v1',
+    })
     assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST', 'GET', 'POST'])
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
   } finally { context.app.unmount() }
@@ -1134,7 +1193,7 @@ test('换图后忽略旧请求的迟到失败，不弹出过期提示', async ()
   const context = await mount(() => pending.promise)
   try {
     await context.detect()
-    runtime.selectors[1]({ id: 3, image_name: '新的变化后' })
+    runtime.selectors[1]({ id: 3, content_version: 'c'.repeat(32), image_name: '新的变化后' })
     await flush()
     assert.deepEqual(nodes(context.root).filter(node => node.class === 'status-card').map(card => card.loading), [false, false])
     const periodPanels = nodes(context.root).filter(node => node.class === 'period-panel')
@@ -1184,14 +1243,15 @@ test('202 重放失败任务显示服务端逐期错误，重试使用原任务�
     assert.match(matrixProgress(context.root), /识别执行失败/)
     const pageText = nodes(context.root).map(node => node.text || '').join(' ')
     assert.match(matrixProgress(context.root), /变化后\s+分类失败\s+模型推理失败/)
-    assert.match(pageText, /重试任务/)
+    assert.match(pageText, /重试原任务/)
+    assert.match(pageText, /使用当前版本新建检测/)
     t.mock.timers.tick(60_000)
     await flush()
     assert.deepEqual(runtime.requests.map(({ method }) => method), ['POST'])
 
-    runtime.selectors[0]({ id: 1, image_name: '变化前', capture_date: '2026-09-10' })
+    runtime.selectors[0]({ id: 1, content_version: 'a'.repeat(32), image_name: '变化前', capture_date: '2026-09-10' })
     await flush()
-    await context.detect()
+    await context.retryChange()
     assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
       ['POST', '/change-results'], ['POST', `/change-results/${submitted.request_id}/retry`],
     ])
