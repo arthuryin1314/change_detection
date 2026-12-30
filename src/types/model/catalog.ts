@@ -6,6 +6,7 @@ export type ModelVersionStatus = 'UPLOADING' | 'BUILDING' | 'VALIDATING' | 'AVAI
 export type ModelValidationStatus = 'PENDING' | 'PASSED' | 'FAILED'
 export type ModelUsageStatus = 'CURRENT' | 'INACTIVE' | 'OFFLINE'
 export type ModelLifecycleAction = 'set_current' | 'offline' | 'restore'
+export type ModelVersionAction = ModelLifecycleAction | 'retry_validation'
 export type ModelAvailability = 'AVAILABLE' | 'UNAVAILABLE'
 
 export interface ModelVersionSummary {
@@ -26,7 +27,31 @@ export interface ManagedModelVersionSummary extends ModelVersionSummary {
   framework: string
   validation_status: ModelValidationStatus
   usage_status: ModelUsageStatus
-  allowed_actions: ModelLifecycleAction[]
+  allowed_actions: ModelVersionAction[]
+  validation_progress?: ModelValidationProgress | null
+}
+
+export type ModelValidationPhase = 'QUEUED' | 'PREPARING' | 'WAITING_GPU' | 'TEST_RUNNING' | 'CHECKING_OUTPUT' | 'VALIDATING' | 'COMPLETED'
+export type ModelValidationProgressState = 'WAITING' | 'RUNNING' | 'FAILED' | 'COMPLETED'
+
+export interface ModelValidationProgress {
+  phase: ModelValidationPhase
+  state: ModelValidationProgressState
+  attempt_id: number | null
+  updated_at: string | null
+  steps: {
+    phase: ModelValidationPhase
+    state: ModelValidationProgressState
+    started_at: string
+    finished_at: string | null
+    elapsed_seconds: number
+  }[]
+  waiting: {
+    code: 'BUILD_QUEUE' | 'BUILD_CLEANUP_PENDING' | 'GPU_REQUIREMENTS' | 'GPU_BUSY'
+    message: string
+    auto_continue: boolean
+  } | null
+  failure: { code: string; message: string; next_action: string } | null
 }
 
 export interface ModelRecord {
@@ -98,11 +123,17 @@ export interface ModelListData extends PaginatedData<ModelRecord> {
   can_manage: boolean
 }
 
+export interface ModelUploadReceiptTarget {
+  submissionId: string
+  modelId: number | null
+}
+
 export interface ModelUploadResult {
+  submission_id: string
   model_id: number
   version_id: number
   version: string
-  status: 'UPLOADING'
+  status: ModelVersionStatus
 }
 
 export interface ModelBuildDiagnostics {

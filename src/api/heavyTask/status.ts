@@ -1,19 +1,11 @@
 import type { HeavyTaskStatus, HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import request from '@/utils/http/request'
+import { createRequestId } from '@/utils/http/requestId'
 
 const pollIntervalMs = 400
 
 export function heavyTaskHeaders(taskId?: string): Record<string, string> | undefined {
   if (taskId !== undefined) return { 'X-Heavy-Task-Id': taskId }
-}
-
-function createTaskId(): string {
-  // getRandomValues is also available over the development site's plain HTTP connection.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
 async function readStatus(taskId: string, signal: AbortSignal): Promise<HeavyTaskStatus | null> {
@@ -32,7 +24,7 @@ export async function trackHeavyTask<T>(
   onStatus?: HeavyTaskStatusHandler,
   signal?: AbortSignal,
 ): Promise<T> {
-  const taskId = createTaskId()
+  const taskId = createRequestId()
   if (onStatus === undefined) return operation(taskId)
 
   const controller = new AbortController()

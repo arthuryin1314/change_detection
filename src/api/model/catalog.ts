@@ -1,6 +1,8 @@
 import { AxiosError } from 'axios'
+import type { AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
-import type { ManagedModelVersionSummary, ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadResult, ModelVersionSummary } from '@/types/model/catalog'
+import { isRecord } from '@/utils/http/apiError'
+import type { ManagedModelVersionSummary, ModelBuildDiagnostics, ModelListData, ModelListParams, ModelMetadataUpdate, ModelUploadReceiptTarget, ModelUploadResult, ModelVersionStatus, ModelVersionSummary } from '@/types/model/catalog'
 
 export function getModelList(params: ModelListParams): Promise<ModelListData> {
   return request.get<ModelListData>('/models/list', { params, silentError: true })
@@ -14,18 +16,47 @@ export function deleteModel(id: number): Promise<{ cleanup_pending: boolean }> {
   return request.delete(`/models/${id}`, { silentError: true })
 }
 
-export async function uploadModelPackage(data: FormData): Promise<ModelUploadResult> {
-  const result = await request.post<unknown>('/models/upload', data, {
-    timeout: 600000, silentError: true, errorSource: 'upload',
-  })
-  if (result === null || typeof result !== 'object'
-    || !('model_id' in result) || typeof result.model_id !== 'number' || !Number.isSafeInteger(result.model_id) || result.model_id < 1
-    || !('version_id' in result) || typeof result.version_id !== 'number' || !Number.isSafeInteger(result.version_id) || result.version_id < 1
-    || !('version' in result) || typeof result.version !== 'string' || !result.version
-    || !('status' in result) || result.status !== 'UPLOADING') {
-    throw new AxiosError('暂时无法确认模型包是否已上传，请先点“查看版本状态”核对。', AxiosError.ERR_BAD_RESPONSE)
+const versionStatuses: ReadonlySet<string> = new Set<ModelVersionStatus>([
+  'UPLOADING', 'BUILDING', 'VALIDATING', 'AVAILABLE', 'BUILD_FAILED', 'VALIDATION_FAILED', 'OFFLINE',
+])
+
+function readUploadReceipt(result: unknown, { submissionId, modelId }: ModelUploadReceiptTarget): ModelUploadResult {
+  if (!isRecord(result)
+    || result.submission_id !== submissionId
+    || typeof result.model_id !== 'number' || !Number.isSafeInteger(result.model_id) || result.model_id < 1
+    || (modelId !== null && result.model_id !== modelId)
+    || typeof result.version_id !== 'number' || !Number.isSafeInteger(result.version_id) || result.version_id < 1
+    || typeof result.version !== 'string' || !result.version
+    || typeof result.status !== 'string' || !versionStatuses.has(result.status)) {
+    throw new AxiosError('暂时无法读取模型包受理结果。', AxiosError.ERR_BAD_RESPONSE)
   }
-  return { model_id: result.model_id, version_id: result.version_id, version: result.version, status: result.status }
+  return {
+    submission_id: submissionId, model_id: result.model_id, version_id: result.version_id,
+    version: result.version, status: result.status as ModelVersionStatus,
+  }
+}
+
+export async function uploadModelPackage(
+  data: FormData,
+  target: ModelUploadReceiptTarget,
+  options: Pick<AxiosRequestConfig<FormData>, 'signal' | 'onUploadProgress'>,
+): Promise<ModelUploadResult> {
+  data.set('submission_id', target.submissionId)
+  const result = await request.post<unknown>('/models/upload', data, {
+    ...options, timeout: 600000, silentError: true, errorSource: 'upload',
+  })
+  return readUploadReceipt(result, target)
+}
+
+export async function getModelUploadReceipt(target: ModelUploadReceiptTarget, signal: AbortSignal): Promise<ModelUploadResult> {
+  const result = await request.get<unknown>(`/models/uploads/${target.submissionId}`, { signal, silentError: true })
+  return readUploadReceipt(result, target)
+}
+
+export async function resolveModelUploadReceipt(target: ModelUploadReceiptTarget, signal: AbortSignal): Promise<ModelUploadResult | null> {
+  const result = await request.post<unknown>(`/models/uploads/${target.submissionId}/resolve`, undefined, { signal, silentError: true })
+  if (isRecord(result) && result.submission_id === target.submissionId && result.status === 'NOT_ACCEPTED') return null
+  return readUploadReceipt(result, target)
 }
 
 export function getModelVersions(modelId: number): Promise<{ production_version_id: number | null; items: (ModelVersionSummary | ManagedModelVersionSummary)[] }> {

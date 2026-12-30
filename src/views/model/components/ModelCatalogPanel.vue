@@ -32,11 +32,11 @@ const deleteConflict = shallowRef<{
 
 const latestValidationId = () => notifications.reminders.filter(item => item.operation_type === 'model_validation').at(-1)?.id ?? 0
 let seenValidationId = latestValidationId()
-let visible = true
+const visible = shallowRef(true)
 let waitingForRefresh = false
 
 function refreshWhenReady(): void {
-  if (!visible || !waitingForRefresh || loading.value) return
+  if (!visible.value || !waitingForRefresh || loading.value) return
   waitingForRefresh = false
   void refresh()
 }
@@ -113,9 +113,9 @@ function showVersions(model: ModelRecord): void {
   versionsSession.value = { id: model.id, name: model.model_name }
 }
 
-function showUploadStatus(result: ModelUploadResult): void {
+function showUploadStatus(result: ModelUploadResult, modelName: string): void {
   uploadSession.value = null
-  versionsSession.value = { id: result.model_id, name: '已上传模型' }
+  versionsSession.value = { id: result.model_id, name: modelName, initialVersionId: result.version_id }
 }
 
 function startUpload(model: ModelRecord | null): void {
@@ -143,9 +143,9 @@ async function saveMetadata(id: number, metadata: ModelMetadataUpdate): Promise<
   }
 }
 
-onActivated(() => { visible = true; refreshWhenReady() })
+onActivated(() => { visible.value = true; refreshWhenReady() })
 onDeactivated(() => {
-  visible = false
+  visible.value = false
   editingModel.value = null
 })
 </script>
@@ -250,9 +250,9 @@ onDeactivated(() => {
     v-if="uploadSession !== null"
     :model="uploadSession.model"
     :can-manage="canManage"
+    :visible="visible"
     @close="uploadSession = null"
     @uploaded="refresh"
-    @recheck-catalog="refresh"
     @forbidden="syncPermission"
     @status="showUploadStatus"
   />

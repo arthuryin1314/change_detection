@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
-import { mount, runtime, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
+import { mount, runtime, catalogRows, managedVersion, nodes, textOf, flush, button } from '../support/modelCatalogPage.mjs'
 
 function mockNavigator(context, navigator) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -11,6 +11,289 @@ function mockNavigator(context, navigator) {
     else Object.defineProperty(globalThis, 'navigator', original)
   })
 }
+
+test('回执丢失后按原提交编号找回追加版本，无需重复上传或按名称搜索', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    let submissionId
+    let attempts = 0
+    runtime.upload = async (_url, payload) => {
+      attempts++
+      submissionId = payload.get('submission_id')
+      throw new AxiosError('Network Error', 'ERR_NETWORK')
+    }
+    runtime.receipt = async url => {
+      assert.equal(url, `/models/uploads/${submissionId}`)
+      return { submission_id: submissionId, model_id: 15, version_id: 21, version: 'v3', status: 'BUILDING' }
+    }
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.match(submissionId, /^[\da-f-]{36}$/)
+    assert.match(textOf(root), /已收到版本 v3/)
+    assert.equal(attempts, 1)
+    assert.equal(runtime.queries.some(params => Boolean(params.keyword)), false)
+  } finally { app.unmount() }
+})
+
+function missingReceipt() {
+  return new AxiosError('未找到受理记录', 'ERR_BAD_REQUEST', undefined, undefined, {
+    status: 404, data: { code: 404, message: '未找到受理记录', data: { error_code: 'MODEL_UPLOAD_SUBMISSION_NOT_FOUND' } },
+  })
+}
+
+test('传输百分比到达 100% 才转入等待确认，回执不明只能先核对原编号', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    let options
+    let failUpload
+    let submissionId
+    runtime.upload = (_url, body, config) => {
+      submissionId = body.get('submission_id')
+      options = config
+      return new Promise((_, reject) => { failUpload = reject })
+    }
+    runtime.receipt = async () => { throw missingReceipt() }
+    button(root, '开始上传').onClick()
+    await flush()
+    options.onUploadProgress({ loaded: 99_999_999, total: 100_000_000 })
+    await flush()
+    assert.equal(nodes(root).find(node => node.tag === 'el-progress').percentage, 99)
+    assert.ok(nodes(root).some(node => node.title === '99,999,999 B / 100,000,000 B'))
+    assert.ok(button(root, '取消传输'))
+    options.onUploadProgress({ loaded: 100_000_000, total: 100_000_000 })
+    await flush()
+    assert.equal(nodes(root).find(node => node.tag === 'el-progress').percentage, 100)
+    assert.match(textOf(root), /文件已传完，正在等待服务器确认/)
+    assert.match(textOf(root), /已传 100 MB.*\/ 100 MB/s)
+    assert.equal(button(root, '取消传输'), undefined)
+    failUpload(new AxiosError('Network Error', 'ERR_NETWORK'))
+    await flush()
+    assert.match(textOf(root), /暂未查到受理记录/)
+    assert.equal(button(root, '重试上传'), undefined)
+    assert.equal(button(root, '用原编号重试上传'), undefined)
+    assert.ok(button(root, '查看受理结果'))
+    runtime.resolveReceipt = async url => {
+      assert.equal(url, `/models/uploads/${submissionId}/resolve`)
+      return { submission_id: submissionId, status: 'NOT_ACCEPTED' }
+    }
+    button(root, '核实并结束待确认').onClick()
+    await flush()
+    assert.match(textOf(root), /平台确认本次上传未受理/)
+    assert.ok(button(root, '重试上传'))
+  } finally { app.unmount() }
+})
+
+test('上传弹窗和版本状态都显示同一版本的实际步骤、耗时和等待原因', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const base = catalogRows[0].version
+    runtime.versions = async () => ({ production_version_id: base.id, items: [
+      managedVersion(base, 'CURRENT', ['offline']),
+      {
+        ...managedVersion({ ...base, id: 21, version: 'v2', status: 'VALIDATING' }, 'INACTIVE', [], 'PENDING'),
+        validation_progress: {
+          phase: 'WAITING_GPU', state: 'WAITING', attempt_id: 101, updated_at: '2026-12-30T03:30:35Z',
+          steps: [
+            { phase: 'PREPARING', state: 'COMPLETED', started_at: '2026-12-30T03:30:00Z', finished_at: '2026-12-30T03:30:35Z', elapsed_seconds: 35 },
+            { phase: 'WAITING_GPU', state: 'WAITING', started_at: '2026-12-30T03:30:35Z', finished_at: null, elapsed_seconds: 2 },
+          ],
+          waiting: { code: 'GPU_BUSY', message: '符合要求的 GPU 正被其他任务占用。资源空闲后会自动继续。', auto_continue: true },
+          failure: null,
+        },
+      },
+    ] })
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    button(root, '开始上传').onClick()
+    await flush()
+    const readSteps = () => {
+      const timeline = nodes(root).find(node => node.tag === 'el-steps')
+      assert.equal(timeline.direction, 'vertical')
+      assert.match(textOf(timeline), /准备运行环境.*35 秒.*正在等待显卡资源.*GPU 正被其他任务占用/)
+    }
+    readSteps()
+    button(root, '查看版本状态').onClick()
+    await flush()
+    readSteps()
+    assert.match(textOf(root), /版本 v2/)
+  } finally { app.unmount() }
+})
+
+test('受理后的验证失败可以重验同一版本，通过后仍由管理员确认启用', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const base = { ...catalogRows[0].version, id: 21, version: 'v2' }
+    let retried = false
+    let current = false
+    const writes = []
+    runtime.versions = async () => ({
+      production_version_id: current ? base.id : null,
+      items: [retried
+        ? { ...managedVersion(base, current ? 'CURRENT' : 'INACTIVE', current ? ['offline'] : ['set_current']), validation_progress: null }
+        : {
+          ...managedVersion({ ...base, status: 'VALIDATION_FAILED' }, 'INACTIVE', ['retry_validation'], 'FAILED'),
+          validation_progress: {
+            phase: 'CHECKING_OUTPUT', state: 'FAILED', attempt_id: 1, updated_at: null, steps: [], waiting: null,
+            failure: { code: 'OUTPUT_INVALID', message: '输出影像不符合要求。', next_action: '排查原因后可用原模型包重新验证。' },
+          },
+        }],
+    })
+    runtime.retry = async url => {
+      writes.push(url)
+      retried = true
+      return { status: 'UPLOADING' }
+    }
+    runtime.manage = async url => {
+      writes.push(url)
+      current = true
+      return { production_version_id: base.id }
+    }
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.match(textOf(root), /检查输出结果失败.*输出影像不符合要求.*排查原因后可用原模型包重新验证/)
+    button(root, '重新验证').onClick()
+    await flush()
+    assert.match(textOf(root), /通过运行验证.*尚未启用/)
+    assert.deepEqual(writes, ['/models/15/versions/21/retry'])
+    assert.equal(runtime.uploads.length, 1)
+    button(root, '设为当前版本').onClick()
+    await flush()
+    assert.equal(runtime.confirmations[0][1], '设为当前版本')
+    assert.deepEqual(writes, ['/models/15/versions/21/retry', '/models/15/versions/21/production'])
+    assert.match(textOf(root), /新任务将使用此版本/)
+  } finally { app.unmount() }
+})
+
+for (const accepted of [false, true]) {
+  test(`上传未满时取消，原子核实${accepted ? '已受理则保留版本' : '未受理则恢复原表单'}`, async () => {
+    const { app, root } = await mount(true)
+    try {
+      button(root, '上传模型').onClick()
+      await flush()
+      const name = nodes(root).find(node => node['aria-label'] === '模型名称')
+      const file = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+      name['onUpdate:modelValue']('地物模型')
+      file.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+      let submissionId
+      let uploadSignal
+      const lookups = []
+      runtime.upload = (_url, body, config) => {
+        submissionId = body.get('submission_id')
+        uploadSignal = config.signal
+        config.onUploadProgress({ loaded: 5, total: 10 })
+        return new Promise((_, reject) => {
+          config.signal.addEventListener('abort', () => reject(new AxiosError('canceled', 'ERR_CANCELED')), { once: true })
+        })
+      }
+      runtime.receipt = async url => {
+        lookups.push(url)
+        throw missingReceipt()
+      }
+      runtime.resolveReceipt = async url => {
+        lookups.push(url)
+        return accepted
+          ? { submission_id: submissionId, model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
+          : { submission_id: submissionId, status: 'NOT_ACCEPTED' }
+      }
+      button(root, '开始上传').onClick()
+      await flush()
+      button(root, '取消传输').onClick()
+      await flush()
+      assert.equal(uploadSignal.aborted, true)
+      assert.deepEqual(lookups, [`/models/uploads/${submissionId}`, `/models/uploads/${submissionId}/resolve`])
+      if (accepted) {
+        assert.match(textOf(root), /已收到版本 v2/)
+        assert.ok(button(root, '后台继续'))
+      } else {
+        assert.match(textOf(root), /平台确认本次上传未受理/)
+        assert.equal(name.modelValue, '地物模型')
+        assert.equal(file.disabled, false)
+        assert.ok(button(root, '重试上传'))
+      }
+    } finally { app.unmount() }
+  })
+}
+
+test('未传满中断后查不到回执，补交完全沿用原提交编号和所选包', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    const input = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+    input.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    const attempts = []
+    runtime.upload = async (_url, body, config) => {
+      const submissionId = body.get('submission_id')
+      attempts.push({ submissionId, modelId: body.get('model_id'), file: body.get('file') })
+      if (attempts.length === 1) {
+        config.onUploadProgress({ loaded: 5, total: 10 })
+        throw new AxiosError('Network Error', 'ERR_NETWORK')
+      }
+      return { submission_id: submissionId, model_id: 15, version_id: 21, version: 'v2', status: 'UPLOADING' }
+    }
+    runtime.receipt = async () => { throw missingReceipt() }
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.equal(input.disabled, true)
+    button(root, '用原编号重试上传').onClick()
+    await flush()
+    assert.equal(attempts.length, 2)
+    assert.deepEqual(attempts[1], attempts[0])
+    assert.equal(attempts[1].file, attempts[0].file)
+    assert.match(textOf(root), /已收到版本 v2/)
+  } finally { app.unmount() }
+})
+
+test('换号中止旧上传，迟到的旧回包不会在新账号显示或触发进度查询', async () => {
+  const { app, root, users } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    let resolveUpload
+    let uploadSignal
+    let lookups = 0
+    runtime.upload = (_url, body, config) => {
+      uploadSignal = config.signal
+      return new Promise(resolve => {
+        resolveUpload = () => resolve({
+          submission_id: body.get('submission_id'), model_id: 15, version_id: 21, version: '隔离版本', status: 'UPLOADING',
+        })
+      })
+    }
+    runtime.versions = async () => { lookups++; return { production_version_id: null, items: [] } }
+    button(root, '开始上传').onClick()
+    await flush()
+    users.sessionVersion++
+    await flush()
+    assert.equal(uploadSignal.aborted, true)
+    resolveUpload()
+    await flush()
+    assert.doesNotMatch(textOf(root), /隔离版本|已收到版本/)
+    assert.equal(lookups, 0)
+    assert.ok(button(root, '上传模型'))
+  } finally { app.unmount() }
+})
 
 test('模型包缺件时提示补齐哪个文件，保留目录填写并允许更换文件', async () => {
   const { app, root } = await mount(true)
@@ -46,18 +329,21 @@ test('模型包缺件时提示补齐哪个文件，保留目录填写并允许�
   } finally { app.unmount() }
 })
 
-for (const [name, respond, message] of [
-  ['成功回包缺少版本号', async () => ({ model_id: 15, version_id: 21, status: 'UPLOADING' }),
-    '暂时无法确认模型包是否已上传。填写的内容和模型包都还在，请先点“查看版本状态”核对。'],
+for (const [name, respond] of [
+  ['成功回包缺少版本号', async submissionId => (
+    { submission_id: submissionId, model_id: 15, version_id: 21, status: 'UPLOADING' }
+  )],
+  ['回包返回其他模型版本', async submissionId => (
+    { submission_id: submissionId, model_id: 16, version_id: 21, version: 'v2', status: 'UPLOADING' }
+  )],
   ['已确认的内部错误', async () => {
     throw new AxiosError('Request failed with status code 500', 'ERR_BAD_RESPONSE', undefined, undefined, {
       status: 500, data: { code: 500, message: '系统出现故障，请联系开发人员', data: { error_code: 'INTERNAL_ERROR' } },
     })
-  }, '系统出现故障，请联系开发人员。暂时无法确认模型包是否已上传。填写的内容和模型包都还在，请先点“查看版本状态”核对。'],
-  ['上传时断网', async () => { throw new AxiosError('Network Error', 'ERR_NETWORK') },
-    '网络已断开，暂时无法确认模型包是否已上传。填写的内容和模型包都还在。网络恢复后，请先点“查看版本状态”核对。'],
+  }],
+  ['上传时断网', async () => { throw new AxiosError('Network Error', 'ERR_NETWORK') }],
 ]) {
-  test(`模型上传结果待确认时只可核对版本，不会重复上传（${name}）`, async () => {
+  test(`模型上传结果待确认时按编号核对，保留有效输入（${name}）`, async () => {
     const { app, root } = await mount(true)
     try {
       button(root, '追加版本').onClick()
@@ -65,21 +351,31 @@ for (const [name, respond, message] of [
       const file = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
       file.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
       let attempts = 0
-      runtime.upload = async () => { attempts++; return respond() }
+      let submissionId
+      const lookups = []
+      runtime.upload = async (_url, body) => {
+        attempts++
+        submissionId = body.get('submission_id')
+        return respond(submissionId)
+      }
+      runtime.receipt = async url => {
+        lookups.push(url)
+        throw missingReceipt()
+      }
       button(root, '开始上传').onClick()
       await flush()
-      assert.ok(textOf(root).includes(message))
+      assert.match(textOf(root), /暂未查到受理记录.*已填信息和模型包仍保留/)
       assert.equal(button(root, '重试上传'), undefined)
-      assert.equal(button(root, '确认版本未保存，返回表单'), undefined)
-      button(root, '查看版本状态').onClick()
+      assert.equal(file.disabled, true)
+      button(root, '查看受理结果').onClick()
       await flush()
-      assert.match(textOf(root), /土地 A.*v1/)
-      assert.doesNotMatch(textOf(root), /请先点“查看版本状态”核对/)
+      assert.deepEqual(lookups, Array(2).fill(`/models/uploads/${submissionId}`))
       assert.equal(attempts, 1)
-      button(root, '确认版本未保存，返回表单').onClick()
+      runtime.resolveReceipt = async () => ({ submission_id: submissionId, status: 'NOT_ACCEPTED' })
+      button(root, '核实并结束待确认').onClick()
       await flush()
       assert.equal(file.disabled, false)
-      assert.ok(button(root, '开始上传'))
+      assert.ok(button(root, '重试上传'))
     } finally { app.unmount() }
   })
 }
@@ -100,10 +396,12 @@ test('管理员上传新模型包，提交文件与目录信息并在完成后�
     assert.equal(payload.get('model_name'), '上传模型 C')
     assert.equal(payload.get('file').name, 'model.zip')
     assert.equal(payload.has('model_id'), false)
+    assert.match(payload.get('submission_id'), /^[\da-f-]{36}$/)
     assert.equal(config.timeout, 600_000)
     assert.equal(runtime.queries.length, 2)
     assert.ok(textOf(root).includes('已收到版本 v2'))
-    assert.match(textOf(root), /系统会在后台准备运行环境并验证模型.*现在可以关闭窗口.*右上角铃铛会收到结果/)
+    assert.match(textOf(root), /上传模型 C.*已收到版本 v2/)
+    assert.match(textOf(root), /可以关闭窗口.*验证结果将通过铃铛通知/)
     assert.equal(nodes(root).some(node => node.loading === true), false)
   } finally { app.unmount() }
 })
@@ -348,7 +646,9 @@ test('上传中禁止重复提交，服务端拒绝后恢复全部按钮和文�
     assert.equal(input.disabled, false)
     assert.equal(nodes(root).some(node => node.loading === true), false)
     assert.equal(runtime.queries.length, 1)
-    runtime.upload = async () => ({ model_id: 17, version_id: 21, version: 'v3', status: 'UPLOADING' })
+    runtime.upload = async (_url, body) => ({
+      submission_id: body.get('submission_id'), model_id: 17, version_id: 21, version: 'v3', status: 'UPLOADING',
+    })
     button(root, '重试上传').onClick()
     await flush()
     assert.ok(textOf(root).includes('已收到版本'))
@@ -379,7 +679,7 @@ test('上传请求遭遇权限撤销后同步目录权限，保留错误且禁�
   } finally { app.unmount() }
 })
 
-test('管理员给已有逻辑模型追加版本，仅提交模型身份和 ZIP，保留已有生产版本', async () => {
+test('管理员给已有逻辑模型追加版本，提交模型身份、ZIP 和提交编号，保留已有生产版本', async () => {
   const { app, root } = await mount(true)
   try {
     button(root, '追加版本').onClick()
@@ -391,7 +691,7 @@ test('管理员给已有逻辑模型追加版本，仅提交模型身份和 ZIP�
     button(root, '开始上传').onClick()
     await flush()
     const payload = runtime.uploads[0].payload
-    assert.deepEqual([...payload.keys()], ['file', 'model_id'])
+    assert.deepEqual([...payload.keys()], ['file', 'model_id', 'submission_id'])
     assert.equal(payload.get('model_id'), '15')
     assert.equal(payload.get('file').name, 'next-version.zip')
     assert.equal(runtime.queries.length, 2)

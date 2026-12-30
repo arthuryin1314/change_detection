@@ -27,10 +27,12 @@ const server = await createTestServer({
         export default {
           get: (url, config) => url === '/models/list' ? globalThis.__modelCatalogTest.list(config.params)
             : url === '/notifications/unread' ? { unread_count: 0, latest_id: globalThis.__modelCatalogTest.notice?.id ?? 0, allowed_types: ['model_validation'] }
+            : url.startsWith('/models/uploads/') ? globalThis.__modelCatalogTest.receipt(url)
             : globalThis.__modelCatalogTest.versions(url),
           put: (url, data) => globalThis.__modelCatalogTest.save(Number(url.split('/').at(-1)), data),
           delete: url => globalThis.__modelCatalogTest.remove(Number(url.split('/').at(-1))),
           post: (url, data, config) => url === '/notifications/reminders' ? globalThis.__modelCatalogTest.remind(data.mode)
+            : url.startsWith('/models/uploads/') ? globalThis.__modelCatalogTest.resolveReceipt(url)
             : url.endsWith('/retry') ? globalThis.__modelCatalogTest.retry(url)
             : ['production', 'offline', 'restore'].includes(url.split('/').at(-1)) ? globalThis.__modelCatalogTest.manage(url)
             : globalThis.__modelCatalogTest.upload(url, data, config),
@@ -102,10 +104,12 @@ async function mount(admin = false, initialList) {
     ? [managedVersion({ ...catalogRows[0].version, status: 'VALIDATION_FAILED' }, 'INACTIVE', [], 'FAILED')]
     : [] }
   runtime.retry = async () => ({ status: 'UPLOADING' })
+  runtime.receipt = async () => { throw new Error('意外的受理回执查询') }
+  runtime.resolveReceipt = async () => { throw new Error('意外的受理回执确认') }
   runtime.manage = async url => { throw new Error(`意外的模型版本请求 ${url}`) }
   runtime.upload = async (url, payload, config) => {
     runtime.uploads.push({ url, payload, config })
-    return { model_id: 17, version_id: 21, version: 'v2', status: 'UPLOADING' }
+    return { submission_id: payload.get('submission_id'), model_id: Number(payload.get('model_id') ?? 17), version_id: 21, version: 'v2', status: 'UPLOADING' }
   }
   const root = { children: [] }
   const pinia = createPinia()
@@ -124,9 +128,10 @@ async function mount(admin = false, initialList) {
   const app = renderer.createApp(defineComponent({ setup: () => () => h(CatalogRoutes, { key: users.sessionVersion }) }))
   app.use(pinia)
   app.use(router)
-  for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty']) {
+  for (const name of ['el-card', 'el-button', 'el-input', 'el-select', 'el-option', 'el-tag', 'el-pagination', 'el-form', 'el-form-item', 'el-alert', 'el-empty', 'el-progress', 'el-steps', 'el-step']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [slots.header ? slots.header() : [], slots.default ? slots.default() : [], slots.footer ? slots.footer() : [],
+        slots.title ? slots.title() : [], slots.description ? slots.description() : [],
         name === 'el-form-item' && attrs.error ? h('p', { role: 'alert' }, String(attrs.error)) : null])
     } }))
   }

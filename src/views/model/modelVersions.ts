@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { getModelBuildDiagnostics, getModelVersions, offlineModelVersion, restoreModelVersion, retryModelValidation, setProductionVersion } from '@/api/model/catalog'
 import { useModelCatalogStore } from '@/stores/modelCatalog'
 import { useUsersStore } from '@/stores/users'
@@ -30,6 +31,16 @@ const lifecycleRequests = {
   restore: restoreModelVersion,
 }
 
+export const versionActionLabels: Record<ModelLifecycleAction, string> = {
+  set_current: '设为当前版本',
+  offline: '停用版本',
+  restore: '恢复为当前版本',
+}
+
+export function modelLifecycleActions(version: ManagedModelVersionSummary): ModelLifecycleAction[] {
+  return version.allowed_actions.filter(action => action !== 'retry_validation')
+}
+
 export function useModelVersions(modelId: number, canManage: () => boolean, forbidden: () => void, changed: () => void, initialVersionId?: number) {
   const modelCatalog = useModelCatalogStore()
   const users = useUsersStore()
@@ -44,11 +55,19 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)
   const retrying = shallowRef(false)
+  const confirming = shallowRef(false)
   const statusCheck = shallowRef<'retry' | 'lifecycle' | null>(null)
   const needsStatusCheck = computed(() => statusCheck.value !== null)
   const selected = computed(() => versions.value.find(version => version.id === selectedId.value))
+  const managedSelected = computed(() => showManagement.value && selected.value !== undefined && 'allowed_actions' in selected.value
+    ? selected.value
+    : undefined)
   const validationFailureCode = computed(() => validationCheck.value?.failureCode ?? null)
-  const canRetry = computed(() => showManagement.value && validationCheck.value?.attemptsFinished === true)
+  const canRetry = computed(() => managedSelected.value !== undefined && (
+    managedSelected.value.allowed_actions.includes('retry_validation') || validationCheck.value?.attemptsFinished === true
+  ))
+  const lockClose = computed(() => changing.value || confirming.value)
+  const actionDisabled = computed(() => loading.value || retrying.value || lockClose.value || needsStatusCheck.value)
   let timer: ReturnType<typeof setTimeout> | undefined
   let sequence = 0
   let stopped = false
@@ -92,12 +111,13 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
           changed()
         }
       }
-      if (!result.items.some(version => version.id === selectedId.value)) {
+      if (selectedId.value === null) {
         selectedId.value = result.items.length === 0 ? null : result.items[0]!.id
       }
       validationCheck.value = null
-      if (showManagement.value && selected.value !== undefined && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(selected.value.status)) {
-        const detail = await getModelBuildDiagnostics(modelId, selected.value.id)
+      const version = managedSelected.value
+      if (version !== undefined && !('validation_progress' in version) && ['BUILD_FAILED', 'VALIDATION_FAILED'].includes(version.status)) {
+        const detail = await getModelBuildDiagnostics(modelId, version.id)
         if (current !== sequence || stopped || !canManage()) return
         validationCheck.value = {
           failureCode: detail.attempts[0]?.failure?.code ?? null,
@@ -121,7 +141,7 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   async function retry(): Promise<void> {
-    if (!canRetry.value || selectedId.value === null || retrying.value || needsStatusCheck.value) return
+    if (stopped || users.sessionVersion !== session || !canRetry.value || selectedId.value === null || actionDisabled.value) return
     retrying.value = true
     error.value = null
     try {
@@ -155,11 +175,43 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
     }
   }
 
+  async function confirmVersionChange(version: ManagedModelVersionSummary, action: ModelLifecycleAction): Promise<void> {
+    if (!showManagement.value || actionDisabled.value) return
+    const label = versionActionLabels[action]
+    const history = '已受理任务和历史结果保留原版本。'
+    const current = versions.value.find(item => item.id === productionVersionId.value)
+    const effects: Record<ModelLifecycleAction, string> = {
+      set_current: `确认后，新任务将使用 ${version.version}。${current === undefined ? '' : `原版本 ${current.version} 符合条件时仍可重试原任务。`}`,
+      offline: `停用 ${version.version} 后，该版本的失败任务暂时无法重试。${
+        current === undefined || current.id === version.id
+          ? '暂时不能用此模型新建任务，直到手动启用或恢复一个版本。'
+          : `新任务继续使用当前版本 ${current.version}。`
+      }`,
+      restore: `文件完整且原验证仍有效时，${version.version} 将恢复为当前版本，供新任务使用，并允许符合条件的原任务手动重试。`,
+    }
+    confirming.value = true
+    try {
+      await ElMessageBox.confirm(`${effects[action]}${history}`, label, {
+        type: 'warning', confirmButtonText: label, cancelButtonText: '取消',
+      })
+    } catch (reason) {
+      if (reason === 'cancel' || reason === 'close') return
+      throw reason
+    } finally {
+      confirming.value = false
+    }
+    await changeProduction(version.id, action)
+  }
+
   onMounted(refresh)
   watch(canManage, allowed => {
     if (allowed) void refresh()
     else validationCheck.value = null
   })
   onBeforeUnmount(() => { stopped = true; sequence += 1; clearTimeout(timer) })
-  return { productionVersionId, changing, changeProduction, versions: visibleVersions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select }
+  return {
+    productionVersionId, changing, lockClose, actionDisabled, confirmVersionChange,
+    versions: visibleVersions, showManagement, managedSelected, validationFailureCode,
+    error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select,
+  }
 }

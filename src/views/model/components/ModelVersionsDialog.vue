@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { computed } from 'vue'
+import ModelValidationProgress from './ModelValidationProgress.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
-import type { ManagedModelVersionSummary, ModelLifecycleAction, ModelValidationStatus } from '@/types/model/catalog'
-import { useModelVersions } from '../modelVersions'
+import type { ModelValidationStatus } from '@/types/model/catalog'
+import { modelLifecycleActions, useModelVersions, versionActionLabels } from '../modelVersions'
 import { modelVersionStatus, usageStatusLabel, validationStatusLabel } from '../modelVersionStatus'
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean; initialVersionId?: number | undefined }>()
 const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
-const { productionVersionId, changing, changeProduction, versions, showManagement, selected, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
+const { productionVersionId, changing, confirmVersionChange, lockClose, actionDisabled, versions, showManagement, managedSelected: selectedVersion, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
   useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'), props.initialVersionId)
-const selectedVersion = computed(() => selected.value !== undefined && 'usage_status' in selected.value ? selected.value : null)
 const internalFailures = ['WORKER_ERROR', 'CLEANUP_FAILED', 'ENGINE_ERROR', 'ENGINE_TIMEOUT', 'BUILD_POLICY']
 const internalFailure = computed(() => validationFailureCode.value !== null && internalFailures.includes(validationFailureCode.value))
 const failureReason = computed(() => {
@@ -37,43 +36,6 @@ const failureReason = computed(() => {
   default: return '暂时无法确认失败原因。'
   }
 })
-const confirming = shallowRef(false)
-const lockClose = computed(() => changing.value || confirming.value)
-const actionDisabled = computed(() => loading.value || retrying.value || lockClose.value || needsStatusCheck.value)
-const actionLabels: Record<ModelLifecycleAction, string> = {
-  set_current: '设为当前版本',
-  offline: '停用版本',
-  restore: '恢复为当前版本',
-}
-
-async function confirmVersionChange(version: ManagedModelVersionSummary, action: ModelLifecycleAction): Promise<void> {
-  if (!showManagement.value || actionDisabled.value) return
-  const label = actionLabels[action]
-  const history = '已受理任务和历史结果保留原版本。'
-  const current = versions.value.find(item => item.id === productionVersionId.value)
-  const effects: Record<ModelLifecycleAction, string> = {
-    set_current: `确认后，新任务将使用 ${version.version}。${current === undefined ? '' : `原版本 ${current.version} 符合条件时仍可重试原任务。`}`,
-    offline: `停用 ${version.version} 后，该版本的失败任务暂时无法重试。${
-      current === undefined || current.id === version.id
-        ? '暂时不能用此模型新建任务，直到手动启用或恢复一个版本。'
-        : `新任务继续使用当前版本 ${current.version}。`
-    }`,
-    restore: `文件完整且原验证仍有效时，${version.version} 将恢复为当前版本，供新任务使用，并允许符合条件的原任务手动重试。`,
-  }
-  confirming.value = true
-  try {
-    await ElMessageBox.confirm(`${effects[action]}${history}`, label, {
-      type: 'warning', confirmButtonText: label, cancelButtonText: '取消',
-    })
-  } catch (reason) {
-    if (reason === 'cancel' || reason === 'close') return
-    throw reason
-  } finally {
-    confirming.value = false
-  }
-  await changeProduction(version.id, action)
-}
-
 function beforeClose(done: () => void): void {
   if (!lockClose.value) done()
 }
@@ -158,13 +120,13 @@ function beforeClose(done: () => void): void {
           <template #default="{ row }">
             <div class="version-actions">
               <el-button
-                v-for="action in row.allowed_actions as ModelLifecycleAction[]"
+                v-for="action in modelLifecycleActions(row)"
                 :key="action"
                 size="small"
                 :disabled="actionDisabled"
                 @click="confirmVersionChange(row, action)"
               >
-                {{ actionLabels[action] }}
+                {{ versionActionLabels[action] }}
               </el-button>
             </div>
           </template>
@@ -184,20 +146,28 @@ function beforeClose(done: () => void): void {
         </el-table-column>
       </el-table>
       <section
-        v-if="showManagement && selectedVersion !== null"
+        v-if="showManagement && selectedVersion !== undefined"
         class="version-overview"
       >
         <h3>版本 {{ selectedVersion.version }}</h3>
+        <ModelValidationProgress
+          v-if="selectedVersion.validation_progress"
+          :status="selectedVersion.status"
+          :progress="selectedVersion.validation_progress"
+        />
         <p v-if="selectedVersion.validation_status === 'PASSED'">
           已用测试影像通过运行验证。识别精度需另行评估。
         </p>
-        <p v-else-if="selectedVersion.status === 'UPLOADING'">
+        <p v-else-if="selectedVersion.validation_progress === null">
+          暂无可核实的验证进度。
+        </p>
+        <p v-else-if="selectedVersion.validation_progress === undefined && selectedVersion.status === 'UPLOADING'">
           模型包已收到，正在排队。轮到后系统会自动开始准备运行环境。
         </p>
-        <p v-else-if="selectedVersion.status === 'VALIDATING'">
+        <p v-else-if="selectedVersion.validation_progress === undefined && selectedVersion.status === 'VALIDATING'">
           正在用测试影像检查模型能否正常运行。
         </p>
-        <p v-else>
+        <p v-else-if="!selectedVersion.validation_progress">
           {{ modelVersionStatus[selectedVersion.status] }}。
         </p>
         <p v-if="selectedVersion.usage_status === 'CURRENT'">
@@ -210,15 +180,18 @@ function beforeClose(done: () => void): void {
           此版本尚未启用。需要用于新任务时，可点“设为当前版本”。
         </p>
         <p
-          v-if="selectedVersion.validation_status === 'FAILED'"
+          v-if="selectedVersion.validation_status === 'FAILED' && !selectedVersion.validation_progress"
           class="version-error"
         >
           {{ failureReason }}
         </p>
-        <p v-if="selectedVersion.validation_status === 'FAILED' && !internalFailure">
+        <p v-if="selectedVersion.validation_status === 'FAILED' && !selectedVersion.validation_progress && !internalFailure">
           {{ canRetry && !needsStatusCheck ? '可点“重新验证”再次检查原模型包。' : '暂时无法重新验证，请点“刷新状态”确认。' }}
         </p>
       </section>
+      <p v-else-if="initialVersionId !== undefined && !loading && error === null && !versions.some(version => version.id === initialVersionId)">
+        当前权限下暂不可查看指定版本，或该版本已删除。
+      </p>
     </div>
     <template #footer>
       <el-button
