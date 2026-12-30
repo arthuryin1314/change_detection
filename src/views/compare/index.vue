@@ -19,8 +19,12 @@ import type { ImageRecord } from '@/types/image/catalog'
 import { createCompareSession, type CompareMode, type CompareSide } from './compareSession'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
+import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
-import { getImageMap } from '@/api/image/catalog'
+import { getImageDetails, getImageMap } from '@/api/image/catalog'
+import { getRequestError } from '@/utils/http/apiError'
+import { imageMapPublishing } from '@/utils/image/mapPublication'
+import { imageSelectionInvalidation } from '@/utils/image/selection'
 
 defineOptions({
   name: 'CompareIndexView',
@@ -29,6 +33,8 @@ defineOptions({
 const session = createCompareSession(getImageMap)
 const sessionView = session.view
 const users = useUsersStore()
+const catalog = useImageCatalogStore()
+const selectionChecks: Partial<Record<CompareSide, AbortController>> = {}
 const mainRef = useTemplateRef<HTMLElement>('main')
 const isDraggingWipe = shallowRef(false)
 let activePointerId: number | null = null
@@ -99,11 +105,53 @@ const acceptSelection = useImageCatalogSelection(
   },
 )
 
-function selectImage(side: CompareSide, image: ImageRecord): void {
+async function selectImage(side: CompareSide, image: ImageRecord): Promise<void> {
+  selectionChecks[side]?.abort()
   const { selectedImage, layerLoading } = sessionView.value[side]
   if (layerLoading && selectedImage === image) return
-  handleImageSelected(side, image)
-  acceptSelection(image)
+  if (!imageMapPublishing(image)) {
+    handleImageSelected(side, image)
+    acceptSelection(image)
+    return
+  }
+
+  const controller = new AbortController()
+  const { signal } = controller
+  const revision = catalog.revision
+  selectionChecks[side] = controller
+  try {
+    const latest = await getImageDetails(image.id, undefined, { signal, silentError: true })
+    if (signal.aborted) return
+    const notice = catalog.changes.get(image.id)
+    const reason = notice?.kind === 'deleted' ? `“${image.image_name}”已删除，请重新选择影像。`
+      : imageSelectionInvalidation(image, latest, (notice?.replacementRevision ?? 0) > revision)
+    if (reason !== null) ElMessage.warning(reason)
+    else if (imageMapPublishing(latest)) ElMessage.warning('这张影像的地图正在发布，请稍后再选。')
+    else if (!latest.layer_name) ElMessage.warning(latest.map_error || '这张影像暂时没有可用于比对的地图图层。')
+    else {
+      handleImageSelected(side, latest)
+      acceptSelection(latest)
+    }
+  } catch (cause) {
+    if (!signal.aborted) ElMessage.warning(getRequestError(cause, '暂时无法核对这张影像的地图状态，请稍后再试。').message)
+  } finally {
+    if (selectionChecks[side] === controller) delete selectionChecks[side]
+  }
+}
+
+function cancelSelectionChecks(): void {
+  selectionChecks.left?.abort()
+  selectionChecks.right?.abort()
+}
+
+function swapImages(): void {
+  cancelSelectionChecks()
+  session.swap()
+}
+
+function resetImages(): void {
+  cancelSelectionChecks()
+  session.reset()
 }
 
 function updateWipeRatio(event: PointerEvent): void {
@@ -147,13 +195,17 @@ function stopWipeDrag(event?: PointerEvent): void {
   }
 }
 
-onDeactivated(stopWipeDrag)
+onDeactivated(() => {
+  cancelSelectionChecks()
+  stopWipeDrag()
+})
 watch(() => users.sessionVersion, () => {
   stopWipeDrag()
-  session.reset()
+  resetImages()
 }, { flush: 'sync' })
 
 onBeforeUnmount(() => {
+  cancelSelectionChecks()
   stopWipeDrag()
   session.destroy()
 })
@@ -188,10 +240,10 @@ onBeforeUnmount(() => {
         {{ modeLabel }}
       </h1>
       <div class="header-actions">
-        <el-button @click="session.reset">
+        <el-button @click="resetImages">
           重置对比
         </el-button>
-        <el-button @click="session.swap">
+        <el-button @click="swapImages">
           交换左右
         </el-button>
       </div>

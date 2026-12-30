@@ -356,6 +356,22 @@ test('移出影像范围时取消成图提示，拖回范围后继续等待首�
   assert.match(text(), /图层加载中/u)
 })
 
+test('迟到的排队详情不会撤下同版本已就绪的预览图层', async t => {
+  const ready = { ...image, map_status: 'ready', content_version: 'source-v1' }
+  const context = await mount(ready, true)
+  t.after(() => context.app.unmount())
+  const [layer] = context.map.layers
+  const previousAdapter = mapAdapter
+  t.after(() => { mapAdapter = previousAdapter })
+  mapAdapter = async config => {
+    assert.equal(config.url, '/images/1')
+    return { data: { data: { ...ready, map_status: 'pending', layer_name: null, wms_url: null } }, status: 200, config }
+  }
+  useImageCatalogStore(context.pinia).notify(ready.id, 'updated')
+  await setImmediate()
+  assert.deepEqual([...context.map.layers], [layer])
+})
+
 test('影像预览显示操作、分辨率和等待反馈，换图后旧图层不能结束新加载', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const context = await mount()

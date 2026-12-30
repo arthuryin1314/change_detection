@@ -2,9 +2,10 @@ import { computed, onActivated, onDeactivated, onMounted, shallowRef, watch } fr
 import { getImageDetails } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
+import { imageMapPublishing } from '@/utils/image/mapPublication'
 import { sameImageContent } from '@/utils/image/selection'
 import { getRequestError } from '@/utils/http/apiError'
-import { imageMapPublishing, imageMapUnavailable } from './imageMapLayer'
+import { imageMapUnavailable } from './imageMapLayer'
 
 const pollDelay = 1000
 

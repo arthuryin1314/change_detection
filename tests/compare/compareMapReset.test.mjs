@@ -160,6 +160,36 @@ test('影像加载时重复点击不重新加载，已加载后再次点击同�
   } finally { context.app.unmount() }
 })
 
+test('点击旧的待发布影像按最新详情选择，仍在发布时保留左边原图', async t => {
+  const context = await mount()
+  t.after(() => { editedImages.clear(); context.app.unmount() })
+  selectors[0](image)
+  const [original] = context.left.layers
+  const pending = { ...image, id: 2, image_name: '新影像', content_version: 'v1', map_status: 'pending', layer_name: null, wms_url: null }
+  editedImages.set('/images/2', { ...pending, map_status: 'publishing' })
+  selectors[0](pending)
+  await setImmediate()
+  assert.deepEqual([...context.left.layers], [original])
+  assert.match(warnings[0], /地图.*发布/u)
+  assert.deepEqual(detailRequests, ['/images/2'])
+
+  editedImages.set('/images/2', { ...pending, map_status: 'ready', layer_name: 'new-image' })
+  selectors[0](pending)
+  await setImmediate()
+  assert.equal(context.left.layers.size, 1)
+  assert.ok(!context.left.layers.has(original))
+  assert.deepEqual(selectionNames(context.root), ['新影像', '点击一行选择影像'])
+  assert.deepEqual(detailRequests, ['/images/2', '/images/2'])
+
+  const slow = Promise.withResolvers()
+  editedImages.set('/images/2', slow.promise)
+  selectors[0](pending)
+  selectors[0](image)
+  slow.resolve({ ...pending, map_status: 'ready', layer_name: 'new-image' })
+  await setImmediate()
+  assert.deepEqual(selectionNames(context.root), ['影像一', '点击一行选择影像'])
+})
+
 test('对比页独立更新已选影像和清除被删除的影像', async () => {
   const context = await mount()
   const catalog = useImageCatalogStore(context.pinia)

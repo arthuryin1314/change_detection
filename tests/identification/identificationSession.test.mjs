@@ -465,6 +465,23 @@ test('识别结果失败时公开后端原因并恢复为可重试状态', async
   assert.equal(context.renderCalls.length, 0)
 })
 
+test('地图发布就绪保留识别失败原因，迟到的同版本排队快照不会撤下图层', async () => {
+  const pending = { ...image, layer_name: null, wms_url: null, content_version: 'source-v1', map_status: 'pending' }
+  const { session, map, setStatuses } = await readySession(pending)
+  setStatuses(['FAILED'])
+  await assert.rejects(session.identify(), /模型推理失败/u)
+
+  session.updateSelectedImage({ ...pending, map_status: 'ready', layer_name: 'river' })
+  assert.equal(session.view.value.identificationFailure, '模型推理失败')
+  const [layer] = map.layers
+  assert.ok(layer)
+
+  session.updateSelectedImage({ ...pending, image_name: '新影像名称' })
+  assert.equal(session.view.value.identificationFailure, '模型推理失败')
+  assert.equal(session.view.value.selectedImage.image_name, '新影像名称')
+  assert.deepEqual(map.layers, [layer])
+})
+
 test('未选择任何类别时保存结果但不显示色块', async () => {
   const context = await readySession()
   context.session.setCheckedLegends([])
@@ -769,7 +786,8 @@ test('长时间处理后真正失败仍显示后端原因并允许重试', async
 })
 
 test('查询持续断连达到重连上限后提示查看历史记录', async () => {
-  const context = await readySession()
+  const pending = { ...image, layer_name: null, wms_url: null, content_version: 'source-v1', map_status: 'pending' }
+  const context = await readySession(pending)
   context.setStatuses([new AxiosError('Network Error', 'ERR_NETWORK')])
   await assert.rejects(
     context.session.identify(),
@@ -780,6 +798,9 @@ test('查询持续断连达到重连上限后提示查看历史记录', async ()
   assert.equal(context.session.view.value.isIdentifying, false)
   assert.equal(context.session.view.value.hasResult, false)
   assert.equal(context.renderCalls.length, 0)
+  context.session.updateSelectedImage({ ...pending, map_status: 'ready', layer_name: 'river' })
+  assert.equal(context.session.view.value.canContinueQuery, true)
+  assert.match(context.session.view.value.identificationFailure, /暂时查不到最新进度/u)
 })
 
 test('临时断连超过三次后仍继续轮询并最终成功', async () => {

@@ -19,11 +19,12 @@ import type { ImageRecord } from '@/types/image/catalog'
 import { useMapViewStore } from '@/stores/mapView'
 import { getImageMap } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
-import { createImageMapTiles, imageMapPublishing, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
+import { createImageMapTiles, imageMapUnavailable, type ImageMapTiles } from '@/composables/image/imageMapLayer'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
 import { useImageMapPublication } from '@/composables/image/useImageMapPublication'
 import { imageLayerLoadError } from '@/utils/map/imageLayerError'
 import { formatImageResolution } from '@/utils/image/resolution'
+import { imageMapChanged, imageMapPublishing, preserveTerminalImageMap } from '@/utils/image/mapPublication'
 import { sameImageContent } from '@/utils/image/selection'
 
 const props = withDefaults(defineProps<{
@@ -128,13 +129,13 @@ function loadPreviewLayer(image: ImageRecord): void {
   map.addLayer(layer)
 }
 
-function updatePreview(image: ImageRecord): void {
+function updatePreview(incoming: ImageRecord): void {
   const previous = selectedImage.value
+  const image = preserveTerminalImageMap(previous, incoming)
   selectedImage.value = image
   const changedContent = previous === null || !sameImageContent(previous, image)
     || previewViewKey(previous) !== previewViewKey(image)
-  if (changedContent || previous.layer_name !== image.layer_name
-    || imageMapPublishing(previous) !== imageMapPublishing(image) || previous.map_error !== image.map_error) {
+  if (changedContent || imageMapChanged(previous, image)) {
     loadPreviewLayer(image)
   }
   if (dialogOpened && changedContent) fitPreview(image)

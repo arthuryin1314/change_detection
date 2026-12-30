@@ -44,6 +44,9 @@ export function useImageCatalogSelection<Side extends string>(
       const replaced = notice.replacementRevision > (previousNotice?.replacementRevision ?? 0)
       const reason = imageSelectionInvalidation(current, image, replaced)
       replace(side, reason === null ? image : null)
+      // The consumer can combine this reply with fresher fields from its selection.
+      const accepted = selected(side)
+      if (accepted?.id === id) handled.set(accepted, notice)
       warning ??= reason
     }
     if (warning !== null) ElMessage.warning(warning)

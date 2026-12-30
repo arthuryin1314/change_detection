@@ -1,4 +1,5 @@
 import { onDeactivated, onScopeDispose, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getImageDetails } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
@@ -48,7 +49,11 @@ export function useImageCatalogPreview() {
     const query = { ...route.query }
     delete query.imageId
     delete query.imageVersion
-    void router.replace({ name: 'Database', query, hash: route.hash }).catch(() => undefined)
+    void router.replace({ name: 'Database', query, hash: route.hash }).catch(cause => {
+      if (isCurrent() && route.name === 'Database' && route.query.imageId === rawId) {
+        ElMessage.warning(getRequestError(cause, '影像预览已打开，页面地址暂未更新。').message)
+      }
+    })
 
     void getImageDetails(id, undefined, { signal, silentError: true }).then(record => {
       if (!isCurrent()) return

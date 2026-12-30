@@ -1,11 +1,12 @@
 import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue'
-import type Map from 'ol/Map.js'
+import type OlMap from 'ol/Map.js'
 import { unByKey } from 'ol/Observable.js'
 import type { EventsKey } from 'ol/events.js'
 import type { Coordinate } from 'ol/coordinate.js'
 import type { ProductionCatalog, ProductionModel } from '@/types/model/productionCatalog'
 import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
-import { createImageMapViewport, imageMapPublishing, imageMapUnavailable } from '@/composables/image/imageMapLayer'
+import { createImageMapViewport, imageMapUnavailable } from '@/composables/image/imageMapLayer'
+import { imageMapChanged, imageMapPublishing, preserveTerminalImageMap } from '@/utils/image/mapPublication'
 import type { getImageDetails, getImageMap } from '@/api/image/catalog'
 import type { ClassificationRenderGrid } from '@/utils/map/classificationRender'
 import type { LegendName } from '@/utils/identification/classificationLegend'
@@ -154,7 +155,7 @@ export interface IdentificationSession {
   readonly state: Readonly<Ref<IdentificationSessionState>>
   readonly view: ComputedRef<IdentificationSessionView>
   loadImages(): Promise<boolean>
-  attachMap(map: Map): void
+  attachMap(map: OlMap): void
   selectImage(imageId: number | null): void
   updateSelectedImage(image: ImageRecord | null, replaced?: boolean, unavailableReason?: string): string | null
   selectModel(modelId: number | null): void
@@ -281,7 +282,7 @@ export function createIdentificationSession(
   const sourceFailure = shallowRef<string | null>(null)
   const trackedSubmission = shallowRef<IdentificationSubmission | null>(null)
   let previewEvents: EventsKey[] = []
-  let currentMap: Map | null = null
+  let currentMap: OlMap | null = null
   let requestSeq = 0
   let imageRequestSeq = 0
   let wakeQuery: (() => void) | undefined
@@ -470,8 +471,7 @@ export function createIdentificationSession(
     const previous = catalogSelection.value
     const changedContent = !sameImageContent(previous, image)
     catalogSelection.value = image
-    if (changedContent || previous?.layer_name !== image?.layer_name
-      || imageMapPublishing(previous) !== imageMapPublishing(image) || previous?.map_error !== image?.map_error) {
+    if (changedContent || imageMapChanged(previous, image)) {
       if (changedContent) currentMap?.getView().cancelAnimations()
       removeSelectedImageLayer()
       if (image !== null) addImagePreviewLayer(image, changedContent)
@@ -532,7 +532,7 @@ export function createIdentificationSession(
     addImagePreviewLayer(image, false)
   }
 
-  function attachMap(map: Map): void {
+  function attachMap(map: OlMap): void {
     ensureActive()
     if (currentMap !== null) removeSelectedImageLayer()
     currentMap = map
@@ -547,7 +547,10 @@ export function createIdentificationSession(
     const sequence = ++imageRequestSeq
     const imagePage = await api.queryImages({ page: 1, pageSize: 100 })
     if (state.value.kind === 'destroyed' || sequence !== imageRequestSeq) return false
-    images.value = imagePage.items
+    const previous = new Map(images.value.map(image => [image.id, image]))
+    const selected = catalogSelection.value
+    if (selected !== null) previous.set(selected.id, selected)
+    images.value = imagePage.items.map(image => preserveTerminalImageMap(previous.get(image.id) ?? null, image))
     return true
   }
 
@@ -571,13 +574,17 @@ export function createIdentificationSession(
         ? unavailableReason ?? (replaced ? `“${previous.image_name}”的原图已替换，请重新选择。` : `“${previous.image_name}”已删除，请重新选择影像。`)
         : imageSelectionInvalidation(previous, image, replaced)
     }
-    const updated = reason === null ? image : null
+    const updated = reason === null && image !== null ? preserveTerminalImageMap(previous, image) : null
     if (updated !== null) images.value = images.value.map(item => item.id === updated.id ? updated : item)
-    const kind = state.value.kind
-    if (kind === 'identifying' || kind === 'result') {
+    const current = state.value
+    const sameContent = sameImageContent(previous, updated)
+    if (updated !== null && sameContent && 'image' in current && sameImageContent(current.image, updated)) {
+      setImagePreview(updated)
+      state.value = { ...current, image: updated }
+    } else if (current.kind === 'identifying' || current.kind === 'result') {
       setImagePreview(updated)
     } else {
-      if (pendingLookup.value !== null && !sameImageContent(previous, updated)) {
+      if (pendingLookup.value !== null && !sameContent) {
         invalidate()
       }
       setSelection(updated, selectedModel())
