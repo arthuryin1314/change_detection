@@ -4,12 +4,13 @@ import ModelValidationProgress from './ModelValidationProgress.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import type { ModelValidationStatus } from '@/types/model/catalog'
 import { modelLifecycleActions, useModelVersions, versionActionLabels } from '../modelVersions'
-import { modelVersionStatus, usageStatusLabel, validationStatusLabel } from '../modelVersionStatus'
+import { modelVersionStatus, usageStatusDescription, usageStatusLabel, validationPassedDescription, validationStatusLabel } from '../modelVersionStatus'
 
 const props = defineProps<{ modelId: number; modelName: string; canManage: boolean; initialVersionId?: number | undefined }>()
 const emit = defineEmits<{ close: []; forbidden: []; changed: [] }>()
 const { productionVersionId, changing, confirmVersionChange, lockClose, actionDisabled, versions, showManagement, managedSelected: selectedVersion, validationFailureCode, error, loading, retrying, canRetry, needsStatusCheck, refresh, retry, select } =
   useModelVersions(props.modelId, () => props.canManage, () => emit('forbidden'), () => emit('changed'), props.initialVersionId)
+const usageDescription = computed(() => selectedVersion.value === undefined ? undefined : usageStatusDescription(selectedVersion.value))
 const internalFailures = ['WORKER_ERROR', 'CLEANUP_FAILED', 'ENGINE_ERROR', 'ENGINE_TIMEOUT', 'BUILD_POLICY']
 const internalFailure = computed(() => validationFailureCode.value !== null && internalFailures.includes(validationFailureCode.value))
 const failureReason = computed(() => {
@@ -156,7 +157,7 @@ function beforeClose(done: () => void): void {
           :progress="selectedVersion.validation_progress"
         />
         <p v-if="selectedVersion.validation_status === 'PASSED'">
-          已用测试影像通过运行验证。识别精度需另行评估。
+          {{ validationPassedDescription }}
         </p>
         <p v-else-if="selectedVersion.validation_progress === null">
           暂无可核实的验证进度。
@@ -170,14 +171,8 @@ function beforeClose(done: () => void): void {
         <p v-else-if="!selectedVersion.validation_progress">
           {{ modelVersionStatus[selectedVersion.status] }}。
         </p>
-        <p v-if="selectedVersion.usage_status === 'CURRENT'">
-          {{ selectedVersion.availability === 'AVAILABLE' ? '当前使用，新任务将使用此版本。' : '这是当前版本，暂时无法接收新任务。请联系开发人员。' }}
-        </p>
-        <p v-else-if="selectedVersion.usage_status === 'OFFLINE'">
-          此版本已停用。需要再次使用时，可点“恢复为当前版本”。
-        </p>
-        <p v-else-if="selectedVersion.validation_status === 'PASSED'">
-          此版本尚未启用。需要用于新任务时，可点“设为当前版本”。
+        <p v-if="usageDescription">
+          {{ usageDescription }}
         </p>
         <p
           v-if="selectedVersion.validation_status === 'FAILED' && !selectedVersion.validation_progress"

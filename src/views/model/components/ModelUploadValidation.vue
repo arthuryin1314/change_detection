@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import type { ModelUploadResult } from '@/types/model/catalog'
 import { useModelVersions } from '../modelVersions'
+import { usageStatusDescription, validationPassedDescription } from '../modelVersionStatus'
 import ModelValidationProgress from './ModelValidationProgress.vue'
 
 const props = defineProps<{ receipt: ModelUploadResult; modelName: string; canManage: boolean; uploadElapsed?: number | undefined }>()
@@ -11,6 +12,7 @@ const {
 } = useModelVersions(props.receipt.model_id, () => props.canManage, () => emit('forbidden'), () => emit('changed'), props.receipt.version_id)
 const status = computed(() => managedSelected.value?.status ?? props.receipt.status)
 const active = computed(() => ['UPLOADING', 'BUILDING', 'VALIDATING'].includes(status.value))
+const usageDescription = computed(() => managedSelected.value === undefined ? undefined : usageStatusDescription(managedSelected.value))
 watch(lockClose, locked => emit('busy', locked), { flush: 'sync' })
 </script>
 
@@ -33,8 +35,10 @@ watch(lockClose, locked => emit('busy', locked), { flush: 'sync' })
       可以关闭窗口。稍后在「版本状态」查看进度，验证结果将通过铃铛通知。
     </p>
     <p v-else-if="managedSelected?.validation_status === 'PASSED'">
-      已用测试影像通过运行验证。识别精度需另行评估。
-      {{ managedSelected.usage_status === 'CURRENT' ? '新任务将使用此版本。' : '此版本尚未启用。' }}
+      {{ validationPassedDescription }}
+    </p>
+    <p v-if="usageDescription">
+      {{ usageDescription }}
     </p>
     <p
       v-if="error !== null"

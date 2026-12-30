@@ -118,6 +118,59 @@ test('未知验证失败显示中文下一步，确认前仍禁止重新验证',
   } finally { app.unmount() }
 })
 
+test('重新验证已受理但状态查询断网时保留排队状态，刷新后恢复实际进度', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '版本状态').onClick()
+    await flush()
+    runtime.retry = async () => {
+      runtime.versions = async () => { throw new AxiosError('Network Error', 'ERR_NETWORK') }
+      return { status: 'UPLOADING' }
+    }
+    button(root, '重新验证').onClick()
+    await flush()
+    assert.match(textOf(root), /等待准备运行环境/)
+    assert.match(textOf(root), /请点“刷新状态”再查一次/)
+    assert.doesNotMatch(textOf(root), /验证超时|运行检查失败/)
+    assert.equal(button(root, '重新验证'), undefined)
+    runtime.versions = async () => ({
+      production_version_id: null,
+      items: [managedVersion({ ...catalogRows[0].version, status: 'BUILDING' }, 'INACTIVE', [], 'PENDING')],
+    })
+    button(root, '刷新状态').onClick()
+    await flush()
+    assert.match(textOf(root), /正在准备运行环境/)
+    assert.doesNotMatch(textOf(root), /请点“刷新状态”再查一次/)
+  } finally { app.unmount() }
+})
+
+test('拒绝未知阶段和缺少步骤的进度回包，刷新可读回合法版本', async () => {
+  const { app, root } = await mount(true)
+  try {
+    const version = managedVersion(catalogRows[0].version, 'INACTIVE', ['set_current'])
+    const progress = { phase: 'COMPLETED', state: 'COMPLETED', attempt_id: 12, updated_at: null, steps: [], waiting: null, failure: null }
+    let receivedProgress = { ...progress, phase: 'UNKNOWN' }
+    runtime.versions = async () => ({
+      production_version_id: null,
+      items: [{ ...version, validation_progress: receivedProgress }],
+    })
+    button(root, '版本状态').onClick()
+    await flush()
+    assert.match(textOf(root), /请点“刷新状态”再查一次/)
+    assert.equal(button(root, '设为当前版本'), undefined)
+    receivedProgress = { ...progress, steps: undefined }
+    button(root, '刷新状态').onClick()
+    await flush()
+    assert.match(textOf(root), /请点“刷新状态”再查一次/)
+    receivedProgress = progress
+    button(root, '刷新状态').onClick()
+    await flush()
+    assert.match(textOf(root), /通过运行验证/)
+    assert.ok(button(root, '设为当前版本'))
+    assert.doesNotMatch(textOf(root), /请点“刷新状态”再查一次/)
+  } finally { app.unmount() }
+})
+
 test('普通用户版本页仅查询公开摘要，诊断查询失败与权限撤销后仍可关闭', async () => {
   for (const admin of [false, true]) {
     const { app, root } = await mount(admin)

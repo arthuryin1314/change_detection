@@ -178,7 +178,30 @@ test('受理后的验证失败可以重验同一版本，通过后仍由管理�
     await flush()
     assert.equal(runtime.confirmations[0][1], '设为当前版本')
     assert.deepEqual(writes, ['/models/15/versions/21/retry', '/models/15/versions/21/production'])
-    assert.match(textOf(root), /新任务将使用此版本/)
+    assert.match(textOf(root), /这是当前版本，暂时无法接收新任务/)
+  } finally { app.unmount() }
+})
+
+test('按原回执找回已停用版本时，上传和版本弹窗文案一致', async () => {
+  const { app, root } = await mount(true)
+  try {
+    runtime.versions = async () => ({
+      production_version_id: null,
+      items: [managedVersion({ ...catalogRows[0].version, id: 21, version: 'v2', status: 'OFFLINE' }, 'OFFLINE', ['restore'])],
+    })
+    button(root, '追加版本').onClick()
+    await flush()
+    nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件').onChange({
+      target: { files: [new File(['zip'], 'model.zip')] },
+    })
+    button(root, '开始上传').onClick()
+    await flush()
+    const description = /此版本已停用。需要再次使用时，可在版本状态点“恢复为当前版本”。/
+    assert.match(textOf(root), description)
+    assert.doesNotMatch(textOf(root), /此版本尚未启用/)
+    button(root, '查看版本状态').onClick()
+    await flush()
+    assert.match(textOf(root), description)
   } finally { app.unmount() }
 })
 
@@ -259,6 +282,67 @@ test('未传满中断后查不到回执，补交完全沿用原提交编号和�
     assert.deepEqual(attempts[1], attempts[0])
     assert.equal(attempts[1].file, attempts[0].file)
     assert.match(textOf(root), /已收到版本 v2/)
+  } finally { app.unmount() }
+})
+
+test('原编号补交被拒绝后，确认未受理仍在原表单提示具体缺件', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    const input = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+    input.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    let submissionId
+    runtime.upload = async (_url, body, config) => {
+      submissionId = body.get('submission_id')
+      config.onUploadProgress({ loaded: 5, total: 10 })
+      throw new AxiosError('Network Error', 'ERR_NETWORK')
+    }
+    runtime.receipt = async () => { throw missingReceipt() }
+    button(root, '开始上传').onClick()
+    await flush()
+    runtime.upload = async () => {
+      throw new AxiosError('模型包缺少必需文件', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 422, data: { code: 422, message: '模型包缺少必需文件', data: { field: 'file', missing_items: ['environment.yml'] } },
+      })
+    }
+    runtime.resolveReceipt = async () => ({ submission_id: submissionId, status: 'NOT_ACCEPTED' })
+    button(root, '用原编号重试上传').onClick()
+    await flush()
+    button(root, '核实并结束待确认').onClick()
+    await flush()
+    assert.match(textOf(root), /模型包缺少 environment\.yml/)
+    assert.equal(input['aria-invalid'], true)
+    assert.equal(input.disabled, false)
+  } finally { app.unmount() }
+})
+
+test('同号异包明确冲突时保留输入，旧受理记录不能成为当前文件的回执', async () => {
+  const { app, root } = await mount(true)
+  try {
+    button(root, '追加版本').onClick()
+    await flush()
+    const input = nodes(root).find(node => node['aria-label'] === '模型 ZIP 文件')
+    input.onChange({ target: { files: [new File(['zip'], 'model.zip')] } })
+    let submissionId
+    let lookups = 0
+    runtime.upload = async (_url, body) => {
+      submissionId = body.get('submission_id')
+      throw new AxiosError('提交编号已用于其他模型包', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 409, data: { code: 409, message: '提交编号已用于其他模型包', data: { error_code: 'MODEL_UPLOAD_SUBMISSION_CONFLICT' } },
+      })
+    }
+    runtime.receipt = async () => {
+      lookups++
+      return { submission_id: submissionId, model_id: 15, version_id: 21, version: '旧版本', status: 'AVAILABLE' }
+    }
+    button(root, '开始上传').onClick()
+    await flush()
+    assert.match(textOf(root), /提交编号已用于其他模型包/)
+    assert.doesNotMatch(textOf(root), /已收到版本 旧版本/)
+    assert.equal(lookups, 0)
+    assert.equal(input.disabled, false)
+    assert.ok(button(root, '重试上传'))
   } finally { app.unmount() }
 })
 

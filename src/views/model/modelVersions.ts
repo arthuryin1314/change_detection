@@ -141,12 +141,26 @@ export function useModelVersions(modelId: number, canManage: () => boolean, forb
   }
 
   async function retry(): Promise<void> {
-    if (stopped || users.sessionVersion !== session || !canRetry.value || selectedId.value === null || actionDisabled.value) return
+    const version = managedSelected.value
+    if (stopped || users.sessionVersion !== session || !canRetry.value || version === undefined || actionDisabled.value) return
     retrying.value = true
     error.value = null
     try {
-      await retryModelValidation(modelId, selectedId.value)
-      if (!stopped) await refresh()
+      const receipt = await retryModelValidation(modelId, version.id)
+      if (stopped || users.sessionVersion !== session || !canManage()) return
+      validationCheck.value = null
+      versions.value = versions.value.map(item => item.id === version.id ? {
+        ...version,
+        status: receipt.status,
+        availability: 'UNAVAILABLE',
+        validation_status: 'PENDING',
+        allowed_actions: [],
+        validation_progress: {
+          phase: 'QUEUED', state: 'WAITING', attempt_id: null, updated_at: null, steps: [], waiting: null, failure: null,
+        },
+      } : item)
+      // refresh advances the sequence before awaiting, discarding any earlier read.
+      await refresh()
     } catch (cause) {
       if (!stopped) handleError(cause, 'retry')
     } finally {

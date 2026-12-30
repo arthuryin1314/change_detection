@@ -7,6 +7,7 @@ import { createRequestId } from '@/utils/http/requestId'
 import { normalizeModelMetadata, type ModelMetadataField } from './modelMetadata'
 
 type UploadField = ModelMetadataField | 'file'
+type UploadError = { field?: UploadField; message: string }
 type Submission = ModelUploadReceiptTarget & { data: FormData }
 const notAcceptedMessage = '平台确认本次上传未受理。已填信息和模型包仍保留，可以重新上传。'
 
@@ -21,20 +22,20 @@ export function useModelUpload(
   const lifetime = new AbortController()
   const draft = reactive({ name: '', description: '', tags: '' })
   const file = shallowRef<File | null>(null)
-  const error = shallowRef<{ field?: UploadField; message: string } | null>(null)
+  const error = shallowRef<UploadError | null>(null)
   const result = shallowRef<ModelUploadResult | null>(null)
   const checking = shallowRef(false)
   const transferring = shallowRef(false)
   const uploadElapsed = shallowRef<number>()
   const transfer = shallowRef<{ loaded: number; total?: number }>({ loaded: 0 })
-  const pending = shallowRef<Submission | null>(null)
+  const pending = shallowRef<{ submission: Submission; rejection?: UploadError } | null>(null)
   const notFound = shallowRef(false)
   const resolutionStarted = shallowRef(false)
   const cancelling = shallowRef(false)
   const pendingReceipt = computed(() => pending.value !== null)
   const full = computed(() => transfer.value.total !== undefined && transfer.value.total > 0 && transfer.value.loaded >= transfer.value.total)
   const canResolve = computed(() => notFound.value || resolutionStarted.value)
-  const canReplay = computed(() => notFound.value && !resolutionStarted.value && !cancelling.value
+  const canReplay = computed(() => notFound.value && pending.value?.rejection === undefined && !resolutionStarted.value && !cancelling.value
     && transfer.value.total !== undefined && !full.value)
   let uploadController: AbortController | undefined
 
@@ -72,14 +73,14 @@ export function useModelUpload(
     accepted()
   }
 
-  function endPending(message: string): void {
+  function endPending(message: string, rejection?: UploadError): void {
     pending.value = null
-    error.value = { message }
+    error.value = rejection ?? { message }
   }
 
   async function checkReceipt(resolve = false): Promise<void> {
-    const submission = pending.value
-    if (submission === null || checking.value || !canManage() || !current()) return
+    if (pending.value === null || checking.value || !canManage() || !current()) return
+    const { submission, rejection } = pending.value
     if (resolve) resolutionStarted.value = true
     checking.value = true
     notFound.value = false
@@ -88,7 +89,7 @@ export function useModelUpload(
         ? await resolveModelUploadReceipt(submission, lifetime.signal)
         : await getModelUploadReceipt(submission, lifetime.signal)
       if (!current()) return
-      if (receipt === null) endPending(notAcceptedMessage)
+      if (receipt === null) endPending(notAcceptedMessage, rejection)
       else confirm(receipt)
     } catch (cause) {
       if (!current()) return
@@ -98,7 +99,7 @@ export function useModelUpload(
         notFound.value = true
         error.value = { message: '暂未查到受理记录。请保留此页面，稍后再查。已填信息和模型包仍保留。' }
       } else if (failure.data?.error_code === 'MODEL_UPLOAD_SUBMISSION_NOT_ACCEPTED') {
-        endPending(notAcceptedMessage)
+        endPending(notAcceptedMessage, rejection)
       } else if (failure.data?.error_code === 'MODEL_UPLOAD_SUBMISSION_DELETED') {
         endPending(failure.message)
       } else {
@@ -118,7 +119,7 @@ export function useModelUpload(
 
   async function replay(): Promise<void> {
     if (pending.value === null || !canReplay.value || checking.value || transferring.value || !canManage() || !current()) return
-    await send(pending.value, true)
+    await send(pending.value.submission, true)
   }
 
   async function upload(): Promise<void> {
@@ -170,24 +171,31 @@ export function useModelUpload(
       if (!current()) return
       const failure = getRequestError(cause, '模型包上传失败，请稍后点“重试上传”。', 'upload')
       if (failure.notified || failure.kind === 'session-expired') return
+      if (failure.data?.error_code === 'MODEL_UPLOAD_SUBMISSION_CONFLICT') {
+        error.value = { message: failure.message }
+        return
+      }
       const missing = failure.data?.missing_items?.filter(item => typeof item === 'string') ?? []
       const field = failure.data?.field
+      let reportedError: UploadError
+      if (missing.length > 0) {
+        reportedError = { field: 'file', message: `模型包缺少 ${missing.join('、')}。已填信息仍保留，请按路径补齐后重新打包上传。manifest.yml 和 environment.yml 须放在 ZIP 最外层。` }
+      } else if (field === 'file' || (model === null && (field === 'model_name' || field === 'description' || field === 'tags'))) {
+        reportedError = { field, message: failure.message }
+      } else {
+        reportedError = { message: failure.message }
+      }
       if (replaying || cancelling.value || isWriteOutcomeUnconfirmed(failure)
-        || (failure.status !== undefined && failure.status >= 500)
-        || failure.data?.error_code === 'MODEL_UPLOAD_SUBMISSION_CONFLICT') {
+        || (failure.status !== undefined && failure.status >= 500)) {
         transferring.value = false
-        pending.value = submission
+        pending.value = replaying && failure.status === 422 ? { submission, rejection: reportedError } : { submission }
         error.value = { message: cancelling.value
           ? '已停止本地传输，正在核对服务器是否已受理。'
           : '暂时无法确认模型包是否已受理，正在按本次提交编号核对。请保留此页面。' }
         await checkReceipt()
         if (current() && cancelling.value && notFound.value) await checkReceipt(true)
-      } else if (missing.length > 0) {
-        error.value = { field: 'file', message: `模型包缺少 ${missing.join('、')}。已填信息仍保留，请按路径补齐后重新打包上传。manifest.yml 和 environment.yml 须放在 ZIP 最外层。` }
-      } else if (field === 'file' || (model === null && (field === 'model_name' || field === 'description' || field === 'tags'))) {
-        error.value = { field, message: failure.message }
       } else {
-        error.value = { message: failure.message }
+        error.value = reportedError
       }
       if (failure.status === 403) forbidden()
     } finally {
