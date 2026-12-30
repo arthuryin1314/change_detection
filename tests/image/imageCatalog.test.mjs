@@ -41,6 +41,7 @@ const server = await createTestServer({
 
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const images = await server.ssrLoadModule('/src/api/image/catalog.ts')
+const uploads = await server.ssrLoadModule('/src/api/image/uploads.ts')
 const models = await server.ssrLoadModule('/src/api/model/catalog.ts')
 const { segmentImage } = await server.ssrLoadModule('/src/api/identification/segment.ts')
 
@@ -154,23 +155,29 @@ test('getModelList delegates callable land-cover catalog filters', async () => {
 test('image upload api keeps session, multipart and save configuration', async () => {
   requests.length = 0
   const beginInput = {
+    uploadId: 'a'.repeat(32),
+    purpose: 'create',
     fileName: 'river.tif',
     fileSize: 4,
     chunkSize: 4,
     totalChunks: 1,
-    fileHash: 'hash',
+    fileHash: 'b'.repeat(32),
+    hashAlgorithm: 'md5',
   }
-  responseData = { uploadId: 'upload-1', uploadedChunks: [], totalChunks: 1 }
-  assert.deepEqual(await images.beginImageUpload(beginInput), responseData)
+  responseData = {
+    uploadId: beginInput.uploadId, purpose: 'create', targetImageId: null, uploadedChunks: [], totalChunks: 1,
+    status: 'uploading', resultImageId: null, resultContentVersion: null,
+  }
+  assert.deepEqual(await uploads.beginImageUpload(beginInput), responseData)
   assert.equal(requests[0].url, '/images/uploads')
   assert.equal(requests[0].method, 'post')
   assert.equal(requests[0].silentError, true)
   assert.deepEqual(JSON.parse(requests[0].data), beginInput)
 
   const chunk = new Blob(['data'])
-  responseData = { uploadId: 'upload-1', uploadedChunks: [0], totalChunks: 1 }
-  await images.uploadImageChunk('upload-1', 0, chunk)
-  assert.equal(requests[1].url, '/images/uploads/upload-1/chunks/0')
+  responseData = { ...responseData, uploadedChunks: [0], status: 'awaiting_confirmation' }
+  await uploads.uploadImageChunk(beginInput, 0, chunk)
+  assert.equal(requests[1].url, `/images/uploads/${beginInput.uploadId}/chunks/0`)
   assert.equal(requests[1].method, 'put')
   assert.equal(requests[1].silentError, true)
   assert.equal(requests[1].data.get('chunk').size, chunk.size)

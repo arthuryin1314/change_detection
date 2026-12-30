@@ -10,34 +10,39 @@ import type {
 import { getImageDetails, queryImages } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageMetadataSuggestion, ImageRecord } from '@/types/image/catalog'
+import type { ImageUploadDraft } from '@/types/image/uploads'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
 import {
   createImage,
   editImage,
-  type CreateImageInput,
+  ImageUploadFileMismatch,
+  replaceImage,
+  resumeImageUpload,
   type EditImageInput,
   type ImageMetadata,
   type ImageUploadProgress,
 } from '../imageWorkflow'
 import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
+import { useImageUploadRecovery } from '../useImageUploadRecovery'
 import ImageMetadataInput from './ImageMetadataInput.vue'
 
 const props = defineProps<{
   modelValue: boolean
   image: ImageRecord | null
+  uploadDraft?: ImageUploadDraft | null
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'closedAfterUncertainSave': []
+  'uploadDraftsChanged': []
 }>()
 
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
-const dialogTitle = computed(() => props.image ? '编辑影像' : '上传影像')
 const formLabelWidth = '152px'
 const imageFileTypeError = '请选择 .tif 或 .tiff 影像文件。'
 const resolutionPattern = /^(?:\d+(?:\.\d{1,4})?|\.\d{1,4})$/u
@@ -80,15 +85,33 @@ let formLoadSequence = 0
 const users = useUsersStore()
 const dialogLifetime = new AbortController()
 const signal = dialogLifetime.signal
+let formSignal = signal
 watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' })
 onScopeDispose(() => dialogLifetime.abort())
+const recovery = useImageUploadRecovery(signal, () => emit('uploadDraftsChanged'))
+const { draft, status: recoveryStatus, checking: isCheckingUpload, error: uploadCheckError, message: uploadStatusMessage } = recovery
+const targetImageId = computed(() => draft.value?.upload.purpose === 'replace'
+  ? draft.value.upload.targetImageId
+  : props.image?.id ?? null)
+const dialogTitle = computed(() => targetImageId.value === null ? '上传影像' : '编辑影像')
 const prefill = useImageMetadataPrefill(form, separateResolution, signal)
 const { inspection } = prefill
-const selectedImageFile = computed(() => imageFileList.value[0]?.raw)
-const isReading = computed(() => inspection.value?.status === 'reading')
-const missingCrs = computed(() => inspection.value?.status === 'ready' && inspection.value.metadata.missingCrs)
+const resuming = computed(() => draft.value !== null && recoveryStatus.value !== 'expired')
+const canSelectFile = computed(() => !resuming.value || recoveryStatus.value === 'unknown' || recoveryStatus.value === 'uploading')
+const mustSelectFile = computed(() => canSelectFile.value && (targetImageId.value === null || draft.value !== null))
+const selectedImageFile = computed(() => canSelectFile.value ? imageFileList.value[0]?.raw : undefined)
+const isReading = computed(() => canSelectFile.value && inspection.value?.status === 'reading')
+const missingCrs = computed(() => canSelectFile.value && inspection.value?.status === 'ready' && inspection.value.metadata.missingCrs)
 const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF，再选择文件。'
-const submitLabel = computed(() => props.image === null ? '确认上传' : selectedImageFile.value ? '确认替换原图' : '确认')
+const canSubmitUpload = computed(() => !resuming.value
+  || ['unknown', 'uploading', 'awaiting_confirmation'].includes(recoveryStatus.value))
+const canCheckUpload = computed(() => resuming.value && recoveryStatus.value !== 'saved' && recoveryStatus.value !== 'cancelled')
+const canCancelUpload = computed(() => canCheckUpload.value && recoveryStatus.value !== 'processing')
+const submitLabel = computed(() => {
+  if (resuming.value) return recoveryStatus.value === 'awaiting_confirmation' ? '确认保存' : '继续上传'
+  if (targetImageId.value === null) return '确认上传'
+  return selectedImageFile.value || draft.value !== null ? '确认替换原图' : '确认'
+})
 const captureDateHelp = computed(() => {
   if (inspection.value === null || inspection.value.status === 'reading') return ''
   const captureDate = inspection.value.status === 'ready' ? inspection.value.metadata.captureDate : null
@@ -169,6 +192,7 @@ function resetForm(): void {
   formError.value = null
   verification.value = null
   hadUncertainSave = false
+  recovery.load(null)
 }
 
 function closeForm(): void {
@@ -176,9 +200,32 @@ function closeForm(): void {
   resetForm()
 }
 
-async function prepareForm(image: ImageRecord | null, detailSignal: AbortSignal): Promise<void> {
+async function prepareForm(image: ImageRecord | null, uploadDraft: ImageUploadDraft | null, detailSignal: AbortSignal): Promise<void> {
   resetForm()
   const sequence = formLoadSequence
+  if (uploadDraft !== null) {
+    recovery.load(uploadDraft)
+    const metadata = uploadDraft.metadata
+    form.value = {
+      imageName: metadata.imageName,
+      resolutionX: metadata.resolutionX,
+      resolutionY: metadata.resolutionY,
+      captureDate: metadata.captureDate,
+      satellite: metadata.satellite,
+      imageType: metadata.imageType,
+      regionCode: metadata.regionCode ?? uploadDraft.originalRegionCode ?? '',
+    }
+    if (uploadDraft.originalRegionCode !== undefined) {
+      originalRegion.value = { code: uploadDraft.originalRegionCode, name: null }
+    }
+    if (metadata.regionVersion !== undefined) {
+      selectedRegion.value = { label: null, version: metadata.regionVersion || null }
+    }
+    separateResolution.value = metadata.resolutionX !== metadata.resolutionY
+    for (const field of ['imageName', 'captureDate', 'resolutionX', 'resolutionY'] as const) prefill.markEdited(field)
+    await recovery.read('check', detailSignal)
+    return
+  }
   if (!image) return
   fillForm(image)
   isPreparing.value = true
@@ -269,8 +316,10 @@ function validateResolution(field: 'resolutionX' | 'resolutionY', label: string)
 }
 
 function validateForm(): boolean {
-  if (invalidImageFile.value) return showFieldError('imageFile', imageFileTypeError)
+  if (canSelectFile.value && invalidImageFile.value) return showFieldError('imageFile', imageFileTypeError)
   if (missingCrs.value) return showFieldError('imageFile', missingCrsMessage)
+  const file = selectedImageFile.value
+  if (file && [...file.name].length > 128) return showFieldError('imageFile', '影像文件名最多 128 个字符，请缩短文件名后重新选择。')
   if (!form.value.imageName.trim()) return showFieldError('imageName', '请输入影像名称。')
   for (const [field, label, limit] of metadataLengthLimits) {
     // 后端先按提交原文检查长度，再去掉首尾空格。
@@ -281,7 +330,10 @@ function validateForm(): boolean {
   if (!validateResolution('resolutionX', separateResolution.value ? '横向分辨率' : '分辨率')) return false
   if (separateResolution.value && !validateResolution('resolutionY', '纵向分辨率')) return false
   if (!form.value.captureDate) return showFieldError('captureDate', '请选择拍摄日期。')
-  if (props.image === null && imageFileList.value.length !== 1) {
+  if (mustSelectFile.value && file === undefined) {
+    if (resuming.value && draft.value !== null) {
+      return showFieldError('imageFile', `请选择本次上传的原文件 ${draft.value.upload.fileName}。`)
+    }
     return showFieldError('imageFile', '请选择一个 .tif 或 .tiff 影像文件。')
   }
   return true
@@ -318,11 +370,13 @@ function resumeAfterVerification(): void {
 }
 
 async function submit(): Promise<void> {
-  if (signal.aborted || isPreparing.value || isReading.value || isSubmitting.value || verification.value !== null) return
+  if (formSignal.aborted || isPreparing.value || isReading.value || isSubmitting.value || isCheckingUpload.value
+    || verification.value !== null || !canSubmitUpload.value) return
   formError.value = null
   if (!validateForm()) return
   const sequence = formLoadSequence
-  const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
+  const submissionSignal = formSignal
+  const isCurrent = () => !submissionSignal.aborted && sequence === formLoadSequence && props.modelValue
   const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
   const imageFile = selectedImageFile.value
   const { regionCode, ...fields } = form.value
@@ -336,39 +390,47 @@ async function submit(): Promise<void> {
   isSubmitting.value = true
   progress.value = null
   try {
-    if (props.image) {
-      const input: EditImageInput = {
-        ...metadata,
-        ...(!sameRegionCode || regionVersion !== undefined ? { regionCode } : {}),
-        // 显式改选同码的个人值时，提交空版本以清除原区划快照。
-        ...(sameRegionCode && regionVersion === null ? { regionVersion: '' } : {}),
-        ...(imageFile ? { imageFile } : {}),
-      }
-      await editImage(props.image.id, input, onProgress, signal)
-      if (!isCurrent()) return
-      ElMessage.success('影像编辑成功')
-    } else {
-      if (!imageFile) {
-        showFieldError('imageFile', '未读取到影像文件，请重新选择。')
-        return
-      }
-      const input: CreateImageInput = {
-        ...metadata,
-        regionCode,
-        imageFile,
-      }
-      await createImage(input, onProgress, signal)
-      if (!isCurrent()) return
-      ElMessage.success('影像上传成功')
+    const target = targetImageId.value
+    const input: EditImageInput = target === null ? { ...metadata, regionCode } : {
+      ...metadata,
+      ...(!sameRegionCode || regionVersion !== undefined ? { regionCode } : {}),
+      // 显式改选同码的个人值时，提交空版本以清除原区划快照。
+      ...(sameRegionCode && regionVersion === null ? { regionVersion: '' } : {}),
     }
+    const options = { remember: recovery.remember, onProgress, signal: submissionSignal, originalRegionCode: originalRegion.value?.code }
+    if (resuming.value && draft.value !== null) {
+      const { receipt, savedByRequest } = await resumeImageUpload(draft.value, input, imageFile, options)
+      if (isCurrent()) recovery.apply(receipt, savedByRequest)
+      return
+    }
+    if (imageFile) {
+      const receipt = target === null
+        ? await createImage({ ...metadata, regionCode, imageFile }, options)
+        : await replaceImage(target, { ...input, imageFile }, options)
+      if (!isCurrent()) return
+      recovery.apply(receipt, true)
+      if (receipt.status !== 'saved') return
+    } else if (target !== null) {
+      await editImage(target, input, onProgress, submissionSignal)
+      if (!isCurrent()) return
+    } else return
+    ElMessage.success(target === null ? '影像上传成功' : '影像编辑成功')
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return
+    if (error instanceof ImageUploadFileMismatch) {
+      showFieldError('imageFile', error.message)
+      return
+    }
     const failure = getRequestError(error, `暂时无法保存影像，请稍后再点“${submitLabel.value}”。`, 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
     const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
     if (field !== undefined) {
       showFieldError(field === 'resolutionY' && !separateResolution.value ? 'resolutionX' : field, failure.message)
+    } else if (draft.value !== null) {
+      formError.value = { message: isWriteOutcomeUnconfirmed(failure) || failure.data?.error_code === 'RESOURCE_BUSY'
+        ? '暂时无法确认本次上传结果。已保留资料，请先查看上传状态。'
+        : failure.message }
     } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
       hadUncertainSave = true
       verification.value = { status: 'pending' }
@@ -407,17 +469,18 @@ async function submit(): Promise<void> {
 }
 
 watch(
-  [() => props.modelValue, () => props.image],
-  ([isOpen, image], _previous, onCleanup) => {
+  [() => props.modelValue, () => props.image, () => props.uploadDraft],
+  ([isOpen, image, uploadDraft], _previous, onCleanup) => {
     if (!isOpen) return
     const detail = new AbortController()
     onCleanup(() => detail.abort())
-    void prepareForm(image, AbortSignal.any([signal, detail.signal]))
+    formSignal = AbortSignal.any([signal, detail.signal])
+    void prepareForm(image, uploadDraft ?? null, formSignal)
   },
   { immediate: true },
 )
 
-watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
+watch([() => imageFileList.value[0]?.raw, () => props.modelValue], ([file, isOpen]) => {
   if (formError.value?.field === 'imageFile') formError.value = null
   if (!isOpen || !file) {
     prefill.clearFile()
@@ -429,8 +492,16 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
     showFieldError('imageFile', imageFileTypeError)
     return
   }
+  if (draft.value !== null) {
+    for (const field of ['imageName', 'captureDate', 'resolutionX', 'resolutionY'] as const) prefill.markEdited(field)
+  }
   void prefill.inspect(file)
 }, { flush: 'sync' })
+
+function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
+  formError.value = null
+  return recovery.read(action, formSignal)
+}
 </script>
 
 <template>
@@ -440,25 +511,26 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
     width="560"
     align-center
     class="upload-dialog"
-    :close-on-click-modal="!isSubmitting"
-    :close-on-press-escape="!isSubmitting"
-    :show-close="!isSubmitting"
+    :close-on-click-modal="!isSubmitting && !isCheckingUpload"
+    :close-on-press-escape="!isSubmitting && !isCheckingUpload"
+    :show-close="!isSubmitting && !isCheckingUpload"
     @closed="closeForm"
   >
     <el-form
       ref="imgForm"
       :model="form"
-      :disabled="isPreparing || isSubmitting || verification !== null"
+      :disabled="isPreparing || isSubmitting || isCheckingUpload || verification !== null || !canSubmitUpload"
       class="upload-form"
     >
       <el-form-item
-        :label="image === null ? '遥感影像（必填）' : '替换原图（选填）'"
+        :label="!canSelectFile ? '本次上传影像' : targetImageId === null ? '遥感影像（必填）' : draft === null ? '替换原图（选填）' : '替换原图'"
         :label-width="formLabelWidth"
         class="upload-item"
         prop="imageFile"
         :error="errorFor('imageFile')"
       >
         <el-upload
+          v-if="canSelectFile"
           v-model:file-list="imageFileList"
           class="upload-demo"
           action="#"
@@ -477,7 +549,10 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
           class="field-help"
           :role="isReading ? 'status' : undefined"
         >
-          <template v-if="isReading">
+          <template v-if="!canSelectFile">
+            {{ draft?.upload.fileName }}
+          </template>
+          <template v-else-if="isReading">
             正在读取 TIFF 文件头，可以先填写资料。
           </template>
           <template v-else-if="inspection?.status === 'unreadable'">
@@ -486,7 +561,13 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
           <template v-else-if="inspection !== null && !missingCrs">
             请核对下方资料，确认后才开始上传。
           </template>
-          <template v-else-if="image !== null && inspection === null">
+          <template v-else-if="resuming && mustSelectFile && !selectedImageFile">
+            如需继续上传，请重新选择原文件 {{ draft?.upload.fileName }}。
+          </template>
+          <template v-else-if="resuming">
+            原上传文件 {{ draft?.upload.fileName }}。
+          </template>
+          <template v-else-if="targetImageId !== null && draft === null && inspection === null">
             只改资料时直接保存即可。需要替换原图时，先移除列表中的文件，再选择新文件。
           </template>
           <template v-else-if="inspection === null">
@@ -648,6 +729,19 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
       </el-form-item>
     </el-form>
     <p
+      v-if="draft !== null && !isSubmitting"
+      role="status"
+    >
+      {{ uploadStatusMessage }}
+    </p>
+    <p
+      v-if="uploadCheckError"
+      role="alert"
+      class="form-error"
+    >
+      {{ uploadCheckError }}
+    </p>
+    <p
       v-if="formError !== null && formError.field === undefined && (verification === null || verification.status === 'pending' || verification.status === 'loading')"
       role="alert"
       class="form-error"
@@ -700,16 +794,16 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
     <template #footer>
       <div class="dialog-footer">
         <el-button
-          v-if="verification === null"
+          v-if="verification === null && canSubmitUpload"
           type="primary"
           :loading="isSubmitting"
-          :disabled="isPreparing || isReading || missingCrs"
+          :disabled="isPreparing || isReading || isCheckingUpload || missingCrs || (resuming && mustSelectFile && !selectedImageFile)"
           @click="submit"
         >
           {{ submitLabel }}
         </el-button>
         <el-button
-          v-else
+          v-if="verification !== null"
           type="primary"
           :loading="verification.status === 'loading'"
           @click="checkSavedImage()"
@@ -723,10 +817,24 @@ watch([selectedImageFile, () => props.modelValue], ([file, isOpen]) => {
           确认未保存，返回表单
         </el-button>
         <el-button
-          :disabled="isSubmitting"
+          v-if="canCancelUpload"
+          :disabled="isSubmitting || isCheckingUpload"
+          @click="readUploadStatus('cancel')"
+        >
+          取消本次上传
+        </el-button>
+        <el-button
+          v-if="canCheckUpload"
+          :disabled="isSubmitting || isCheckingUpload"
+          @click="readUploadStatus('check')"
+        >
+          查看上传状态
+        </el-button>
+        <el-button
+          :disabled="isSubmitting || isCheckingUpload"
           @click="visible = false"
         >
-          {{ verification === null ? '取消' : '关闭' }}
+          {{ verification === null && draft === null ? '取消' : '关闭' }}
         </el-button>
       </div>
     </template>

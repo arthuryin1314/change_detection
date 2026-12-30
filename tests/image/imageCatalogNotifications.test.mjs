@@ -1,6 +1,6 @@
 /* eslint vue/one-component-per-file: "off" -- Integration test with local UI stubs. */
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
+import { after, beforeEach, test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
 import axios from 'axios'
 import { writeArrayBuffer } from 'geotiff'
@@ -8,6 +8,7 @@ import { createPinia } from 'pinia'
 import { defineComponent, h, inject, KeepAlive, provide, shallowRef } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
+import { installTestStorage } from '../support/webStorage.mjs'
 
 const server = await createTestServer({
   server: { hmr: false },
@@ -43,8 +44,15 @@ after(async () => {
   await server.close()
 })
 
+beforeEach(context => { installTestStorage(context) })
+
 function reply(config, data) {
   return { config, status: 200, data: { code: 200, data } }
+}
+
+function uploadStarted(config, status = 'awaiting_confirmation', uploadedChunks = [0]) {
+  const { uploadId, purpose, targetImageId = null, totalChunks } = JSON.parse(config.data)
+  return { uploadId, purpose, targetImageId, status, uploadedChunks, totalChunks, resultImageId: null, resultContentVersion: null }
 }
 
 function page(params, items) {
@@ -58,11 +66,11 @@ function descendants(node, tag) {
 }
 
 const imageFormRecord = {
-  id: 7, image_name: '原始影像', resolution: 5, capture_date: '2026-01-01',
+  id: 7, image_name: '原始影像', content_version: 'a'.repeat(32), resolution: 5, capture_date: '2026-01-01',
   img_path: 'sample.tif', bbox: [120.82, 31.97, 120.83, 31.98],
 }
 
-function mountImageForm(image = imageFormRecord, auth) {
+function mountImageForm(image = imageFormRecord, auth = { token: 'owner', userInfo: { id: 1 } }, uploadDraft = null) {
   const root = { children: [] }
   const visible = shallowRef(true)
   const pinia = createPinia()
@@ -70,7 +78,7 @@ function mountImageForm(image = imageFormRecord, auth) {
   if (auth) users.startSession(auth, users.sessionVersion)
   const app = renderer.createApp(defineComponent({ setup: () => () => h(ImageForm, {
     key: users.sessionVersion,
-    image, modelValue: visible.value, 'onUpdate:modelValue': value => { visible.value = value },
+    image, uploadDraft, modelValue: visible.value, 'onUpdate:modelValue': value => { visible.value = value },
   }) }))
   app.use(pinia)
   app.component('ElAutocomplete', defineComponent({ setup: (_, { attrs, slots }) => {
@@ -127,6 +135,166 @@ function imageOptionalInput(root, prop) {
 function nodeText(node) {
   return node.text ?? (node.children ?? []).map(nodeText).join('')
 }
+
+function recoveryDraft() {
+  return {
+    upload: {
+      uploadId: 'a'.repeat(32), purpose: 'create', fileName: 'original.tif', fileSize: 3,
+      chunkSize: 10 * 1024 * 1024, totalChunks: 1, fileHash: 'b'.repeat(32), hashAlgorithm: 'md5',
+    },
+    metadata: { imageName: '已提交的资料', resolutionX: '5', resolutionY: '7', captureDate: '2026-01-01', satellite: '', imageType: '', regionCode: '' },
+  }
+}
+
+function uploadReceipt(draft, status) {
+  const { uploadId, purpose, targetImageId = null, totalChunks } = draft.upload
+  return { uploadId, purpose, targetImageId, totalChunks, uploadedChunks: [], status, resultImageId: null, resultContentVersion: null }
+}
+
+function findButton(root, label) {
+  return descendants(root, 'ElButton').find(node => nodeText(node).trim() === label)
+}
+
+test('重新打开上传表单时精确查回保存结果，无需选择文件或重试保存', async context => {
+  for (const [resultState, message] of [
+    ['current', /影像已保存（编号 529）/u],
+    ['replaced', /影像（编号 529）的原图后来已被替换/u],
+    ['deleted', /本次上传保存的影像（编号 529）已删除/u],
+  ]) {
+    await context.test(resultState, async () => {
+      const draft = recoveryDraft()
+      const queries = []
+      respond = async config => {
+        queries.push([config.method, config.url])
+        return reply(config, {
+          ...uploadReceipt(draft, 'saved'), resultImageId: 529, resultContentVersion: 'c'.repeat(32), resultState,
+        })
+      }
+      const { app, root } = mountImageForm(null, undefined, draft)
+      try {
+        await settle()
+        assert.deepEqual(queries, [['get', `/images/uploads/${draft.upload.uploadId}`]])
+        assert.match(nodeText(root), message)
+        assert.doesNotMatch(nodeText(root), /请重新选择原文件/u)
+        assert.equal(descendants(root, 'ElUpload').length, 0)
+      } finally {
+        app.unmount()
+      }
+    })
+  }
+})
+
+test('取消已被接手的上传时仍显示真实保存阶段', async () => {
+  const draft = recoveryDraft()
+  const requests = []
+  respond = async config => {
+    requests.push([config.method, config.url])
+    return reply(config, uploadReceipt(draft, config.method === 'delete' ? 'processing' : 'uploading'))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    assert.match(nodeText(root), /已收到 0\/1 个分片/u)
+    await findButton(root, '取消本次上传').onClick()
+    await settle()
+    assert.match(nodeText(root), /服务器已接手，正在保存影像/u)
+    assert.equal(findButton(root, '继续上传'), undefined)
+    assert.equal(findButton(root, '取消本次上传'), undefined)
+    assert.ok(findButton(root, '查看上传状态'))
+    const url = `/images/uploads/${draft.upload.uploadId}`
+    assert.deepEqual(requests, [['get', url], ['delete', url]])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('待确认的上传显示已收齐的原文件，无需选择文件即可按原编号保存', async () => {
+  const draft = recoveryDraft()
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    return reply(config, config.url === '/images' ? imageFormRecord
+      : { ...uploadReceipt(draft, 'awaiting_confirmation'), uploadedChunks: [0] })
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    assert.match(nodeText(root), /original\.tif/u)
+    assert.match(nodeText(root), /分片已收齐/u)
+    assert.equal(descendants(root, 'ElUpload').length, 0)
+    await findButton(root, '确认保存').onClick()
+    await settle()
+    const url = `/images/uploads/${draft.upload.uploadId}`
+    assert.deepEqual(requests.map(config => [config.method, config.url]), [
+      ['get', url], ['get', url], ['post', '/images/uploads'], ['post', '/images'],
+    ])
+    assert.equal(requests[3].data.get('uploadId'), draft.upload.uploadId)
+    assert.match(nodeText(root), /影像已保存（编号 7）/u)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('初始化请求未到达时能确认取消同一个上传编号', async () => {
+  const draft = recoveryDraft()
+  const requests = []
+  let registered = false
+  respond = async config => {
+    requests.push([config.method, config.url])
+    if (config.method === 'post') {
+      const created = JSON.parse(config.data)
+      assert.equal(created.uploadId, draft.upload.uploadId)
+      registered = true
+      return reply(config, uploadReceipt(draft, 'uploading'))
+    }
+    if (!registered) return { config, status: 404, data: { code: 404, data: {} } }
+    return reply(config, uploadReceipt(draft, 'cancelled'))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    assert.match(nodeText(root), /尚未确认本次上传结果/u)
+    await findButton(root, '取消本次上传').onClick()
+    await settle()
+    assert.match(nodeText(root), /本次上传已取消/u)
+    const url = `/images/uploads/${draft.upload.uploadId}`
+    assert.deepEqual(requests, [['get', url], ['delete', url], ['post', '/images/uploads'], ['delete', url]])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('服务器确认本次上传过期后保留资料，用新编号提交原替换目标', async () => {
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7 })
+  const requests = []
+  respond = async config => {
+    requests.push(config)
+    if (config.method === 'get') return reply(config, uploadReceipt(draft, 'expired'))
+    return reply(config, config.method === 'post' ? uploadStarted(config) : imageFormRecord)
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    assert.match(nodeText(root), /已过期，服务器确认未保存。已保留资料/u)
+    const file = new File(['reupload'], draft.upload.fileName)
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    await findButton(root, '确认替换原图').onClick()
+    await settle()
+    assert.deepEqual(requests.map(config => [config.method, config.url]), [
+      ['get', `/images/uploads/${draft.upload.uploadId}`], ['post', '/images/uploads'], ['put', '/images/7'],
+    ])
+    const created = JSON.parse(requests[1].data)
+    assert.notEqual(created.uploadId, draft.upload.uploadId)
+    assert.equal(created.targetImageId, 7)
+    assert.equal(requests[2].data.get('uploadId'), created.uploadId)
+    assert.equal(requests[2].data.get('imageName'), draft.metadata.imageName)
+    assert.equal(requests[2].data.get('resolutionY'), draft.metadata.resolutionY)
+  } finally {
+    app.unmount()
+  }
+})
 
 test('从区县名称搜索，候选显示完整层级和代码，选中后随编辑提交区划版本', async () => {
   const division = { value: '320612', label: '江苏省南通市通州区', source: 'division', version: '2025-12-31', provider: '民政部', updated_at: '2026-12-29' }
@@ -302,7 +470,7 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
   respond = async config => {
     requests.push(config)
     return reply(config, config.url === '/images/uploads'
-      ? { uploadId: 'prefill', uploadedChunks: [0], totalChunks: 1 }
+      ? uploadStarted(config)
       : imageFormRecord)
   }
   const bytes = writeArrayBuffer(new Uint8Array(4), {
@@ -465,7 +633,7 @@ test('明确缺坐标系时在文件字段阻止上传，换成头信息无法�
   respond = async config => {
     requests.push(config)
     return reply(config, config.url === '/images/uploads'
-      ? { uploadId: 'manual', uploadedChunks: [0], totalChunks: 1 }
+      ? uploadStarted(config)
       : imageFormRecord)
   }
   const bytes = writeArrayBuffer(new Uint8Array(4), {
@@ -543,9 +711,8 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
   const save = Promise.withResolvers()
   const statusRequests = []
   const record = Promise.withResolvers()
-  const upload = { uploadId: 'replacement-1', uploadedChunks: [], totalChunks: 1 }
   respond = config => {
-    if (config.url.startsWith('/images/uploads')) return Promise.resolve(reply(config, upload))
+    if (config.url === '/images/uploads') return Promise.resolve(reply(config, uploadStarted(config)))
     if (config.method === 'put') {
       save.resolve(config)
       return record.promise.then(data => reply(config, data))
@@ -580,7 +747,7 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
       assert.match(status.text, message)
     }
     assert.deepEqual(statusRequests.map(status => status.url), [`/heavy-tasks/${id}`, `/heavy-tasks/${id}`])
-    assert.equal(button('取消').disabled, true)
+    assert.equal(button('关闭').disabled, true)
     record.resolve(imageFormRecord)
     await submission
     await settle()
@@ -681,14 +848,18 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
   const bothChunksSent = Promise.withResolvers()
   const writeSent = Promise.withResolvers()
   const write = Promise.withResolvers()
-  const upload = { uploadId: 'upload-1', uploadedChunks: [], totalChunks: 2 }
+  let upload
   respond = async config => {
-    if (config.url === '/images/uploads') return reply(config, upload)
+    if (config.url === '/images/uploads') {
+      upload = uploadStarted(config, 'uploading', [])
+      return reply(config, upload)
+    }
     if (config.url.startsWith('/images/uploads/')) {
       chunkRequests.push(config)
       if (chunkRequests.length === 2) bothChunksSent.resolve()
       await chunks.promise
-      return reply(config, upload)
+      const index = Number(config.url.split('/').at(-1))
+      return reply(config, { ...upload, uploadedChunks: [index] })
     }
     if (config.url === '/images') {
       writeSent.resolve(config)
@@ -731,7 +902,7 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
     assert.deepEqual(statusRequests.map(request => request.url), Array(3).fill(`/heavy-tasks/${taskId}`))
     chunks.resolve()
     const save = await writeSent.promise
-    assert.equal(save.data.get('uploadId'), 'upload-1')
+    assert.equal(save.data.get('uploadId'), upload.uploadId)
     assert.equal(save.data.get('resolutionX'), '0.8')
     assert.equal(save.data.get('resolutionY'), '0.8')
     for (const optional of ['satellite', 'imageType', 'regionCode']) {
@@ -764,7 +935,7 @@ test('新增时超长资料要先改正，保留原文和 TIFF 再提交', async
   respond = async config => {
     requests.push(config)
     return reply(config, config.url === '/images/uploads'
-      ? { uploadId: 'length-check', uploadedChunks: [0], totalChunks: 1 }
+      ? uploadStarted(config)
       : imageFormRecord)
   }
   const { app, root } = mountImageForm(null)
@@ -914,7 +1085,7 @@ test('编辑时选错替换文件，在原字段提示并允许重选 TIFF 后�
   respond = async config => {
     if (config.method !== 'get') requests.push(config)
     return reply(config, config.url === '/images/uploads'
-      ? { uploadId: 'replacement-ok', uploadedChunks: [0], totalChunks: 1 }
+      ? uploadStarted(config)
       : imageFormRecord)
   }
   const { app, root } = mountImageForm()
@@ -939,7 +1110,7 @@ test('编辑时选错替换文件，在原字段提示并允许重选 TIFF 后�
     enterReplacementMetadata(root)
     await confirm('确认替换原图').onClick()
     assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images/7'])
-    assert.equal(requests[1].data.get('uploadId'), 'replacement-ok')
+    assert.equal(requests[1].data.get('uploadId'), JSON.parse(requests[0].data).uploadId)
   } finally {
     app.unmount()
   }
@@ -961,7 +1132,7 @@ test('影像保存结果不明时先查影像库，TIFF 缺坐标系时在原字
     requests.push(config.method)
     if (config.method === 'get') return reply(config, imageFormRecord)
     if (config.url === '/images/uploads') {
-      return reply(config, { uploadId: 'no-crs-upload', uploadedChunks: [0], totalChunks: 1 })
+      return reply(config, uploadStarted(config))
     }
     const failure = failures[saves++]
     if (failure === 'network') throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)

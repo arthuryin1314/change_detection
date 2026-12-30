@@ -147,6 +147,7 @@ onBeforeUnmount(() => {
           >
             上传影像
           </el-button>
+          <slot name="recovery-action" />
         </div>
       </div>
       <p
@@ -162,6 +163,7 @@ onBeforeUnmount(() => {
       >
         请将搜索词缩短到 {{ keywordLimit }} 个字符以内，当前仍显示上次查询结果。
       </p>
+      <slot name="recovery-list" />
     </el-card>
 
     <el-card

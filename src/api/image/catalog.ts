@@ -1,18 +1,16 @@
 import { AxiosError } from 'axios'
 import { heavyTaskHeaders } from '@/api/heavyTask/status'
-import { IMAGE_CHUNK_TIMEOUT_MS, IMAGE_SAVE_TIMEOUT_MS } from '@/api/image/uploadTimeout'
+import { IMAGE_SAVE_TIMEOUT_MS } from '@/api/image/uploadTimeout'
 import request from '@/utils/http/request'
 import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import { isRecord } from '@/utils/http/apiError'
 import type {
-  BeginImageUploadInput,
   ImageMetadataField,
   ImageMetadataSuggestion,
   ImagePage,
   ImageQuery,
   ImageRecord,
-  ImageUploadSession,
 } from '@/types/image/catalog'
 
 export function queryImages(query: ImageQuery, options?: { silentError?: boolean; signal?: AbortSignal }): Promise<ImagePage> {
@@ -57,32 +55,6 @@ export async function queryImageMetadataSuggestions(
     throw new AxiosError('暂时无法读取影像资料候选项。', AxiosError.ERR_BAD_RESPONSE)
   }
   return data.items
-}
-
-export function beginImageUpload(data: BeginImageUploadInput, signal?: AbortSignal): Promise<ImageUploadSession> {
-  return request.post<ImageUploadSession>('/images/uploads', data, {
-    signal,
-    silentError: true,
-    errorSource: 'upload',
-  })
-}
-
-export function uploadImageChunk(
-  uploadId: string,
-  chunkIndex: number,
-  chunk: Blob,
-  signal?: AbortSignal,
-  taskId?: string,
-): Promise<ImageUploadSession> {
-  const data = new FormData()
-  data.append('chunk', chunk)
-  return request.put<ImageUploadSession>(`/images/uploads/${uploadId}/chunks/${chunkIndex}`, data, {
-    signal,
-    headers: heavyTaskHeaders(taskId),
-    timeout: IMAGE_CHUNK_TIMEOUT_MS,
-    silentError: true,
-    errorSource: 'upload',
-  })
 }
 
 export function createImage(data: FormData, signal?: AbortSignal, taskId?: string): Promise<ImageRecord> {

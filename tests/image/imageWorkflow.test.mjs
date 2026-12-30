@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import test, { after } from 'node:test'
 import { AxiosError, CanceledError } from 'axios'
@@ -21,8 +22,11 @@ const server = await createTestServer({
       const normalized = id.replaceAll('\\', '/')
       if (
         id === '@/api/image/catalog'
+        || id === '@/api/image/uploads'
         || normalized.endsWith('/src/api/image/catalog')
         || normalized.endsWith('/src/api/image/catalog.ts')
+        || normalized.endsWith('/src/api/image/uploads')
+        || normalized.endsWith('/src/api/image/uploads.ts')
       ) {
         return '\0image-workflow-api'
       }
@@ -31,8 +35,9 @@ const server = await createTestServer({
       if (id === '\0image-workflow-api') {
         return `
           export const beginImageUpload = input => globalThis.__imageWorkflowApi.begin(input)
-          export const uploadImageChunk = (uploadId, index, chunk) =>
-            globalThis.__imageWorkflowApi.chunk(uploadId, index, chunk)
+          export const getImageUpload = upload => globalThis.__imageWorkflowApi.get(upload.uploadId)
+          export const uploadImageChunk = (upload, index, chunk) =>
+            globalThis.__imageWorkflowApi.chunk(upload.uploadId, index, chunk)
           export const createImage = data => globalThis.__imageWorkflowApi.create(data)
           export const updateImage = (imageId, data) =>
             globalThis.__imageWorkflowApi.update(imageId, data)
@@ -57,6 +62,12 @@ function resetCalls() {
   Object.values(calls).forEach(items => { items.length = 0 })
 }
 
+const uploadOptions = { remember() {} }
+
+function uploading({ uploadId, totalChunks }, uploadedChunks = []) {
+  return { uploadId, totalChunks, uploadedChunks, status: 'uploading' }
+}
+
 function largeFile(name, totalChunks) {
   return {
     name,
@@ -77,18 +88,118 @@ const metadata = {
   regionCode: '330100',
 }
 
+test('同一文件两次新增各有独立编号，开始请求前记录资料和目标', async () => {
+  const drafts = []
+  const ids = []
+  globalThis.__imageWorkflowApi = {
+    async begin(input) {
+      const draft = drafts.find(item => item.upload.uploadId === input.uploadId)
+      assert.ok(draft, '第一次请求前应已有本次上传记录')
+      assert.equal(draft.metadata.imageName, metadata.imageName)
+      assert.equal(draft.upload.purpose, 'create')
+      assert.equal(input.hashAlgorithm, 'sha256-parts-v1')
+      assert.match(input.uploadId, /^[a-f0-9]{32}$/u)
+      ids.push(input.uploadId)
+      return { uploadId: input.uploadId, uploadedChunks: [0], totalChunks: 1, status: 'awaiting_confirmation' }
+    },
+    async create(data) {
+      assert.ok(ids.includes(data.get('uploadId')))
+      return { id: ids.length, content_version: 'f'.repeat(32) }
+    },
+  }
+  const input = { ...metadata, imageFile: largeFile('same.tif', 1) }
+  await workflow.createImage(input, { remember: draft => drafts.push(draft) })
+  await workflow.createImage(input, { remember: draft => drafts.push(draft) })
+  assert.notEqual(ids[0], ids[1])
+})
+
+test('恢复先查本次编号，已保存时无需文件或再次提交', async () => {
+  const uploadId = '0123456789abcdef0123456789abcdef'
+  let draft
+  globalThis.__imageWorkflowApi = {
+    async begin(input) {
+      return { ...uploading(input, [0]), status: 'awaiting_confirmation' }
+    },
+    async create() { throw new AxiosError('save reply lost', AxiosError.ERR_NETWORK) },
+  }
+  await assert.rejects(workflow.createImage({
+    ...metadata, imageFile: largeFile('commit.tif', 1),
+  }, { remember: attempt => { draft = attempt } }), /save reply lost/u)
+
+  const saved = {
+    uploadId: draft.upload.uploadId, uploadedChunks: [], totalChunks: 1,
+    status: 'saved', resultImageId: 71, resultContentVersion: uploadId, resultState: 'current',
+  }
+  globalThis.__imageWorkflowApi = {
+    async get(id) {
+      assert.equal(id, draft.upload.uploadId)
+      return saved
+    },
+  }
+  const { receipt } = await workflow.resumeImageUpload(draft, metadata, undefined, uploadOptions)
+  assert.deepEqual(receipt, saved)
+})
+
+test('旧 MD5 上传恢复时拒绝同名同大小的不同文件，随后只补传缺片', async () => {
+  const uploadId = 'd'.repeat(32)
+  const upload = {
+    uploadId, purpose: 'replace', targetImageId: 7,
+    fileName: 'river.tif', fileSize: 3, chunkSize: 1, totalChunks: 3,
+    fileHash: createHash('md5').update('abc').digest('hex'), hashAlgorithm: 'md5',
+  }
+  const draft = { upload, metadata }
+  const requests = []
+  globalThis.__imageWorkflowApi = {
+    async get(id) {
+      requests.push(['check', id])
+      return uploading(upload, [0, 2])
+    },
+    async begin(input) {
+      requests.push(['begin', input.uploadId])
+      assert.deepEqual(input, upload)
+      return uploading(upload, [0, 2])
+    },
+    async chunk(id, index, part) {
+      requests.push(['chunk', id, index])
+      assert.equal(await part.text(), 'b')
+    },
+    async update(id, data) {
+      requests.push(['replace', id, data.get('uploadId')])
+      return { id, content_version: 'c'.repeat(32) }
+    },
+  }
+  await assert.rejects(workflow.resumeImageUpload(draft, metadata, new File(['xyz'], upload.fileName), uploadOptions), /不一致/u)
+  assert.deepEqual(requests, [['check', uploadId]])
+  const result = await workflow.resumeImageUpload(draft, metadata, new File(['abc'], upload.fileName), uploadOptions)
+  assert.equal(result.receipt.resultImageId, 7)
+  assert.deepEqual(requests.slice(1), [['check', uploadId], ['begin', uploadId], ['chunk', uploadId, 1], ['replace', 7, uploadId]])
+})
+
+test('选择了其他文件才发现分片已收齐时拒绝保存', async () => {
+  const upload = {
+    uploadId: 'e'.repeat(32), purpose: 'create', fileName: 'same.tif', fileSize: 3, chunkSize: 3,
+    totalChunks: 1, fileHash: createHash('md5').update('abc').digest('hex'), hashAlgorithm: 'md5',
+  }
+  globalThis.__imageWorkflowApi = {
+    async get() { return { ...uploading(upload, [0]), status: 'awaiting_confirmation' } },
+    async begin() { assert.fail('选择的文件未匹配时不应进入保存') },
+  }
+  const file = new File(['xyz'], upload.fileName)
+  await assert.rejects(workflow.resumeImageUpload({ upload, metadata }, metadata, file, uploadOptions), /不一致/u)
+})
+
 test('新增影像只提交 TIFF，并保留分片续传与重试', async () => {
   resetCalls()
   const attempts = new Map()
   const progress = []
   let active = 0
   let maxActive = 0
-  const record = { id: 7, image_name: metadata.imageName }
+  const record = { id: 7, image_name: metadata.imageName, content_version: 'f'.repeat(32) }
 
   globalThis.__imageWorkflowApi = {
     async begin(input) {
       calls.begin.push(input)
-      return { uploadId: 'upload-1', uploadedChunks: [1], totalChunks: 4 }
+      return uploading(input, [1])
     },
     async chunk(uploadId, index, chunk) {
       calls.chunks.push({ uploadId, index, chunk })
@@ -108,22 +219,23 @@ test('新增影像只提交 TIFF，并保留分片续传与重试', async () => 
     },
   }
 
-  const image = await workflow.createImage({
+  const result = await workflow.createImage({
     ...metadata,
     imageFile: largeFile('river.tif', 4),
-  }, item => progress.push(item))
+  }, { ...uploadOptions, onProgress: item => progress.push(item) })
 
-  assert.equal(image, record)
+  assert.equal(result.resultImageId, record.id)
   assert.equal(calls.begin[0].fileName, 'river.tif')
   assert.equal(calls.begin[0].chunkSize, CHUNK_SIZE)
   assert.equal(calls.begin[0].totalChunks, 4)
-  assert.equal(calls.begin[0].fileHash, createHash('md5').update('xxxx').digest('hex'))
+  const part = createHash('sha256').update('x').digest()
+  assert.equal(calls.begin[0].fileHash, createHash('sha256').update(Buffer.concat([part, part, part, part])).digest('hex'))
   assert.equal(maxActive, 3)
   assert.deepEqual([...attempts.entries()].sort(), [[0, 1], [2, 3], [3, 1]])
   assert.equal(calls.chunks.some(call => call.index === 1), false)
 
   const data = calls.create[0]
-  assert.equal(data.get('uploadId'), 'upload-1')
+  assert.equal(data.get('uploadId'), calls.begin[0].uploadId)
   assert.equal(data.get('imageName'), metadata.imageName)
   assert.equal(data.get('captureDate'), metadata.captureDate)
   assert.equal(data.has('boundaryFiles'), false)
@@ -164,9 +276,7 @@ test('createImage stops after two chunk retries', async () => {
   resetCalls()
   let attempts = 0
   globalThis.__imageWorkflowApi = {
-    async begin() {
-      return { uploadId: 'upload-failed', uploadedChunks: [], totalChunks: 1 }
-    },
+    async begin(input) { return uploading(input) },
     async chunk() {
       attempts += 1
       throw new AxiosError('chunk failed', AxiosError.ERR_NETWORK)
@@ -182,7 +292,7 @@ test('createImage stops after two chunk retries', async () => {
   await assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('failed.tif', 1),
-  }), /chunk failed/)
+  }, uploadOptions), /chunk failed/)
   assert.equal(attempts, 3)
 })
 
@@ -191,7 +301,7 @@ test('会话切换取消分片时不重试、不再提交后续分片和合并',
   const pending = Promise.withResolvers()
   const indexes = []
   globalThis.__imageWorkflowApi = {
-    async begin() { return { uploadId: 'outgoing-upload', uploadedChunks: [], totalChunks: 4 } },
+    async begin(input) { return uploading(input) },
     async chunk(_uploadId, index) {
       indexes.push(index)
       if (indexes.length === 3) started.resolve()
@@ -203,7 +313,7 @@ test('会话切换取消分片时不重试、不再提交后续分片和合并',
   const upload = assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('outgoing.tif', 4),
-  }), { code: 'ERR_CANCELED' })
+  }, uploadOptions), { code: 'ERR_CANCELED' })
   await started.promise
   pending.reject(new CanceledError())
   await upload
@@ -228,7 +338,7 @@ test('计算指纹时销毁旧页面，完成读文件后也不会发起上传',
 
   const upload = assert.rejects(workflow.createImage({
     ...metadata, imageFile: file,
-  }, undefined, controller.signal), { name: 'AbortError' })
+  }, { ...uploadOptions, signal: controller.signal }), { name: 'AbortError' })
   await hashRead.promise
   controller.abort()
   pending.resolve(Uint8Array.of(7).buffer)
@@ -238,9 +348,7 @@ test('计算指纹时销毁旧页面，完成读文件后也不会发起上传',
 test('createImage stops all workers before reporting a chunk failure', async () => {
   resetCalls()
   globalThis.__imageWorkflowApi = {
-    async begin() {
-      return { uploadId: 'upload-failed', uploadedChunks: [], totalChunks: 6 }
-    },
+    async begin(input) { return uploading(input) },
     async chunk(uploadId, index) {
       calls.chunks.push({ uploadId, index })
       if (index === 0) throw new Error('chunk failed')
@@ -257,7 +365,7 @@ test('createImage stops all workers before reporting a chunk failure', async () 
   await assert.rejects(workflow.createImage({
     ...metadata,
     imageFile: largeFile('failed.tif', 6),
-  }), /chunk failed/)
+  }, uploadOptions), /chunk failed/)
   await new Promise(resolve => setTimeout(resolve, 30))
 
   assert.deepEqual(
@@ -283,15 +391,13 @@ test('createImage slices full chunks and the final remainder exactly', async () 
     },
   }
   globalThis.__imageWorkflowApi = {
-    async begin() {
-      return { uploadId: 'upload-slices', uploadedChunks: [], totalChunks: 3 }
-    },
+    async begin(input) { return uploading(input) },
     async chunk(uploadId, index, chunk) {
       calls.chunks.push({ uploadId, index, chunk })
       chunkSizes[index] = chunk.size
     },
     async create() {
-      return { id: 10, image_name: metadata.imageName }
+      return { id: 10, image_name: metadata.imageName, content_version: 'f'.repeat(32) }
     },
     async update() {
       throw new Error('unexpected update')
@@ -301,7 +407,7 @@ test('createImage slices full chunks and the final remainder exactly', async () 
   await workflow.createImage({
     ...metadata,
     imageFile: file,
-  })
+  }, uploadOptions)
 
   assert.deepEqual(chunkSizes, [CHUNK_SIZE, CHUNK_SIZE, 7])
 })
@@ -311,7 +417,7 @@ test('替换影像只提交 TIFF 的上传编号和元数据', async () => {
   globalThis.__imageWorkflowApi = {
     async begin(input) {
       calls.begin.push(input)
-      return { uploadId: 'upload-2', uploadedChunks: [], totalChunks: 1 }
+      return uploading(input)
     },
     async chunk(uploadId, index, chunk) {
       calls.chunks.push({ uploadId, index, chunk })
@@ -321,16 +427,18 @@ test('替换影像只提交 TIFF 的上传编号和元数据', async () => {
     },
     async update(imageId, data) {
       calls.update.push({ imageId, data })
-      return { id: imageId, image_name: metadata.imageName }
+      return { id: imageId, image_name: metadata.imageName, content_version: 'f'.repeat(32) }
     },
   }
 
-  await workflow.editImage(9, {
+  await workflow.replaceImage(9, {
     ...metadata,
     imageFile: largeFile('replacement.tif', 1),
-  })
+  }, uploadOptions)
 
-  assert.equal(calls.update[0].data.get('uploadId'), 'upload-2')
+  assert.equal(calls.begin[0].purpose, 'replace')
+  assert.equal(calls.begin[0].targetImageId, 9)
+  assert.equal(calls.update[0].data.get('uploadId'), calls.begin[0].uploadId)
   assert.equal(calls.update[0].data.get('imageName'), metadata.imageName)
   assert.equal(calls.update[0].data.has('boundaryFiles'), false)
 })

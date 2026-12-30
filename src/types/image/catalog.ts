@@ -1,5 +1,3 @@
-import type { HeavyTaskStatus } from '@/types/heavyTask/status'
-
 export interface ImageRecord {
   id: number
   image_name: string
@@ -63,26 +61,4 @@ export interface ImageMetadataSuggestion {
   version: string | null
   provider: string | null
   updated_at: string | null
-}
-
-export interface ImageUploadProgress {
-  phase: 'hashing' | 'uploading' | 'saving'
-  taskStatus?: HeavyTaskStatus
-  percentage: number
-  uploadedChunks: number
-  totalChunks: number
-}
-
-export interface BeginImageUploadInput {
-  fileName: string
-  fileSize: number
-  chunkSize: number
-  totalChunks: number
-  fileHash: string
-}
-
-export interface ImageUploadSession {
-  uploadId: string
-  uploadedChunks: number[]
-  totalChunks: number
 }
