@@ -8,7 +8,6 @@ import type {
   ImageRecord,
 } from '@/types/image/catalog'
 import type {
-  BeginImageUploadInput,
   ImageUploadDraft,
   ImageUploadMetadata,
   ImageUploadProgress,

@@ -41,7 +41,11 @@ function formatSize(value: number): string {
 </script>
 
 <template>
-  <section v-if="activeReceipt !== null || progress !== null" class="upload-progress" aria-label="影像传输进度">
+  <section
+    v-if="activeReceipt !== null || progress !== null"
+    class="upload-progress"
+    aria-label="影像传输进度"
+  >
     <template v-if="activeReceipt !== null">
       <el-progress :percentage="percentage" />
       <div :title="`${bytes.format(activeReceipt.uploadedBytes)} B / ${bytes.format(activeReceipt.fileSize)} B`">
@@ -51,7 +55,12 @@ function formatSize(value: number): string {
         续传有效至 <time :datetime="activeReceipt.expiresAt">{{ date.format(new Date(activeReceipt.expiresAt)) }}</time>
       </div>
     </template>
-    <div v-if="message" role="status">{{ message }}</div>
+    <div
+      v-if="message"
+      role="status"
+    >
+      {{ message }}
+    </div>
   </section>
 </template>
 

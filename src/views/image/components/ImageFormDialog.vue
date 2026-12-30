@@ -737,8 +737,16 @@ function confirmCancelUpload(): Promise<void> {
         />
       </el-form-item>
     </el-form>
-    <ImageUploadProgressPanel :receipt="uploadReceipt" :progress="recoveryStatus === 'processing' ? null : progress" />
-    <p v-if="transferNotice" role="status">{{ transferNotice }}</p>
+    <ImageUploadProgressPanel
+      :receipt="uploadReceipt"
+      :progress="recoveryStatus === 'processing' ? null : progress"
+    />
+    <p
+      v-if="transferNotice"
+      role="status"
+    >
+      {{ transferNotice }}
+    </p>
     <p
       v-if="draft !== null && (!isSubmitting || recoveryStatus === 'processing')"
       role="status"
@@ -803,11 +811,22 @@ function confirmCancelUpload(): Promise<void> {
       />
     </section>
     <template #footer>
-      <section v-if="confirmingCancel" class="cancel-upload" aria-label="取消上传确认">
+      <section
+        v-if="confirmingCancel"
+        class="cancel-upload"
+        aria-label="取消上传确认"
+      >
         <p>确定取消本次上传？服务器尚未接手时，已传分片会被清除，之后需要重新上传。</p>
         <div class="dialog-footer">
-          <el-button @click="confirmingCancel = false">保留上传</el-button>
-          <el-button type="danger" @click="confirmCancelUpload">确认取消上传</el-button>
+          <el-button @click="confirmingCancel = false">
+            保留上传
+          </el-button>
+          <el-button
+            type="danger"
+            @click="confirmCancelUpload"
+          >
+            确认取消上传
+          </el-button>
         </div>
       </section>
       <div class="dialog-footer">

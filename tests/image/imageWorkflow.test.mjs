@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import test, { after } from 'node:test'
+import { setImmediate } from 'node:timers'
 import { AxiosError, CanceledError } from 'axios'
 import { createTestServer } from '../support/vite.mjs'
 

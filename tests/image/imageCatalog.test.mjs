@@ -166,6 +166,7 @@ test('image upload api keeps session, multipart and save configuration', async (
   }
   responseData = {
     uploadId: beginInput.uploadId, purpose: 'create', targetImageId: null, uploadedChunks: [], totalChunks: 1,
+    uploadedBytes: 0, fileSize: 4, expiresAt: '2027-01-31T08:00:00.000Z',
     status: 'uploading', resultImageId: null, resultContentVersion: null,
   }
   assert.deepEqual(await uploads.beginImageUpload(beginInput), responseData)
@@ -175,7 +176,7 @@ test('image upload api keeps session, multipart and save configuration', async (
   assert.deepEqual(JSON.parse(requests[0].data), beginInput)
 
   const chunk = new Blob(['data'])
-  responseData = { ...responseData, uploadedChunks: [0], status: 'awaiting_confirmation' }
+  responseData = { ...responseData, uploadedChunks: [0], uploadedBytes: 4, status: 'awaiting_confirmation' }
   await uploads.uploadImageChunk(beginInput, 0, chunk)
   assert.equal(requests[1].url, `/images/uploads/${beginInput.uploadId}/chunks/0`)
   assert.equal(requests[1].method, 'put')
