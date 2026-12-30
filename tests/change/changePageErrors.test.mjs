@@ -5,15 +5,16 @@ import { setImmediate } from 'node:timers/promises'
 import axios, { AxiosError, CanceledError } from 'axios'
 import { createPinia } from 'pinia'
 import { defineComponent, h, KeepAlive, nextTick, reactive, shallowRef } from 'vue'
-import { vectorFile } from '../support/responseFile.mjs'
 import { installTestStorage } from '../support/webStorage.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
-const runtime = { messages: [], selectors: [], requests: [], user: reactive({ userInfo: { id: 7 } }) }
+const runtime = { messages: [], selectors: [], requests: [], user: reactive({ userInfo: { id: 7 }, isBrowserSessionCurrent: () => true }) }
 test.beforeEach(context => {
   installTestStorage(context)
   installTestStorage(context, 'sessionStorage')
+  runtime.vectorLookup = () => null
+  runtime.vectorAuthorize = () => assert.fail('不应领取矢量')
 })
 globalThis.__changePageErrors = runtime
 const originalAdapter = axios.defaults.adapter
@@ -23,8 +24,10 @@ axios.defaults.adapter = async config => {
   let data
   let status = 200
   try {
-    if (url === '/change-results/history/181/vector' && method === 'get') {
-      data = await runtime.vector(config)
+    if (url === '/exports/vector' && method === 'get') {
+      data = await runtime.vectorLookup(config.params)
+    } else if (method === 'post' && /^\/exports\/\d+\/download$/.test(url)) {
+      data = await runtime.vectorAuthorize(config)
     } else {
       runtime.requests.push({ method: method.toUpperCase(), url, payload, config })
       if (method === 'post' && url === '/change-results') {
@@ -892,17 +895,26 @@ test('分类矩阵全为对角项时提示零变化并展示成功结果，等�
   }
 })
 
+function readyVector(query) {
+  return { ...query, id: query.format === 'gpkg' ? 50 : 51, status: 'ready',
+    expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 500, reason: null }
+}
+
+function vectorDownloadButton(root) {
+  return nodes(root).find(node => node.tag === 'button' && node.text?.trim() === '下载矢量')
+}
+
 test('分类对比完成后可从结果页选择和下载两种矢量格式', async () => {
   const context = await mount(async payload => completedChange(payload, 5000))
-  const formats = []
-  runtime.vector = async config => {
-    assert.equal(config.responseType, 'blob')
+  const queries = []
+  runtime.vectorLookup = query => { queries.push(query); return readyVector(query) }
+  runtime.vectorAuthorize = config => {
+    assert.equal(config.responseType, undefined)
     assert.equal(config.timeout, 1_800_000)
-    formats.push(config.params.format)
-    return vectorFile(config.params.format)
+    return { url: `/api${config.url}/file/direct` }
   }
   const downloads = []
-  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.href) } }) }
   try {
     assert.ok(!nodes(context.root).some(node => node['aria-label'] === '矢量格式'))
     await context.detect()
@@ -910,33 +922,35 @@ test('分类对比完成后可从结果页选择和下载两种矢量格式', as
     assert.ok(select, '成功结果应提供矢量格式选择')
     assert.deepEqual(nodes(select).filter(node => node.tag === 'option').map(node => node.text.trim()),
       ['GeoPackage', 'Shapefile ZIP'])
-    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
-    assert.ok(button)
-    button.onClick()
-    await flush()
+    assert.ok(vectorDownloadButton(context.root))
+    await vectorDownloadButton(context.root).onClick()
     select.onChange({ target: { value: 'shp' } })
-    button.onClick()
     await flush()
-    assert.deepEqual(formats, ['gpkg', 'shp'])
-    assert.deepEqual(downloads, ['classification-change-181.gpkg', 'classification-change-181.zip'])
+    assert.deepEqual(downloads, ['/api/exports/50/download/file/direct'])
+    await vectorDownloadButton(context.root).onClick()
+    assert.deepEqual(queries, [
+      { source: 'classification_change', result_id: '181', format: 'gpkg' },
+      { source: 'classification_change', result_id: '181', format: 'shp' },
+    ])
+    assert.deepEqual(downloads, ['/api/exports/50/download/file/direct', '/api/exports/51/download/file/direct'])
   } finally {
     delete globalThis.document
     context.app.unmount()
   }
 })
 
-test('矢量导出超时显示中文提示并允许重试', async () => {
+test('矢量下载授权超时显示中文提示并允许重试', async () => {
   const context = await mount(async payload => completedChange(payload, 5000))
-  runtime.vector = async () => {
+  runtime.vectorLookup = readyVector
+  runtime.vectorAuthorize = async () => {
     throw Object.assign(new Error('timeout of 1800000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' })
   }
   try {
     await context.detect()
-    const button = nodes(context.root).find(node => node.tag === 'button' && node.text.trim() === '导出矢量')
-    await button.onClick()
+    await vectorDownloadButton(context.root).onClick()
     await flush()
-    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /导出超时，未下载到矢量文件。大图处理可能较慢，请稍后再点“导出矢量”。/)
-    assert.equal(button.disabled, false)
+    assert.match(nodes(context.root).find(node => node.role === 'alert').text, /下载授权超时，请重试下载/)
+    assert.equal(vectorDownloadButton(context.root).disabled, false)
   } finally { context.app.unmount() }
 })
 
@@ -946,54 +960,52 @@ const publicReason = '矢量导出服务暂时暂停，请稍后重试'
 
 for (const [name, status, body, contentType, expected] of [
   ['HTML 代理错误', 502, `<html>${upstreamDetail}</html>`, 'text/html', unavailableHint],
-  ['JSON 代理错误', 502, JSON.stringify({ message: upstreamDetail }),
+  ['JSON 代理错误', 502, { message: upstreamDetail },
     'application/json', unavailableHint],
-  ['响应码与请求状态不符', 502, JSON.stringify({ code: 500, message: upstreamDetail }),
+  ['响应码与请求状态不符', 502, { code: 500, message: upstreamDetail },
     'application/json', unavailableHint],
-  ['后端公开原因', 503, JSON.stringify({ code: 503, message: publicReason, data: null }),
+  ['后端公开原因', 503, { code: 503, message: publicReason, data: null },
     'application/json', publicReason],
 ]) {
-  test(`矢量导出只在操作旁显示可公开的提示（${name}）`, async () => {
+  test(`矢量下载只在操作旁显示可公开的提示（${name}）`, async () => {
     const context = await mount(async payload => completedChange(payload, 5000))
-    runtime.vector = async config => {
+    runtime.vectorLookup = readyVector
+    runtime.vectorAuthorize = async config => {
       throw new AxiosError(upstreamDetail, undefined, config, undefined, {
-        status, headers: {}, config, data: new Blob([body], { type: contentType }),
+        status, headers: { 'content-type': contentType }, config, data: body,
       })
     }
     try {
       await context.detect()
-      const button = nodes(context.root).find(node =>
-        node.tag === 'button' && node.text.trim() === '导出矢量')
-      await button.onClick()
+      await vectorDownloadButton(context.root).onClick()
       await flush()
       const alerts = nodes(context.root).filter(node => node.role === 'alert')
         .map(node => node.text)
       assert.deepEqual(alerts, [expected])
       assert.deepEqual(runtime.messages, [])
-      assert.equal(button.disabled, false)
+      assert.equal(vectorDownloadButton(context.root).disabled, false)
     } finally { context.app.unmount() }
   })
 }
 
-test('矢量导出断网时提供重试提示，主动取消时保持安静', async () => {
+test('矢量下载断网时提供重试提示，主动取消时保持安静', async () => {
   const context = await mount(async payload => completedChange(payload, 5000))
+  runtime.vectorLookup = readyVector
   try {
     await context.detect()
-    const button = nodes(context.root).find(node =>
-      node.tag === 'button' && node.text.trim() === '导出矢量')
     const alerts = () => nodes(context.root).filter(node => node.role === 'alert')
       .map(node => node.text)
-    runtime.vector = async () => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK) }
-    await button.onClick()
+    runtime.vectorAuthorize = async () => { throw new AxiosError('Network Error', AxiosError.ERR_NETWORK) }
+    await vectorDownloadButton(context.root).onClick()
     await flush()
     assert.deepEqual(alerts(), ['网络连接失败，请检查网络后重新查询'])
 
-    runtime.vector = async () => { throw new CanceledError() }
-    await button.onClick()
+    runtime.vectorAuthorize = async () => { throw new CanceledError() }
+    await vectorDownloadButton(context.root).onClick()
     await flush()
     assert.deepEqual(alerts(), [])
     assert.deepEqual(runtime.messages, [])
-    assert.equal(button.disabled, false)
+    assert.equal(vectorDownloadButton(context.root).disabled, false)
   } finally { context.app.unmount() }
 })
 

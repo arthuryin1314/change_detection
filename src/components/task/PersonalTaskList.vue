@@ -216,7 +216,7 @@ function filterByKind(event: Event) {
         />
       </button>
       <button
-        v-if="!compact && task.status === 'FAILED'"
+        v-if="!compact && task.kind !== 'vector_export' && task.status === 'FAILED'"
         type="button"
         class="task-remove"
         :aria-label="`移除失败记录，任务编号 ${task.id}`"

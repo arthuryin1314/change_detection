@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { getImageDetails } from '@/api/image/catalog'
-import { exportClassificationChangeVector } from '@/api/change/classification'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/change/classification'
 import type { AreaUnit } from '@/types/common'
@@ -63,8 +62,7 @@ function setImagePreviewVisible(value: boolean): void {
         <ResultVectorExport
           :key="result.result_id"
           :result-id="result.result_id"
-          filename-prefix="classification-change"
-          :download-file="exportClassificationChangeVector"
+          source="classification_change"
         />
         <el-button @click="emit('close')">
           返回列表
@@ -155,6 +153,7 @@ function setImagePreviewVisible(value: boolean): void {
 
 .detail-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;

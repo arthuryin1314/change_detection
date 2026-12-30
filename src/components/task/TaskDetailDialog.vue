@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { taskActionPrefixes, taskRoutes } from '@/router/taskNavigation'
+import { taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
+import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore, type TaskInspection } from '@/stores/taskCenter'
 import type { NotificationItem } from '@/types/notification/messages'
 import type { PersonalTask } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
+import { vectorExportReadyMessage } from '@/utils/result/vectorExport'
 import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskStatusLabels, taskTime } from '@/utils/task/display'
 
 const { id, message, allowRemoval = false } = defineProps<{ id: number; message: NotificationItem | null; allowRemoval?: boolean }>()
@@ -25,6 +27,9 @@ const removed = shallowRef(false)
 const removalTarget = shallowRef<PersonalTask | null>(null)
 const unavailable = computed(() => removed.value || center.unavailableTaskIds.has(id))
 const task = computed(() => inspection.value === null || unavailable.value ? undefined : center.task(id))
+const exportItem = computed(() => task.value?.export_item ?? null)
+const exportMessage = computed(() => message?.operation_type === 'vector_export' ? message : null)
+const title = computed(() => task.value?.kind === 'vector_export' ? task.value.title : exportMessage.value?.title ?? '任务详情')
 const retryUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
@@ -70,16 +75,20 @@ const { refresh, manualQuerying } = useTaskPolling(() => id, async (taskId, sign
 
 async function openOriginal(action?: 'retry' | 'create') {
   const item = task.value
-  if (item?.target == null || navigating.value) return
+  if (item === undefined || navigating.value) return
+  const target = item.target
+  const exported = item.export_item
+  const inferenceRoute = target === null ? null : {
+    name: taskRoutes[target.kind],
+    query: { task: item.id },
+    ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[target.kind]}-${action}` }),
+  }
+  const destination = exported == null ? inferenceRoute : vectorExportResultRoute(exported)
+  if (destination === null) return
   navigating.value = true
   navigationError.value = false
   try {
-    // The destination rechecks task ownership and uses its canonical business reference.
-    if (await router.push({
-      name: taskRoutes[item.kind],
-      query: { task: item.id },
-      ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[item.kind]}-${action}` }),
-    })) navigationError.value = true
+    if (await router.push(destination)) navigationError.value = true
     else emit('navigate')
   } catch {
     navigationError.value = true
@@ -92,13 +101,13 @@ async function openOriginal(action?: 'retry' | 'create') {
 <template>
   <el-dialog
     :model-value="true"
-    title="任务详情"
+    :title="title"
     width="min(580px, calc(100vw - 24px))"
     append-to-body
     @update:model-value="emit('close')"
   >
     <section
-      v-if="message !== null"
+      v-if="message !== null && exportMessage === null"
       class="task-note"
     >
       <strong>{{ message.title }}</strong>
@@ -107,6 +116,12 @@ async function openOriginal(action?: 'retry' | 'create') {
         {{ message.reason }}
       </p>
     </section>
+    <p
+      v-else-if="exportMessage?.outcome === 'success'"
+      class="task-note"
+    >
+      {{ vectorExportReadyMessage }}
+    </p>
     <p
       v-if="unavailable || error !== null"
       class="task-error"
@@ -122,7 +137,11 @@ async function openOriginal(action?: 'retry' | 'create') {
     >
       正在查询任务详情…
     </p>
-    <template v-if="task !== undefined && state !== null">
+    <VectorExportTaskDetails
+      v-if="exportItem !== null"
+      :item="exportItem"
+    />
+    <template v-else-if="task !== undefined && state !== null">
       <header class="task-heading">
         <h3>{{ task.title }}</h3>
         <strong :class="{ 'task-error': task.status === 'FAILED' }">{{ taskStatusLabels[task.status] }}</strong>
@@ -254,14 +273,16 @@ async function openOriginal(action?: 'retry' | 'create') {
         关闭
       </el-button>
       <el-button
-        v-if="!unavailable"
+        v-if="!unavailable && task?.kind !== 'vector_export' && exportMessage === null"
+        key="query-task"
         :loading="manualQuerying"
         @click="refresh"
       >
         立即查询
       </el-button>
       <el-button
-        v-if="allowRemoval && task?.status === 'FAILED'"
+        v-if="allowRemoval && task?.kind !== 'vector_export' && task?.status === 'FAILED'"
+        key="remove-task"
         type="danger"
         plain
         @click="removalTarget = task"
@@ -270,6 +291,7 @@ async function openOriginal(action?: 'retry' | 'create') {
       </el-button>
       <el-button
         v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.model != null"
+        key="retry-task"
         :disabled="retryUnavailableReason !== null || error !== null"
         :loading="navigating"
         @click="openOriginal('retry')"
@@ -278,6 +300,7 @@ async function openOriginal(action?: 'retry' | 'create') {
       </el-button>
       <el-button
         v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.current_model?.status === 'CURRENT'"
+        key="create-task"
         :disabled="inputUnavailableReason !== null || error !== null"
         :loading="navigating"
         @click="openOriginal('create')"
@@ -285,12 +308,13 @@ async function openOriginal(action?: 'retry' | 'create') {
         使用当前版本 {{ versionedTask.current_model.version }} 新建…
       </el-button>
       <el-button
-        v-if="task?.target != null"
+        v-if="task?.target != null || exportItem !== null"
+        key="open-result"
         type="primary"
         :loading="navigating"
         @click="openOriginal()"
       >
-        回到原任务
+        {{ exportItem === null ? '回到原任务' : '查看来源结果' }}
       </el-button>
     </template>
   </el-dialog>

@@ -3,6 +3,7 @@ import request from '@/utils/http/request'
 import { isRecord } from '@/utils/http/apiError'
 import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
 import { readChangeModel } from '@/api/change/classificationContract'
+import { isVectorExportItem } from '@/api/result/vectorExport'
 import {
   attemptStatuses, taskKinds, taskStatuses,
   type PersonalTask, type TaskAttempt, type TaskDetail, type TaskPage, type TaskPageQuery, type TaskRemovalPreview,
@@ -63,6 +64,9 @@ function personalTask(value: unknown): value is PersonalTask {
         .every(value => value == null || id(value)))
     && nullableText(value.failure_reason) && nullableText(value.retry_unavailable_reason)
     && (value.input_unavailable_reason === undefined || nullableText(value.input_unavailable_reason))
+    && (value.kind === 'vector_export'
+      ? target === null && isVectorExportItem(value.export_item)
+      : value.export_item == null)
     && typeof value.legacy_unverified === 'boolean'
 }
 

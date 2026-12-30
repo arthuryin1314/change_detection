@@ -1,6 +1,7 @@
 import { CircleCheckFilled, CircleCloseFilled, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
 import type { NotificationItem, NotificationModelTarget, NotificationOutcome, OpenedNotification } from '@/types/notification/messages'
 import type { RouteLocationRaw } from 'vue-router'
+import { vectorExportReadyMessage } from '@/utils/result/vectorExport'
 
 export const outcomeDisplay = {
   success: { label: '成功', icon: CircleCheckFilled },
@@ -14,10 +15,16 @@ export function messageAction(outcome: NotificationOutcome | null): string {
   return outcome === 'failed' ? '查看原因' : '查看结果'
 }
 
-export function reminderTitle({ operation_type, outcome }: NotificationItem): string {
+export function reminderTitle({ operation_type, outcome, title }: NotificationItem): string {
+  if (operation_type === 'vector_export') return title
   if (operation_type === 'model_validation' && outcome === 'success') return '模型验证通过'
   if (operation_type === 'model_validation' && outcome === 'failed') return '模型验证失败'
   return outcome === null ? '新消息' : outcomeDisplay[outcome].label
+}
+
+export function reminderSubject({ operation_type, outcome, title }: NotificationItem): string {
+  if (operation_type !== 'vector_export') return title
+  return outcome === 'success' ? vectorExportReadyMessage : '矢量导出失败'
 }
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })

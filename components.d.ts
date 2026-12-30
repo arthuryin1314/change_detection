@@ -77,6 +77,7 @@ declare module 'vue' {
     TaskDetailDialog: typeof import('./src/components/task/TaskDetailDialog.vue')['default']
     TaskPhaseSteps: typeof import('./src/components/result/TaskPhaseSteps.vue')['default']
     TaskRemovalDialog: typeof import('./src/components/task/TaskRemovalDialog.vue')['default']
+    VectorExportTaskDetails: typeof import('./src/components/task/VectorExportTaskDetails.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

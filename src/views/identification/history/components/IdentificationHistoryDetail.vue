@@ -4,10 +4,7 @@ import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import LegendPanel from '@/components/identification/LegendPanel.vue'
 import { useClassificationDisplay } from '@/composables/identification/useClassificationDisplay'
-import {
-  exportIdentificationVector,
-  renderIdentificationResult,
-} from '@/api/identification/results'
+import { renderIdentificationResult } from '@/api/identification/results'
 import { getImageDetails } from '@/api/image/catalog'
 import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import type { IdentificationHistoryDetail } from '@/types/identification/results'
@@ -134,8 +131,7 @@ watch(() => props.detail, (detail, previous) => {
         <ResultVectorExport
           :key="detail.result_id"
           :result-id="detail.result_id"
-          filename-prefix="identification"
-          :download-file="exportIdentificationVector"
+          source="identification"
         />
         <el-button @click="emit('back')">
           返回列表
@@ -343,6 +339,10 @@ watch(() => props.detail, (detail, previous) => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
+}
+
+.detail-heading {
+  flex-wrap: wrap;
 }
 
 .detail-heading h2,

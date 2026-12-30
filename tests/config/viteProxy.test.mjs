@@ -95,6 +95,16 @@ test('三种矢量下载均优先匹配三十分钟超时的代理', () => {
   }
 })
 
+test('后台矢量领取和原生下载共享大文件代理，查询与受理使用普通代理', () => {
+  for (const path of ['/api/exports/27/download', '/api/exports/27/download/file/its_grant-01']) {
+    const key = firstMatchingProxyKey(path)
+    assert.equal(proxy[key].timeout, 1_800_000)
+    assert.equal(proxy[key].proxyTimeout, 1_800_000)
+  }
+  assert.equal(firstMatchingProxyKey('/api/exports/vector'), '/api')
+  assert.equal(firstMatchingProxyKey('/api/exports/27'), '/api')
+})
+
 test('受限流的影像分片和保存可以超过普通代理超时，列表和轻量编辑沿用原超时', async t => {
   const backend = createHttpServer((_req, res) => {
     const timer = setTimeout(() => res.end('ok'), 150)

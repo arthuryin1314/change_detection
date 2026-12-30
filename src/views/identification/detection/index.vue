@@ -12,7 +12,6 @@ import { DEFAULT_CENTER, DEFAULT_ZOOM } from '@/utils/map/openlayers'
 import { getImageDetails, getImageMap, queryImages } from '@/api/image/catalog'
 import {
   createIdentificationResult,
-  exportIdentificationVector,
   getIdentificationRequest,
   getIdentificationResult,
   renderIdentificationResult,
@@ -239,8 +238,7 @@ onBeforeUnmount(() => {
         v-if="resultId !== null"
         :key="resultId"
         :result-id="resultId"
-        filename-prefix="identification"
-        :download-file="exportIdentificationVector"
+        source="identification"
       />
     </div>
     <BaseOlMap

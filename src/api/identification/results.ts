@@ -1,7 +1,5 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
-import { exportResultVector } from '@/api/result/vectorExport'
-import type { VectorExportFormat } from '@/types/result/vectorExport'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
 import { isRecord } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
@@ -170,12 +168,4 @@ export function renderIdentificationResult(
     errorSource: 'map',
     fileFormat: 'png',
   })
-}
-
-export function exportIdentificationVector(
-  resultId: string,
-  format: VectorExportFormat,
-  signal: AbortSignal,
-): Promise<Blob> {
-  return exportResultVector(`/identification-results/${resultId}/vector`, format, signal)
 }

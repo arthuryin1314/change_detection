@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import {
-  exportBinaryChangeVector,
   getBinaryChangePreview,
   getBinaryChangeRaster,
   getBinaryChangeResult,
@@ -230,9 +229,7 @@ async function download(): Promise<void> {
           <ResultVectorExport
             :key="`${result.task_id}:${retryCount}`"
             :result-id="result.task_id"
-            filename-prefix="binary-change"
-            :disabled="!rasterAvailable || checking"
-            :download-file="exportBinaryChangeVector"
+            source="binary_change"
           />
         </div>
       </header>
@@ -240,7 +237,7 @@ async function download(): Promise<void> {
         v-if="!rasterAvailable"
         role="alert"
       >
-        {{ result.raster_message }}。变化图、GeoTIFF 下载、矢量导出和 PDF 报告暂不可用，已保存的任务资料和统计仍可查看。
+        {{ result.raster_message }}。变化图、GeoTIFF 下载和 PDF 报告暂不可用，已保存的任务资料和统计仍可查看。
       </p>
       <p v-if="rasterLost">
         如需重新检测，请先在“变化历史”中删除这条记录，再提交相同任务。

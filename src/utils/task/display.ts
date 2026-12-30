@@ -2,11 +2,13 @@ import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
 import { binaryProgress } from '@/utils/change/binaryProgress'
 import { changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
 import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
+import { vectorStatusLabels } from '@/utils/result/vectorExport'
 
 export const taskKindLabels: Record<TaskKind, string> = {
   identification: '地物识别',
   binary_change: '二值变化检测',
   classification_change: '地物分类对比',
+  vector_export: '矢量导出',
 }
 
 export const taskStatusLabels: Record<TaskStatus, string> = {
@@ -35,6 +37,17 @@ export function activeTask(task: PersonalTask): boolean {
 }
 
 export function taskProgress(task: PersonalTask) {
+  const exported = task.export_item
+  if (exported != null) {
+    const steps = ['排队', '生成矢量', '完成']
+    const active = exported.status === 'queued' ? 0 : exported.status === 'running' ? 1 : steps.length
+    const expires = exported.status === 'ready' && exported.expires_at !== null ? `到期时间 ${taskTime(exported.expires_at)}` : null
+    return {
+      steps,
+      active,
+      message: exported.reason ?? expires ?? vectorStatusLabels[exported.status],
+    }
+  }
   const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
   const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
   if (task.kind === 'binary_change' && task.status !== 'PARTIAL') {

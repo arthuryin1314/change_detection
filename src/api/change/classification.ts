@@ -3,8 +3,6 @@ import { AxiosError, type AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
 import { isRecord } from '@/utils/http/apiError'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
-import { exportResultVector } from '@/api/result/vectorExport'
-import type { VectorExportFormat } from '@/types/result/vectorExport'
 import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import type {
@@ -68,14 +66,6 @@ export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDele
   return request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
     confirmation_token: token,
   }, { silentError: true })
-}
-
-export function exportClassificationChangeVector(
-  resultId: number,
-  format: VectorExportFormat,
-  signal: AbortSignal,
-): Promise<Blob> {
-  return exportResultVector(`/change-results/history/${resultId}/vector`, format, signal)
 }
 
 export function createChangeResult(

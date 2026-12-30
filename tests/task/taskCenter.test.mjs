@@ -76,6 +76,47 @@ const row = (revision, phase, status = 'RUNNING') => ({
   failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false,
 })
 
+test('矢量失败消息保留原任务原因，并将新成品标为最新一次导出', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const title = '地物识别 · 矢量导出 · 样例 · GeoPackage'
+  const reason = '缺少原始结果栅格，无法导出矢量。'
+  const result = { id: 53, source: 'identification', result_id: 'saved-result', format: 'gpkg',
+    status: 'failed', expires_at: null, size_bytes: null, reason }
+  const latest = { ...result, id: 54, status: 'ready', expires_at: new Date(Date.now() + 3600000).toISOString(),
+    size_bytes: 512, reason: null }
+  http.get = async url => {
+    if (url === '/tasks/34') return {
+      ...row(1, 'FAILED', 'FAILED'), kind: 'vector_export', title, export_item: result, failure_reason: reason, attempts: [],
+    }
+    assert.equal(url, '/exports/vector')
+    return latest
+  }
+  http.post = () => assert.fail('打开历史消息不能触发提交或领取')
+  const message = { id: 1, operation_type: 'vector_export', outcome: 'failed', title, reason, created_at: row().created_at, read_at: null }
+  const root = { children: [] }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  await router.push('/')
+  const app = renderer.createApp(TaskDetail, { id: 34, message }).use(createPinia()).use(router)
+  for (const name of ['ElDialog', 'ElButton']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const content = nodes(root).map(node => node.text ?? '').join('')
+  assert.equal(nodes(root).find(node => node.tag === 'ElDialog').title, title)
+  assert.ok(!content.includes(title))
+  assert.equal(content.split(reason).length - 1, 1)
+  assert.match(content, /原导出任务.*生成失败/)
+  assert.match(content, /最新一次导出.*下载矢量/)
+  assert.doesNotMatch(content, /重试导出/)
+})
+
 test('二值任务在列表、抽屉和详情使用三步进度，详情保留已知的失败阶段并可回到原检测', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')

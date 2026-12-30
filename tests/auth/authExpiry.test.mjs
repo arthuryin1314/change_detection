@@ -7,7 +7,7 @@ import { createPinia } from 'pinia'
 import { h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
-import { pdfFile, pngFile, tiffFile, vectorFile, zipFile } from '../support/responseFile.mjs'
+import { pdfFile, pngFile, tiffFile, zipFile } from '../support/responseFile.mjs'
 
 globalThis.__authExpiryTest = {
   messages: [],
@@ -71,9 +71,10 @@ const server = await createTestServer({
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const { getDownloadError, getRequestError } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
 const {
-  getChangeReport, getChangeHistoryArtifact, getChangeHistoryDownloadZip, exportClassificationChangeVector,
+  getChangeReport, getChangeHistoryArtifact, getChangeHistoryDownloadZip,
 } = await server.ssrLoadModule('/src/api/change/classification.ts')
 const { renderIdentificationResult } = await server.ssrLoadModule('/src/api/identification/results.ts')
+const { authorizeVectorDownload } = await server.ssrLoadModule('/src/api/result/vectorExport.ts')
 const { classificationRenderError } = await server.ssrLoadModule('/src/utils/map/classificationRender.ts')
 const { default: ImageCatalog } = await server.ssrLoadModule('/src/views/image/components/ImageCatalog.vue')
 
@@ -420,12 +421,10 @@ test('分类图收到可公开的 409 业务原因时保留后端给出的原因
 })
 
 test('真实 API 接口交付当前业务使用的文件格式，接受通用二进制类型', async () => {
-  const signal = new AbortController().signal
   const query = { bbox: '0,0,10,10', width: 10, height: 10, srs: 'EPSG:4326', classes: [] }
   const files = [
     [() => getChangeReport(9, 'ha'), pdfFile()],
     [() => getChangeHistoryDownloadZip(9), zipFile()],
-    [() => exportClassificationChangeVector(9, 'gpkg', signal), vectorFile('gpkg')],
     [() => renderIdentificationResult('classification', query), pngFile],
     [() => getChangeHistoryArtifact(9, 'transition.tif'), tiffFile],
     [() => getChangeHistoryArtifact(9, 'legend.json'), new Blob(['{"classes":[],"transitions":[]}'], { type: 'application/json' })],
@@ -436,6 +435,22 @@ test('真实 API 接口交付当前业务使用的文件格式，接受通用二
     const received = await load()
     assert.equal(received.type, file.type)
     assert.deepEqual(await received.arrayBuffer(), await blob.arrayBuffer())
+  }
+})
+
+test('矢量领取只接受对应成品的同源原生下载路径', async () => {
+  let url = '/api/exports/9/download/file/ticket_ABC-01'
+  request.defaults.adapter = async config => {
+    assert.equal(config.method, 'post')
+    assert.equal(config.url, '/exports/9/download')
+    assert.equal(config.withCredentials, true)
+    assert.equal(config.timeout, 1_800_000)
+    return { status: 200, headers: {}, config, data: { data: { url } } }
+  }
+  assert.equal(await authorizeVectorDownload(9), url)
+  for (const invalid of ['/api/exports/10/download/file/ticket', '//other.example/download', '/api/exports/9/download/file/../ticket']) {
+    url = invalid
+    await assert.rejects(authorizeVectorDownload(9), /暂时无法读取矢量导出状态/)
   }
 })
 

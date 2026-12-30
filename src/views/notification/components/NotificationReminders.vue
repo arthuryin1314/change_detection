@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watchPostEffect } from 'vue'
 import { Close, InfoFilled } from '@element-plus/icons-vue'
 import type { NotificationCounts, NotificationItem, NotificationOutcome, OfflineSummary } from '@/types/notification/messages'
-import { messageAction, outcomeDisplay, reminderTitle } from '@/utils/notification/display'
+import { messageAction, outcomeDisplay, reminderSubject, reminderTitle } from '@/utils/notification/display'
 
 const { items, summaries } = defineProps<{
   items: NotificationItem[]
@@ -120,7 +120,7 @@ onBeforeUnmount(() => observer?.disconnect())
             <div class="reminder-content">
               <p>{{ reminderTitle(entry) }}</p>
               <div class="reminder-subject">
-                {{ entry.title }}
+                {{ reminderSubject(entry) }}
               </div>
               <div
                 v-if="entry.reason !== null"

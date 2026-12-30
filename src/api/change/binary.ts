@@ -1,7 +1,5 @@
 import { AxiosError } from 'axios'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
-import { exportResultVector } from '@/api/result/vectorExport'
-import type { VectorExportFormat } from '@/types/result/vectorExport'
 import type { BinaryChangeInput, BinaryChangeResult, BinaryChangeRetry, BinaryChangeTask } from '@/types/change/binary'
 import type { AreaUnit } from '@/types/common'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
@@ -91,14 +89,6 @@ export async function getBinaryChangeRaster(taskId: string, signal: AbortSignal)
     errorSource: 'download',
     fileFormat: 'tiff',
   })
-}
-
-export function exportBinaryChangeVector(
-  taskId: string,
-  format: VectorExportFormat,
-  signal: AbortSignal,
-): Promise<Blob> {
-  return exportResultVector(`${binaryTaskPath(taskId)}/result/vector`, format, signal)
 }
 
 export async function getBinaryChangeReport(

@@ -1,12 +1,14 @@
 import type { ChangePeriodSnapshot } from '@/types/change/classification'
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+import type { VectorExportItem } from '@/types/result/vectorExport'
 
-export const taskKinds = ['identification', 'binary_change', 'classification_change'] as const
+export const taskKinds = ['identification', 'binary_change', 'classification_change', 'vector_export'] as const
 export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED'] as const
 export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'FAILED', 'TIMEOUT'] as const
 
 export type TaskKind = typeof taskKinds[number]
+export type InferenceTaskKind = Exclude<TaskKind, 'vector_export'>
 export type TaskStatus = typeof taskStatuses[number]
 
 export interface TaskPageQuery {
@@ -17,7 +19,7 @@ export interface TaskPageQuery {
 }
 
 export interface TaskTarget {
-  kind: TaskKind
+  kind: InferenceTaskKind
   id: string
   result_id?: string | null
   request_id?: string | null
@@ -62,6 +64,7 @@ export interface PersonalTask {
   retry_unavailable_reason: string | null
   input_unavailable_reason?: string | null
   legacy_unverified: boolean
+  export_item?: VectorExportItem | null
 }
 
 export interface TaskAttempt {

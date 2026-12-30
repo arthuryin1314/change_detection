@@ -8,7 +8,6 @@ import { getImageDetails } from '@/api/image/catalog'
 import { readContentVersion } from '@/api/change/classificationContract'
 import {
   createChangeResult,
-  exportClassificationChangeVector,
   getChangeResult,
   retryChangeResult,
 } from '@/api/change/classification'
@@ -365,8 +364,7 @@ const acceptSelection = useImageCatalogSelection(
         <ResultVectorExport
           :key="sessionView.lastSuccessfulReport.changeResultId"
           :result-id="sessionView.lastSuccessfulReport.changeResultId"
-          filename-prefix="classification-change"
-          :download-file="exportClassificationChangeVector"
+          source="classification_change"
         />
         <el-button
           type="primary"

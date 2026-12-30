@@ -49,8 +49,8 @@ export default defineConfig({
         proxyTimeout: 600000,
         agent: backendAgent,
       },
-      // 大图矢量化和下载共用客户端的超时设置。
-      '^/api/(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector(?:\\?|$)': {
+      // 矢量下载授权校验文件，原生下载可能持续传输大文件。
+      '^/api/(?:(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector|exports/\\d+/download(?:/file/[A-Za-z0-9_-]+)?)(?:\\?|$)': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         timeout: VECTOR_EXPORT_TIMEOUT_MS,

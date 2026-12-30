@@ -15,6 +15,8 @@ test.beforeEach(context => {
   installTestStorage(context)
   installTestStorage(context, 'sessionStorage')
   runtime.route = shallowReactive({ name: 'BinaryChange', query: {} })
+  runtime.vectorQuery = () => null
+  runtime.vectorDownload = () => assert.fail('不应领取矢量')
 })
 globalThis.__binaryChangePageTest = runtime
 const server = await createTestServer({
@@ -42,8 +44,12 @@ const server = await createTestServer({
       `
       if (id.endsWith('/utils/http/request.ts')) {
         return `export default {
-          get: (...args) => globalThis.__binaryChangePageTest.get(...args),
-          post: (...args) => globalThis.__binaryChangePageTest.post(...args)
+          get: (path, options) => path === '/exports/vector'
+            ? globalThis.__binaryChangePageTest.vectorQuery(options.params)
+            : globalThis.__binaryChangePageTest.get(path, options),
+          post: (path, ...args) => /^\\/exports\\/\\d+\\/download$/.test(path)
+            ? globalThis.__binaryChangePageTest.vectorDownload(Number(path.split('/')[2]))
+            : globalThis.__binaryChangePageTest.post(path, ...args)
         }`
       }
       if (id.endsWith('/ImageSelectionTable.vue')) {
@@ -380,7 +386,7 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.match(visible, /暂时无法读取二值检测结果文件/)
   assert.match(visible, /前期影像\s+前期样例.*后期影像\s+后期样例.*实际版本\s+v1.3.2.*判定阈值\s+0.67/)
   assert.match(visible, /变化面积\s+8 公顷.*两期共同有效面积\s+100 公顷.*变化占比\s+8%/)
-  for (const label of ['下载 GeoTIFF', '预览 PDF 报告', '导出矢量']) assert.equal(button(label).disabled, true, label)
+  for (const label of ['下载 GeoTIFF', '预览 PDF 报告']) assert.equal(button(label).disabled, true, label)
   assert.doesNotMatch(visible, /删除这条历史/)
   assert.deepEqual(reads, [resultPath])
 
@@ -483,6 +489,12 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
   const reportStatusRequests = []
   let reportTaskId
   const exports = []
+  runtime.vectorQuery = query => {
+    exports.push(query)
+    return { ...query, id: query.format === 'gpkg' ? 81 : 82, status: 'ready',
+      expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 500, reason: null }
+  }
+  runtime.vectorDownload = id => ({ url: `/api/exports/${id}/download/file/binary` })
   const [model] = modelPage.items
   const catalog = [
     ...Array.from({ length: 100 }, (_, index) => ({ ...model, id: index + 100 })),
@@ -495,11 +507,6 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     if (path === taskPath) return task
     if (path === resultPath) return detail
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
-    if (path === resultPath + '/vector') {
-      assert.equal(options.responseType, 'blob')
-      exports.push(options.params.format)
-      return new Blob(['binary-vector'])
-    }
     if (path === resultPath + '/report.pdf') {
       assert.equal(options.responseType, 'blob')
       assert.equal(options.timeout, 120000)
@@ -632,18 +639,19 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       ])
 
       const format = nodes(root).find(node => node['aria-label'] === '矢量格式')
-      const vectorButton = nodes(root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
-      assert.ok(format && vectorButton, '成功结果页应提供矢量导出')
-      for (const value of ['gpkg', 'shp']) {
-        format.onChange({ target: { value } })
-        await vectorButton.onClick()
-      }
-      assert.deepEqual(exports, ['gpkg', 'shp'])
-      assert.deepEqual(downloads.slice(2).map(record => record.filename), [
-        `binary-change-${task.task_id}.gpkg`, `binary-change-${task.task_id}.zip`,
+      const vectorButton = () => nodes(root).find(node => node.tag === 'button' && textOf(node).includes('下载矢量'))
+      assert.ok(format && vectorButton(), '成功结果页应提供矢量下载')
+      await vectorButton().onClick()
+      format.onChange({ target: { value: 'shp' } })
+      await flush()
+      await vectorButton().onClick()
+      assert.deepEqual(exports, [
+        { source: 'binary_change', result_id: task.task_id, format: 'gpkg' },
+        { source: 'binary_change', result_id: task.task_id, format: 'shp' },
       ])
-      assert.equal(await downloads[2].blob.text(), 'binary-vector')
-      assert.equal(await downloads[3].blob.text(), 'binary-vector')
+      assert.deepEqual(downloads.slice(2).map(record => record.url), [
+        '/api/exports/81/download/file/binary', '/api/exports/82/download/file/binary',
+      ])
     } finally {
       if (oldDocument === undefined) delete globalThis.document
       else globalThis.document = oldDocument

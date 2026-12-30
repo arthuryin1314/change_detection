@@ -10,8 +10,13 @@ import { createTestRouter } from '../support/router.mjs'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 
-const api = { list: null, detail: null, messages: [], binarySubmissions: [] }
-test.beforeEach(context => { installTestStorage(context) })
+const api = { list: null, detail: null, messages: [], binarySubmissions: [], vectorQuery: null, vectorSubmit: null, vectorDownload: null }
+test.beforeEach(context => {
+  installTestStorage(context)
+  api.vectorQuery = () => null
+  api.vectorSubmit = () => { throw new Error('不应提交矢量导出') }
+  api.vectorDownload = () => { throw new Error('不应授权下载') }
+})
 globalThis.__changeHistoryTest = api
 const server = await createTestServer({
   ssr: { noExternal: ['element-plus'] },
@@ -27,13 +32,13 @@ const server = await createTestServer({
         export default { get(url, options = {}) {
           const api = globalThis.__changeHistoryTest
           const { params } = options
+          if (url === '/exports/vector') return api.vectorQuery(params)
           if (url === '/identification-results/history') return api.identificationList(params)
           if (url.startsWith('/identification-results/history/')) return api.identificationDetail(url.split('/').at(-1))
           if (url.startsWith('/identification-results/')) return api.identificationTask(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
           if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
           if (url.startsWith('/heavy-tasks/')) return api.heavyTask(url, options)
-          if (url === '/change-results/history/178/vector') return api.classificationVector(options)
           if (url.startsWith('/change-results/history/')) {
             return api.detail(Number(url.split('/').at(-1)))
           }
@@ -41,6 +46,8 @@ const server = await createTestServer({
           throw new Error('Unexpected history request: ' + url)
         }, post(url, body) {
           const api = globalThis.__changeHistoryTest
+          if (url === '/exports/vector') return api.vectorSubmit(body)
+          if (/^\\/exports\\/\\d+\\/download$/.test(url)) return api.vectorDownload(Number(url.split('/')[2]))
           if (url === '/binary-change-tasks') api.binarySubmissions.push(body)
           if (url === '/identification-results') return api.repairIdentification(body)
           if (url === '/identification-results/history/delete-preview') return api.identificationDeletePreview(body)
@@ -407,7 +414,6 @@ async function mount({
       }
     }
     assert.equal(options.responseType, 'blob')
-    if (url === binaryResultPath + '/vector') return api.binaryVector(options)
     if (url === binaryResultPath + '/preview') {
       if (binaryPreviewError !== null) throw binaryPreviewError
       return new Blob(['preview'], { type: 'image/png' })
@@ -943,69 +949,40 @@ test('无效二值标识和非十进制分类标识均不打开详情，历史�
   }
 })
 
-test('零变化历史矢量导出保留接口原因，重新检查清除旧提示及在途错误', async () => {
+test('零变化二值历史的源栅格丢失时仍可下载两种已生成矢量', async () => {
+  const requests = []
+  api.vectorQuery = query => {
+    requests.push(query)
+    return {
+      ...query, id: query.format === 'gpkg' ? 81 : 82, status: 'ready',
+      expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 250, reason: null,
+    }
+  }
+  api.vectorDownload = id => ({ url: `/api/exports/${id}/download/file/test_${id}` })
   const context = await mount({
     url: '/change-history?mode=binary',
     binaryStatistics: { changed_area_m2: 0, valid_area_m2: 1_000_000, change_ratio: 0 },
     binaryChangedPixels: 0,
+    binaryRaster: { raster_status: 'missing', raster_message: '二值检测结果文件已确认丢失' },
   })
-  const requests = []
-  const message = '二值检测结果文件已确认丢失'
-  const delayedExport = Promise.withResolvers()
-  api.binaryVector = async options => {
-    requests.push(options.params.format)
-    if (requests.length === 1) throw {
-      isAxiosError: true,
-      response: { status: 409, data: new Blob([JSON.stringify({
-        code: 409, message, data: { error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', raster_status: 'missing' },
-      })]) },
-    }
-    if (requests.length === 2) return delayedExport.promise
-    return new Blob([options.params.format])
-  }
   const downloads = []
-  const oldDocument = globalThis.document
-  globalThis.document = { createElement: () => ({
-    click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
-  }) }
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.href) } }) }
   try {
     await context.openRow('前期影像')
-    assert.match(textOf(context.root), /检测完成，未发现变化（0 个图斑）/)
-    const vectorButton = () => nodes(context.root).find(node => node.tag === 'button' && textOf(node).includes('导出矢量'))
-    await vectorButton().onClick()
-    await flush()
-    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
-    assert.equal(vectorButton().disabled, false)
-    await clickButton(context.root, '重新检查')
-    assert.ok(!textOf(context.root).includes(message), '重新检查后应移除上一次导出错误')
-
-    const lateMessage = '暂时无法读取二值检测结果文件，请稍后重新检查'
-    const oldRequest = vectorButton().onClick()
-    await clickButton(context.root, '重新检查')
-    delayedExport.reject({
-      isAxiosError: true,
-      response: { status: 409, data: { code: 409, message: lateMessage, data: {
-        error_code: 'ARTIFACT_UNAVAILABLE', status: 'SUCCEEDED', raster_status: 'temporarily_unreadable',
-      } } },
-    })
-    await oldRequest
-    await flush()
-    assert.ok(!textOf(context.root).includes(lateMessage), '迟到的导出错误不应显示')
-
-    await vectorButton().onClick()
+    assert.match(textOf(context.root), /二值检测结果文件已确认丢失/)
+    await clickButton(context.root, '下载矢量')
     const format = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
     format.onChange({ target: { value: 'shp' } })
-    await vectorButton().onClick()
     await flush()
-    assert.ok(!textOf(context.root).includes(message))
-    assert.deepEqual(requests, ['gpkg', 'gpkg', 'gpkg', 'shp'])
-    assert.deepEqual(downloads.map(record => record.filename), [
-      `binary-change-${binaryTaskId}.gpkg`, `binary-change-${binaryTaskId}.zip`,
+    assert.deepEqual(downloads, ['/api/exports/81/download/file/test_81'])
+    await clickButton(context.root, '下载矢量')
+    assert.deepEqual(requests, [
+      { source: 'binary_change', result_id: binaryTaskId, format: 'gpkg' },
+      { source: 'binary_change', result_id: binaryTaskId, format: 'shp' },
     ])
-    assert.deepEqual(await Promise.all(downloads.map(record => record.blob.text())), ['gpkg', 'shp'])
+    assert.deepEqual(downloads, ['/api/exports/81/download/file/test_81', '/api/exports/82/download/file/test_82'])
   } finally {
-    if (oldDocument === undefined) delete globalThis.document
-    else globalThis.document = oldDocument
+    delete globalThis.document
     context.close()
   }
 })
@@ -1021,7 +998,7 @@ test('打开已确认丢失的二值历史时，保留原记录、任务资料�
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
     assert.match(textOf(alert), /二值检测结果文件已确认丢失/)
-    assert.match(textOf(alert), /变化图、GeoTIFF 下载、矢量导出和 PDF 报告.*不可用/)
+    assert.match(textOf(alert), /变化图、GeoTIFF 下载和 PDF 报告.*不可用/)
     const visible = textOf(context.root)
     assert.match(visible, /1 条.*已完成/)
     assert.match(visible, new RegExp(`任务编号\\s+${binaryTaskId}`))
@@ -1132,7 +1109,7 @@ test('二值结果读出后变化图报告损坏，保留已读统计并禁用�
     assert.match(visible, /旧版本 v1.0.*变化面积\s+8 公顷/)
     assert.match(visible, /删除这条记录.*再提交相同任务/)
     assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析|开始检测/)
-    for (const label of ['下载 GeoTIFF', '预览 PDF 报告', '导出矢量']) {
+    for (const label of ['下载 GeoTIFF', '预览 PDF 报告']) {
       const button = nodes(context.root).find(node => ['button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
       assert.equal(button.disabled, true, label)
     }
@@ -1341,41 +1318,31 @@ test('关闭正在排队的分类报告会停止页面查询，重开后忽略�
   }
 })
 
-test('分类对比历史两种格式可下载，旧栅格错误以服务端原因提示且可以重试', async () => {
-  const context = await mount({ url: '/change-history?resultId=178', modelAvailable: false })
+test('分类对比历史显示后台生成失败原因，重试时复用成品则立即下载', async () => {
   const message = '缺少原始结果栅格，无法导出矢量'
-  const requests = []
-  const pending = Promise.withResolvers()
-  api.classificationVector = options => {
-    assert.equal(options.responseType, 'blob')
-    requests.push(options.params.format)
-    return requests.length === 1 ? pending.promise : Promise.resolve(new Blob(['vector']))
+  const writes = []
+  api.vectorQuery = query => ({ ...query, id: 61, status: 'failed', expires_at: null, size_bytes: null, reason: message })
+  api.vectorSubmit = query => {
+    writes.push(query)
+    return {
+      ...query, id: 62, status: 'ready', created: false,
+      expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 3000, reason: null,
+    }
   }
+  api.vectorDownload = id => ({ url: `/api/exports/${id}/download/file/ready` })
+  const context = await mount({ url: '/change-history?resultId=178', modelAvailable: false })
   const downloads = []
-  globalThis.document = { createElement: () => ({ click() { downloads.push(this.download) } }) }
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.href) } }) }
   try {
-    const select = nodes(context.root).find(node => node['aria-label'] === '矢量格式')
-    const button = nodes(context.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
-    assert.ok(select && button, '分类历史应提供矢量导出控件')
-    button.onClick()
-    await flush()
-    assert.equal(button.disabled, true)
-    assert.equal(select.disabled, true)
-    pending.reject({ isAxiosError: true, response: { status: 409, data: new Blob([JSON.stringify({ detail: message })]) } })
-    await flush()
-    assert.ok(nodes(context.root).some(node => node.role === 'alert' && textOf(node).includes(message)))
-    assert.equal(button.disabled, false)
-    assert.equal(select.disabled, false)
+    assert.match(textOf(context.root), new RegExp(message))
     assert.deepEqual(downloads, [])
-
-    button.onClick()
-    await flush()
+    assert.deepEqual(writes, [])
+    await clickButton(context.root, '重试导出')
     assert.doesNotMatch(textOf(context.root), new RegExp(message))
-    select.onChange({ target: { value: 'shp' } })
-    button.onClick()
-    await flush()
-    assert.deepEqual(requests, ['gpkg', 'gpkg', 'shp'])
-    assert.deepEqual(downloads, ['classification-change-178.gpkg', 'classification-change-178.zip'])
+    assert.match(textOf(context.root), /2\.9 KB/)
+    assert.doesNotMatch(textOf(context.root), /保留 24 小时/)
+    assert.deepEqual(writes, [{ source: 'classification_change', result_id: '178', format: 'gpkg' }])
+    assert.deepEqual(downloads, ['/api/exports/62/download/file/ready'])
   } finally {
     delete globalThis.document
     context.close()

@@ -17,7 +17,7 @@ const classificationRenderPath = fileURLToPath(new URL('../../src/utils/map/clas
 const summaryPath = fileURLToPath(new URL('../../src/components/result/ResultSourceSummary.vue', import.meta.url))
 const resolutionPath = fileURLToPath(new URL('../../src/utils/image/resolution.ts', import.meta.url))
 const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVectorExport.vue', import.meta.url))
-const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
+const vectorDisplayPath = fileURLToPath(new URL('../../src/utils/result/vectorExport.ts', import.meta.url))
 const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
 const identificationArtifactsPath = fileURLToPath(new URL('../../src/utils/result/identificationArtifacts.ts', import.meta.url))
 const modelVersionPath = fileURLToPath(new URL('../../src/utils/model/resultModel.ts', import.meta.url))
@@ -54,7 +54,7 @@ const server = await createTestServer({
       if (id === '@/components/result/ResultSourceSummary.vue') return summaryPath
       if (id === '@/utils/image/resolution') return resolutionPath
       if (id === '@/components/result/ResultVectorExport.vue') return exportPath
-      if (id === '@/utils/file/download') return downloadPath
+      if (id === '@/utils/result/vectorExport') return vectorDisplayPath
       if (id === '@/utils/http/apiError') return apiErrorPath
       if (id === '@/utils/result/identificationArtifacts') return identificationArtifactsPath
       if (id === '@/utils/model/resultModel') return modelVersionPath
@@ -73,8 +73,35 @@ const server = await createTestServer({
           return () => h("div");
         } })`
       if (id.endsWith('.vue')) return stub
-      if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params, signal) { const state = globalThis.__historyRenderTest; state.calls.push({ id, params }); return state.render === null ? new Blob(["png"]) : state.render(id, params, signal) }
-        export async function exportIdentificationVector(id, format) { globalThis.__historyRenderTest.vectorCalls.push({ id, format }); return new Blob(["vector"]) }`
+      if (id.endsWith('api/identification/results')) return `export async function renderIdentificationResult(id, params, signal) { const state = globalThis.__historyRenderTest; state.calls.push({ id, params }); return state.render === null ? new Blob(["png"]) : state.render(id, params, signal) }`
+      if (id.endsWith('stores/vectorExports')) return `import { shallowReactive } from 'vue';
+        export const useVectorExportsStore = () => {
+          const host = globalThis.__historyRenderTest;
+          const items = shallowReactive(new Map(host.cachedVector ? [['gpkg', host.cachedVector]] : []));
+          return {
+            item: query => items.get(query.format),
+            lookup: async query => {
+              if (host.cachedVector?.result_id === query.result_id) {
+                if (host.cachedVectorExpired) items.set(query.format, { ...host.cachedVector, status: 'expired' });
+                return;
+              }
+              if (query.result_id === 'source-deleted') throw { isAxiosError: true, response: { status: 404 } };
+              if (query.result_id === 'awaiting-export') return;
+              if (query.result_id !== 'history-vector') return;
+              globalThis.__historyRenderTest.vectorCalls.push(['query', query]);
+              items.set(query.format, { ...query, id: query.format === 'gpkg' ? 10 : 11,
+                status: query.format === 'gpkg' ? 'ready' : 'expired',
+                expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 500, reason: null });
+            },
+            download: async id => { globalThis.__historyRenderTest.vectorCalls.push(['download', id]) },
+            submit: async query => {
+              globalThis.__historyRenderTest.vectorCalls.push(['submit', query]);
+              const item = { ...query, id: 12, status: 'queued', expires_at: null, size_bytes: null, reason: null };
+              items.set(query.format, item);
+              return item;
+            },
+          }
+        }`
       if (id.endsWith('api/image/catalog')) return 'export const getImageDetails = () => {}'
       if (id === '\0history-test:@/composables/history/useHistoryImagePreview') return 'export const useHistoryImagePreview = () => ({ view: { value: { visible: false, image: null } }, open() {}, close() {} })'
     },
@@ -259,25 +286,62 @@ test('打开识别历史时先定位，分类图返回时按相同范围添加�
   assert.equal(fits.length, fitCount + 1)
 })
 
-test('原模型不可用时本人历史详情仍能导出当前记录的两种格式', async () => {
-  const root = mount({ ...detail, result_id: 'history-vector', model_available: false })
-  const downloaded = []
-  globalThis.document = { createElement: () => ({ click() { downloaded.push(this.download) } }) }
-  try {
-    const formatSelect = nodes(root).find(node => node.tag === 'select' && node['aria-label'] === '矢量格式')
-    assert.ok(formatSelect)
-    assert.deepEqual(nodes(formatSelect).filter(node => node.tag === 'option').map(node => textOf(node).trim()), ['GeoPackage', 'Shapefile ZIP'])
-    const exportButton = () => nodes(root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
-    exportButton().onClick()
-    await settle()
-    formatSelect.onChange({ target: { value: 'shp' } })
-    exportButton().onClick()
-    await settle()
-    assert.deepEqual(vectorCalls, [{ id: 'history-vector', format: 'gpkg' }, { id: 'history-vector', format: 'shp' }])
-    assert.deepEqual(downloaded, ['identification-history-vector.gpkg', 'identification-history-vector.zip'])
-  } finally {
-    delete globalThis.document
+test('历史结果可下载已有矢量，换格式仅查询，过期后需要主动重新导出', async () => {
+  const root = mount({ ...detail, result_id: 'history-vector', model_available: false, render_status: 'MISSING' })
+  await settle()
+  const button = label => nodes(root).find(node => node.tag === 'button' && textOf(node).trim() === label)
+  const formatSelect = nodes(root).find(node => node.tag === 'select' && node['aria-label'] === '矢量格式')
+  assert.deepEqual(nodes(formatSelect).filter(node => node.tag === 'option').map(node => textOf(node).trim()), ['GeoPackage', 'Shapefile ZIP'])
+  assert.ok(button('下载矢量'))
+  assert.match(textOf(root), /500 B.*到期/)
+  assert.doesNotMatch(textOf(root), /文件已生成|保留 24 小时/)
+  button('下载矢量').onClick()
+  await settle()
+
+  formatSelect.onChange({ target: { value: 'shp' } })
+  await settle()
+  assert.ok(button('重新导出'))
+  assert.match(textOf(root), /已到期/)
+  assert.deepEqual(vectorCalls, [
+    ['query', { source: 'identification', result_id: 'history-vector', format: 'gpkg' }],
+    ['download', 10],
+    ['query', { source: 'identification', result_id: 'history-vector', format: 'shp' }],
+  ])
+
+  button('重新导出').onClick()
+  await settle()
+  assert.deepEqual(vectorCalls.at(-1), ['submit', { source: 'identification', result_id: 'history-vector', format: 'shp' }])
+  assert.match(textOf(root), /排队中/)
+  assert.equal(textOf(root).match(/消息与任务中心/g)?.length, 1)
+  assert.doesNotMatch(textOf(root), /保留 24 小时/)
+})
+
+test('无导出时提示保留时长，来源不可查看时不提供无效操作', async () => {
+  const empty = mount({ ...detail, result_id: 'awaiting-export' })
+  const deleted = mount({ ...detail, result_id: 'source-deleted' })
+  await settle()
+  assert.match(textOf(empty), /导出矢量.*保留 24 小时/)
+  const group = nodes(deleted).find(node => node.class === 'vector-export')
+  assert.match(textOf(group), /来源结果已不可查看/)
+  assert.ok(!nodes(group).some(node => node.tag === 'button'))
+})
+
+test('重新打开已缓存成品时，到了保留期限自动查询并显示重新导出', async t => {
+  const host = globalThis.__historyRenderTest
+  host.cachedVector = {
+    id: 83, source: 'identification', result_id: 'cached-vector', format: 'gpkg', status: 'ready',
+    expires_at: new Date(Date.now() + 1000).toISOString(), size_bytes: 500, reason: null,
   }
+  host.cachedVectorExpired = false
+  t.after(() => { delete host.cachedVector; delete host.cachedVectorExpired })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const root = mount({ ...detail, result_id: 'cached-vector' })
+  await settle()
+  assert.match(textOf(root), /下载矢量/)
+  host.cachedVectorExpired = true
+  t.mock.timers.tick(1000)
+  await settle()
+  assert.match(textOf(root), /重新导出.*已到期/)
 })
 
 test('投影不可用时显示中文原因且不请求 PNG', async () => {

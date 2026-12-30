@@ -4,11 +4,11 @@ import { getImageDetails } from '@/api/image/catalog'
 import { taskIdFromQuery, taskRoutes } from '@/router/taskNavigation'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
-import type { PersonalTask, TaskKind, TaskTarget } from '@/types/task/center'
+import type { InferenceTaskKind, PersonalTask, TaskTarget } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
 
 export function useOriginalTask(
-  kind: TaskKind,
+  kind: InferenceTaskKind,
   open: (target: TaskTarget, signal: AbortSignal) => Promise<void>,
 ) {
   const route = useRoute()

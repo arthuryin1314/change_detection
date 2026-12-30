@@ -72,8 +72,7 @@ function getZip(source, id) {
 export async function getChangeResultArtifact(id, filename) { return getArtifact('current', id, filename) }
 export async function getChangeHistoryArtifact(id, filename) { return getArtifact('history', id, filename) }
 export async function getChangeResultDownloadZip(id) { return getZip('current', id) }
-export async function getChangeHistoryDownloadZip(id) { return getZip('history', id) }
-export async function exportClassificationChangeVector() { throw new Error('此测试不会导出矢量') }`
+export async function getChangeHistoryDownloadZip(id) { return getZip('history', id) }`
       }
       if (id === '\0change-test:image-catalog') return `export async function getImageDetails() { throw new Error('此测试不会打开影像预览') }`
       if (id === '\0change-test:identification-results') {

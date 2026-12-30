@@ -472,6 +472,7 @@ test('T04-08 识别模型下架后，原任务继续按提交编号读取且不�
   let available = true
   respond = ({ url, data }) => {
     if (url === '/models/list') return catalog(available ? [landModel] : [])
+    if (url === '/exports/vector') return null
     if (url === '/images') return { ...emptyImages, total: 1, totalPages: 1, items: [{
       id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null, content_version: imageVersion,
     }] }

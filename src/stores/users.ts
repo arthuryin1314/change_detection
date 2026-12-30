@@ -52,6 +52,7 @@ export const useUsersStore = defineStore('users', () => {
     // A tab can still authenticate when browser storage is unavailable.
   }
   const initial = readSession(storage)
+  let sessionPersisted = initial?.token != null
   const token = ref(initial?.token ?? null)
   const userInfo = ref(initial?.userInfo ?? null)
   const sessionVersion = ref(0)
@@ -65,6 +66,7 @@ export const useUsersStore = defineStore('users', () => {
     if (previousToken !== undefined && readSession(storage)?.token !== previousToken) return
     try {
       storage.setItem(SESSION_KEY, JSON.stringify({ token: token.value, userInfo: userInfo.value }))
+      sessionPersisted = token.value !== null
     } catch {
       // Keep the current tab usable if the browser disallows persistence.
     }
@@ -83,6 +85,7 @@ export const useUsersStore = defineStore('users', () => {
   function startSession(auth: AuthResult, expectedVersion: number): boolean {
     if (expectedVersion !== sessionVersion.value) return false
     resetSessionWork(userInfo.value?.id !== auth.userInfo.id)
+    sessionPersisted = false
     token.value = auth.token
     userInfo.value = auth.userInfo
     profileLoaded.value = true
@@ -127,5 +130,16 @@ export const useUsersStore = defineStore('users', () => {
     return true
   }
 
-  return { token, userInfo, sessionVersion, profileLoaded, profileLoading, startSession, endSession, loadProfile, updateProfile }
+  function isPersistedSessionCurrent(): boolean {
+    return token.value !== null && readSession(storage)?.token === token.value
+  }
+
+  function isBrowserSessionCurrent(): boolean {
+    return token.value !== null && (!sessionPersisted || isPersistedSessionCurrent())
+  }
+
+  return {
+    token, userInfo, sessionVersion, profileLoaded, profileLoading, startSession, endSession, loadProfile, updateProfile,
+    isPersistedSessionCurrent, isBrowserSessionCurrent,
+  }
 })
