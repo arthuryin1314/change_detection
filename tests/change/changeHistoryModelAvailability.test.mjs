@@ -663,7 +663,7 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
     assert.deepEqual(body, { result_ids: ['result-1', 'result-2', 'result-3', 'result-4', 'result-5'] })
     return {
       confirmation_token: 'only-1-2-3', deletable_ids: ['result-1', 'result-2', 'result-3'],
-      excluded: [referenced('result-4', 104), referenced('result-5', 105)],
+      excluded: [referenced('result-4', 104), { result_id: 'result-5', reason: 'CANCELLED_TASK', references: [] }],
     }
   }
   api.identificationDeleteConfirm = async body => {
@@ -679,9 +679,10 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
     assert.match(textOf(dialog), /已选 5 条/)
     assert.match(textOf(dialog), /可删除 3 条/)
     assert.match(textOf(dialog), /有 2 条不能删除/)
-    assert.match(textOf(dialog), /其中 2 条仍用于分类对比/)
+    assert.match(textOf(dialog), /其中 1 条仍用于分类对比/)
     assert.match(textOf(dialog), /仍用于分类对比，暂时不能删除/)
     assert.match(textOf(dialog), /对比 #104/)
+    assert.match(textOf(dialog), /识别影像 5.*我的任务.*移除关联的已取消记录/)
     await clickButton(root, '确认删除 3 条')
     assert.equal(api.messages.length, 1)
     assert.equal(api.messages[0].type, 'warning')
@@ -857,6 +858,22 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
     await context.selectMode('classification')
     const previewButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '查看可删除的记录')
     assert.equal(previewButton.disabled, true)
+  } finally { context.close() }
+})
+
+test('二值成果被已取消的任务保留时，预览给出解除关联的操作', async () => {
+  const context = await mount({ url: '/change-history?mode=binary' })
+  const resultId = `binary:${binaryTaskId}`
+  api.deletePreview = async body => {
+    assert.deepEqual(body, { result_ids: [resultId] })
+    return { deletable_ids: [], excluded: [{ result_id: resultId, reason: 'CANCELLED_TASK', references: [] }], confirmation_token: null }
+  }
+  try {
+    await check(context.root, '选择 前期影像 → 后期影像')
+    await clickButton(context.root, '查看可删除的记录')
+    const preview = textOf(nodes(context.root).find(node => node.tag === 'dialog'))
+    assert.match(preview, /可删除 0 条.*我的任务.*移除关联的已取消记录/s)
+    assert.doesNotMatch(preview, /仍用于分类对比|确认删除/)
   } finally { context.close() }
 })
 

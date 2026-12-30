@@ -5,6 +5,12 @@ defineProps<{
   entries: HistoryDeletionExclusion<DeleteId>[]
   labels: ReadonlyMap<DeleteId, string>
 }>()
+
+const reasonText = {
+  REFERENCED: '这条识别结果仍用于分类对比，暂时不能删除。',
+  CANCELLED_TASK: '请先到“我的任务”移除关联的已取消记录，再删除这条成果。',
+  NOT_AVAILABLE: '记录已不存在或无法访问。',
+} satisfies Record<HistoryDeletionExclusion<DeleteId>['reason'], string>
 </script>
 
 <template>
@@ -13,7 +19,7 @@ defineProps<{
       v-for="entry in entries"
       :key="entry.result_id"
     >
-      {{ labels.get(entry.result_id) }}：{{ entry.reason === 'REFERENCED' ? '这条识别结果仍用于分类对比，暂时不能删除。' : '记录已不存在或无法访问。' }}
+      {{ labels.get(entry.result_id) }}：{{ reasonText[entry.reason] }}
       <template v-if="entry.references.length > 0">
         请先查看关联的对比记录。
       </template>
