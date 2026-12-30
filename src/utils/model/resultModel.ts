@@ -1,6 +1,6 @@
-import type { ChangeResultModel } from '@/types/change/classification'
+import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
-export const comparisonVersionLabels: Record<ChangeResultModel['status'], string> = {
+export const resultModelVersionLabels: Record<ResultModelVersion['status'], string> = {
   CURRENT: '当前版本',
   RETAINED: '非当前版本，仍可用于原任务重试',
   OFFLINE: '原版本已停用',

@@ -10,8 +10,10 @@ import type { User } from '@/types/user/accounts'
 
 // 旧版持久化会话由用户资料接口补齐身份和手机号验证状态。
 type StoredUser = Pick<User, 'id' | 'username' | 'telNum'> & Partial<Pick<User, 'is_admin' | 'phone_verified'>>
+type StoredSession = { token: string | null; userInfo: StoredUser | null }
+const SESSION_KEY = 'users'
 
-function deserializeSession(raw: string): { token: string | null, userInfo: StoredUser | null } {
+function deserializeSession(raw: string): StoredSession {
   const stored: unknown = JSON.parse(raw)
   if (!stored || typeof stored !== 'object' || !('token' in stored) || typeof stored.token !== 'string' || !stored.token) {
     return { token: null, userInfo: null }
@@ -30,16 +32,43 @@ function deserializeSession(raw: string): { token: string | null, userInfo: Stor
   }
 }
 
+function readSession(storage: Storage | undefined): StoredSession | null {
+  try {
+    const current = storage?.getItem(SESSION_KEY)
+    return current == null ? null : deserializeSession(current)
+  } catch {
+    return null
+  }
+}
+
 export const useUsersStore = defineStore('users', () => {
   const mapViews = useMapViewStore()
   const modelCatalog = useModelCatalogStore()
   const imageCatalog = useImageCatalogStore()
-  const token = ref<string | null>(null)
-  const userInfo = ref<StoredUser | null>(null)
+  let storage: Storage | undefined
+  try {
+    storage = globalThis.localStorage
+  } catch {
+    // A tab can still authenticate when browser storage is unavailable.
+  }
+  const initial = readSession(storage)
+  const token = ref(initial?.token ?? null)
+  const userInfo = ref(initial?.userInfo ?? null)
   const sessionVersion = ref(0)
   const profileLoaded = ref(false)
   const profileLoading = ref(false)
   let profileRequest: Promise<void> | undefined
+
+  function persistSession(previousToken?: string): void {
+    if (storage === undefined) return
+    // Background work in an older tab must not replace a login saved by another tab.
+    if (previousToken !== undefined && readSession(storage)?.token !== previousToken) return
+    try {
+      storage.setItem(SESSION_KEY, JSON.stringify({ token: token.value, userInfo: userInfo.value }))
+    } catch {
+      // Keep the current tab usable if the browser disallows persistence.
+    }
+  }
 
   function resetSessionWork(clearViews: boolean) {
     if (clearViews) mapViews.resetViews()
@@ -57,14 +86,17 @@ export const useUsersStore = defineStore('users', () => {
     token.value = auth.token
     userInfo.value = auth.userInfo
     profileLoaded.value = true
+    persistSession()
     return true
   }
 
   function endSession(expectedVersion: number): boolean {
     if (expectedVersion !== sessionVersion.value || !token.value) return false
+    const previousToken = token.value
     resetSessionWork(true)
     token.value = null
     userInfo.value = null
+    persistSession(previousToken)
     return true
   }
 
@@ -75,7 +107,10 @@ export const useUsersStore = defineStore('users', () => {
     profileLoading.value = true
     profileRequest = getUserInfo().then(user => {
       if (sessionVersion.value !== version) return
-      if (userInfo.value === previousUser) userInfo.value = user
+      if (userInfo.value === previousUser) {
+        userInfo.value = user
+        if (token.value !== null) persistSession(token.value)
+      }
       profileLoaded.value = true
     }).finally(() => {
       if (sessionVersion.value !== version) return
@@ -88,14 +123,9 @@ export const useUsersStore = defineStore('users', () => {
   function updateProfile(user: User, expectedVersion: number): boolean {
     if (sessionVersion.value !== expectedVersion || !token.value) return false
     userInfo.value = user
+    persistSession(token.value)
     return true
   }
 
   return { token, userInfo, sessionVersion, profileLoaded, profileLoading, startSession, endSession, loadProfile, updateProfile }
-},
-{
-  persist: {
-    pick: ['token', 'userInfo'],
-    serializer: { serialize: JSON.stringify, deserialize: deserializeSession },
-  }
 })

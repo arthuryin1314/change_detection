@@ -44,16 +44,18 @@ function personalTask(value: unknown): value is PersonalTask {
   return id(value.id) && taskKinds.some(kind => kind === value.kind) && typeof value.title === 'string'
     && taskStatuses.some(status => status === value.status) && typeof value.phase === 'string'
     && date(value.created_at) && date(value.updated_at) && count(value.revision)
+    && (value.current_attempt_no == null || id(value.current_attempt_no))
     && (periods === null || isRecord(periods) && period(periods.before) && period(periods.after))
     && (value.queue_position === null || id(value.queue_position))
     && (value.wait_reason === null || inferenceWaitReasons.some(reason => reason === value.wait_reason))
     && (target === null || isRecord(target) && target.kind === value.kind && typeof target.id === 'string'
       && (target.result_id == null || typeof target.result_id === 'string')
+      && (target.request_id == null || typeof target.request_id === 'string')
       && [target.model_name, target.model_version, target.selected_model_version]
         .every(value => value == null || typeof value === 'string')
       && [target.model, target.current_model].every(value => value === undefined || readChangeModel(value) !== undefined)
       && [target.before_sha256, target.after_sha256].every(hash => hash == null || typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash))
-      && [target.before_image_content_version, target.after_image_content_version]
+      && [target.image_content_version, target.before_image_content_version, target.after_image_content_version]
         .every(version => version == null || typeof version === 'string' && /^[0-9a-f]{32}$/.test(version))
       && [target.image_id, target.before_image_id, target.after_image_id, target.model_id, target.selected_model_version_id]
         .every(value => value == null || id(value)))

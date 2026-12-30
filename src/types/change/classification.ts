@@ -7,6 +7,7 @@ import type {
   IdentificationResultReference,
   ResultSourceSnapshot,
 } from '@/types/identification/results'
+import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
 export interface CreateChangeResultPayload {
   request_id: string
@@ -38,13 +39,7 @@ export interface ChangeModelSelection {
   version: string
 }
 
-export interface ChangeResultModel {
-  id: number | null
-  name: string | null
-  version_id: number | null
-  version: string | null
-  status: 'CURRENT' | 'RETAINED' | 'OFFLINE' | 'UNAVAILABLE' | 'MISSING' | 'LEGACY_UNVERIFIED'
-}
+export type ChangeResultModel = ResultModelVersion
 
 export interface ChangeTaskMetadata {
   latest_request_id?: string | null

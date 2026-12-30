@@ -93,6 +93,7 @@ async function mountPage({ name, path, page, url }) {
   api.binarySubmissions.length = 0
   const router = createTestRouter([
     { name, path, component: page },
+    { name: 'Identification', path: '/identification', component: { render: () => null } },
     { name: 'BinaryChange', path: '/binary-change', component: { render: () => null } },
   ])
   await router.push(url)
@@ -157,6 +158,31 @@ function identificationRow(index) {
   }
 }
 
+test('共用识别成果从来源任务进入历史时，回到原任务前核对该来源提交号', async () => {
+  const row = identificationRow(7)
+  const resultId = row.result_id
+  const requestId = '98f3af52-040e-49c4-be5e-eb451f992a51'
+  const queries = []
+  api.identificationList = async () => ({ items: [row], total: 1, page: 1, page_size: 20 })
+  api.identificationDetail = async () => ({ ...identificationDetail(row), task_id: 10 })
+  api.identificationTask = async id => {
+    queries.push(id)
+    return {
+      request_id: id, result_id: resultId, status: 'SUCCEEDED',
+      task_id: 11, attempt_no: 2, current_attempt_no: 2, latest_request_id: id, latest_result_id: resultId,
+      source_image_id: 7, source_model_id: 145, image_content_version: '1'.repeat(32),
+      image_content_sha256: 'a'.repeat(64), updated_at: '2026-12-30T02:10:00Z',
+    }
+  }
+  const context = await mountIdentification(`/identification-history?resultId=${resultId}&sourceResult=${resultId}&sourceRequest=${requestId}`)
+  try {
+    await clickButton(context.root, '回到原任务')
+    assert.deepEqual(queries, [requestId])
+    assert.equal(context.router.currentRoute.value.name, 'Identification')
+    assert.deepEqual(context.router.currentRoute.value.query, { task: '11' })
+  } finally { context.close() }
+})
+
 function identificationDetail(row) {
   return {
     ...row, source_image_id: row.source.image.id, image_content_sha256: 'image-hash',
@@ -214,7 +240,7 @@ test('单期历史保留已知面积，只在确认缺件后提供识别处理�
     repairChecks.push(id)
     reads.push(['repair', id])
     await repairReply.promise
-    return { result_id: id, status: 'FAILED', failure: { message: '原模型版本暂时不可用' } }
+    return { result_id: id, status: 'FAILED', failure: { code: 'MODEL_UNAVAILABLE', message: '原模型版本暂时不可用' } }
   }
   api.identificationDetail = async id => {
     requests.push(id)

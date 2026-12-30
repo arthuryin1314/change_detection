@@ -84,6 +84,36 @@ test('通过稳定结果标识读取识别状态', async () => {
   assert.equal(requests[0].silentError, true)
 })
 
+test('带编号的识别提交、查询和重试只接受可核对的原回执', async () => {
+  const requestId = 'b7bfbc0c-9798-4a03-a38b-7df9d2e25ad0'
+  const resultId = 'result-1'
+  const current = {
+    request_id: requestId, result_id: resultId, status: 'PROCESSING',
+    task_id: 11, attempt_no: 2, current_attempt_no: 2,
+    latest_request_id: requestId, latest_result_id: resultId,
+    updated_at: '2026-12-30T07:00:00Z',
+    source_image_id: 1, source_model_id: 10, image_content_version: 'a'.repeat(32),
+    image_content_sha256: 'b'.repeat(64),
+  }
+  const { createIdentificationResult, getIdentificationRequest, getIdentificationResult, retryIdentificationResult } = identificationResults
+  responseData = { ...current, request_id: null }
+  await assert.rejects(createIdentificationResult({ request_id: requestId, image_id: 1, model_id: 10 }), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, status: undefined }
+  await assert.rejects(getIdentificationRequest(requestId), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, status: 'QUEUED' }
+  await assert.rejects(getIdentificationResult(resultId), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, attempt_no: undefined }
+  await assert.rejects(retryIdentificationResult(resultId, { request_id: requestId, task_id: 11, attempt_no: 1 }), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, task_id: 12 }
+  await assert.rejects(retryIdentificationResult(resultId, { request_id: requestId, task_id: 11, attempt_no: 1 }), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, current_attempt_no: 3, latest_request_id: null }
+  await assert.rejects(getIdentificationRequest(requestId), { code: 'ERR_BAD_RESPONSE' })
+  responseData = { ...current, image_content_version: 'invalid' }
+  await assert.rejects(getIdentificationRequest(requestId), { code: 'ERR_BAD_RESPONSE' })
+  responseData = current
+  assert.deepEqual(await getIdentificationRequest(requestId), current)
+})
+
 test('按当前视图和类别读取识别结果色块', async () => {
   requests.length = 0
   responseData = pngFile

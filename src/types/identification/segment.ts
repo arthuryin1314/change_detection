@@ -1,6 +1,6 @@
-export interface SegmentPayload {
-  image_id: number
-  model_id: number
+import type { CreateIdentificationResultPayload } from './results'
+
+export interface SegmentPayload extends Omit<CreateIdentificationResultPayload, 'repair_result_id'> {
   bbox: string
   width: number
   height: number
@@ -11,4 +11,6 @@ export interface SegmentPayload {
 export interface SegmentResult {
   image: string
   bbox: string
+  request_id?: string
+  result_id?: string
 }

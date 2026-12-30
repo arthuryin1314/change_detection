@@ -457,19 +457,35 @@ test('退出清空两个业务目录，换号后拒绝应用旧会话响应', as
   ])
 })
 
-test('T04-08 识别模型下架后，原任务继续按结果编号读取且不可用该模型再提交', async t => {
+test('T04-08 识别模型下架后，原任务继续按提交编号读取且不可用该模型再提交', async t => {
   const active = shallowRef(true)
   const status = Promise.withResolvers()
   const taskRequests = []
+  const imageVersion = '1'.repeat(32)
+  let requestId
+  const receipt = () => ({
+    request_id: requestId, result_id: 'original-result', task_id: 20, attempt_no: 1, current_attempt_no: 1,
+    latest_request_id: requestId, latest_result_id: 'original-result',
+    updated_at: '2026-12-30T01:23:45Z', source_image_id: 1, source_model_id: 10,
+    image_content_version: imageVersion, image_content_sha256: 'a'.repeat(64),
+  })
   let available = true
   respond = ({ url, data }) => {
     if (url === '/models/list') return catalog(available ? [landModel] : [])
     if (url === '/images') return { ...emptyImages, total: 1, totalPages: 1, items: [{
-      id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
+      id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null, content_version: imageVersion,
     }] }
     taskRequests.push([url, data === undefined ? undefined : JSON.parse(data)])
-    if (url === '/identification-results') return { result_id: 'original-result', status: 'PROCESSING' }
-    if (url === '/identification-results/original-result') return status.promise
+    if (url === '/identification-results') {
+      requestId = JSON.parse(data).request_id
+      return { ...receipt(), status: 'PROCESSING' }
+    }
+    if (url === `/identification-results/requests/${requestId}`) {
+      return status.promise.then(() => ({
+        ...receipt(), status: 'SUCCEEDED',
+        model: { id: 10, name: landModel.model_name, version_id: version.id, version: version.version, status: 'OFFLINE' },
+      }))
+    }
     if (url === '/identification-results/original-result/render') return new Blob(['preview'])
     throw new Error(`未知请求 ${url}`)
   }
@@ -488,18 +504,23 @@ test('T04-08 识别模型下架后，原任务继续按结果编号读取且不�
   await flush()
   assert.deepEqual(models(root), [])
 
-  status.resolve({ status: 'SUCCEEDED' })
+  status.resolve()
   await flush()
   assert.ok(button(root, '清除结果'))
   assert.equal(button(root, '地物识别').disabled, true)
   assert.equal(selector(root, '请选择模型')['model-value'], null)
+  assert.match(textOf(root), /v1.*原版本已停用/)
   assert.match(textOf(root), /这个模型现在不能用于地物识别，请换一个模型。/)
   button(root, '地物识别').onClick()
   await flush()
   assert.ok(button(root, '清除结果'))
+  assert.match(requestId, /^[a-f0-9-]{36}$/)
   assert.deepEqual(taskRequests, [
-    ['/identification-results', { image_id: 1, model_id: 10 }],
-    ['/identification-results/original-result', undefined],
+    ['/identification-results', {
+      request_id: requestId, image_id: 1, model_id: 10, image_content_version: imageVersion,
+      selected_model_version_id: version.id, selected_model_version: version.version,
+    }],
+    [`/identification-results/requests/${requestId}`, undefined],
     ['/identification-results/original-result/render', undefined],
   ])
 })

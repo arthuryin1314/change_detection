@@ -9,7 +9,7 @@ import { useTaskCenterStore, type TaskInspection } from '@/stores/taskCenter'
 import type { NotificationItem } from '@/types/notification/messages'
 import type { PersonalTask } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
-import { comparisonVersionLabels } from '@/utils/change/classificationModel'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { activeTask, taskKindLabels, taskPeriods, taskProgress, taskStatusLabels, taskTime } from '@/utils/task/display'
 
 const { id, message, allowRemoval = false } = defineProps<{ id: number; message: NotificationItem | null; allowRemoval?: boolean }>()
@@ -33,16 +33,16 @@ const retryUnavailableReason = computed(() => {
   return item.retry_unavailable_reason
 })
 const state = computed(() => task.value === undefined ? null : taskProgress(task.value))
-const comparison = computed(() => {
+const versionedTask = computed(() => {
   const item = task.value
   const checked = inspection.value
-  if (item?.kind !== 'classification_change') return null
+  if (item?.kind !== 'classification_change' && item?.kind !== 'identification') return null
   return checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id ? checked.target : item.target
 })
 const inputUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
-  if (item?.kind !== 'classification_change') return null
+  if (item?.kind !== 'classification_change' && item?.kind !== 'identification') return null
   return (checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id
     ? checked.inputUnavailableReason
     : item.input_unavailable_reason) ?? null
@@ -78,7 +78,7 @@ async function openOriginal(action?: 'retry' | 'create') {
     if (await router.push({
       name: taskRoutes[item.kind],
       query: { task: item.id },
-      ...(action === undefined ? {} : { hash: `#classification-${action}` }),
+      ...(action === undefined ? {} : { hash: `#${item.kind === 'identification' ? 'identification' : 'classification'}-${action}` }),
     })) navigationError.value = true
     else emit('navigate')
   } catch {
@@ -131,23 +131,23 @@ async function openOriginal(action?: 'retry' | 'create') {
         {{ taskKindLabels[task.kind] }} · <time :datetime="task.created_at">{{ taskTime(task.created_at) }}</time> 提交
       </p>
       <p
-        v-if="comparison?.model != null"
+        v-if="versionedTask?.model != null"
         class="task-meta"
       >
-        实际受理模型 {{ [comparison.model.name, comparison.model.version].filter(Boolean).join(' · ') }}
-        · {{ comparisonVersionLabels[comparison.model.status] }}
+        实际受理模型 {{ [versionedTask.model.name, versionedTask.model.version].filter(Boolean).join(' · ') }}
+        · {{ resultModelVersionLabels[versionedTask.model.status] }}
       </p>
       <p
-        v-else-if="comparison?.model_version"
+        v-else-if="versionedTask?.model_version"
         class="task-meta"
       >
-        实际受理模型 {{ [comparison.model_name, comparison.model_version].filter(Boolean).join(' · ') }}
+        实际受理模型 {{ [versionedTask.model_name, versionedTask.model_version].filter(Boolean).join(' · ') }}
       </p>
       <p
-        v-if="comparison?.selected_model_version && comparison.selected_model_version !== comparison.model_version"
+        v-if="versionedTask?.selected_model_version && versionedTask.selected_model_version !== (versionedTask.model?.version ?? versionedTask.model_version)"
         class="task-meta"
       >
-        选择时版本为 {{ comparison.selected_model_version }}，任务已按实际受理版本处理。
+        选择时版本为 {{ versionedTask.selected_model_version }}，任务已按实际受理版本处理。
       </p>
       <section
         class="task-note"
@@ -255,7 +255,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         移除失败记录
       </el-button>
       <el-button
-        v-if="comparison != null && task?.status === 'FAILED' && comparison.model != null"
+        v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.model != null"
         :disabled="retryUnavailableReason !== null || error !== null"
         :loading="navigating"
         @click="openOriginal('retry')"
@@ -263,12 +263,12 @@ async function openOriginal(action?: 'retry' | 'create') {
         重试原任务…
       </el-button>
       <el-button
-        v-if="comparison != null && task?.status === 'FAILED' && comparison.current_model?.status === 'CURRENT'"
+        v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.current_model?.status === 'CURRENT'"
         :disabled="inputUnavailableReason !== null || error !== null"
         :loading="navigating"
         @click="openOriginal('create')"
       >
-        使用当前版本 {{ comparison.current_model.version }} 新建…
+        使用当前版本 {{ versionedTask.current_model.version }} 新建…
       </el-button>
       <el-button
         v-if="task?.target != null"

@@ -18,16 +18,19 @@ import ResultSourceSummary from '@/components/result/ResultSourceSummary.vue'
 import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePreview'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import { identificationArtifactLabel, identificationArtifactNotice } from '@/utils/result/identificationArtifacts'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import type { IdentificationRepairView } from '../identificationRepair'
 
 const props = defineProps<{
   detail: IdentificationHistoryDetail
   unit: AreaUnit
   repair?: IdentificationRepairView
+  openingOriginal?: boolean
 }>()
 
 const emit = defineEmits<{
   back: []
+  openOriginal: [resultId: string, taskId: number | null]
   refresh: []
   repair: []
 }>()
@@ -138,6 +141,12 @@ watch(() => props.detail, (detail, previous) => {
           返回列表
         </el-button>
         <el-button
+          :loading="openingOriginal"
+          @click="emit('openOriginal', detail.result_id, detail.task_id ?? null)"
+        >
+          回到原任务
+        </el-button>
+        <el-button
           type="primary"
           plain
           :disabled="repair?.busy"
@@ -149,7 +158,14 @@ watch(() => props.detail, (detail, previous) => {
     </header>
 
     <p
-      v-if="!detail.model_available"
+      v-if="detail.model != null"
+      class="model-unavailable"
+      role="status"
+    >
+      {{ [detail.model.name, detail.model.version, resultModelVersionLabels[detail.model.status]].filter(Boolean).join(' · ') }}
+    </p>
+    <p
+      v-else-if="!detail.model_available"
       class="model-unavailable"
       role="status"
     >

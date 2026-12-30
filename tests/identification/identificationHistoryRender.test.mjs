@@ -20,6 +20,7 @@ const exportPath = fileURLToPath(new URL('../../src/components/result/ResultVect
 const downloadPath = fileURLToPath(new URL('../../src/utils/file/download.ts', import.meta.url))
 const apiErrorPath = fileURLToPath(new URL('../../src/utils/http/apiError.ts', import.meta.url))
 const identificationArtifactsPath = fileURLToPath(new URL('../../src/utils/result/identificationArtifacts.ts', import.meta.url))
+const modelVersionPath = fileURLToPath(new URL('../../src/utils/model/resultModel.ts', import.meta.url))
 const compiledComponents = [componentPath, legendPath, summaryPath, exportPath].map(path => path.replaceAll('\\', '/'))
 const calls = []
 const vectorCalls = []
@@ -56,6 +57,7 @@ const server = await createTestServer({
       if (id === '@/utils/file/download') return downloadPath
       if (id === '@/utils/http/apiError') return apiErrorPath
       if (id === '@/utils/result/identificationArtifacts') return identificationArtifactsPath
+      if (id === '@/utils/model/resultModel') return modelVersionPath
       if (id.startsWith('@/')) return '\0history-test:' + id
     },
     async load(id) {
@@ -109,9 +111,9 @@ const detail = {
   render_grid: { crs: 'EPSG:3857', bounds: [13000000, 3700000, 13002000, 3701000] },
 }
 const mounted = []
-function mount(data) {
+function mount(data, onOpenOriginal) {
   const root = { children: [] }
-  const app = renderer.createApp({ render: () => h(Detail, { detail: unref(data), unit: 'm2' }) })
+  const app = renderer.createApp({ render: () => h(Detail, { detail: unref(data), unit: 'm2', onOpenOriginal }) })
   for (const name of ['el-tag', 'el-button', 'el-card', 'el-checkbox', 'el-checkbox-group', 'el-slider']) {
     app.component(name, (_, { attrs, slots }) => h(name, attrs, [slots.header?.(), slots.default?.()]))
   }
@@ -136,6 +138,19 @@ test('历史图使用后端展示坐标请求 PNG，并以相同范围叠加和�
   assert.equal(layers[0].getSource().getInterpolate(), false)
   assert.deepEqual(fits[0], detail.render_grid.bounds)
   assert.ok(!textOf(root).includes('getCode'))
+})
+
+test('历史详情保留实际版本状态并能打开原任务', async () => {
+  const opened = []
+  const root = mount({
+    ...detail, task_id: 43,
+    model: { id: 10, name: '地物模型', version_id: 20, version: '1.0', status: 'RETAINED' },
+  }, (...target) => opened.push(target))
+  await settle()
+  assert.match(textOf(root), /1\.0.*非当前版本/)
+  const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '回到原任务')
+  button.onClick()
+  assert.deepEqual(opened, [[detail.result_id, 43]])
 })
 
 test('历史详情可取消道路、全部隐藏，再勾回同一记录', async () => {

@@ -16,6 +16,7 @@ export interface ApiErrorDetails {
   raster_status?: string
   retryable?: boolean
   auto_retry?: boolean
+  resubmission_allowed?: boolean
   request_id?: string
   trace_id?: string
   actions?: string[]
@@ -103,6 +104,7 @@ function errorDetails(value: Record<string, unknown>): ApiErrorDetails {
     raster_status: typeof value.raster_status === 'string' ? value.raster_status : undefined,
     retryable: typeof value.retryable === 'boolean' ? value.retryable : undefined,
     auto_retry: typeof value.auto_retry === 'boolean' ? value.auto_retry : undefined,
+    resubmission_allowed: typeof value.resubmission_allowed === 'boolean' ? value.resubmission_allowed : undefined,
     request_id: typeof value.request_id === 'string' ? value.request_id : undefined,
     trace_id: typeof value.trace_id === 'string' ? value.trace_id : undefined,
     actions: Array.isArray(value.actions) ? value.actions.filter((action): action is string => typeof action === 'string') : undefined,

@@ -1,4 +1,5 @@
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
+import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
 export type IdentificationResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 export type IdentificationAreaStatus = 'NOT_COMPUTED' | 'SUCCEEDED' | 'FAILED'
@@ -12,7 +13,17 @@ export interface IdentificationArtifactCheck {
 export interface CreateIdentificationResultPayload {
   image_id: number
   model_id: number
+  request_id?: string
+  image_content_version?: string
+  selected_model_version_id?: number
+  selected_model_version?: string
   repair_result_id?: string
+}
+
+export interface RetryIdentificationResultPayload {
+  request_id: string
+  task_id: number
+  attempt_no: number
 }
 
 export interface IdentificationResultReference {
@@ -21,6 +32,22 @@ export interface IdentificationResultReference {
   task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT'
   wait_reason?: InferenceWaitReason | null
   failure?: { code: string; message: string } | null
+  request_id?: string | null
+  task_id?: number | null
+  attempt_no?: number | null
+  latest_result_id?: string | null
+  latest_request_id?: string | null
+  current_attempt_no?: number | null
+  updated_at?: string | null
+  execution_stage?: 'PREPARING' | 'INFERENCING' | 'RECOVERING' | null
+  queue_position?: number | null
+  retryable?: boolean
+  retry_unavailable_reason?: string | null
+  input_unavailable_reason?: string | null
+  model?: ResultModelVersion | null
+  current_model?: ResultModelVersion | null
+  image_content_version?: string | null
+  selected_model_version?: string | null
 }
 
 export interface IdentificationClassDefinition {
@@ -99,6 +126,7 @@ export interface IdentificationHistoryItem {
   source: ResultSourceSnapshot | null
   completed_at: string
   area_status: IdentificationAreaStatus
+  model?: ResultModelVersion | null
 }
 
 export interface IdentificationHistoryPage {

@@ -23,11 +23,16 @@ const server = await createTestServer({
         error(message) { globalThis.__identificationPage.messages.push(message) },
         warning(message) { globalThis.__identificationPage.messages.push(message) }
       }`
-      if (id === '\0identification-test:vue-router') return `export const useRouter = () => ({ push() {} });
+      if (id === '\0identification-test:vue-router') return `export const useRouter = () => ({
+        push() {}, async replace(to) { globalThis.__identificationPage.replacements.push(to) },
+      });
         export const useRoute = () => globalThis.__identificationPage.route`
       if (id.endsWith('/utils/http/request.ts')) return `export default {
         get: (url, config) => globalThis.__identificationPage.get(url, config),
-        post: (url, data) => globalThis.__identificationPage.post(url, data),
+        post: async (url, data) => {
+          const result = await globalThis.__identificationPage.post(url, data);
+          return data.request_id === undefined ? result : globalThis.__identificationPage.numberedReceipt(data.request_id, result);
+        },
       }`
       if (id.endsWith('/BaseOlMap.vue')) return `import { defineComponent, h, onMounted } from 'vue';
         export default defineComponent({ emits: ['ready'], setup(_, { emit }) {
@@ -67,9 +72,19 @@ function clearSelect(select) {
   select.onClear?.()
 }
 
-async function mount(models = [availableModel], original = null, image = sourceImage) {
+runtime.numberedReceipt = (requestId, result) => ({
+  request_id: requestId, task_id: 20, attempt_no: 1, current_attempt_no: 1,
+  latest_request_id: requestId, latest_result_id: result.result_id,
+  source_image_id: null, source_model_id: null, image_content_version: null,
+  image_content_sha256: 'a'.repeat(64), updated_at: '2026-12-30T01:23:45Z',
+  ...result,
+})
+
+async function mount(models = [availableModel], original = null, image = sourceImage, userId = original === null ? null : 1,
+  query = original === null ? {} : { task: '1' }) {
   runtime.queries = []; runtime.submissions = []; runtime.messages = []
-  runtime.route = { name: 'Identification', query: original === null ? {} : { task: '1' } }
+  runtime.replacements = []
+  runtime.route = { name: 'Identification', query }
   runtime.render = async () => new Blob(['png'])
   runtime.get = async (url, config) => {
     if (url === '/models/list') {
@@ -86,7 +101,11 @@ async function mount(models = [availableModel], original = null, image = sourceI
     }
     if (url === '/identification-results/queued-result/vector') return runtime.vector(config)
     if (url.endsWith('/render')) return runtime.render()
-    if (url.startsWith('/identification-results/')) return runtime.result()
+    if (url.startsWith('/identification-results/requests/')) {
+      const requestId = url.split('/').at(-1)
+      return runtime.numberedReceipt(requestId, await runtime.result(url))
+    }
+    if (url.startsWith('/identification-results/')) return runtime.result(url)
     throw new Error(`Unexpected GET ${url}`)
   }
   runtime.post = async (url, data) => {
@@ -98,8 +117,8 @@ async function mount(models = [availableModel], original = null, image = sourceI
   const app = renderer.createApp(Page)
   const pinia = createPinia()
   app.use(pinia)
-  if (original !== null) {
-    useUsersStore(pinia).startSession({ token: 'token', userInfo: { id: 1, username: '测试用户', telNum: '13800000000' } }, 0)
+  if (userId !== null) {
+    useUsersStore(pinia).startSession({ token: 'token', userInfo: { id: userId, username: '测试用户', telNum: '13800000000' } }, 0)
   }
   app.component('RouterLink', defineComponent({ setup(_, { attrs, slots }) {
     return () => h('router-link-adapter', attrs, slots.default())
@@ -121,6 +140,69 @@ async function mount(models = [availableModel], original = null, image = sourceI
   }
 }
 test.after(async () => { await server.close(); delete globalThis.__identificationPage })
+
+function mockTabStorage() {
+  const originalStorage = globalThis.sessionStorage
+  const values = new Map()
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    },
+  })
+  return () => Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: originalStorage })
+}
+
+test('提交回执未到时刷新，按本标签页保存的编号查询，换账号不恢复', async () => {
+  const restoreStorage = mockTabStorage()
+  const image = { ...sourceImage, content_version: 'c'.repeat(32) }
+  const pages = []
+  const lookups = []
+  const submissions = []
+  runtime.result = async url => {
+    lookups.push(url)
+    return {
+      result_id: 'original-result', status: 'SUCCEEDED',
+      request_id: submissions[0].request_id,
+      source_image_id: image.id, source_model_id: availableModel.id,
+      image_content_version: image.content_version,
+    }
+  }
+  try {
+    const before = await mount([availableModel], null, image, 41)
+    pages.push(before.app)
+    runtime.post = async (url, data) => {
+      assert.equal(url, '/identification-results')
+      submissions.push(data)
+      return new Promise(() => {})
+    }
+    await before.select()
+    identifyButton(before.root).onClick()
+    await flush()
+    assert.match(submissions[0].request_id, /^[a-f0-9-]{36}$/)
+    assert.equal(submissions[0].image_content_version, image.content_version)
+    assert.equal(submissions[0].selected_model_version_id, 20)
+    pages.pop().unmount()
+
+    const other = await mount([availableModel], null, image, 42)
+    pages.push(other.app)
+    assert.equal(selectFor(other.root, '请选择影像')['model-value'], null)
+    assert.deepEqual(lookups, [])
+    pages.pop().unmount()
+
+    const restored = await mount([availableModel], null, image, 41)
+    pages.push(restored.app)
+    assert.equal(lookups[0], `/identification-results/requests/${submissions[0].request_id}`)
+    assert.equal(selectFor(restored.root, '请选择影像')['model-value'], 1)
+    assert.ok(button(restored.root, '清除结果'))
+    assert.deepEqual(runtime.submissions, [])
+  } finally {
+    pages.forEach(app => app.unmount())
+    restoreStorage()
+  }
+})
 
 test('旧识别任务通过历史打开保存结果，同号系统模型保持未选中', async () => {
   const resultId = 'legacy-result'
@@ -146,6 +228,233 @@ test('旧识别任务通过历史打开保存结果，同号系统模型保持�
     assert.equal(identifyButton(root).disabled, true)
     assert.deepEqual(runtime.submissions, [])
   } finally { app.unmount() }
+})
+
+function failedOriginal() {
+  const resultId = 'legacy-result'
+  const oldModel = { id: 10, name: '地物模型', version_id: 19, version: '0.9', status: 'RETAINED' }
+  const currentModel = { ...oldModel, version_id: 20, version: '1.0', status: 'CURRENT' }
+  return {
+    task: {
+      id: 1, kind: 'identification', status: 'FAILED', phase: 'FAILED', title: '测试影像',
+      created_at: '2026-10-01T08:00:00Z', updated_at: '2026-10-01T08:00:00Z', revision: 1,
+      periods: null, queue_position: null, wait_reason: null, failure_reason: '影像识别失败。',
+      retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
+      target: { kind: 'identification', id: resultId, image_id: 1, model_id: 10, model: oldModel, current_model: currentModel },
+    },
+    result: {
+      result_id: resultId, status: 'FAILED', source_image_id: 1, source_model_id: 10,
+      task_id: 1, attempt_no: 2, image_content_sha256: 'a'.repeat(64), image_content_version: 'b'.repeat(32),
+      model: oldModel, current_model: currentModel, retryable: true,
+      failure_detail: '影像识别失败。',
+    },
+  }
+}
+
+test('失败的原版识别可重试原任务或使用当前版本明确新建', async () => {
+  const original = failedOriginal()
+  const resultId = original.result.result_id
+  runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
+  for (const action of ['重试原任务', '使用当前版本 1.0 新建识别']) {
+    const context = await mount([availableModel], original)
+    try {
+      const submissions = []
+      const accepted = { result_id: 'queued-result', status: 'SUCCEEDED', task_id: action === '重试原任务' ? 1 : 20 }
+      runtime.result = async () => accepted
+      runtime.post = async (url, data) => {
+        submissions.push({ url, data })
+        return accepted
+      }
+      assert.match(textOf(context.root), /影像识别失败/)
+      assert.match(textOf(context.root), /0\.9.*非当前版本/)
+      assert.equal(runtime.submissions.length, 0)
+      const submit = button(context.root, action)
+      assert.equal(submit?.disabled, false)
+      submit.onClick()
+      await flush()
+      assert.equal(submissions.length, 1)
+      const [{ url, data }] = submissions
+      assert.match(data.request_id, /^[a-f0-9-]{36}$/)
+      if (action === '重试原任务') {
+        assert.equal(url, `/identification-results/${resultId}/retry`)
+        assert.equal(data.task_id, 1)
+        assert.equal(data.attempt_no, 2)
+      } else {
+        assert.equal(url, '/identification-results')
+        assert.equal(data.selected_model_version_id, 20)
+        assert.equal(data.image_content_version, 'b'.repeat(32))
+      }
+    } finally { context.app.unmount() }
+  }
+})
+
+test('从原任务页重试后立即刷新，先核对本次重试再恢复原页', async () => {
+  const restoreStorage = mockTabStorage()
+  const original = failedOriginal()
+  const requested = []
+  const pages = []
+  let retryRequest
+  runtime.result = async url => {
+    requested.push(url)
+    return {
+      result_id: 'latest-attempt', status: 'SUCCEEDED', task_id: 1,
+      request_id: retryRequest, image_content_version: original.result.image_content_version,
+    }
+  }
+  try {
+    const before = await mount([availableModel], original)
+    pages.push(before.app)
+    runtime.post = async (url, payload) => {
+      assert.equal(url, '/identification-results/legacy-result/retry')
+      retryRequest = payload.request_id
+      return new Promise(() => {})
+    }
+    button(before.root, '重试原任务').onClick()
+    await flush()
+    pages.pop().unmount()
+    const after = await mount([availableModel], original)
+    pages.push(after.app)
+    assert.deepEqual(requested, [`/identification-results/requests/${retryRequest}`])
+    assert.ok(button(after.root, '清除结果'))
+    assert.deepEqual(runtime.submissions, [])
+  } finally {
+    pages.forEach(app => app.unmount())
+    restoreStorage()
+  }
+})
+
+test('从失败任务新建受理后转到新任务，再打开旧任务仍看到原失败', async () => {
+  const restoreStorage = mockTabStorage()
+  const original = failedOriginal()
+  const pages = []
+  runtime.result = async () => ({ result_id: 'new-result', task_id: 2, status: 'SUCCEEDED' })
+  try {
+    const before = await mount([availableModel], original)
+    pages.push(before.app)
+    runtime.post = async () => ({ result_id: 'new-result', task_id: 2, status: 'SUCCEEDED' })
+    button(before.root, '使用当前版本 1.0 新建识别').onClick()
+    await flush()
+    assert.deepEqual(runtime.replacements, [{ name: 'Identification', query: { task: 2 } }])
+    pages.pop().unmount()
+    const old = await mount([availableModel], original)
+    pages.push(old.app)
+    assert.match(textOf(old.root), /影像识别失败/)
+    assert.ok(button(old.root, '重试原任务'))
+    assert.deepEqual(runtime.submissions, [])
+  } finally {
+    pages.forEach(app => app.unmount())
+    restoreStorage()
+  }
+})
+
+test('失败任务使用当前版本新建，回执未到与刷新期间只显示新选择', async () => {
+  const restoreStorage = mockTabStorage()
+  const original = failedOriginal()
+  const pages = []
+  runtime.result = () => new Promise(() => {})
+  try {
+    const before = await mount([availableModel], original)
+    pages.push(before.app)
+    assert.match(textOf(before.root), /影像识别失败/)
+    runtime.post = () => new Promise(() => {})
+    button(before.root, '使用当前版本 1.0 新建识别').onClick()
+    await flush()
+    assert.match(textOf(before.root), /选择时版本 1\.0/)
+    assert.doesNotMatch(textOf(before.root), /0\.9|影像识别失败/)
+    for (const placeholder of ['请选择影像', '请选择模型']) {
+      const select = selectFor(before.root, placeholder)
+      assert.equal(select.disabled, true)
+      clearSelect(select)
+      assert.notEqual(selectFor(before.root, placeholder)['model-value'], null)
+    }
+    assert.match(textOf(before.root), /请暂时保留本页和原选择/)
+    pages.pop().unmount()
+    const after = await mount([availableModel], original)
+    pages.push(after.app)
+    assert.match(textOf(after.root), /选择时版本 1\.0.*确认原提交/)
+    assert.doesNotMatch(textOf(after.root), /0\.9|影像识别失败/)
+    assert.equal(selectFor(after.root, '请选择影像').disabled, true)
+    assert.equal(selectFor(after.root, '请选择模型').disabled, true)
+    assert.deepEqual(runtime.submissions, [])
+  } finally {
+    pages.forEach(app => app.unmount())
+    restoreStorage()
+  }
+})
+
+test('写回执缺状态时只读核对，确认原图版本失效后可重新选择', async () => {
+  const { app, root, select } = await mount()
+  const lookups = []
+  let requestId
+  let blocked = true
+  runtime.post = async (_, payload) => {
+    requestId = payload.request_id
+    return { result_id: 'malformed-receipt' }
+  }
+  runtime.result = async url => {
+    lookups.push(url)
+    if (blocked) throw new AxiosError('暂时不可查询', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 403, data: { code: 403, message: '当前暂时查不到这次提交。' },
+    })
+    throw new AxiosError('原图已更新', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      data: { code: 409, message: '原图已更新，请重新选择影像。', data: {
+        error_code: 'INPUT_CONTENT_CHANGED', request_id: requestId, resubmission_allowed: false,
+      } },
+    })
+  }
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.deepEqual(lookups, [`/identification-results/requests/${requestId}`])
+    assert.equal(selectFor(root, '请选择影像').disabled, true)
+    assert.equal(selectFor(root, '请选择模型').disabled, true)
+    blocked = false
+    button(root, '继续查询').onClick()
+    await flush()
+    assert.deepEqual(lookups, Array(2).fill(`/identification-results/requests/${requestId}`))
+    assert.match(textOf(root), /原图已更新，请重新选择影像/)
+    assert.equal(selectFor(root, '请选择影像').disabled, false)
+    assert.equal(selectFor(root, '请选择模型').disabled, false)
+  } finally { app.unmount() }
+})
+
+test('从无任务编号的历史成果换影像提交，后续打开历史仍取回自己的成果', async () => {
+  const restoreStorage = mockTabStorage()
+  const original = failedOriginal()
+  Object.assign(original.result, { task_id: null, attempt_no: null, status: 'SUCCEEDED', failure_detail: null })
+  const query = { resultId: original.result.result_id }
+  const newImage = { ...sourceImage, id: 2, image_name: '另一张影像', content_version: 'c'.repeat(32) }
+  const newResult = { result_id: 'new-result', task_id: 2, status: 'SUCCEEDED', source_image_id: 2 }
+  const requested = []
+  const pages = []
+  runtime.result = async url => {
+    requested.push(url)
+    return newResult
+  }
+  try {
+    const before = await mount([availableModel], original, newImage, 1, query)
+    pages.push(before.app)
+    assert.ok(button(before.root, '清除结果'))
+    runtime.post = async () => newResult
+    button(before.root, '清除结果').onClick()
+    selectFor(before.root, '请选择影像').onChange(2)
+    await flush()
+    identifyButton(before.root).onClick()
+    await flush()
+    assert.deepEqual(runtime.replacements, [{ name: 'Identification', query: { task: 2 } }])
+    const readsAfterAcceptance = [...requested]
+    pages.pop().unmount()
+    const fromHistory = await mount([availableModel], original, newImage, 1, query)
+    pages.push(fromHistory.app)
+    assert.deepEqual(requested, readsAfterAcceptance)
+    assert.ok(button(fromHistory.root, '清除结果'))
+    assert.equal(selectFor(fromHistory.root, '请选择影像')['model-value'], sourceImage.id)
+  } finally {
+    pages.forEach(app => app.unmount())
+    restoreStorage()
+  }
 })
 
 test('识别页刷新候选影像，保留已完成的结果且阻止再提交已删除影像', async () => {
@@ -304,7 +613,8 @@ test('识别成功后可清空模型并重选，真正不在目录的模型仍�
     assert.equal(identifyButton(root).disabled, false)
     identifyButton(root).onClick()
     await flush()
-    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }, { image_id: 1, model_id: 11 }])
+    assert.deepEqual(runtime.submissions.map(({ image_id, model_id }) => ({ image_id, model_id })),
+      [{ image_id: 1, model_id: 10 }, { image_id: 1, model_id: 11 }])
     assert.ok(button(root, '清除结果'))
 
     runtime.messages.length = 0
@@ -358,7 +668,7 @@ test('排队时提示会自动开始，期间禁止重复提交', async () => {
     assert.ok(textOf(context.root).includes('正在排队，轮到后会自动开始'))
     assert.equal(identifyButton(context.root).loading, true)
     assert.equal(identifyButton(context.root).disabled, true)
-    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }])
+    assert.deepEqual(runtime.submissions.map(({ image_id, model_id }) => ({ image_id, model_id })), [{ image_id: 1, model_id: 10 }])
   } finally { context.app.unmount() }
 })
 
@@ -403,28 +713,32 @@ test('识别页显示服务等待原因，恢复后继续原任务', async t => 
     t.mock.timers.tick(1000)
     await flush()
     assert.ok(button(context.root, '清除结果'))
-    assert.deepEqual(runtime.submissions, [{ image_id: 1, model_id: 10 }])
+    assert.deepEqual(runtime.submissions.map(({ image_id, model_id }) => ({ image_id, model_id })), [{ image_id: 1, model_id: 10 }])
   } finally { context.app.unmount() }
 })
 
 test('推理失败后显示后端原因、停止加载，并可使用同一逻辑模型重新提交', async () => {
   const context = await mount()
-  runtime.result = async () => ({ result_id: 'queued-result', status: 'FAILED', task_status: 'TIMEOUT', failure_detail: '推理任务超过时间限制' })
+  runtime.result = async () => ({
+    result_id: 'queued-result', status: 'FAILED', task_status: 'TIMEOUT', failure_detail: '推理任务超过时间限制',
+    current_model: { id: 10, name: availableModel.model_name, version_id: 20, version: '1.0', status: 'CURRENT' },
+  })
   try {
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
     assert.deepEqual(runtime.messages, [])
-    assert.equal(identifyButton(context.root).loading, false)
-    assert.equal(identifyButton(context.root).disabled, false)
+    const create = button(context.root, '使用当前版本 1.0 新建识别')
+    assert.equal(create.disabled, false)
     assert.equal(nodes(context.root).some(node => node.role === 'status'), false)
     runtime.messages.length = 0
     assert.match(textOf(context.root), /推理任务超过时间限制/)
 
     runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
-    identifyButton(context.root).onClick()
+    create.onClick()
     await flush()
     assert.equal(runtime.submissions.length, 2)
+    assert.notEqual(runtime.submissions[0].request_id, runtime.submissions[1].request_id)
     assert.doesNotMatch(textOf(context.root), /推理任务超过时间限制/)
   } finally { context.app.unmount() }
 })
@@ -478,10 +792,10 @@ test('单期已提交的任务查询遇到服务器异常，继续查询沿用�
     await context.select()
     identifyButton(context.root).onClick()
     await flush()
-    assert.match(textOf(context.root), /系统出现故障，请联系开发人员。识别任务已提交，暂时查不到最新进度.*继续查询.*无需重新提交/)
+    assert.match(textOf(context.root), /系统出现故障，请联系开发人员。识别任务已提交，暂时查不到最新进度/)
     assert.deepEqual(runtime.messages, [])
     runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
-    button(context.root, '继续查询').onClick()
+    button(context.root, '立即查询').onClick()
     await flush()
     assert.equal(runtime.submissions.length, 1)
     assert.ok(button(context.root, '清除结果'))

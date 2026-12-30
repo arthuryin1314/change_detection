@@ -4,7 +4,7 @@ import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
-import { comparisonVersionLabels } from '@/utils/change/classificationModel'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { changeProcessingPhases } from '@/utils/change/classificationProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
@@ -127,7 +127,7 @@ const progress = computed(() => {
       class="model-status"
     >
       实际受理模型 {{ [actualModel.name, actualModel.version].filter(Boolean).join(' · ') || '未记录名称' }}
-      · {{ comparisonVersionLabels[actualModel.status] }}
+      · {{ resultModelVersionLabels[actualModel.status] }}
     </p>
     <p
       v-if="selectedVersion !== null && actualModel?.version_id != null && selectedVersion.version_id !== actualModel.version_id"

@@ -11,7 +11,7 @@ import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePreview'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
-import { comparisonVersionLabels } from '@/utils/change/classificationModel'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 
 defineProps<{ result: ChangeHistoryDetail; unit: AreaUnit }>()
 const emit = defineEmits<{ close: []; refresh: [] }>()
@@ -83,7 +83,7 @@ function setImagePreviewVisible(value: boolean): void {
     </header>
 
     <p v-if="result.model != null">
-      {{ [result.model.name, result.model.version, comparisonVersionLabels[result.model.status]].filter(Boolean).join(' · ') }}
+      {{ [result.model.name, result.model.version, resultModelVersionLabels[result.model.status]].filter(Boolean).join(' · ') }}
     </p>
     <p v-else-if="!result.model_available">
       原模型不可用，不能用它重新检测。已保存的变化面积表仍可查看。

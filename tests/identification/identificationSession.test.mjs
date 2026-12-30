@@ -91,18 +91,29 @@ function fakeMap() {
   }
 }
 
-function setup(imageRecord = image, requestMap = async () => assert.fail('本测试未启动地图请求')) {
+function setup(imageRecord = image, requestMap = async () => assert.fail('本测试未启动地图请求'), recovery = {}) {
   const createCalls = []
   const statusCalls = []
   const renderCalls = []
   const revokedUrls = []
-  let createImpl = async () => ({ result_id: 'result-1', status: statuses[0] })
+  let createImpl = async () => ({ result_id: 'result-1', status: statuses[0] instanceof Error ? 'PROCESSING' : statuses[0] })
   let renderImpl = async () => new Blob(['png'], { type: 'image/png' })
   let statuses = ['SUCCEEDED']
   let objectUrlSequence = 0
   let pollCount = 0
   let now = 0
   let waitImpl = async () => {}
+  const acceptedResults = new Map()
+  async function getResult(resultId) {
+    statusCalls.push(resultId)
+    const status = statuses.length === 1 ? statuses[0] : statuses.shift()
+    if (status instanceof Error) throw status
+    return {
+      result_id: resultId,
+      status,
+      failure_detail: status === 'FAILED' ? '模型推理失败' : null,
+    }
+  }
   const session = createIdentificationSession({
     getImageMap: requestMap,
     queryImages: async () => ({
@@ -112,21 +123,19 @@ function setup(imageRecord = image, requestMap = async () => assert.fail('本测
       pageSize: 100,
       totalPages: 1,
     }),
-    modelCatalog: () => ({ models, status: 'ready' }),
-    createIdentificationResult: payload => {
+    modelCatalog: recovery.modelCatalog ?? (() => ({ models, status: 'ready' })),
+    getIdentificationRequest: recovery.getIdentificationRequest ?? (async requestId => ({
+      request_id: requestId, ...await getResult(acceptedResults.get(requestId)),
+    })),
+    getImageDetails: recovery.getImageDetails,
+    retryIdentificationResult: recovery.retryIdentificationResult,
+    createIdentificationResult: async payload => {
       createCalls.push(payload)
-      return createImpl(payload)
+      const accepted = await createImpl(payload)
+      acceptedResults.set(payload.request_id, accepted.result_id)
+      return { request_id: payload.request_id, ...accepted }
     },
-    getIdentificationResult: async resultId => {
-      statusCalls.push(resultId)
-      const status = statuses.length === 1 ? statuses[0] : statuses.shift()
-      if (status instanceof Error) throw status
-      return {
-        result_id: resultId,
-        status,
-        failure_detail: status === 'FAILED' ? '模型推理失败' : null,
-      }
-    },
+    getIdentificationResult: getResult,
     renderIdentificationResult: async (resultId, params, signal) => {
       renderCalls.push({ resultId, params })
       return renderImpl(resultId, params, signal)
@@ -161,8 +170,8 @@ function setup(imageRecord = image, requestMap = async () => assert.fail('本测
   }
 }
 
-async function readySession(imageRecord = image, requestMap) {
-  const context = setup(imageRecord, requestMap)
+async function readySession(imageRecord = image, requestMap, recovery) {
+  const context = setup(imageRecord, requestMap, recovery)
   await context.session.loadImages()
   const map = fakeMap()
   context.session.attachMap(map)
@@ -171,6 +180,77 @@ async function readySession(imageRecord = image, requestMap) {
   context.map = map
   return context
 }
+
+test('后端明确允许时，目录已切版仍按原编号和原选择自动补交一次', async () => {
+  const originalImage = { ...image, content_version: 'f'.repeat(32) }
+  let lookups = 0
+  let sent
+  let available = models
+  const context = await readySession(originalImage, undefined, {
+    modelCatalog: () => ({ models: available, status: 'ready' }),
+    getImageDetails: async () => originalImage,
+    getIdentificationRequest: async requestId => {
+      assert.equal(requestId, sent.request_id)
+      lookups++
+      if (lookups === 3) return { request_id: requestId, result_id: 'recovered-result', status: 'SUCCEEDED' }
+      const status = lookups === 1 ? 404 : 409
+      const data = { request_id: requestId,
+        error_code: status === 404 ? 'IDENTIFICATION_REQUEST_UNKNOWN' : 'IDENTIFICATION_REQUEST_NOT_ACCEPTED',
+        resubmission_allowed: status === 409,
+      }
+      throw new AxiosError('write outcome', undefined, undefined, undefined, { status, data: { code: status, data } })
+    },
+  })
+  context.setCreateImpl(async input => {
+    if (sent === undefined) {
+      sent = input
+      available = [{ ...models[0], version: { id: 3, version: 'v3', status: 'AVAILABLE' } }]
+    } else assert.deepEqual(input, sent)
+    throw new AxiosError('Network Error', AxiosError.ERR_NETWORK)
+  })
+
+  assert.equal(await context.session.identify(), 'recovered-result')
+  assert.equal(lookups, 3)
+  assert.equal(context.createCalls.length, 2)
+})
+
+test('识别共用计算成果时，第二个任务的轮询和重试仍使用自己的编号', async () => {
+  const model = { id: 10, name: '地物模型 A', version_id: 1, version: 'v1', status: 'RETAINED' }
+  const queries = []
+  const retried = []
+  let initialRequest
+  const { session, setCreateImpl, statusCalls } = await readySession(image, undefined, {
+    async getIdentificationRequest(requestId) {
+      queries.push(requestId)
+      const initial = requestId === initialRequest
+      return {
+        request_id: requestId, result_id: 'shared-result', task_id: 22, attempt_no: initial ? 1 : 2,
+        status: initial ? 'FAILED' : 'SUCCEEDED', retryable: initial,
+        model, failure_detail: initial ? '第二个任务识别失败。' : null,
+      }
+    },
+    async retryIdentificationResult(resultId, input) {
+      retried.push([resultId, input])
+      return { request_id: input.request_id, result_id: 'shared-result', task_id: 22, attempt_no: 2, status: 'PROCESSING' }
+    },
+  })
+  setCreateImpl(async input => {
+    initialRequest = input.request_id
+    return { request_id: initialRequest, result_id: 'shared-result', task_id: 22, attempt_no: 1, status: 'PROCESSING' }
+  })
+
+  await assert.rejects(session.identify(), /第二个任务识别失败/)
+  assert.equal(session.view.value.task.canRetry, true)
+  assert.equal(await session.retryOriginal(), 'shared-result')
+  assert.equal(retried.length, 1)
+  const [[resultId, input]] = retried
+  assert.equal(resultId, 'shared-result')
+  assert.equal(input.task_id, 22)
+  assert.equal(input.attempt_no, 1)
+  assert.notEqual(input.request_id, initialRequest)
+  assert.deepEqual(queries, [initialRequest, input.request_id])
+  assert.deepEqual(statusCalls, [])
+})
 
 test('识别会话要求先选择影像和模型', async () => {
   const context = setup()
@@ -199,7 +279,7 @@ test('识别会话保存完整结果并通过稳定标识读取色块', async ()
 
   assert.equal(await session.identify(), 'result-1')
 
-  assert.deepEqual(context.createCalls, [{ image_id: 1, model_id: 10 }])
+  assert.deepEqual(context.createCalls.map(({ image_id, model_id }) => ({ image_id, model_id })), [{ image_id: 1, model_id: 10 }])
   assert.deepEqual(context.statusCalls, ['result-1'])
   assert.deepEqual(context.renderCalls, [{
     resultId: 'result-1',
@@ -458,7 +538,7 @@ test('取消和勾回道路只重绘同一成果，并保留结果标识和透�
   assert.deepEqual(renderCalls.map(({ resultId, params }) => [resultId, params.classes]), [
     ['result-1', [5, 1, 4, 2, 3]], ['result-1', [5, 1, 4, 2]], ['result-1', [5, 1, 4, 2, 3]],
   ])
-  assert.deepEqual(createCalls, [{ image_id: 1, model_id: 10 }])
+  assert.deepEqual(createCalls.map(({ image_id, model_id }) => ({ image_id, model_id })), [{ image_id: 1, model_id: 10 }])
   assert.deepEqual(statusCalls, ['result-1'])
 })
 

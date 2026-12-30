@@ -4,6 +4,8 @@ import { Pointer } from '@element-plus/icons-vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import type { ProductionModel } from '@/types/model/productionCatalog'
 import type { ImageRecord } from '@/types/image/catalog'
+import { taskTime } from '@/utils/task/display'
+import type { IdentificationTaskView } from '../identificationSession'
 
 const props = defineProps<{
   images: ImageRecord[]
@@ -17,7 +19,9 @@ const props = defineProps<{
   identificationStatus: string
   identificationFailure: string | null
   canContinueQuery: boolean
+  submissionUnconfirmed: boolean
   hasResult: boolean
+  task: IdentificationTaskView
 }>()
 
 const selectedModel = computed(() => props.models.find(model => model.id === props.selectedModelId))
@@ -27,6 +31,10 @@ const emit = defineEmits<{
   selectModel: [modelId: number | null]
   identify: []
   clearResult: []
+  retryOriginal: []
+  createCurrent: []
+  queryNow: []
+  refreshOriginal: []
 }>()
 
 function handleImageChange(imageId: number | null) {
@@ -52,7 +60,7 @@ function identify() {
       <div class="select-list">
         <el-select
           :model-value="props.selectedImageId"
-          :disabled="!props.imagesReady"
+          :disabled="!props.imagesReady || props.submissionUnconfirmed"
           clearable
           :value-on-clear="null"
           placeholder="请选择影像"
@@ -68,6 +76,7 @@ function identify() {
         </el-select>
         <el-select
           :model-value="props.modelUnavailable ? null : props.selectedModelId"
+          :disabled="props.submissionUnconfirmed"
           clearable
           :value-on-clear="null"
           placeholder="请选择模型"
@@ -88,11 +97,43 @@ function identify() {
         :version="selectedModel.version"
       />
       <p
-        v-if="props.modelUnavailable"
+        v-if="props.modelUnavailable && !props.task.failed"
         role="alert"
         class="identification-failure"
       >
         这个模型现在不能用于地物识别，请换一个模型。
+      </p>
+      <p
+        v-if="props.task.actualModel !== null"
+        class="identification-status"
+      >
+        实际受理模型 {{ props.task.actualModel }}
+        <span v-if="props.task.originallySelectedVersion !== null">
+          · 选择时版本 {{ props.task.originallySelectedVersion }}
+        </span>
+      </p>
+      <p
+        v-else-if="props.task.pendingVersion !== null"
+        class="identification-status"
+      >
+        选择时版本 {{ props.task.pendingVersion }}
+      </p>
+      <p
+        v-if="props.task.progress !== undefined && props.task.needsQuery"
+        class="identification-status"
+      >
+        上次查到的进度 {{ props.task.progress.label }}
+        <time
+          v-if="props.task.progress.updatedAt !== undefined"
+          :datetime="props.task.progress.updatedAt"
+        > · {{ taskTime(props.task.progress.updatedAt) }}</time>
+        <span v-if="props.task.progress.failureReason"> · {{ props.task.progress.failureReason }}</span>
+      </p>
+      <p
+        v-else-if="props.task.progress?.updatedAt !== undefined"
+        class="identification-status"
+      >
+        最近更新 <time :datetime="props.task.progress.updatedAt">{{ taskTime(props.task.progress.updatedAt) }}</time>
       </p>
       <p
         v-if="props.isIdentifying"
@@ -102,13 +143,50 @@ function identify() {
         {{ props.identificationStatus }}
       </p>
       <p
-        v-else-if="props.identificationFailure !== null"
+        v-if="props.submissionUnconfirmed"
+        class="identification-status"
+      >
+        请暂时保留本页和原选择，可继续核对这次提交。
+      </p>
+      <p
+        v-if="props.isIdentifying && props.task.taskId !== null && !props.task.needsQuery"
+        class="identification-status"
+      >
+        任务已受理，可以离开本页，稍后在消息与任务中心查看。
+      </p>
+      <p
+        v-if="!props.isIdentifying && props.identificationFailure !== null"
         class="identification-status identification-failure"
       >
         {{ props.identificationFailure }}
       </p>
+      <p
+        v-if="props.task.failed && props.task.retryReason !== null"
+        class="identification-status"
+      >
+        {{ props.task.retryReason }}
+      </p>
+      <p
+        v-if="props.task.inputReason !== null && props.task.inputReason !== props.task.retryReason"
+        class="identification-status"
+      >
+        {{ props.task.inputReason }}
+      </p>
+      <p
+        v-else-if="props.task.failed && props.task.currentVersion === null"
+        class="identification-status"
+      >
+        当前没有可用版本，可以等模型可用后再新建识别。
+      </p>
       <template #footer>
         <el-button
+          v-if="props.isIdentifying && props.task.needsQuery"
+          @click="emit('queryNow')"
+        >
+          立即查询
+        </el-button>
+        <el-button
+          v-if="!props.task.failed || props.canContinueQuery"
           type="primary"
           :icon="Pointer"
           :loading="props.isIdentifying"
@@ -117,6 +195,31 @@ function identify() {
         >
           {{ props.canContinueQuery ? '继续查询' : '地物识别' }}
         </el-button>
+        <div
+          v-else
+          class="failure-actions"
+        >
+          <el-button
+            v-if="props.task.canRefresh"
+            @click="emit('refreshOriginal')"
+          >
+            立即查询
+          </el-button>
+          <el-button
+            id="identification-retry"
+            :disabled="!props.task.canRetry"
+            @click="emit('retryOriginal')"
+          >
+            重试原任务
+          </el-button>
+          <el-button
+            id="identification-create"
+            :disabled="!props.task.canCreate"
+            @click="emit('createCurrent')"
+          >
+            {{ props.task.currentVersion === null ? '使用当前版本新建识别' : `使用当前版本 ${props.task.currentVersion} 新建识别` }}
+          </el-button>
+        </div>
         <el-button
           v-if="props.hasResult"
           @click="emit('clearResult')"
@@ -154,5 +257,15 @@ function identify() {
 
 .identification-failure {
   color: var(--el-color-danger);
+}
+
+.failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.failure-actions .el-button {
+  margin: 0;
 }
 </style>

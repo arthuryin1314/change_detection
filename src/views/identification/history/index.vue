@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import {
   confirmIdentificationHistoryDeletion,
   getIdentificationHistory,
+  getIdentificationRequest,
   listIdentificationHistory,
   previewIdentificationHistoryDeletion,
 } from '@/api/identification/results'
@@ -14,6 +16,7 @@ import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useUsersStore } from '@/stores/users'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import IdentificationHistoryDetail from './components/IdentificationHistoryDetail.vue'
 import { useIdentificationRepair } from './identificationRepair'
 
@@ -22,6 +25,7 @@ defineOptions({
 })
 
 const router = useRouter()
+const route = useRoute()
 const preferences = usePreferencesStore()
 const users = useUsersStore()
 const detailErrorFallback = '暂时无法读取这条识别记录的详情，请稍后重新打开。'
@@ -47,6 +51,7 @@ const repair = useIdentificationRepair(computed(() => ({
   detail: sessionView.value.detail,
 })))
 const refreshInFlight = shallowRef<symbol | null>(null)
+const originalLookup = shallowRef<AbortController | null>(null)
 const repairView = computed(() => {
   const state = repair.view.value
   const refreshing = refreshInFlight.value !== null
@@ -57,8 +62,18 @@ function resetRefresh(): void {
   refreshInFlight.value = null
 }
 
+function cancelOriginalLookup(): void {
+  originalLookup.value?.abort()
+  originalLookup.value = null
+}
+
 watch([() => sessionView.value.selectedId, () => users.sessionVersion], resetRefresh, { flush: 'sync' })
+watch([
+  () => sessionView.value.selectedId, () => users.sessionVersion,
+  () => route.query.sourceRequest, () => route.query.sourceResult,
+], cancelOriginalLookup, { flush: 'sync' })
 onBeforeUnmount(resetRefresh)
+onBeforeUnmount(cancelOriginalLookup)
 
 async function refreshDetail(): Promise<void> {
   if (repairView.value.busy) return
@@ -75,6 +90,31 @@ async function refreshDetail(): Promise<void> {
 
 function submitRepair(): void {
   if (!repairView.value.disabled) void repair.submit()
+}
+
+async function openOriginal(resultId: string, taskId: number | null) {
+  if (originalLookup.value !== null) return
+  const { sourceRequest, sourceResult } = route.query
+  if (typeof sourceRequest !== 'string' || sourceResult !== resultId) {
+    await router.push({ name: 'Identification', query: taskId === null ? { resultId } : { task: taskId } })
+    return
+  }
+  const pending = new AbortController()
+  originalLookup.value = pending
+  const fallback = '暂时无法核对来源任务，请在消息与任务中心重新打开。'
+  try {
+    const origin = await getIdentificationRequest(sourceRequest, pending.signal)
+    if (pending.signal.aborted) return
+    if (origin.result_id !== resultId || origin.task_id == null) {
+      ElMessage.warning(fallback)
+      return
+    }
+    await router.push({ name: 'Identification', query: { task: origin.task_id } })
+  } catch (error) {
+    if (!pending.signal.aborted) ElMessage.warning(getApiErrorMessage(error, fallback))
+  } finally {
+    if (originalLookup.value === pending) originalLookup.value = null
+  }
 }
 
 function sourceName(item: IdentificationHistoryItem, field: 'image' | 'model'): string {
@@ -94,7 +134,7 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
       item.source === null ? '影像编号待核实' : `影像编号：${item.source.image.id}`,
       `拍摄日期：${item.source?.image.capture_date ?? '未记录'}`,
       `模型：${sourceName(item, 'model')}`,
-      ...(item.model_available ? [] : ['原模型不可用']),
+      ...(item.model == null ? item.model_available ? [] : ['原模型不可用'] : [resultModelVersionLabels[item.model.status]]),
     ].join(' · '),
     completedAt: item.completed_at,
     statusLabel: areaStatus,
@@ -135,7 +175,9 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
       :detail="sessionView.detail"
       :unit="preferences.areaUnit"
       :repair="repairView"
+      :opening-original="originalLookup !== null"
       @back="backToList"
+      @open-original="openOriginal"
       @refresh="refreshDetail"
       @repair="submitRepair"
     />

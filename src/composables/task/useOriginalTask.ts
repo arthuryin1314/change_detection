@@ -23,7 +23,13 @@ export function useOriginalTask(
     const task = authorizedTask.value
     if (task?.target == null || (task.status !== 'SUCCEEDED' && task.status !== 'PARTIAL')) return null
     const { target } = task
-    if (target.kind === 'identification') return { name: 'IdentificationHistory', query: { resultId: target.id } }
+    if (target.kind === 'identification') return {
+      name: 'IdentificationHistory',
+      query: {
+        resultId: target.id,
+        ...(target.request_id == null ? {} : { sourceRequest: target.request_id, sourceResult: target.id }),
+      },
+    }
     if (target.kind === 'binary_change') return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.id}` } }
     return target.result_id == null ? null : { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
   })

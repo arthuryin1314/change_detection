@@ -9,7 +9,7 @@ import {
 } from '@/api/change/classification'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/change/classification'
-import { comparisonVersionLabels } from '@/utils/change/classificationModel'
+import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
@@ -92,7 +92,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
   const modelLabel = binary ? model.name : version?.name ?? model.name
   const modelStatus = binary ? null : version == null
     ? (item.model_available ? null : '原模型不可用')
-    : comparisonVersionLabels[version.status]
+    : resultModelVersionLabels[version.status]
   const deleteId: ChangeHistoryDeletionId = binary
     ? `${binaryIdPrefix}${item.result_id}`
     : item.result_id

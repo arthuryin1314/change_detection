@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { h } from 'vue'
+import { createSSRApp, h, nextTick } from 'vue'
+import { createPinia, disposePinia } from 'pinia'
+import { createPersistedState } from 'pinia-plugin-persistedstate'
 import { RouterView } from 'vue-router'
 import {
   BaseOlMap, clickButton, ElMessageBox, errors, fillInput, find, mountPage, password,
-  registrationError, request, useMapViewStore,
+  registrationError, request, useMapViewStore, useUsersStore,
 } from '../support/accountPage.mjs'
+import { installTestStorage } from '../support/webStorage.mjs'
 
 const scenes = [
   'databasePreview', 'identification', 'identificationHistory',
@@ -127,4 +130,38 @@ test('T04-05 切换账号后旧页面请求不能交付成功结果或干扰新�
   assert.deepEqual(store.userInfo, second)
   for (const scene of scenes) assert.equal(maps.getView(scene), null, scene)
   assert.equal(errors.length, 0)
+})
+
+test('旧标签的资料回包和过期清理只影响该标签，保留另一标签刚登录的会话', async context => {
+  const { storage } = installTestStorage(context)
+  function openTab() {
+    const pinia = createPinia().use(createPersistedState({ storage }))
+    createSSRApp({}).use(pinia)
+    context.after(() => disposePinia(pinia))
+    return useUsersStore(pinia)
+  }
+  const freshTab = openTab()
+  freshTab.startSession({ token: 'old-token', userInfo: first }, freshTab.sessionVersion)
+  await nextTick()
+  const expiredTab = openTab()
+  const expiredVersion = expiredTab.sessionVersion
+  assert.equal(expiredTab.token, 'old-token')
+
+  freshTab.endSession(freshTab.sessionVersion)
+  freshTab.startSession({ token: 'new-token', userInfo: second }, freshTab.sessionVersion)
+  await nextTick()
+  expiredTab.updateProfile({ ...first, username: '旧标签最后一次查询' }, expiredVersion)
+  await nextTick()
+  assert.equal(openTab().token, 'new-token')
+  assert.equal(expiredTab.endSession(expiredVersion), true)
+  await nextTick()
+  assert.equal(expiredTab.token, null)
+  assert.equal(expiredTab.userInfo, null)
+  assert.equal(expiredTab.sessionVersion, expiredVersion + 1)
+  const reopened = openTab()
+  assert.equal(reopened.token, 'new-token')
+  assert.deepEqual(reopened.userInfo, second)
+  assert.equal(reopened.endSession(reopened.sessionVersion), true)
+  await nextTick()
+  assert.equal(openTab().token, null)
 })

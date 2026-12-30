@@ -8,6 +8,7 @@ import { createRenderer, defineComponent, h, nextTick, watch } from 'vue'
 import { RouterView } from 'vue-router'
 import { compileTestComponent, createTestServer, sourceRoot } from './vite.mjs'
 import { createTestRouter } from './router.mjs'
+import { installTestStorage } from './webStorage.mjs'
 
 test.before(() => {
   globalThis.MouseEvent = class MouseEvent extends Event {}
@@ -187,13 +188,9 @@ async function mountPage(context, page, path, adapter, storedSession, additional
   infos.length = 0
   successes.length = 0
   const root = { children: [] }
-  const storage = new Map(storedSession ? [['users', JSON.stringify(storedSession)]] : [])
-  const pinia = createPinia().use(createPersistedState({
-    storage: {
-      getItem(key) { return storage.get(key) ?? null },
-      setItem(key, value) { storage.set(key, value) },
-    },
-  }))
+  const { entries: storage, storage: browserStorage } = installTestStorage(context)
+  if (storedSession) browserStorage.setItem('users', JSON.stringify(storedSession))
+  const pinia = createPinia().use(createPersistedState({ storage: browserStorage }))
   const emptyPage = { render: () => null }
   const router = createTestRouter(page === RouterView
     ? [

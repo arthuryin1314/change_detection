@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type Map from 'ol/Map.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
 import LegendPanel from '@/components/identification/LegendPanel.vue'
@@ -13,17 +13,21 @@ import { getImageDetails, getImageMap, queryImages } from '@/api/image/catalog'
 import {
   createIdentificationResult,
   exportIdentificationVector,
+  getIdentificationRequest,
   getIdentificationResult,
   renderIdentificationResult,
+  retryIdentificationResult,
 } from '@/api/identification/results'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
-import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
-import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
+import { useOriginalTask } from '@/composables/task/useOriginalTask'
+import { getRequestError } from '@/utils/http/apiError'
 import ControlPanel from './components/ControlPanel.vue'
-import { createIdentificationSession, IdentificationSessionError, IdentificationStatusUnavailableError } from './identificationSession'
+import { createIdentificationSession, IdentificationSessionError } from './identificationSession'
+import { identificationSubmissionStorage } from './identificationSubmission'
+import type { IdentificationLookup } from './identificationProgress'
 
 defineOptions({
   name: 'IdentificationIndexView',
@@ -31,23 +35,34 @@ defineOptions({
 
 const map = shallowRef<Map | null>(null)
 const router = useRouter()
+const route = useRoute()
+const historyResultId = computed(() => {
+  const id = route.query.resultId
+  return route.name === 'Identification' && typeof id === 'string' && /^[\w-]{1,120}$/.test(id) ? id : null
+})
+const storageScope = computed(() => {
+  if (typeof route.query.task === 'string') return `task:${route.query.task}`
+  return historyResultId.value === null ? undefined : `result:${historyResultId.value}`
+})
+const users = useUsersStore()
 const { catalog } = useProductionCatalog('land-cover')
 const session = createIdentificationSession({
   getImageMap,
+  getImageDetails,
   queryImages,
   modelCatalog: () => catalog.value,
   createIdentificationResult,
+  getIdentificationRequest,
   getIdentificationResult,
+  retryIdentificationResult,
   renderIdentificationResult,
-})
+}, undefined, () => identificationSubmissionStorage(users.userInfo?.id, storageScope.value))
 const sessionView = session.view
-const users = useUsersStore()
 const imageCatalog = useImageCatalogStore()
 let selectionRevision = imageCatalog.revision
 function clearSelection() {
   if (session.state.value.kind === 'destroyed') return
-  session.selectImage(null)
-  session.selectModel(null)
+  session.reset()
 }
 watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
 watch(() => imageCatalog.revision, revision => {
@@ -58,27 +73,63 @@ watch(() => imageCatalog.revision, revision => {
   else if (notice?.replacementRevision === revision) session.updateSelectedImage(null, true)
 }, { flush: 'sync' })
 
+let openedFromSnapshot = false
 const { taskId: originalTaskId, loading: restoringTask, error: restoreError, savedResult, savedModel, refresh: refreshOriginalTask } = useOriginalTask(
   'identification', async (target, signal) => {
-    const saved = await getIdentificationResult(target.id)
-    if (signal.aborted) return
-    const imageId = target.image_id ?? saved.source_image_id ?? saved.source?.image.id
-    const modelId = saved.source_model_id
-    if (imageId == null || modelId == null) throw new IdentificationSessionError('原影像或原模型资料不足，请在任务详情核对记录。')
-    const image = await getOriginalTaskImage(imageId, saved.image_content_sha256, signal)
-    if (!signal.aborted) {
-      selectionRevision = imageCatalog.revision
-      void session.resume({ resultId: target.id, image, modelId }).catch(cause => {
-        if (!signal.aborted && sessionView.value.identificationFailure === null) {
-          ElMessage.warning(getRequestError(cause, '暂时无法恢复识别进度').message)
-        }
-      })
-    }
+    if (!openedFromSnapshot) await openSavedIdentification({
+      resultId: target.id, requestId: target.request_id ?? undefined, taskId: originalTaskId.value ?? undefined,
+    }, signal)
   },
 )
-watch(originalTaskId, id => {
-  if (id !== null) clearSelection()
-}, { flush: 'sync' })
+const visibleTaskId = computed(() => sessionView.value.task.taskId ?? originalTaskId.value)
+watch([originalTaskId, historyResultId], clearSelection, { flush: 'sync' })
+watch(() => sessionView.value.task.taskId, async nextTaskId => {
+  const previousScope = storageScope.value
+  const userId = users.userInfo?.id
+  if (nextTaskId === null || previousScope === undefined || userId === undefined) return
+  const nextScope = `task:${nextTaskId}`
+  if (previousScope === nextScope) return
+  const previous = identificationSubmissionStorage(userId, previousScope)
+  const accepted = previous.read()
+  if (accepted?.resultId === undefined) return
+  identificationSubmissionStorage(userId, nextScope).write(accepted)
+  try {
+    if (!await router.replace({ name: 'Identification', query: { task: nextTaskId } })
+      && previous.read()?.requestId === accepted.requestId) {
+      previous.remove()
+    }
+  } catch (error) {
+    if (users.userInfo?.id === userId && storageScope.value === previousScope) {
+      ElMessage.warning(getRequestError(error, '新任务已受理。当前页面地址暂未更新，可以在任务中心打开新任务。').message)
+    }
+  }
+})
+watch([originalTaskId, historyResultId, () => users.userInfo?.id, () => users.sessionVersion], ([taskId, savedId], _, onCleanup) => {
+  openedFromSnapshot = false
+  if (users.userInfo === null || route.name !== 'Identification') return
+  openedFromSnapshot = session.hasSavedSubmission()
+  if (openedFromSnapshot) {
+    observeIdentification(session.restore())
+  } else if (taskId === null && savedId !== null) {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void openSavedIdentification({ resultId: savedId }, controller.signal).catch(cause => {
+      if (!controller.signal.aborted) ElMessage.warning(getRequestError(cause, '暂时无法打开这条识别记录。').message)
+    })
+  }
+}, { immediate: true })
+watch([() => route.hash, () => sessionView.value.task.failed], ([hash, failed]) => {
+  if (failed && (hash === '#identification-retry' || hash === '#identification-create')) {
+    document.getElementById(hash.slice(1))?.focus()
+  }
+}, { flush: 'post' })
+
+async function openSavedIdentification(target: IdentificationLookup, signal: AbortSignal) {
+  const original = await session.loadSaved(target, signal)
+  if (original === null || signal.aborted) return
+  selectionRevision = imageCatalog.revision
+  observeIdentification(session.resume(original))
+}
 const resultId = computed(() => {
   const state = session.state.value
   return state.kind === 'result' ? state.resultId : null
@@ -103,7 +154,7 @@ function handleMapDestroyed() {
 }
 
 function handleImageSelected(imageId: number | null) {
-  if (!imagesReady.value) return
+  if (!imagesReady.value || sessionView.value.submissionUnconfirmed) return
   try {
     session.selectImage(imageId)
     selectionRevision = imageCatalog.revision
@@ -113,6 +164,7 @@ function handleImageSelected(imageId: number | null) {
 }
 
 function handleModelSelected(modelId: number | null) {
+  if (sessionView.value.submissionUnconfirmed) return
   try {
     session.selectModel(modelId)
   } catch (error) {
@@ -121,31 +173,21 @@ function handleModelSelected(modelId: number | null) {
 }
 
 function identify() {
-  if (!imagesReady.value) return
+  if (!imagesReady.value && !sessionView.value.canContinueQuery) return
   if (map.value === null) {
     ElMessage.warning('地图还在加载，地图显示后再点“地物识别”。')
     return
   }
 
-  session.identify().catch(error => {
+  observeIdentification(session.identify())
+}
+
+function observeIdentification(operation: Promise<string | null>) {
+  void operation.catch(error => {
     if (sessionView.value.identificationFailure !== null) return
-    if (error instanceof IdentificationStatusUnavailableError) {
-      ElMessage.warning(error.message)
-      return
-    }
-    const failure = getRequestError(error, '暂时无法完成地物识别，请稍后再点“地物识别”。')
+    const failure = getRequestError(error, '暂时无法完成地物识别，请核对当前选择后再试。')
     if (failure.notified || failure.kind === 'cancelled') return
-    if (isWriteOutcomeUnconfirmed(failure)) {
-      if (failure.kind === 'network') {
-        ElMessage.warning('网络已断开，暂时无法确认识别任务是否已提交。已保留所选影像和模型。网络恢复后请查看“识别历史”，暂时查不到也不要重复提交。')
-      } else if (failure.kind === 'server') {
-        ElMessage.warning('系统故障，暂时无法确认识别任务是否已提交。已保留所选影像和模型。请联系开发人员，稍后查看“识别历史”，勿重复提交。')
-      } else {
-        ElMessage.warning('暂时无法确认识别任务是否已提交。选好的影像和模型都还在。请稍后查看“识别历史”，暂时查不到也不要重复提交。')
-      }
-    } else {
-      ElMessage.error(failure.message)
-    }
+    ElMessage.error(failure.message)
   })
 }
 
@@ -174,12 +216,12 @@ onBeforeUnmount(() => {
   <div class="map-wrap">
     <div class="header">
       <OriginalTaskNotice
-        v-if="originalTaskId !== null"
-        :task-id="originalTaskId"
+        v-if="visibleTaskId !== null"
+        :task-id="visibleTaskId"
         :loading="restoringTask"
-        :error="restoreError"
-        :saved-result="savedResult"
-        :saved-model="savedModel"
+        :error="visibleTaskId === originalTaskId ? restoreError : null"
+        :saved-result="visibleTaskId === originalTaskId ? savedResult : null"
+        :saved-model="visibleTaskId === originalTaskId && sessionView.task.pendingVersion === null ? savedModel : ''"
         @retry="refreshOriginalTask"
       />
       <el-button
@@ -246,16 +288,22 @@ onBeforeUnmount(() => {
       :models="sessionView.models"
       :selected-image-id="sessionView.selectedImageId"
       :selected-model-id="sessionView.selectedModelId"
-      :can-identify="imagesReady && sessionView.canIdentify"
+      :can-identify="(imagesReady || sessionView.canContinueQuery) && sessionView.canIdentify"
       :model-unavailable="sessionView.modelUnavailable"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"
       :identification-failure="sessionView.identificationFailure"
       :can-continue-query="sessionView.canContinueQuery"
+      :submission-unconfirmed="sessionView.submissionUnconfirmed"
       :has-result="sessionView.hasResult"
+      :task="sessionView.task"
       @select-image="handleImageSelected"
       @select-model="handleModelSelected"
       @identify="identify"
+      @retry-original="observeIdentification(session.retryOriginal())"
+      @create-current="observeIdentification(session.createWithCurrentVersion())"
+      @query-now="session.queryNow"
+      @refresh-original="observeIdentification(session.refreshOriginal())"
       @clear-result="session.clearResult"
     />
     <div class="right-panel-stack">
