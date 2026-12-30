@@ -81,6 +81,26 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     onDraftsChanged()
   }
 
+  function trackTransfer() {
+    let lastTransferReceipt: ImageUploadSession | undefined
+
+    function applyProgress(value: ImageUploadSession): void {
+      lastTransferReceipt = value
+      const current = receipt.value
+      // 分片回执可能晚于已确认更多字节的查询。查询本身仍可反映服务端清空分片后的进度。
+      if (current?.status === 'processing'
+        || (current !== null && value.uploadedBytes < current.uploadedBytes)) return
+      apply(value)
+    }
+
+    function applyResult(value: ImageUploadSession | null, savedByRequest: boolean): void {
+      // 传输流程结束时可能原样返回最后一次进度回执。
+      if (value !== lastTransferReceipt) apply(value, savedByRequest)
+    }
+
+    return { applyProgress, applyResult }
+  }
+
   async function change(current: ImageUploadDraft, action: 'pause' | 'cancel', requestSignal: AbortSignal): Promise<ImageUploadSession> {
     const send = () => action === 'pause'
       ? setImageUploadPaused(current.upload, true, requestSignal)
@@ -131,5 +151,8 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     }
   }
 
-  return { draft: readonly(draft), receipt: computed(() => receipt.value), checking: readonly(checking), error: readonly(error), status, message, load, remember, apply, read }
+  return {
+    draft: readonly(draft), receipt: computed(() => receipt.value), checking: readonly(checking), error: readonly(error),
+    status, message, load, remember, trackTransfer, read,
+  }
 }

@@ -395,7 +395,7 @@ async function submit(automatic = false): Promise<void> {
   }
   isSubmitting.value = true
   progress.value = null
-  let lastTransferReceipt: ImageUploadSession | undefined
+  const transferReceipts = recovery.trackTransfer()
   try {
     const target = targetImageId.value
     const input: EditImageInput = target === null ? { ...metadata, regionCode } : {
@@ -406,18 +406,12 @@ async function submit(automatic = false): Promise<void> {
     }
     const options = {
       remember: recovery.remember, onProgress, signal: submissionSignal, originalRegionCode: originalRegion.value?.code,
-      onReceipt: (value: ImageUploadSession) => {
-        lastTransferReceipt = value
-        const current = uploadReceipt.value
-        // A part response can arrive after polling has already confirmed more of this upload.
-        if (isCurrent() && current?.status !== 'processing'
-          && (current === null || value.uploadedBytes >= current.uploadedBytes)) recovery.apply(value)
-      },
+      onReceipt: (value: ImageUploadSession) => { if (isCurrent()) transferReceipts.applyProgress(value) },
       continuePaused: !automatic && recoveryStatus.value === 'paused',
     }
     if (resuming.value && draft.value !== null) {
       const { receipt, savedByRequest } = await resumeImageUpload(draft.value, input, imageFile, options)
-      if (isCurrent() && receipt !== lastTransferReceipt) recovery.apply(receipt, savedByRequest)
+      if (isCurrent()) transferReceipts.applyResult(receipt, savedByRequest)
       return
     }
     if (imageFile) {
@@ -425,7 +419,7 @@ async function submit(automatic = false): Promise<void> {
         ? await createImage({ ...metadata, regionCode, imageFile }, options)
         : await replaceImage(target, { ...input, imageFile }, options)
       if (!isCurrent()) return
-      if (receipt !== lastTransferReceipt) recovery.apply(receipt, true)
+      transferReceipts.applyResult(receipt, true)
       if (receipt.status !== 'saved') return
     } else if (target !== null) {
       await editImage(target, input, onProgress, submissionSignal)
