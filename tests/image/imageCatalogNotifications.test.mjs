@@ -51,8 +51,7 @@ function reply(config, data) {
 }
 
 function uploadStarted(config, status = 'awaiting_confirmation', uploadedChunks = [0]) {
-  const { uploadId, purpose, targetImageId = null, totalChunks } = JSON.parse(config.data)
-  return { uploadId, purpose, targetImageId, status, uploadedChunks, totalChunks, resultImageId: null, resultContentVersion: null }
+  return uploadReceipt({ upload: JSON.parse(config.data) }, status, uploadedChunks)
 }
 
 function page(params, items) {
@@ -146,14 +145,255 @@ function recoveryDraft() {
   }
 }
 
-function uploadReceipt(draft, status) {
-  const { uploadId, purpose, targetImageId = null, totalChunks } = draft.upload
-  return { uploadId, purpose, targetImageId, totalChunks, uploadedChunks: [], status, resultImageId: null, resultContentVersion: null }
+function uploadReceipt(draft, status, uploadedChunks = []) {
+  const { uploadId, purpose, targetImageId = null, totalChunks, fileSize, chunkSize } = draft.upload
+  const active = ['uploading', 'paused', 'awaiting_confirmation', 'processing'].includes(status)
+  const uploadedBytes = ['saved', 'processing'].includes(status) ? fileSize
+    : uploadedChunks.reduce((total, index) => total + Math.min(chunkSize, fileSize - index * chunkSize), 0)
+  return {
+    uploadId, purpose, targetImageId, totalChunks, uploadedChunks, status, uploadedBytes, fileSize,
+    expiresAt: active ? '2027-01-31T08:00:00.000Z' : null, resultImageId: null, resultContentVersion: null,
+  }
 }
 
 function findButton(root, label) {
   return descendants(root, 'ElButton').find(node => nodeText(node).trim() === label)
 }
+
+test('找回上传按服务器确认字节数显示进度和原到期时间', async () => {
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { fileSize: 10, chunkSize: 6, totalChunks: 2 })
+  const expiresAt = '2027-01-31T08:00:00.000Z'
+  respond = async config => reply(config, {
+    ...uploadReceipt(draft, 'uploading'), uploadedChunks: [0], uploadedBytes: 6,
+    fileSize: 10, expiresAt,
+  })
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    assert.equal(descendants(root, 'ElProgress')[0]?.percentage, 60)
+    assert.match(nodeText(root), /已传 6 B \/ 10 B/u)
+    assert.equal(descendants(root, 'time')[0]?.datetime, expiresAt)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('主动暂停保留有效期，选回原文件后手动继续同一个编号', async () => {
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { chunkSize: 2, totalChunks: 2, fileHash: '900150983cd24fb0d6963f7d28e17f72' })
+  const url = `/images/uploads/${draft.upload.uploadId}`
+  const requests = []
+  let status = 'uploading'
+  respond = async config => {
+    requests.push([config.method, config.url])
+    if (config.url === `${url}/pause`) status = 'paused'
+    if (config.url === `${url}/resume`) status = 'uploading'
+    if (config.url === `${url}/chunks/1`) {
+      assert.equal(await config.data.get('chunk').text(), 'c')
+      return reply(config, uploadReceipt(draft, 'awaiting_confirmation', [0, 1]))
+    }
+    if (config.url === '/images') return reply(config, imageFormRecord)
+    return reply(config, uploadReceipt(draft, status, [0]))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    const expiresAt = descendants(root, 'time')[0].datetime
+    const pause = findButton(root, '暂停上传')
+    assert.ok(pause)
+    await pause.onClick()
+    await settle()
+    assert.match(nodeText(root), /已暂停/u)
+    assert.equal(descendants(root, 'time')[0].datetime, expiresAt)
+    assert.deepEqual(requests, [['get', url], ['post', `${url}/pause`]])
+    assert.equal(findButton(root, '继续上传').disabled, true)
+
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{
+      name: draft.upload.fileName, raw: new File(['abc'], draft.upload.fileName),
+    }])
+    await settle()
+    await findButton(root, '继续上传').onClick()
+    await settle()
+    assert.deepEqual(requests.slice(2), [
+      ['get', url], ['post', '/images/uploads'], ['post', `${url}/resume`], ['put', `${url}/chunks/1`], ['post', '/images'],
+    ])
+    assert.match(nodeText(root), /影像已保存/u)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('网络中断但系统仍报告在线时，恢复后核对并只补未确认的尾片', async t => {
+  const browser = Object.assign(new EventTarget(), { navigator: { onLine: true } })
+  globalThis.window = browser
+  t.after(() => { delete globalThis.window })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { chunkSize: 2, totalChunks: 2, fileHash: '900150983cd24fb0d6963f7d28e17f72' })
+  const url = `/images/uploads/${draft.upload.uploadId}`
+  const requests = []
+  let reachable = true
+  let outageStarted = false
+  respond = async config => {
+    requests.push([config.method, config.url])
+    if (config.method === 'put' && !outageStarted) {
+      outageStarted = true
+      reachable = false
+    }
+    if (!reachable) throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
+    if (config.url === `${url}/chunks/1`) {
+      assert.equal(await config.data.get('chunk').text(), 'c')
+      return reply(config, uploadReceipt(draft, 'awaiting_confirmation', [0, 1]))
+    }
+    if (config.url === '/images') return reply(config, imageFormRecord)
+    return reply(config, uploadReceipt(draft, 'uploading', [0]))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{
+      name: draft.upload.fileName, raw: new File(['abc'], draft.upload.fileName),
+    }])
+    await settle()
+    await findButton(root, '继续上传').onClick()
+    await settle()
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.equal(requests.filter(([method]) => method === 'put').length, 1)
+    reachable = true
+    const afterOutage = requests.length
+    t.mock.timers.tick(1000)
+    await settle()
+    await settle()
+    assert.deepEqual(requests.slice(afterOutage), [
+      ['get', url], ['get', url], ['post', '/images/uploads'], ['put', `${url}/chunks/1`], ['post', '/images'],
+    ])
+    assert.match(nodeText(root), /影像已保存/u)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('迟到的 PUT 回执不会覆盖轮询进度，服务端清空分片仍会更新', async t => {
+  globalThis.window = Object.assign(new EventTarget(), { navigator: { onLine: true } })
+  t.after(() => { delete globalThis.window })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { chunkSize: 1, totalChunks: 3, fileHash: '900150983cd24fb0d6963f7d28e17f72' })
+  const firstChunk = Promise.withResolvers()
+  const remainingChunks = Promise.withResolvers()
+  let serverChunks = []
+  let puts = 0
+  respond = async config => {
+    if (config.method === 'put') {
+      puts += 1
+      if (config.url.endsWith('/chunks/0')) {
+        await firstChunk.promise
+        return reply(config, uploadReceipt(draft, 'uploading', [0]))
+      }
+      await remainingChunks.promise
+    }
+    return reply(config, uploadReceipt(draft, 'uploading', serverChunks))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{
+      name: draft.upload.fileName, raw: new File(['abc'], draft.upload.fileName),
+    }])
+    await settle()
+    void findButton(root, '继续上传').onClick()
+    await settle()
+    assert.equal(puts, 3)
+
+    serverChunks = [0, 1]
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.match(nodeText(root), /已传 2 B \/ 3 B/u)
+    firstChunk.resolve()
+    await settle()
+    assert.match(nodeText(root), /已传 2 B \/ 3 B/u)
+
+    serverChunks = []
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.match(nodeText(root), /已传 0 B \/ 3 B/u)
+  } finally {
+    app.unmount()
+    firstChunk.resolve()
+    remainingChunks.resolve()
+    await settle()
+  }
+})
+
+test('同编号两页同步暂停，迟到的查询不能覆盖本页新状态', async t => {
+  globalThis.window = Object.assign(new EventTarget(), { navigator: { onLine: true } })
+  t.after(() => { delete globalThis.window })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const draft = recoveryDraft()
+  const url = `/images/uploads/${draft.upload.uploadId}`
+  const delayed = Promise.withResolvers()
+  let status = 'uploading'
+  let reads = 0
+  respond = async config => {
+    if (config.method === 'get') {
+      assert.equal(config.url, url)
+      if (++reads === 3) {
+        await delayed.promise
+        return reply(config, uploadReceipt(draft, 'uploading'))
+      }
+    }
+    if (config.url === `${url}/pause`) status = 'paused'
+    return reply(config, uploadReceipt(draft, status))
+  }
+  const first = mountImageForm(null, undefined, draft)
+  const other = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.equal(reads, 4)
+    await findButton(first.root, '暂停上传').onClick()
+    delayed.resolve()
+    await settle()
+    assert.match(nodeText(first.root), /已暂停/u)
+    t.mock.timers.tick(1000)
+    await settle()
+    assert.match(nodeText(other.root), /已暂停/u)
+  } finally {
+    delayed.resolve()
+    first.app.unmount()
+    other.app.unmount()
+  }
+})
+
+test('取消二次确认期间若另一页已取消，本页关闭确认且不再发送取消请求', async t => {
+  globalThis.window = Object.assign(new EventTarget(), { navigator: { onLine: true } })
+  t.after(() => { delete globalThis.window })
+  const draft = recoveryDraft()
+  const checked = Promise.withResolvers()
+  let status = 'uploading'
+  respond = async config => {
+    assert.equal(config.method, 'get')
+    if (status === 'cancelled') checked.resolve()
+    return reply(config, uploadReceipt(draft, status))
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    findButton(root, '取消本次上传').onClick()
+    await settle()
+    assert.ok(findButton(root, '确认取消上传'))
+    status = 'cancelled'
+    await checked.promise
+    await settle()
+    assert.match(nodeText(root), /本次上传已取消/u)
+    assert.equal(findButton(root, '确认取消上传'), undefined)
+  } finally {
+    app.unmount()
+  }
+})
 
 test('重新打开上传表单时精确查回保存结果，无需选择文件或重试保存', async context => {
   for (const [resultState, message] of [
@@ -194,8 +434,16 @@ test('取消已被接手的上传时仍显示真实保存阶段', async () => {
   const { app, root } = mountImageForm(null, undefined, draft)
   try {
     await settle()
-    assert.match(nodeText(root), /已收到 0\/1 个分片/u)
-    await findButton(root, '取消本次上传').onClick()
+    assert.match(nodeText(root), /已传 0 B \/ 3 B/u)
+    findButton(root, '取消本次上传').onClick()
+    await settle()
+    assert.deepEqual(requests, [['get', `/images/uploads/${draft.upload.uploadId}`]])
+    findButton(root, '保留上传').onClick()
+    await settle()
+    assert.equal(findButton(root, '确认取消上传'), undefined)
+    findButton(root, '取消本次上传').onClick()
+    await settle()
+    await findButton(root, '确认取消上传').onClick()
     await settle()
     assert.match(nodeText(root), /服务器已接手，正在保存影像/u)
     assert.equal(findButton(root, '继续上传'), undefined)
@@ -214,7 +462,7 @@ test('待确认的上传显示已收齐的原文件，无需选择文件即可�
   respond = async config => {
     requests.push(config)
     return reply(config, config.url === '/images' ? imageFormRecord
-      : { ...uploadReceipt(draft, 'awaiting_confirmation'), uploadedChunks: [0] })
+      : uploadReceipt(draft, 'awaiting_confirmation', [0]))
   }
   const { app, root } = mountImageForm(null, undefined, draft)
   try {
@@ -235,6 +483,65 @@ test('待确认的上传显示已收齐的原文件，无需选择文件即可�
   }
 })
 
+for (const processingBeforeFailure of [false, true]) {
+  const order = processingBeforeFailure ? '先查到受理' : '先发现响应丢失'
+  test(`保存响应丢失时以轮询状态为准（${order}）`, async t => {
+    globalThis.window = Object.assign(new EventTarget(), { navigator: { onLine: true } })
+    t.after(() => { delete globalThis.window })
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const draft = recoveryDraft()
+    const saveResponse = Promise.withResolvers()
+    let status = 'awaiting_confirmation'
+    let saves = 0
+    respond = async config => {
+      if (config.url === '/images') {
+        saves += 1
+        assert.equal(config.data.get('uploadId'), draft.upload.uploadId)
+        await saveResponse.promise
+        throw new axios.AxiosError('Network Error', axios.AxiosError.ERR_NETWORK, config)
+      }
+      if (status === 'saved') return reply(config, {
+        ...uploadReceipt(draft, status), resultImageId: 7, resultContentVersion: imageFormRecord.content_version,
+        resultState: 'current',
+      })
+      return reply(config, uploadReceipt(draft, status, [0]))
+    }
+    const { app, root } = mountImageForm(null, undefined, draft)
+    try {
+      await settle()
+      void findButton(root, '确认保存').onClick()
+      await settle()
+      assert.equal(saves, 1)
+      assert.match(nodeText(root), /等待保存确认.*留在本页/u)
+      if (!processingBeforeFailure) {
+        saveResponse.resolve()
+        await settle()
+        assert.match(nodeText(root), /暂时无法确认本次上传结果/u)
+      }
+
+      status = 'processing'
+      t.mock.timers.tick(1000)
+      await settle()
+      saveResponse.resolve()
+      await settle()
+      assert.match(nodeText(root), /服务器已接手，正在保存影像/u)
+      assert.doesNotMatch(nodeText(root), /暂时无法确认本次上传结果/u)
+      assert.equal(findButton(root, '确认保存'), undefined)
+      assert.equal(findButton(root, '取消本次上传'), undefined)
+
+      status = 'saved'
+      t.mock.timers.tick(1000)
+      await settle()
+      assert.match(nodeText(root), /影像已保存（编号 7）/u)
+      assert.equal(saves, 1)
+    } finally {
+      app.unmount()
+      saveResponse.resolve()
+      await settle()
+    }
+  })
+}
+
 test('初始化请求未到达时能确认取消同一个上传编号', async () => {
   const draft = recoveryDraft()
   const requests = []
@@ -254,7 +561,9 @@ test('初始化请求未到达时能确认取消同一个上传编号', async ()
   try {
     await settle()
     assert.match(nodeText(root), /尚未确认本次上传结果/u)
-    await findButton(root, '取消本次上传').onClick()
+    findButton(root, '取消本次上传').onClick()
+    await settle()
+    await findButton(root, '确认取消上传').onClick()
     await settle()
     assert.match(nodeText(root), /本次上传已取消/u)
     const url = `/images/uploads/${draft.upload.uploadId}`
@@ -848,9 +1157,12 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
   const bothChunksSent = Promise.withResolvers()
   const writeSent = Promise.withResolvers()
   const write = Promise.withResolvers()
+  const received = []
   let upload
+  let draft
   respond = async config => {
     if (config.url === '/images/uploads') {
+      draft = { upload: JSON.parse(config.data) }
       upload = uploadStarted(config, 'uploading', [])
       return reply(config, upload)
     }
@@ -859,7 +1171,8 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
       if (chunkRequests.length === 2) bothChunksSent.resolve()
       await chunks.promise
       const index = Number(config.url.split('/').at(-1))
-      return reply(config, { ...upload, uploadedChunks: [index] })
+      received.push(index)
+      return reply(config, uploadReceipt(draft, received.length === 2 ? 'awaiting_confirmation' : 'uploading', [...received]))
     }
     if (config.url === '/images') {
       writeSent.resolve(config)

@@ -34,10 +34,30 @@ const server = await createTestServer({
     load(id) {
       if (id === '\0image-workflow-api') {
         return `
-          export const beginImageUpload = input => globalThis.__imageWorkflowApi.begin(input)
-          export const getImageUpload = upload => globalThis.__imageWorkflowApi.get(upload.uploadId)
-          export const uploadImageChunk = (upload, index, chunk) =>
-            globalThis.__imageWorkflowApi.chunk(upload.uploadId, index, chunk)
+          const confirmed = new Map()
+          const snapshot = (upload, parts) => {
+            const uploadedBytes = [...parts].reduce((bytes, part) =>
+              bytes + Math.min(upload.chunkSize, upload.fileSize - part * upload.chunkSize), 0)
+            return { uploadId: upload.uploadId, fileSize: upload.fileSize, uploadedBytes,
+              uploadedChunks: [...parts], totalChunks: upload.totalChunks,
+              status: parts.size === upload.totalChunks ? 'awaiting_confirmation' : 'uploading' }
+          }
+          export const beginImageUpload = async input => {
+            const result = await globalThis.__imageWorkflowApi.begin(input)
+            confirmed.set(input.uploadId, new Set(result.uploadedChunks))
+            return result
+          }
+          export const getImageUpload = async upload => globalThis.__imageWorkflowApi.get
+            ? globalThis.__imageWorkflowApi.get(upload.uploadId)
+            : snapshot(upload, confirmed.get(upload.uploadId))
+          export const setImageUploadPaused = (upload, paused) => globalThis.__imageWorkflowApi.pause(upload, paused)
+          export const uploadImageChunk = async (upload, index, chunk) => {
+            const result = await globalThis.__imageWorkflowApi.chunk(upload.uploadId, index, chunk)
+            if (result !== undefined) return result
+            const parts = confirmed.get(upload.uploadId)
+            parts.add(index)
+            return snapshot(upload, parts)
+          }
           export const createImage = data => globalThis.__imageWorkflowApi.create(data)
           export const updateImage = (imageId, data) =>
             globalThis.__imageWorkflowApi.update(imageId, data)
@@ -64,8 +84,10 @@ function resetCalls() {
 
 const uploadOptions = { remember() {} }
 
-function uploading({ uploadId, totalChunks }, uploadedChunks = []) {
-  return { uploadId, totalChunks, uploadedChunks, status: 'uploading' }
+function uploading({ uploadId, totalChunks, fileSize, chunkSize }, uploadedChunks = []) {
+  const uploadedBytes = uploadedChunks.reduce((bytes, index) =>
+    bytes + Math.min(chunkSize, fileSize - index * chunkSize), 0)
+  return { uploadId, totalChunks, uploadedChunks, fileSize, uploadedBytes, status: 'uploading' }
 }
 
 function largeFile(name, totalChunks) {
@@ -239,12 +261,7 @@ test('新增影像只提交 TIFF，并保留分片续传与重试', async () => 
   assert.equal(data.get('imageName'), metadata.imageName)
   assert.equal(data.get('captureDate'), metadata.captureDate)
   assert.equal(data.has('boundaryFiles'), false)
-  assert.deepEqual(progress.at(-1), {
-    phase: 'saving',
-    percentage: 100,
-    uploadedChunks: 4,
-    totalChunks: 4,
-  })
+  assert.deepEqual(progress.at(-1), { phase: 'saving' })
 })
 
 test('editImage omits optional files when metadata alone changes', async () => {
@@ -294,6 +311,31 @@ test('createImage stops after two chunk retries', async () => {
     imageFile: largeFile('failed.tif', 1),
   }, uploadOptions), /chunk failed/)
   assert.equal(attempts, 3)
+})
+
+test('分片已落盘但响应丢失时，核对已确认分片后继续保存', async () => {
+  const writes = []
+  let began
+  globalThis.__imageWorkflowApi = {
+    async begin(input) {
+      began = input
+      return uploading(input)
+    },
+    async chunk(uploadId, index) {
+      writes.push(['chunk', uploadId, index])
+      throw new AxiosError('response lost', AxiosError.ERR_NETWORK)
+    },
+    async get(uploadId) {
+      writes.push(['check', uploadId])
+      return { ...uploading(began, [0]), status: 'awaiting_confirmation' }
+    },
+    async create(data) {
+      writes.push(['save', data.get('uploadId')])
+      return { id: 7, content_version: 'c'.repeat(32) }
+    },
+  }
+  await workflow.createImage({ ...metadata, imageFile: new File(['abc'], 'response-lost.tif') }, uploadOptions)
+  assert.deepEqual(writes, [['chunk', began.uploadId, 0], ['check', began.uploadId], ['save', began.uploadId]])
 })
 
 test('会话切换取消分片时不重试、不再提交后续分片和合并', async () => {
@@ -410,6 +452,35 @@ test('createImage slices full chunks and the final remainder exactly', async () 
   }, uploadOptions)
 
   assert.deepEqual(chunkSizes, [CHUNK_SIZE, CHUNK_SIZE, 7])
+})
+
+test('尾片按实际字节计，较晚到达的旧确认不会让进度倒退', async () => {
+  const fileSize = CHUNK_SIZE + 1
+  const oldResponse = Promise.withResolvers()
+  const confirmed = []
+  let didSave = false
+  globalThis.__imageWorkflowApi = {
+    async begin(input) { return { ...uploading(input), fileSize, uploadedBytes: 0 } },
+    async chunk(uploadId, index) {
+      const base = { uploadId, totalChunks: 2, fileSize, expiresAt: '2027-01-31T08:00:00.000Z' }
+      if (index === 0) {
+        await oldResponse.promise
+        return { ...base, status: 'uploading', uploadedChunks: [0], uploadedBytes: CHUNK_SIZE }
+      }
+      setImmediate(oldResponse.resolve)
+      return { ...base, status: 'awaiting_confirmation', uploadedChunks: [0, 1], uploadedBytes: fileSize }
+    },
+    async create() {
+      didSave = true
+      return { id: 7, content_version: 'c'.repeat(32) }
+    },
+  }
+  await workflow.createImage({ ...metadata, imageFile: largeFile('remainder.tif', 2) }, {
+    ...uploadOptions,
+    onReceipt(receipt) { confirmed.push(receipt.uploadedBytes) },
+  })
+  assert.deepEqual(confirmed, [0, 10_485_761])
+  assert.equal(didSave, true)
 })
 
 test('替换影像只提交 TIFF 的上传编号和元数据', async () => {

@@ -6,14 +6,18 @@ import { getRequestError, isRecord } from '@/utils/http/apiError'
 import request from '@/utils/http/request'
 
 const uploadStatuses: ReadonlySet<string> = new Set<ImageUploadSession['status']>([
-  'uploading', 'awaiting_confirmation', 'processing', 'saved', 'cancelled', 'expired',
+  'uploading', 'paused', 'awaiting_confirmation', 'processing', 'saved', 'cancelled', 'expired',
 ])
 
 function parseUploadSession(data: unknown, upload: BeginImageUploadInput): ImageUploadSession {
   const target = upload.purpose === 'replace' ? upload.targetImageId : null
   if (isRecord(data)
       && data.uploadId === upload.uploadId && data.purpose === upload.purpose && data.targetImageId === target
-      && data.totalChunks === upload.totalChunks
+      && data.totalChunks === upload.totalChunks && data.fileSize === upload.fileSize
+      && typeof data.uploadedBytes === 'number' && Number.isSafeInteger(data.uploadedBytes)
+      && data.uploadedBytes >= 0 && data.uploadedBytes <= upload.fileSize
+      && (data.expiresAt === null || (typeof data.expiresAt === 'string'
+        && /(?:Z|\+00:00)$/u.test(data.expiresAt) && Number.isFinite(Date.parse(data.expiresAt))))
       && Array.isArray(data.uploadedChunks)
       && data.uploadedChunks.every((index: unknown) => typeof index === 'number'
         && Number.isSafeInteger(index) && index >= 0 && index < upload.totalChunks)
@@ -54,13 +58,23 @@ export async function cancelImageUpload(upload: BeginImageUploadInput, signal: A
   return parseUploadSession(result, upload)
 }
 
+export async function setImageUploadPaused(
+  upload: BeginImageUploadInput, paused: boolean, signal?: AbortSignal,
+): Promise<ImageUploadSession> {
+  const action = paused ? 'pause' : 'resume'
+  const result = await request.post<unknown>(`/images/uploads/${upload.uploadId}/${action}`, undefined, {
+    signal, silentError: true, errorSource: 'upload',
+  })
+  return parseUploadSession(result, upload)
+}
+
 export async function uploadImageChunk(
   upload: BeginImageUploadInput,
   chunkIndex: number,
   chunk: Blob,
   signal?: AbortSignal,
   taskId?: string,
-): Promise<void> {
+): Promise<ImageUploadSession> {
   const data = new FormData()
   data.append('chunk', chunk)
   const result = await request.put<unknown>(`/images/uploads/${upload.uploadId}/chunks/${chunkIndex}`, data, {
@@ -74,4 +88,5 @@ export async function uploadImageChunk(
   if (!session.uploadedChunks.includes(chunkIndex)) {
     throw new AxiosError('暂时无法确认这个分片已收到，请查看本次上传状态。', AxiosError.ERR_BAD_RESPONSE)
   }
+  return session
 }

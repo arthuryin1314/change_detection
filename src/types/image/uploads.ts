@@ -3,10 +3,7 @@ import type { EditImageInput } from '@/types/image/catalog'
 
 export interface ImageUploadProgress {
   phase: 'hashing' | 'uploading' | 'saving'
-  taskStatus?: HeavyTaskStatus
-  percentage: number
-  uploadedChunks: number
-  totalChunks: number
+  taskStatus?: HeavyTaskStatus | null
 }
 
 export type ImageUploadTarget = { purpose: 'create' } | { purpose: 'replace'; targetImageId: number }
@@ -39,7 +36,10 @@ export type ImageUploadSession = {
   targetImageId: number | null
   uploadedChunks: number[]
   totalChunks: number
+  uploadedBytes: number
+  fileSize: number
+  expiresAt: string | null
 } & (
   { status: 'saved'; resultImageId: number; resultContentVersion: string; resultState: ImageUploadResultState }
-  | { status: 'uploading' | 'awaiting_confirmation' | 'processing' | 'cancelled' | 'expired'; resultImageId: null; resultContentVersion: null }
+  | { status: 'uploading' | 'paused' | 'awaiting_confirmation' | 'processing' | 'cancelled' | 'expired'; resultImageId: null; resultContentVersion: null }
 )

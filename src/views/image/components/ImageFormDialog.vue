@@ -10,7 +10,7 @@ import type {
 import { getImageDetails, queryImages } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageMetadataSuggestion, ImageRecord } from '@/types/image/catalog'
-import type { ImageUploadDraft } from '@/types/image/uploads'
+import type { ImageUploadDraft, ImageUploadSession } from '@/types/image/uploads'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
 import {
@@ -24,8 +24,10 @@ import {
   type ImageUploadProgress,
 } from '../imageWorkflow'
 import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
+import { useImageUploadControl } from '../useImageUploadControl'
 import { useImageUploadRecovery } from '../useImageUploadRecovery'
 import ImageMetadataInput from './ImageMetadataInput.vue'
+import ImageUploadProgressPanel from './ImageUploadProgress.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -58,6 +60,7 @@ const invalidImageFile = shallowRef(false)
 const isPreparing = ref(false)
 const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
+const confirmingCancel = shallowRef(false)
 type ImageFormField = keyof ImageMetadata | 'imageFile'
 const formError = ref<{ field?: ImageFormField; message: string } | null>(null)
 const verification = ref<null | { status: 'pending' | 'loading' } | { status: 'error'; message: string }
@@ -89,7 +92,7 @@ let formSignal = signal
 watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' })
 onScopeDispose(() => dialogLifetime.abort())
 const recovery = useImageUploadRecovery(signal, () => emit('uploadDraftsChanged'))
-const { draft, status: recoveryStatus, checking: isCheckingUpload, error: uploadCheckError, message: uploadStatusMessage } = recovery
+const { draft, receipt: uploadReceipt, status: recoveryStatus, checking: isCheckingUpload, error: uploadCheckError, message: uploadStatusMessage } = recovery
 const targetImageId = computed(() => draft.value?.upload.purpose === 'replace'
   ? draft.value.upload.targetImageId
   : props.image?.id ?? null)
@@ -97,16 +100,27 @@ const dialogTitle = computed(() => targetImageId.value === null ? '上传影像'
 const prefill = useImageMetadataPrefill(form, separateResolution, signal)
 const { inspection } = prefill
 const resuming = computed(() => draft.value !== null && recoveryStatus.value !== 'expired')
-const canSelectFile = computed(() => !resuming.value || recoveryStatus.value === 'unknown' || recoveryStatus.value === 'uploading')
-const mustSelectFile = computed(() => canSelectFile.value && (targetImageId.value === null || draft.value !== null))
-const selectedImageFile = computed(() => canSelectFile.value ? imageFileList.value[0]?.raw : undefined)
+const rawImageFile = computed(() => imageFileList.value[0]?.raw)
+const needsRecoveryFile = computed(() => recoveryStatus.value === 'unknown' || recoveryStatus.value === 'uploading'
+  || (uploadReceipt.value?.status === 'paused' && uploadReceipt.value.uploadedBytes < uploadReceipt.value.fileSize))
+const canSelectFile = computed(() => !resuming.value || needsRecoveryFile.value || (rawImageFile.value !== undefined
+  && ['paused', 'awaiting_confirmation'].includes(recoveryStatus.value)))
+const mustSelectFile = computed(() => resuming.value ? needsRecoveryFile.value : targetImageId.value === null || draft.value !== null)
+const selectedImageFile = computed(() => canSelectFile.value ? rawImageFile.value : undefined)
 const isReading = computed(() => canSelectFile.value && inspection.value?.status === 'reading')
 const missingCrs = computed(() => canSelectFile.value && inspection.value?.status === 'ready' && inspection.value.metadata.missingCrs)
 const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF，再选择文件。'
 const canSubmitUpload = computed(() => !resuming.value
-  || ['unknown', 'uploading', 'awaiting_confirmation'].includes(recoveryStatus.value))
+  || ['unknown', 'uploading', 'paused', 'awaiting_confirmation'].includes(recoveryStatus.value))
 const canCheckUpload = computed(() => resuming.value && recoveryStatus.value !== 'saved' && recoveryStatus.value !== 'cancelled')
 const canCancelUpload = computed(() => canCheckUpload.value && recoveryStatus.value !== 'processing')
+watch(canCancelUpload, allowed => { if (!allowed) confirmingCancel.value = false })
+watch(recoveryStatus, status => {
+  if (['processing', 'saved', 'cancelled', 'expired'].includes(status)) formError.value = null
+})
+const saving = computed(() => progress.value?.phase === 'saving')
+const canPauseUpload = computed(() => recoveryStatus.value === 'uploading'
+  || (recoveryStatus.value === 'awaiting_confirmation' && !saving.value))
 const submitLabel = computed(() => {
   if (resuming.value) return recoveryStatus.value === 'awaiting_confirmation' ? '确认保存' : '继续上传'
   if (targetImageId.value === null) return '确认上传'
@@ -120,23 +134,16 @@ const captureDateHelp = computed(() => {
   return `原图拍摄日期 ${captureDate.value}（${label}标签，${captureDate.source}）。`
 })
 
-const uploadProgress = computed(() => progress.value?.percentage ?? 0)
-const saving = computed(() => progress.value?.phase === 'saving')
-const uploadProgressText = computed(() => {
-  if (!progress.value) return '尚未开始上传'
-  const { phase, percentage, taskStatus } = progress.value
-  if (taskStatus?.state === 'waiting' && taskStatus.reason === 'upload') {
-    return '服务器正忙，有影像分片在排队。轮到后会自动上传，请暂时留在本页。'
-  }
-  if (taskStatus?.state === 'waiting' && taskStatus.reason === 'disk') {
-    return '服务器正在保存其他影像，本次保存已排队。轮到后会自动继续，请暂时留在本页。'
-  }
-  if (phase === 'hashing') return '正在检查影像文件，请暂时留在本页。'
-  if (phase === 'uploading') {
-    return `正在上传影像（${percentage}%），请暂时留在本页。`
-  }
-  return '正在保存影像，请暂时留在本页。'
+const control = useImageUploadControl(recovery, {
+  isOpen: () => props.modelValue,
+  isSubmitting: () => isSubmitting.value,
+  isSaving: () => saving.value,
+  file: () => rawImageFile.value,
+  signal: () => formSignal,
+  continueTransfer: () => submit(true),
 })
+const { offline, notice: transferNotice } = control
+const closeLocked = computed(() => isCheckingUpload.value || (isSubmitting.value && recoveryStatus.value !== 'processing'))
 
 function emptyMetadata(): ImageMetadata {
   return {
@@ -178,6 +185,7 @@ function fillForm(image: ImageRecord): void {
 
 function resetForm(): void {
   formLoadSequence += 1
+  control.reset()
   prefill.reset()
   isPreparing.value = false
   isSubmitting.value = false
@@ -189,6 +197,7 @@ function resetForm(): void {
   imageFileList.value = []
   invalidImageFile.value = false
   progress.value = null
+  confirmingCancel.value = false
   formError.value = null
   verification.value = null
   hadUncertainSave = false
@@ -339,10 +348,6 @@ function validateForm(): boolean {
   return true
 }
 
-function updateProgress(value: ImageUploadProgress): void {
-  progress.value = value
-}
-
 async function checkSavedImage(page = 1): Promise<void> {
   if (verification.value === null || verification.value.status === 'loading') return
   const sequence = formLoadSequence
@@ -369,16 +374,17 @@ function resumeAfterVerification(): void {
   formError.value = null
 }
 
-async function submit(): Promise<void> {
+async function submit(automatic = false): Promise<void> {
   if (formSignal.aborted || isPreparing.value || isReading.value || isSubmitting.value || isCheckingUpload.value
-    || verification.value !== null || !canSubmitUpload.value) return
+    || verification.value !== null || !canSubmitUpload.value || offline.value || confirmingCancel.value) return
   formError.value = null
   if (!validateForm()) return
   const sequence = formLoadSequence
-  const submissionSignal = formSignal
-  const isCurrent = () => !submissionSignal.aborted && sequence === formLoadSequence && props.modelValue
-  const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) updateProgress(value) }
   const imageFile = selectedImageFile.value
+  const controller = control.start(imageFile)
+  const submissionSignal = AbortSignal.any([formSignal, controller.signal])
+  const isCurrent = () => !submissionSignal.aborted && sequence === formLoadSequence && props.modelValue
+  const onProgress = (value: ImageUploadProgress) => { if (isCurrent()) progress.value = value }
   const { regionCode, ...fields } = form.value
   const regionVersion = selectedRegion.value?.version
   const sameRegionCode = regionCode === originalRegion.value?.code
@@ -389,6 +395,7 @@ async function submit(): Promise<void> {
   }
   isSubmitting.value = true
   progress.value = null
+  let lastTransferReceipt: ImageUploadSession | undefined
   try {
     const target = targetImageId.value
     const input: EditImageInput = target === null ? { ...metadata, regionCode } : {
@@ -397,10 +404,20 @@ async function submit(): Promise<void> {
       // 显式改选同码的个人值时，提交空版本以清除原区划快照。
       ...(sameRegionCode && regionVersion === null ? { regionVersion: '' } : {}),
     }
-    const options = { remember: recovery.remember, onProgress, signal: submissionSignal, originalRegionCode: originalRegion.value?.code }
+    const options = {
+      remember: recovery.remember, onProgress, signal: submissionSignal, originalRegionCode: originalRegion.value?.code,
+      onReceipt: (value: ImageUploadSession) => {
+        lastTransferReceipt = value
+        const current = uploadReceipt.value
+        // A part response can arrive after polling has already confirmed more of this upload.
+        if (isCurrent() && current?.status !== 'processing'
+          && (current === null || value.uploadedBytes >= current.uploadedBytes)) recovery.apply(value)
+      },
+      continuePaused: !automatic && recoveryStatus.value === 'paused',
+    }
     if (resuming.value && draft.value !== null) {
       const { receipt, savedByRequest } = await resumeImageUpload(draft.value, input, imageFile, options)
-      if (isCurrent()) recovery.apply(receipt, savedByRequest)
+      if (isCurrent() && receipt !== lastTransferReceipt) recovery.apply(receipt, savedByRequest)
       return
     }
     if (imageFile) {
@@ -408,7 +425,7 @@ async function submit(): Promise<void> {
         ? await createImage({ ...metadata, regionCode, imageFile }, options)
         : await replaceImage(target, { ...input, imageFile }, options)
       if (!isCurrent()) return
-      recovery.apply(receipt, true)
+      if (receipt !== lastTransferReceipt) recovery.apply(receipt, true)
       if (receipt.status !== 'saved') return
     } else if (target !== null) {
       await editImage(target, input, onProgress, submissionSignal)
@@ -418,17 +435,24 @@ async function submit(): Promise<void> {
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return
+    if (control.recordNetworkFailure(error)) return
     if (error instanceof ImageUploadFileMismatch) {
       showFieldError('imageFile', error.message)
       return
     }
     const failure = getRequestError(error, `暂时无法保存影像，请稍后再点“${submitLabel.value}”。`, 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
+    if (draft.value !== null && failure.data?.error_code === 'UPLOAD_NOT_OPEN') {
+      await recovery.read('check', formSignal)
+      return
+    }
     const field = failure.data?.field === undefined ? undefined : formFields[failure.data.field]
     if (field !== undefined) {
       showFieldError(field === 'resolutionY' && !separateResolution.value ? 'resolutionX' : field, failure.message)
     } else if (draft.value !== null) {
-      formError.value = { message: isWriteOutcomeUnconfirmed(failure) || failure.data?.error_code === 'RESOURCE_BUSY'
+      const unconfirmed = isWriteOutcomeUnconfirmed(failure) || failure.data?.error_code === 'RESOURCE_BUSY'
+      if (unconfirmed && recoveryStatus.value === 'processing') return
+      formError.value = { message: unconfirmed
         ? '暂时无法确认本次上传结果。已保留资料，请先查看上传状态。'
         : failure.message }
     } else if (failure.data?.error_code === 'RESOURCE_BUSY') {
@@ -461,6 +485,7 @@ async function submit(): Promise<void> {
       formError.value = { message: failure.message }
     }
   } finally {
+    control.finish(controller)
     if (sequence === formLoadSequence) {
       isSubmitting.value = false
       progress.value = null
@@ -498,9 +523,15 @@ watch([() => imageFileList.value[0]?.raw, () => props.modelValue], ([file, isOpe
   void prefill.inspect(file)
 }, { flush: 'sync' })
 
-function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
+async function readUploadStatus(): Promise<void> {
   formError.value = null
-  return recovery.read(action, formSignal)
+  await recovery.read('check', formSignal)
+}
+
+function confirmCancelUpload(): Promise<void> {
+  confirmingCancel.value = false
+  formError.value = null
+  return control.cancel()
 }
 </script>
 
@@ -511,9 +542,9 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
     width="560"
     align-center
     class="upload-dialog"
-    :close-on-click-modal="!isSubmitting && !isCheckingUpload"
-    :close-on-press-escape="!isSubmitting && !isCheckingUpload"
-    :show-close="!isSubmitting && !isCheckingUpload"
+    :close-on-click-modal="!closeLocked"
+    :close-on-press-escape="!closeLocked"
+    :show-close="!closeLocked"
     @closed="closeForm"
   >
     <el-form
@@ -558,7 +589,7 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
           <template v-else-if="inspection?.status === 'unreadable'">
             网页暂时无法读取文件头，请核对并填写资料。提交后服务器会检查原图。
           </template>
-          <template v-else-if="inspection !== null && !missingCrs">
+          <template v-else-if="!resuming && !isSubmitting && inspection !== null && !missingCrs">
             请核对下方资料，确认后才开始上传。
           </template>
           <template v-else-if="resuming && mustSelectFile && !selectedImageFile">
@@ -711,25 +742,11 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
           @select="selectRegion"
         />
       </el-form-item>
-      <el-form-item
-        v-if="isSubmitting && progress !== null"
-        label="处理进度"
-        :label-width="formLabelWidth"
-      >
-        <el-progress
-          v-if="progress.phase === 'uploading'"
-          :percentage="uploadProgress"
-        />
-        <div
-          role="status"
-          class="upload-progress-copy"
-        >
-          {{ uploadProgressText }}
-        </div>
-      </el-form-item>
     </el-form>
+    <ImageUploadProgressPanel :receipt="uploadReceipt" :progress="recoveryStatus === 'processing' ? null : progress" />
+    <p v-if="transferNotice" role="status">{{ transferNotice }}</p>
     <p
-      v-if="draft !== null && !isSubmitting"
+      v-if="draft !== null && (!isSubmitting || recoveryStatus === 'processing')"
       role="status"
     >
       {{ uploadStatusMessage }}
@@ -792,13 +809,20 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
       />
     </section>
     <template #footer>
+      <section v-if="confirmingCancel" class="cancel-upload" aria-label="取消上传确认">
+        <p>确定取消本次上传？服务器尚未接手时，已传分片会被清除，之后需要重新上传。</p>
+        <div class="dialog-footer">
+          <el-button @click="confirmingCancel = false">保留上传</el-button>
+          <el-button type="danger" @click="confirmCancelUpload">确认取消上传</el-button>
+        </div>
+      </section>
       <div class="dialog-footer">
         <el-button
-          v-if="verification === null && canSubmitUpload"
+          v-if="verification === null && canSubmitUpload && (!isSubmitting || draft === null)"
           type="primary"
           :loading="isSubmitting"
-          :disabled="isPreparing || isReading || isCheckingUpload || missingCrs || (resuming && mustSelectFile && !selectedImageFile)"
-          @click="submit"
+          :disabled="isPreparing || isReading || isCheckingUpload || offline || confirmingCancel || missingCrs || (resuming && mustSelectFile && !selectedImageFile)"
+          @click="submit()"
         >
           {{ submitLabel }}
         </el-button>
@@ -817,21 +841,28 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
           确认未保存，返回表单
         </el-button>
         <el-button
+          v-if="canPauseUpload"
+          :disabled="isCheckingUpload || confirmingCancel"
+          @click="control.pause"
+        >
+          暂停上传
+        </el-button>
+        <el-button
           v-if="canCancelUpload"
-          :disabled="isSubmitting || isCheckingUpload"
-          @click="readUploadStatus('cancel')"
+          :disabled="isCheckingUpload || confirmingCancel"
+          @click="confirmingCancel = true"
         >
           取消本次上传
         </el-button>
         <el-button
           v-if="canCheckUpload"
           :disabled="isSubmitting || isCheckingUpload"
-          @click="readUploadStatus('check')"
+          @click="readUploadStatus"
         >
           查看上传状态
         </el-button>
         <el-button
-          :disabled="isSubmitting || isCheckingUpload"
+          :disabled="closeLocked"
           @click="visible = false"
         >
           {{ verification === null && draft === null ? '取消' : '关闭' }}
@@ -875,12 +906,6 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
   margin-top: 10px;
 }
 
-.upload-progress-copy {
-  font-size: 12px;
-  color: #606266;
-  margin-top: 6px;
-}
-
 .field-help {
   width: 100%;
   margin-top: 4px;
@@ -891,8 +916,18 @@ function readUploadStatus(action: 'check' | 'cancel'): Promise<void> {
 
 .dialog-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.dialog-footer :deep(.el-button) {
+  margin-left: 0;
+}
+
+.cancel-upload {
+  margin-bottom: 16px;
+  text-align: start;
 }
 
 .upload-dialog :deep(.el-dialog__body) {

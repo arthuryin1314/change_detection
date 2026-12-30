@@ -1,5 +1,5 @@
 import { computed, readonly, shallowRef } from 'vue'
-import { beginImageUpload, cancelImageUpload, getImageUpload } from '@/api/image/uploads'
+import { beginImageUpload, cancelImageUpload, getImageUpload, setImageUploadPaused } from '@/api/image/uploads'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageUploadDraft, ImageUploadSession } from '@/types/image/uploads'
@@ -13,6 +13,7 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
   const receipt = shallowRef<ImageUploadSession | null>(null)
   const checking = shallowRef(false)
   const error = shallowRef('')
+  let readSequence = 0
   const status = computed(() => receipt.value?.status ?? 'unknown')
   const message = computed(() => {
     if (checking.value) return '正在查询本次上传状态。'
@@ -20,11 +21,13 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     const { fileName } = draft.value.upload
     switch (receipt.value?.status) {
     case 'uploading':
-      return `本次上传已收到 ${receipt.value.uploadedChunks.length}/${receipt.value.totalChunks} 个分片。继续时只补传缺少的分片。`
+      return '继续时只补传缺少的分片。关闭页面会停止本页传输。'
+    case 'paused':
+      return '上传已暂停。准备好后请手动点“继续上传”。'
     case 'awaiting_confirmation':
-      return '分片已收齐，请核对资料后确认保存，无需重新选择文件。'
+      return '分片已收齐，传输已完成，等待保存确认。请暂时留在本页，核对资料后确认保存。'
     case 'processing':
-      return '服务器已接手，正在保存影像。稍后可查看本次上传状态。'
+      return '服务器已接手，正在保存影像。可以离开本页，稍后从“找回上传”查看结果。'
     case 'saved':
       if (receipt.value.resultState === 'deleted') return `本次上传保存的影像（编号 ${receipt.value.resultImageId}）已删除。`
       if (receipt.value.resultState === 'replaced') return `本次上传已保存。影像（编号 ${receipt.value.resultImageId}）的原图后来已被替换。`
@@ -39,6 +42,7 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
   })
 
   function load(value: ImageUploadDraft | null): void {
+    readSequence += 1
     draft.value = value
     receipt.value = null
     checking.value = false
@@ -77,37 +81,55 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     onDraftsChanged()
   }
 
-  async function cancel(current: ImageUploadDraft, requestSignal: AbortSignal): Promise<ImageUploadSession> {
+  async function change(current: ImageUploadDraft, action: 'pause' | 'cancel', requestSignal: AbortSignal): Promise<ImageUploadSession> {
+    const send = () => action === 'pause'
+      ? setImageUploadPaused(current.upload, true, requestSignal)
+      : cancelImageUpload(current.upload, requestSignal)
     try {
-      return await cancelImageUpload(current.upload, requestSignal)
+      return await send()
     } catch (cause) {
       if (getRequestError(cause).status !== 404) throw cause
-      // Cancel the same number even when the original begin request never arrived.
+      // Use the same number even when the first begin request never arrived.
       requestSignal.throwIfAborted()
       await beginImageUpload(current.upload, requestSignal)
       requestSignal.throwIfAborted()
-      return cancelImageUpload(current.upload, requestSignal)
+      return send()
     }
   }
 
-  async function read(action: 'check' | 'cancel', requestSignal: AbortSignal): Promise<void> {
+  async function read(action: 'check' | 'pause' | 'cancel', requestSignal: AbortSignal, quiet = false): Promise<boolean> {
     const current = draft.value
-    if (current === null || checking.value || requestSignal.aborted) return
-    checking.value = true
-    error.value = ''
+    if (current === null || checking.value || requestSignal.aborted) return false
+    const sequence = ++readSequence
+    const before = receipt.value
+    const isCurrent = () => !requestSignal.aborted && sequence === readSequence && draft.value?.upload.uploadId === current.upload.uploadId
+    if (!quiet) {
+      checking.value = true
+      error.value = ''
+    }
     try {
       const result = await (action === 'check'
         ? getImageUpload(current.upload, requestSignal)
-        : cancel(current, requestSignal))
-      if (!requestSignal.aborted && draft.value?.upload.uploadId === current.upload.uploadId) apply(result)
+        : change(current, action, requestSignal))
+      // Ignore a query that started before a newer acknowledgement from the active transfer.
+      if (!isCurrent()) return false
+      if (result === null && before !== null) return false
+      if (action !== 'check' || before === receipt.value) apply(result)
+      return true
     } catch (cause) {
-      if (requestSignal.aborted || draft.value?.upload.uploadId !== current.upload.uploadId) return
-      const failure = getRequestError(cause, '暂时无法确认本次上传的状态，请稍后再查。', 'upload')
-      if (!failure.notified && failure.kind !== 'cancelled') error.value = failure.message
+      if (!quiet && isCurrent()) {
+        const failure = getRequestError(cause, '暂时无法确认本次上传的状态，请稍后再查。', 'upload')
+        if (!failure.notified && failure.kind !== 'cancelled') {
+          error.value = action === 'cancel'
+            ? '暂时无法确认是否已取消。已保留本次上传编号，网络可用后会继续核对。'
+            : failure.message
+        }
+      }
+      return false
     } finally {
-      if (!requestSignal.aborted && draft.value?.upload.uploadId === current.upload.uploadId) checking.value = false
+      if (!quiet && isCurrent()) checking.value = false
     }
   }
 
-  return { draft: readonly(draft), checking: readonly(checking), error: readonly(error), status, message, load, remember, apply, read }
+  return { draft: readonly(draft), receipt: computed(() => receipt.value), checking: readonly(checking), error: readonly(error), status, message, load, remember, apply, read }
 }
