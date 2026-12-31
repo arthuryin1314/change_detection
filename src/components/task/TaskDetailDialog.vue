@@ -3,6 +3,7 @@ import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
+import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import TaskCancellationButton from './TaskCancellationButton.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
@@ -39,16 +40,30 @@ const retryUnavailableReason = computed(() => {
   if (checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id) return checked.retryUnavailableReason
   return item.retry_unavailable_reason
 })
-const state = computed(() => task.value === undefined ? null : taskProgress(task.value))
 const versionedTask = computed(() => {
   const item = task.value
   const checked = inspection.value
   if (item === undefined) return null
   return checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id ? checked.target : item.target
 })
+const state = computed(() => task.value === undefined ? null : taskProgress({ ...task.value, target: versionedTask.value }))
+const statusLabel = computed(() => {
+  const current = task.value
+  if (current === undefined) return null
+  const mappingStatus = versionedTask.value?.mapping_status
+  return current.kind === 'classification_change' && current.status === 'SUCCEEDED'
+    && (mappingStatus === 'FAILED' || mappingStatus === 'STOPPED' || mappingStatus === 'UNVERIFIED')
+    ? taskStatusLabels.PARTIAL : taskStatusLabels[current.status]
+})
 const classificationHistory = computed(() => {
   const target = versionedTask.value
   return task.value === undefined || target === null ? null : classificationChangeHistoryRoute(target, task.value.status)
+})
+const mappingTarget = computed(() => {
+  const target = versionedTask.value
+  if (target?.kind !== 'classification_change' || !target.history_available || target.result_id == null) return null
+  const resultId = Number(target.result_id)
+  return Number.isSafeInteger(resultId) && resultId > 0 ? { resultId, mapping: target } : null
 })
 const inputUnavailableReason = computed(() => {
   const item = task.value
@@ -151,7 +166,7 @@ async function openOriginal(action?: 'retry' | 'create') {
     <template v-else-if="task !== undefined && state !== null">
       <header class="task-heading">
         <h3>{{ task.title }}</h3>
-        <strong :class="{ 'task-error': task.status === 'FAILED' }">{{ taskStatusLabels[task.status] }}</strong>
+        <strong :class="{ 'task-error': task.status === 'FAILED' }">{{ statusLabel }}</strong>
       </header>
       <p class="task-meta">
         {{ taskKindLabels[task.kind] }} · <time :datetime="task.created_at">{{ taskTime(task.created_at) }}</time> 提交
@@ -215,6 +230,14 @@ async function openOriginal(action?: 'retry' | 'create') {
         </p>
         <small>最近更新 <time :datetime="task.updated_at">{{ taskTime(task.updated_at) }}</time></small>
       </section>
+      <ChangeMappingActions
+        v-if="mappingTarget !== null"
+        :key="mappingTarget.resultId"
+        :result-id="mappingTarget.resultId"
+        :mapping="mappingTarget.mapping"
+        :disabled="error !== null"
+        @refresh="refresh"
+      />
       <dl
         v-if="periodRows.length"
         class="periods"

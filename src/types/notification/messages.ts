@@ -33,7 +33,9 @@ interface NotificationImageTarget {
 export interface OpenedNotification {
   item: NotificationItem
   unread_count: number
-  target: NotificationModelTarget | NotificationImageTarget | UnavailableTarget | { status: 'available'; task_id: number }
+  target: NotificationModelTarget | NotificationImageTarget | UnavailableTarget
+    | { status: 'available'; task_id: number }
+    | { status: 'available'; change_result_id: number }
 }
 
 export interface ReadNotificationsPreview {

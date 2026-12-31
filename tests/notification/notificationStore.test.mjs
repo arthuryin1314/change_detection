@@ -70,6 +70,28 @@ test('地图发布消息按点击时核实的影像版本跳转，已删除时�
   assert.equal(notificationTarget(deleted), null)
 })
 
+test('补图消息按点击时的权限打开原变化历史，已删除和失权时没有结果入口', async () => {
+  const { notifications } = await start()
+  const { notificationTarget } = await server.ssrLoadModule('/src/utils/notification/display.ts')
+  const message = { ...item(23), operation_type: 'change_mapping', title: '转移图已生成' }
+  let target = { status: 'available', change_result_id: 178 }
+  http.post = async url => {
+    assert.equal(url, '/notifications/23/open')
+    return { item: message, unread_count: 0, target }
+  }
+  const open = await notifications.open(23)
+  assert.deepEqual(notificationTarget(open), {
+    label: '查看变化记录',
+    location: { name: 'ChangeHistory', query: { mode: 'classification', resultId: 178 } },
+  })
+  for (const status of ['deleted', 'forbidden', 'expired']) {
+    target = { status }
+    const unavailable = await notifications.open(23)
+    assert.equal(unavailable.target.status, status)
+    assert.equal(notificationTarget(unavailable), null)
+  }
+})
+
 test('地图成功仅入消息列表，失败仍在线提醒，两条都保留为未读', async () => {
   const { notifications } = await start()
   const success = { ...item(1), operation_type: 'image_map_publication', title: '地图预览已就绪' }

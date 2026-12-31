@@ -256,10 +256,15 @@ test('部分完成消息能打开原分类历史，任务失权后撤掉入口',
   http.get = async url => {
     assert.equal(url, '/tasks/34')
     if (!readable) throw new AxiosError('Forbidden', undefined, undefined, undefined, { status: 403 })
-    const task = row(1, 'FAILED', 'PARTIAL')
+    const task = row(1, 'COMPLETED', 'SUCCEEDED')
     return {
       ...task,
-      target: { kind: 'classification_change', id: 'attempt-uuid', result_id: '92', history_available: true, mapping_status: 'FAILED' },
+      target: {
+        kind: 'classification_change', id: 'attempt-uuid', result_id: '92', history_available: true,
+        mapping_status: 'FAILED', mapping_attempt_id: '7d042cd5-0913-414e-901f-c16beb00fc85',
+        mapping_can_stop: false, mapping_can_regenerate: true, mapping_stage: null,
+        mapping_message: '缺少变化后分类栅格。',
+      },
       attempts: [{ number: 1, status: 'PARTIAL', started_at: task.created_at, finished_at: task.updated_at, failure_reason: null }],
     }
   }
@@ -281,6 +286,8 @@ test('部分完成消息能打开原分类历史，任务失权后撤掉入口',
   await setImmediate()
   await nextTick()
   assert.match(textOf(root), /变化面积表已保存，制图失败，待补图/)
+  assert.match(textOf(root), /缺少变化后分类栅格/)
+  assert.ok(nodes(root).some(node => node.tag === 'ElButton' && textOf(node).trim() === '重新生成转移图'))
   assert.match(textOf(root), /第 1 次 · 部分完成/)
   const history = () => nodes(root).find(node => node.tag === 'a' && textOf(node).includes('查看已保存的变化面积表'))
   assert.equal(history()?.href, '/change/history?mode=classification&resultId=92')

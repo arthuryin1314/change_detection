@@ -16,7 +16,7 @@ import type {
   RetryChangeResultPayload,
   ChangeResultArtifacts,
 } from '@/types/change/classification'
-import { hasCompleteChangeMatrix, isChangeMappingStatus, readChangeInputs, readChangeModel, readChangeTaskMetadata } from './classificationContract'
+import { hasCompleteChangeMatrix, isChangeMappingProgress, isChangeMappingStatus, readChangeInputs, readChangeModel, readChangeTaskMetadata } from './classificationContract'
 
 function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReference) {
   if (!isRecord(result) || typeof result.request_id !== 'string'
@@ -30,7 +30,7 @@ function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReferenc
     throw new AxiosError('暂时无法核对检测任务的输入或版本。', AxiosError.ERR_BAD_RESPONSE)
   }
   if ((result.matrix_status !== undefined && result.matrix_status !== 'READY' && result.matrix_status !== 'NOT_READY')
-    || (result.mapping_status !== undefined && !isChangeMappingStatus(result.mapping_status))
+    || !isChangeMappingProgress(result)
     || ((result.matrix_status === 'READY' || result.status === 'SUCCEEDED') && !hasCompleteChangeMatrix(result, true))) {
     throw new AxiosError('暂时无法读取变化矩阵，请重新查询。', AxiosError.ERR_BAD_RESPONSE)
   }
@@ -47,9 +47,13 @@ export function listChangeHistory(
     silentError: true,
   }).then(result => ({
     ...result,
-    items: result.items.map(item => item.mode === 'classification' && item.model !== undefined
-      ? { ...item, model: readChangeModel(item.model) }
-      : item),
+    items: result.items.map(item => {
+      if (item.mode !== 'classification') return item
+      if (item.mapping_status !== undefined && !isChangeMappingStatus(item.mapping_status)) {
+        throw new AxiosError('暂时无法读取变化记录的制图状态。', AxiosError.ERR_BAD_RESPONSE)
+      }
+      return item.model === undefined ? item : { ...item, model: readChangeModel(item.model) }
+    }),
   }))
 }
 
@@ -58,7 +62,7 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
     silentError: true,
   }).then(result => {
     if (!isRecord(result) || result.result_id !== resultId
-      || (result.mapping_status !== undefined && !isChangeMappingStatus(result.mapping_status))
+      || !isChangeMappingProgress(result)
       || (result.matrix_status === 'READY' && !hasCompleteChangeMatrix(result, false))) {
       throw new AxiosError('暂时无法读取这条变化记录的矩阵，请刷新后重试。', AxiosError.ERR_BAD_RESPONSE)
     }
@@ -109,6 +113,29 @@ export function getChangeResult(
   return request.get<ChangeResultDetail | ChangeResultReference>(`/change-results/${requestId}`, {
     silentError: true,
   }).then(readSubmissionReceipt)
+}
+
+function updateChangeMapping(
+  resultId: number,
+  action: 'stop' | 'regenerate',
+  payload: { expected_mapping_attempt_id: string | null; request_id?: string },
+): Promise<ChangeResultDetail> {
+  return request.post<ChangeResultDetail | ChangeResultReference>(
+    `/change-results/history/${resultId}/mapping/${action}`, payload, { timeout: 15000, silentError: true },
+  ).then(readSubmissionReceipt).then(result => {
+    if (result.result_id !== resultId || result.matrix_status !== 'READY' || !('before' in result)) {
+      throw new AxiosError('暂时无法核对制图操作结果，请查询最新进度。', AxiosError.ERR_BAD_RESPONSE)
+    }
+    return result
+  })
+}
+
+export function stopChangeMapping(resultId: number, attemptId: string): Promise<ChangeResultDetail> {
+  return updateChangeMapping(resultId, 'stop', { expected_mapping_attempt_id: attemptId })
+}
+
+export function regenerateChangeMapping(resultId: number, attemptId: string | null, requestId: string): Promise<ChangeResultDetail> {
+  return updateChangeMapping(resultId, 'regenerate', { expected_mapping_attempt_id: attemptId, request_id: requestId })
 }
 
 export function getChangeReport(

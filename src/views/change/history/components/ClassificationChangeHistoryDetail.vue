@@ -5,6 +5,7 @@ import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/change/classification'
 import type { AreaUnit } from '@/types/common'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
+import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import ResultSourceSummary from '@/components/result/ResultSourceSummary.vue'
 import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePreview'
@@ -12,7 +13,7 @@ import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import {
-  canShowChangeMap, changeMappingInProgress, changeReportUnavailableReason, changeVectorSubmissionUnavailableReason,
+  changeMappingInProgress, changeReportUnavailableReason, changeVectorSubmissionUnavailableReason,
 } from '@/utils/change/classificationProgress'
 
 const props = defineProps<{
@@ -141,8 +142,13 @@ function setImagePreviewVisible(value: boolean): void {
         :result="result"
         :unit="unit"
       />
+      <ChangeMappingActions
+        :result-id="result.result_id"
+        :mapping="result"
+        :disabled="refreshError !== null"
+        @refresh="emit('refresh')"
+      />
       <ChangeResultVisualization
-        v-if="canShowChangeMap(result.mapping_status)"
         :result="result"
         :unit="unit"
         scene="changeHistory"
@@ -152,7 +158,6 @@ function setImagePreviewVisible(value: boolean): void {
   </article>
 
   <ChangeReportPreview
-    v-if="reportAvailable"
     ref="reportPreview"
     :result-id="result.result_id"
     :unit="unit"

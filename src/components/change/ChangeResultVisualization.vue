@@ -24,6 +24,7 @@ import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError, getRequestError } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
+import { canShowChangeMap, changeMappingInProgress } from '@/utils/change/classificationProgress'
 import type {
   ChangeArtifactDescriptor,
   ChangeResultArtifacts,
@@ -74,6 +75,7 @@ const ownedUrls = new Set<string>()
 let requestRevision = 0
 let highlightRevision = 0
 let abortController: AbortController | null = null
+let downloadController: AbortController
 let mapFitted = false
 type ArtifactKey = 'transition_geotiff' | 'visualization_png' | 'legend'
 
@@ -92,6 +94,13 @@ const resultGrid = computed<ClassificationRenderGrid | null>(() => {
 })
 
 const legacyMessage = computed(() => legacyTransitionMessage(props.result))
+const mapAvailable = computed(() => canShowChangeMap(props.result.mapping_status))
+const hasDownloads = computed(() => descriptor('transition_geotiff') !== null
+  || descriptor('visualization_png') !== null || descriptor('legend') !== null)
+const zipAvailable = computed(() => props.result.mapping_status == null
+  || (!changeMappingInProgress(props.result.mapping_status)
+    && descriptor('transition_geotiff') !== null
+    && descriptor('visualization_png') !== null && descriptor('legend') !== null))
 const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.result, legend.value))
 const totals = computed(() => transitionTotals(props.result))
 const visibleTransitionUrl = computed(() => {
@@ -273,20 +282,18 @@ async function loadResources(result: ChangeResultDetail): Promise<void> {
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
-  downloadBusy.value = null
-  downloadError.value = null
   for (const period of classificationPeriods) {
     classificationState[period].loading = false
     classificationState[period].error = null
   }
   releaseImages()
-  artifacts.value = null
+  artifacts.value = result.artifacts ?? null
   legend.value = null
   selectedCode.value = null
   highlightRevision += 1
   error.value = null
   transitionLoading.value = true
-  if (!hasTransitionSnapshot(result)) {
+  if (!mapAvailable.value || !hasTransitionSnapshot(result)) {
     transitionLoading.value = false
     return
   }
@@ -437,9 +444,9 @@ function formatCount(value: number): string {
 }
 
 async function download(name: ArtifactKey | 'zip'): Promise<void> {
-  if (abortController === null || downloadBusy.value !== null) return
+  if (downloadBusy.value !== null || (name === 'zip' && !zipAvailable.value)) return
   const { result, resourceSource } = props
-  const { signal } = abortController
+  const { signal } = downloadController
   const filename = name === 'zip'
     ? `变化检测结果-${result.result_id}.zip`
     : descriptor(name)?.filename
@@ -462,8 +469,31 @@ async function download(name: ArtifactKey | 'zip'): Promise<void> {
   }
 }
 
+const resultIdentity = [
+  () => props.resourceSource,
+  () => props.result.result_id,
+  () => props.result.request_id,
+] as const
+
+watch(resultIdentity, (_, __, onCleanup) => {
+  const controller = new AbortController()
+  downloadController = controller
+  downloadBusy.value = null
+  downloadError.value = null
+  onCleanup(() => controller.abort())
+}, { immediate: true })
+
 watch(
-  [() => props.result, () => props.resourceSource],
+  [
+    ...resultIdentity,
+    mapAvailable,
+    () => props.result.mapping_attempt_id,
+    () => props.result.artifacts?.artifact_version,
+    () => props.result.artifacts?.transition_geotiff?.filename,
+    () => props.result.artifacts?.visualization_png?.filename,
+    () => props.result.artifacts?.legend?.filename,
+    () => props.result.mapping_status == null ? props.result : undefined,
+  ],
   () => { void loadResources(props.result) },
   { immediate: true },
 )
@@ -485,16 +515,22 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="visualization-panel">
+  <section
+    v-if="mapAvailable || hasDownloads || downloadBusy !== null"
+    class="visualization-panel"
+  >
     <header class="visualization-heading">
       <div>
         <p class="visualization-kicker">
           DIRECTED TRANSITIONS
         </p>
-        <h3>变化结果可视化</h3>
-        <p>主图显示地物从哪一类变成了哪一类，例如从种植土地变成道路。可切换前后分类图对照查看。</p>
+        <h3>{{ mapAvailable ? '变化结果可视化' : '当前可下载的文件' }}</h3>
+        <p v-if="mapAvailable">
+          主图显示地物从哪一类变成了哪一类，例如从种植土地变成道路。可切换前后分类图对照查看。
+        </p>
       </div>
       <div
+        v-if="mapAvailable"
         class="mode-tabs"
         role="tablist"
         aria-label="变化结果图层"
@@ -529,7 +565,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div
-        v-if="artifacts !== null && !transitionLoading && legacyMessage === ''"
+        v-if="hasDownloads && !transitionLoading && (!mapAvailable || legacyMessage === '')"
         class="download-actions"
       >
         <button
@@ -557,6 +593,7 @@ onBeforeUnmount(() => {
           下载图例
         </button>
         <button
+          v-if="zipAvailable"
           type="button"
           :disabled="downloadBusy !== null"
           @click="download('zip')"
@@ -594,7 +631,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div
-      v-if="error !== null"
+      v-if="mapAvailable && error !== null"
       class="visualization-state error-state"
       role="alert"
     >
@@ -607,19 +644,19 @@ onBeforeUnmount(() => {
       </el-button>
     </div>
     <div
-      v-else-if="legacyMessage !== ''"
+      v-else-if="mapAvailable && legacyMessage !== ''"
       class="visualization-state legacy-state"
     >
       {{ legacyMessage }}
     </div>
     <div
-      v-else-if="legendUnavailable"
+      v-else-if="mapAvailable && legendUnavailable"
       class="visualization-state error-state"
     >
       这条结果缺少图例，暂时无法按颜色查看地物变化。仍可查看上方的面积统计。
     </div>
     <div
-      v-if="legacyMessage === ''"
+      v-if="mapAvailable && legacyMessage === ''"
       class="visualization-body"
     >
       <div class="map-frame">

@@ -55,7 +55,7 @@ const server = await createTestServer({
         return compileTestComponent(id, 'change-visualization-test')
       }
       if ([
-        'ChangeAnalysisProgress.vue', 'ChangeMatrixSummary.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
+        'ChangeAnalysisProgress.vue', 'ChangeMappingActions.vue', 'ChangeMatrixSummary.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
         'ResultSourceSummary.vue', 'ResultVectorExport.vue',
       ].some(name => id.endsWith('/' + name))) {
         return `export default { render() { return null } }`
@@ -182,7 +182,7 @@ for (const [resourceSource, scene, id, render] of [
     retryFeedback: null, retryUnavailableReason: null, inputUnavailableReason: null, disposition: undefined,
   })],
   ['history', 'changeHistory', 41, result => h(HistoryDetail, {
-    result: { ...result, model_available: true }, unit: 'ha',
+    result: { ...result, model_available: true }, unit: 'ha', refreshing: false, refreshError: null,
   })],
   ['history', 'change', 41, result => h(Visualization, {
     result, unit: 'ha', scene: 'change', resourceSource: 'history',
@@ -242,7 +242,9 @@ test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', asy
   const { app, root } = mount(baseResult({ artifacts: {
     visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
     legend: { filename: 'legend.json', media_type: 'application/json' },
-  } }), result => h(HistoryDetail, { result: { ...result, model_available: true }, unit: 'ha' }))
+  } }), result => h(HistoryDetail, {
+    result: { ...result, model_available: true }, unit: 'ha', refreshing: false, refreshError: null,
+  }))
   t.after(() => {
     app.unmount()
     state.zipError = null
@@ -280,6 +282,59 @@ test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
   await findButton(root, '下载全部 ZIP').onClick()
   await settle()
   assert.match(textOf(root), /变化结果文件不完整/)
+})
+
+test('补图期间仍可下载有效栅格，状态刷新不取消已发出的下载', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const previousDocument = globalThis.document
+  const downloads = []
+  let completeDownload
+  const inFlight = new Promise(resolve => { completeDownload = resolve })
+  globalThis.document = {
+    createElement: () => ({ click() { downloads.push(this.download) } }),
+  }
+  state.artifact = filename => filename === 'transition.tif' ? inFlight
+    : new Blob([filename === 'legend.json' ? '{"transitions":[]}' : 'preview'])
+  const available = { transition_geotiff: { filename: 'transition.tif' } }
+  const result = baseResult({
+    mapping_status: 'RUNNING', mapping_stage: 'QUEUED',
+    mapping_attempt_id: '81d7cf0b-0d01-4299-9bc2-7bbec6b5f576',
+    artifacts: available,
+  })
+  const { app, root, currentResult } = mount(result)
+  t.after(() => {
+    app.unmount()
+    state.artifact = null
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+  })
+  await settle()
+  assert.equal(findButton(root, '下载全部 ZIP'), null)
+  assert.equal(findButton(root, '转移主图'), null)
+  const file = findButton(root, '下载 GeoTIFF')
+  assert.ok(file)
+  void file.onClick()
+  await settle()
+
+  currentResult.value = {
+    ...result, mapping_status: 'SUCCEEDED', mapping_stage: null,
+    artifacts: {
+      ...available, artifact_version: 'version-2',
+      visualization_png: { filename: 'visualization.png' },
+      legend: { filename: 'legend.json' },
+    },
+  }
+  await settle()
+  assert.ok(findButton(root, '下载全部 ZIP'))
+  assert.ok(findButton(root, '转移主图'))
+  completeDownload(new Blob(['tiff']))
+  await settle()
+  assert.deepEqual(downloads, ['transition.tif'])
+
+  const requests = calls.artifact.length
+  currentResult.value = { ...currentResult.value, mapping_message: '最新状态已核对。' }
+  await settle()
+  assert.equal(calls.artifact.length, requests)
 })
 
 test('T08 历史记录没有文件描述时不读取当前结果的描述或文件', async t => {

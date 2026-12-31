@@ -15,6 +15,7 @@ declare module 'vue' {
     AreaUnitSelect: typeof import('./src/components/result/AreaUnitSelect.vue')['default']
     BaseOlMap: typeof import('./src/components/map/BaseOlMap.vue')['default']
     BinaryChangeResultDetail: typeof import('./src/components/change/BinaryChangeResultDetail.vue')['default']
+    ChangeMappingActions: typeof import('./src/components/change/ChangeMappingActions.vue')['default']
     ChangeMatrixSummary: typeof import('./src/components/change/ChangeMatrixSummary.vue')['default']
     ChangeReportPreview: typeof import('./src/components/change/ChangeReportPreview.vue')['default']
     ChangeResultVisualization: typeof import('./src/components/change/ChangeResultVisualization.vue')['default']

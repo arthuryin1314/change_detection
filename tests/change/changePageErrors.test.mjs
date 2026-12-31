@@ -36,6 +36,8 @@ axios.defaults.adapter = async config => {
       } else if (method === 'post' && /^\/change-results\/[0-9a-f-]+\/retry$/.test(url)) {
         status = 202
         data = await runtime.retry(url, payload)
+      } else if (method === 'post' && /^\/change-results\/history\/\d+\/mapping\/(stop|regenerate)$/.test(url)) {
+        data = await runtime.mapping(url, payload)
       } else if (method === 'get' && /^\/change-results\/[0-9a-f-]+$/.test(url)) {
         data = await runtime.query(url)
         if (data.status === 'PROCESSING') status = 202
@@ -95,7 +97,7 @@ async function flush() {
   await setImmediate()
   await nextTick()
 }
-async function mount(create, { query, retry, cached = false, selectInputs = true } = {}) {
+async function mount(create, { query, retry, mapping, cached = false, selectInputs = true } = {}) {
   runtime.messages.length = 0
   runtime.selectors.length = 0
   runtime.requests.length = 0
@@ -104,6 +106,7 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
   runtime.create = create
   runtime.query = query
   runtime.retry = retry
+  runtime.mapping = mapping
   const root = { children: [] }
   const active = shallowRef(true)
   const CachedParent = { render: () => h(Page) }
@@ -120,7 +123,7 @@ async function mount(create, { query, retry, cached = false, selectInputs = true
   } }))
   for (const name of ['el-button', 'el-select', 'el-option', 'el-tag', 'el-dialog']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
-      return () => h(name, attrs, slots.default ? slots.default() : [])
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
     } }))
   }
   app.directive('loading', {
@@ -456,6 +459,58 @@ test('原页在制图期间显示已保存的矩阵，查询断开时仍可换�
     await context.setUnit('km2')
     assert.ok(nodes(matrix).some(node => node.text === '0.06'))
     assert.ok(!nodes(matrix).some(node => node.id === 'classification-retry'))
+  } finally { context.app.unmount() }
+})
+
+test('原页停图时保留面积表，其他页面完成补图后自动显示完整报告入口', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let submitted
+  let status = 'RUNNING'
+  const refreshedAttempt = '8fed86cb-ffe4-4c94-adf9-1f1c8fdec882'
+  function snapshot() {
+    return {
+      ...completedChange(submitted, 5000),
+      status: status === 'RUNNING' ? 'PROCESSING' : status === 'STOPPED' ? 'FAILED' : 'SUCCEEDED',
+      phase: status === 'RUNNING' ? 'GENERATING_ARTIFACTS' : status,
+      matrix_status: 'READY',
+      mapping_status: status,
+      mapping_attempt_id: status === 'SUCCEEDED' ? refreshedAttempt : submitted.request_id,
+      mapping_can_stop: status === 'RUNNING',
+      mapping_can_regenerate: status === 'STOPPED',
+    }
+  }
+  const context = await mount(async payload => {
+    submitted = payload
+    return snapshot()
+  }, {
+    query: async () => snapshot(),
+    mapping: async (url, payload) => {
+      assert.match(url, /\/mapping\/stop$/)
+      assert.deepEqual(payload, { expected_mapping_attempt_id: submitted.request_id })
+      status = 'STOPPED'
+      return snapshot()
+    },
+  })
+  const button = label => nodes(context.root).find(node => node.tag === 'el-button'
+    && nodes(node).map(part => part.text ?? '').join('').trim() === label)
+  try {
+    await context.detect()
+    assert.ok(button('停止制图'), '正在制图时提供独立停止入口')
+    button('停止制图').onClick()
+    await flush()
+    assert.match(nodes(context.root).map(node => node.text).join(' '), /变化面积表.*保留/)
+    button('确认停止').onClick()
+    await flush()
+    assert.ok(nodes(context.root).some(node => node.tag === 'table'))
+    assert.ok(button('重新生成转移图'))
+    assert.equal(button('预览 PDF 报告'), undefined)
+
+    status = 'SUCCEEDED'
+    t.mock.timers.tick(10_000)
+    await flush()
+    assert.ok(button('预览 PDF 报告'))
+    assert.equal(button('重新生成转移图'), undefined)
+    assert.equal(runtime.requests.filter(({ method, url }) => method === 'POST' && url === '/change-results').length, 1)
   } finally { context.app.unmount() }
 })
 

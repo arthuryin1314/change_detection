@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { taskIdFromQuery } from '@/router/taskNavigation'
@@ -48,11 +48,12 @@ const createSession = () => createChangeSession(sessionApi, {
 })
 const session = shallowRef(createSession())
 const sessionView = computed(() => session.value.view.value)
-const savedMatrixId = computed(() => {
+const currentResult = computed(() => {
   const state = sessionView.value.change
-  if (!('result' in state) || state.result?.matrix_status !== 'READY') return null
-  return state.result.result_id
+  return 'result' in state ? state.result : undefined
 })
+const savedMatrixId = computed(() => currentResult.value?.matrix_status === 'READY' ? currentResult.value.result_id : null)
+const reportResultId = computed(() => sessionView.value.lastSuccessfulReport?.changeResultId ?? currentResult.value?.result_id)
 const taskCenter = useTaskCenterStore()
 watch(() => taskCenter.cancellationCheck, check => {
   if (check !== null && check.taskId === sessionView.value.taskId) void session.value.refreshChange()
@@ -188,18 +189,28 @@ function openReport(): void {
   }
 }
 
+function refreshSavedMapping(): void {
+  if (pageActive && savedMatrixId.value !== null) refreshChange()
+}
+
+onMounted(() => {
+  globalThis.window?.addEventListener('focus', refreshSavedMapping)
+  globalThis.window?.addEventListener('online', refreshSavedMapping)
+})
+
 onActivated(() => {
   pageActive = true
   if (needsSessionReset) {
     needsSessionReset = false
     resetSession()
   }
+  refreshSavedMapping()
 })
 onDeactivated(() => {
   pageActive = false
   cancelSelections()
   const { kind } = sessionView.value.change
-  if (kind === 'calculating' || kind === 'confirming') {
+  if (kind === 'calculating' || kind === 'confirming' || kind === 'partial') {
     session.value.destroy()
     needsSessionReset = true
   }
@@ -208,6 +219,8 @@ onBeforeUnmount(() => {
   pageActive = false
   cancelSelections()
   session.value.destroy()
+  globalThis.window?.removeEventListener('focus', refreshSavedMapping)
+  globalThis.window?.removeEventListener('online', refreshSavedMapping)
 })
 
 const acceptSelection = useImageCatalogSelection(
@@ -388,6 +401,7 @@ const acceptSelection = useImageCatalogSelection(
       </div>
       <div class="report-actions">
         <ResultVectorExport
+          v-if="sessionView.lastSuccessfulReport.changeResultId !== currentResult?.result_id"
           :key="sessionView.lastSuccessfulReport.changeResultId"
           :result-id="sessionView.lastSuccessfulReport.changeResultId"
           source="classification_change"
@@ -403,9 +417,9 @@ const acceptSelection = useImageCatalogSelection(
     </section>
 
     <ChangeReportPreview
-      v-if="sessionView.lastSuccessfulReport !== null"
+      v-if="reportResultId !== undefined"
       ref="reportPreview"
-      :result-id="sessionView.lastSuccessfulReport.changeResultId"
+      :result-id="reportResultId"
       :unit="preferences.areaUnit"
     />
   </main>

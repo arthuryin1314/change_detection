@@ -1,6 +1,7 @@
 import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
 import { binaryProgress } from '@/utils/change/binaryProgress'
-import { changeMappingLabels, changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
+import { changeMappingInProgress, changeMappingLabel, changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
+import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 import { vectorStatusLabels } from '@/utils/result/vectorExport'
 
@@ -34,6 +35,8 @@ export function taskTime(time: string): string {
 
 export function activeTask(task: PersonalTask): boolean {
   return task.status === 'QUEUED' || task.status === 'RUNNING'
+    || (task.kind === 'classification_change' && task.target?.history_available === true
+      && changeMappingInProgress(task.target.mapping_status))
 }
 
 export function taskRemovalLabel(task: PersonalTask): string | null {
@@ -65,12 +68,14 @@ export function taskProgress(task: PersonalTask) {
   const isComparison = task.kind === 'classification_change'
   const steps = isComparison ? changePhaseSteps : inferenceSteps
   const phase = (isComparison ? changeProcessingPhases : inferencePhases).get(task.phase)
-  const mappingStatus = isComparison && task.target?.history_available ? task.target.mapping_status : null
-  if (mappingStatus != null && task.status !== 'SUCCEEDED') {
+  const mapping = isComparison && task.target?.history_available ? task.target : null
+  const mappingLabel = mapping === null ? null : changeMappingLabel(mapping)
+  if (mappingLabel !== null && mapping?.mapping_status !== 'SUCCEEDED') {
+    const detail = getPublicErrorMessage(mapping?.mapping_message)
     return {
       steps,
-      active: steps.length - 2,
-      message: `变化面积表已保存，${changeMappingLabels[mappingStatus]}。`,
+      active: mapping?.mapping_status === 'LEGACY_NO_MAP' ? steps.length : steps.length - 2,
+      message: [`变化面积表已保存，${mappingLabel}。`, detail].filter(Boolean).join(' '),
     }
   }
   const active = task.status === 'SUCCEEDED' ? steps.length : phase?.step ?? (task.status === 'QUEUED' ? 0 : -1)

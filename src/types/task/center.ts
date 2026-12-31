@@ -1,4 +1,4 @@
-import type { ChangeMappingStatus, ChangePeriodSnapshot } from '@/types/change/classification'
+import type { ChangeMappingProgress, ChangePeriodSnapshot } from '@/types/change/classification'
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { VectorExportItem } from '@/types/result/vectorExport'
@@ -18,7 +18,7 @@ export interface TaskPageQuery {
   status?: 'active' | 'complete' | 'failed'
 }
 
-export interface TaskTarget {
+export interface TaskTarget extends ChangeMappingProgress {
   kind: InferenceTaskKind
   id: string
   result_id?: string | null
@@ -33,7 +33,6 @@ export interface TaskTarget {
   threshold?: number | null
   history_succeeded?: boolean | null
   history_available?: boolean | null
-  mapping_status?: ChangeMappingStatus | null
   selected_model_version_id?: number | null
   selected_model_version?: string | null
   model?: ResultModelVersion | null

@@ -1,4 +1,4 @@
-import type { ChangeMappingStatus, ChangePeriodSnapshot, ChangeResultDetail, ChangeResultReference } from '@/types/change/classification'
+import type { ChangeMappingProgress, ChangeMappingStatus, ChangePeriodSnapshot, ChangeResultDetail, ChangeResultReference } from '@/types/change/classification'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
@@ -19,6 +19,7 @@ export const changeMappingLabels: Record<ChangeMappingStatus, string> = {
   NOT_STARTED: '制图尚未开始',
   RUNNING: '制图进行中',
   RECOVERY_PENDING: '制图待核对或接续',
+  STOPPING: '正在停止制图',
   FAILED: '制图失败，待补图',
   STOPPED: '制图已停止，待补图',
   SUCCEEDED: '制图已完成',
@@ -26,19 +27,29 @@ export const changeMappingLabels: Record<ChangeMappingStatus, string> = {
   UNVERIFIED: '转移图资料暂未确认',
 }
 
-export function canPreviewChangeReport(mappingStatus: ChangeMappingStatus | undefined): boolean {
+export function changeMappingLabel({ mapping_status: status, mapping_stage: stage }: ChangeMappingProgress): string | null {
+  if (status == null) return null
+  if (status === 'RUNNING' || status === 'RECOVERY_PENDING') {
+    if (stage === 'QUEUED') return '制图排队中'
+    if (stage === 'VERIFYING') return '正在核对转移图件'
+  }
+  return changeMappingLabels[status]
+}
+
+export function canPreviewChangeReport(mappingStatus: ChangeMappingProgress['mapping_status']): boolean {
   return changeReportUnavailableReason(mappingStatus) === null
 }
 
-export function canShowChangeMap(mappingStatus: ChangeMappingStatus | undefined): boolean {
-  return mappingStatus === undefined || mappingStatus === 'SUCCEEDED'
+export function canShowChangeMap(mappingStatus: ChangeMappingProgress['mapping_status']): boolean {
+  return mappingStatus == null || mappingStatus === 'SUCCEEDED'
 }
 
-export function changeMappingInProgress(mappingStatus: ChangeMappingStatus | undefined): boolean {
+export function changeMappingInProgress(mappingStatus: ChangeMappingProgress['mapping_status']): boolean {
   return mappingStatus === 'NOT_STARTED' || mappingStatus === 'RUNNING' || mappingStatus === 'RECOVERY_PENDING'
+    || mappingStatus === 'STOPPING'
 }
 
-export function changeReportUnavailableReason(mappingStatus: ChangeMappingStatus | undefined): string | null {
+export function changeReportUnavailableReason(mappingStatus: ChangeMappingProgress['mapping_status']): string | null {
   if (changeMappingInProgress(mappingStatus)) return '制图完成后可生成 PDF 报告。'
   if (mappingStatus === 'FAILED' || mappingStatus === 'STOPPED') return '生成 PDF 报告前需要补齐转移图。'
   if (mappingStatus === 'UNVERIFIED') return '暂时无法确认转移图来源，核实后可生成 PDF 报告。'
@@ -50,7 +61,8 @@ export function changeVectorSubmissionUnavailableReason(
 ): string | null {
   const { mapping_status: status, artifacts } = result
   if (changeMappingInProgress(status)) return '制图完成后可生成新的矢量文件。'
-  if ((status === 'FAILED' || status === 'STOPPED') && artifacts?.transition_geotiff?.filename !== 'transition.tif') {
+  if ((status === 'FAILED' || status === 'STOPPED' || status === 'UNVERIFIED')
+    && artifacts?.transition_geotiff?.filename !== 'transition.tif') {
     return '补齐转移栅格后可生成新的矢量文件。'
   }
   return null

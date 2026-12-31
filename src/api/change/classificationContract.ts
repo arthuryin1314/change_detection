@@ -1,4 +1,4 @@
-import { changeMappingStatuses, type ChangeMappingStatus, type ChangeResultInputs, type ChangeResultModel, type ChangeTaskMetadata } from '@/types/change/classification'
+import { changeMappingStages, changeMappingStatuses, type ChangeMappingProgress, type ChangeMappingStatus, type ChangeResultInputs, type ChangeResultModel, type ChangeTaskMetadata } from '@/types/change/classification'
 import { getPublicErrorMessage, isRecord } from '@/utils/http/apiError'
 
 function readId(value: unknown): number | null | undefined {
@@ -22,6 +22,16 @@ export function readContentVersion(value: unknown): string | null | undefined {
 
 export function isChangeMappingStatus(value: unknown): value is ChangeMappingStatus {
   return changeMappingStatuses.some(status => status === value)
+}
+
+export function isChangeMappingProgress(value: Record<string, unknown>): value is Record<string, unknown> & ChangeMappingProgress {
+  return (value.mapping_status == null || isChangeMappingStatus(value.mapping_status))
+    && (value.mapping_stage == null || changeMappingStages.some(stage => stage === value.mapping_stage))
+    && (value.mapping_attempt_id === undefined || readRequestId(value.mapping_attempt_id) !== undefined)
+    && (value.mapping_can_stop == null || typeof value.mapping_can_stop === 'boolean')
+    && (value.mapping_can_regenerate == null || typeof value.mapping_can_regenerate === 'boolean')
+    && (value.mapping_message === undefined || readNullableText(value.mapping_message) !== undefined)
+    && (value.mapping_can_stop !== true || typeof value.mapping_attempt_id === 'string')
 }
 
 export function hasCompleteChangeMatrix(value: Record<string, unknown>, requirePeriodIdentity: boolean): boolean {

@@ -54,6 +54,7 @@ const server = await createTestServer({
           if (url === '/identification-results/history/delete-confirm') return api.identificationDeleteConfirm(body)
           if (url === '/change-results/history/delete-preview') return api.deletePreview(body)
           if (url === '/change-results/history/delete-confirm') return api.deleteConfirm(body)
+          if (url === '/change-results/history/178/mapping/regenerate') return api.regenerate(body)
           throw new Error('Unexpected history request: ' + url)
         } }
       `
@@ -1339,6 +1340,54 @@ test('分类历史刷新断网时保留矩阵，重新查询后更新制图阶�
     assert.match(textOf(history.root), /制图失败，待补图/)
     assert.match(textOf(history.root), /部分完成/)
     assert.doesNotMatch(textOf(history.root), /网络连接失败/)
+  } finally { history.close() }
+})
+
+test('分类历史补图确认超时时重用请求编号，随后自动跟进制图和报告', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus: 'FAILED' })
+  const previous = api.detail
+  const attempt = '7d042cd5-0913-414e-901f-c16beb00fc85'
+  let currentAttempt = attempt
+  let status = 'FAILED'
+  const calls = []
+  api.detail = async id => ({
+    ...await previous(id),
+    status: status === 'RUNNING' ? 'PROCESSING' : status,
+    mapping_status: status,
+    mapping_stage: status === 'RUNNING' ? 'QUEUED' : null,
+    mapping_attempt_id: currentAttempt,
+    mapping_can_stop: status === 'RUNNING',
+    mapping_can_regenerate: status === 'FAILED',
+  })
+  api.regenerate = async payload => {
+    calls.push(payload)
+    if (calls.length === 1) throw { isAxiosError: true, code: 'ECONNABORTED' }
+    currentAttempt = payload.request_id
+    status = 'RUNNING'
+    return {
+      ...await api.detail(178), request_id: attempt,
+      inputs: { before_image_id: 1, after_image_id: 2, model_id: 145 },
+      periods: { before: {}, after: {} },
+    }
+  }
+  try {
+    await clickButton(history.root, '刷新')
+    await clickButton(history.root, '重新生成转移图')
+    assert.match(textOf(history.root), /暂时无法确认制图操作结果/)
+    await clickButton(history.root, '重新生成转移图')
+    assert.deepEqual(calls, [
+      { request_id: calls[0].request_id, expected_mapping_attempt_id: attempt },
+      { request_id: calls[0].request_id, expected_mapping_attempt_id: attempt },
+    ])
+    assert.match(textOf(history.root), /制图排队中/)
+    assert.ok(nodes(history.root).some(node => node.tag === 'table'))
+    status = 'SUCCEEDED'
+    t.mock.timers.tick(1500)
+    await flush()
+    assert.match(textOf(history.root), /制图已完成/)
+    const report = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
+    assert.equal(report?.disabled, false)
   } finally { history.close() }
 })
 

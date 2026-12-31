@@ -507,8 +507,13 @@ export function createChangeSession(
     if (!current(job)) return
     pollHandle = scheduler.setTimeout(async () => {
       pollHandle = undefined
-      await poll(job)
+      if (change.value.kind === 'ready' || change.value.kind === 'partial') await refresh()
+      else await poll(job)
     }, delay)
+  }
+
+  function followSavedMapping(job: ActiveJob): void {
+    if (change.value.kind === 'partial' && job.matrix?.mapping_can_regenerate === true) schedulePoll(job, 7500)
   }
 
   function acceptPeriodFeedback(
@@ -818,6 +823,7 @@ export function createChangeSession(
     } else {
       cancelPoll()
       change.value = { kind: reportAvailable ? 'ready' : 'partial', requestId: job.requestId, result, periods }
+      followSavedMapping(job)
     }
     persist(job)
     if (reportAvailable) {
@@ -990,6 +996,8 @@ export function createChangeSession(
       } else {
         verification.value = 'failed'
       }
+    } finally {
+      if (current(job) && pollHandle === undefined) followSavedMapping(job)
     }
   }
 

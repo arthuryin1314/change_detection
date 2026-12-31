@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onScopeDispose } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   confirmChangeHistoryDeletion,
@@ -8,7 +8,7 @@ import {
   previewChangeHistoryDeletion,
 } from '@/api/change/classification'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
-import { changeMappingLabels } from '@/utils/change/classificationProgress'
+import { changeMappingInProgress, changeMappingLabels } from '@/utils/change/classificationProgress'
 import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { getApiErrorMessage, getRequestError } from '@/utils/http/apiError'
@@ -16,6 +16,7 @@ import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
+import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
 import ClassificationChangeHistoryDetail from './components/ClassificationChangeHistoryDetail.vue'
 
@@ -86,13 +87,34 @@ const isBinaryView = computed(() => {
   return detail === null ? mode.value === 'binary' : detail.mode === 'binary'
 })
 
-function refreshClassificationDetail(): void {
-  void session.refreshDetail(error => {
+function refreshClassificationDetail(): Promise<void> {
+  return session.refreshDetail(error => {
     const failure = getRequestError(error)
     return failure.kind === 'network' || failure.kind === 'timeout'
       || (failure.status !== undefined && failure.status >= 500)
   })
 }
+
+const classificationDetail = computed(() => {
+  const detail = sessionView.value.detail
+  return detail?.mode === 'classification' ? detail.result : null
+})
+const { refresh: refreshMapping, manualQuerying: refreshingMapping } = useTaskPolling(
+  () => sessionView.value.selectedId,
+  async () => {
+    if (classificationDetail.value === null) return true
+    await refreshClassificationDetail()
+    return sessionView.value.detailError === null
+  },
+  () => {
+    const detail = classificationDetail.value
+    return detail !== null && (changeMappingInProgress(detail.mapping_status)
+      || detail.mapping_can_regenerate === true)
+  },
+  () => changeMappingInProgress(classificationDetail.value?.mapping_status) ? 1500 : 7500,
+)
+onMounted(() => globalThis.window?.addEventListener('focus', refreshMapping))
+onScopeDispose(() => globalThis.window?.removeEventListener('focus', refreshMapping))
 
 const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
@@ -110,7 +132,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     : detail?.mode === 'classification' && detail.result.result_id === item.result_id
       ? detail.result.mapping_status : item.mapping_status
   const mappingLabel = mappingStatus === 'FAILED' || mappingStatus === 'STOPPED' ? '部分完成'
-    : mappingStatus === undefined ? '可查看' : changeMappingLabels[mappingStatus]
+    : mappingStatus == null ? '可查看' : changeMappingLabels[mappingStatus]
   const statusLabel = binary ? '已完成' : item.result_status === 'AVAILABLE' ? mappingLabel : '结果数据不完整'
   return {
     id: String(deleteId),
@@ -119,7 +141,7 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     subtitle: [modeLabels[item.mode], modelLabel ?? '未记录模型名称', version?.version, modelStatus].filter(Boolean).join(' · '),
     completedAt: item.completed_at,
     statusLabel,
-    statusType: binary || (item.result_status === 'AVAILABLE' && (mappingStatus === undefined
+    statusType: binary || (item.result_status === 'AVAILABLE' && (mappingStatus == null
       || mappingStatus === 'SUCCEEDED' || mappingStatus === 'LEGACY_NO_MAP')) ? 'success' : 'warning',
   }
 }))
@@ -174,10 +196,10 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       :key="sessionView.detail.result.result_id"
       :result="sessionView.detail.result"
       :unit="preferences.areaUnit"
-      :refreshing="sessionView.detailRefreshing"
+      :refreshing="refreshingMapping"
       :refresh-error="sessionView.detailError"
       @close="backToList"
-      @refresh="refreshClassificationDetail"
+      @refresh="refreshMapping"
     />
     <div
       v-else-if="sessionView.detail !== null"

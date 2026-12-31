@@ -2,7 +2,7 @@ import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
 import { isRecord } from '@/utils/http/apiError'
 import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
-import { isChangeMappingStatus, readChangeModel } from '@/api/change/classificationContract'
+import { isChangeMappingProgress, readChangeModel } from '@/api/change/classificationContract'
 import { isVectorExportItem } from '@/api/result/vectorExport'
 import {
   attemptStatuses, taskKinds, taskStatuses,
@@ -56,7 +56,7 @@ function personalTask(value: unknown): value is PersonalTask {
       && (target.threshold == null || typeof target.threshold === 'number' && Number.isFinite(target.threshold))
       && (target.history_succeeded == null || typeof target.history_succeeded === 'boolean')
       && (target.history_available == null || typeof target.history_available === 'boolean')
-      && (target.mapping_status == null || isChangeMappingStatus(target.mapping_status))
+      && isChangeMappingProgress(target)
       && [target.model_name, target.model_version, target.selected_model_version]
         .every(value => value == null || typeof value === 'string')
       && [target.model, target.current_model].every(value => value === undefined || readChangeModel(value) !== undefined)

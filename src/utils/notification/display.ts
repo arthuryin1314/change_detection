@@ -57,5 +57,11 @@ export function notificationTarget({ item, target }: OpenedNotification): Target
       location: { name: 'Database', query: { imageId: target.image_id, imageVersion: target.content_version } },
     }
   }
+  if (item.operation_type === 'change_mapping' && 'change_result_id' in target) {
+    return {
+      label: '查看变化记录',
+      location: { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.change_result_id } },
+    }
+  }
   return 'model_id' in target ? targetActions.get(item.operation_type)?.(target) ?? null : null
 }

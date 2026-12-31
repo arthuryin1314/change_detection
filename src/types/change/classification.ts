@@ -1,9 +1,19 @@
 export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
 export const changeMappingStatuses = [
-  'NOT_STARTED', 'RUNNING', 'RECOVERY_PENDING', 'FAILED', 'STOPPED',
+  'NOT_STARTED', 'RUNNING', 'RECOVERY_PENDING', 'STOPPING', 'FAILED', 'STOPPED',
   'SUCCEEDED', 'LEGACY_NO_MAP', 'UNVERIFIED',
 ] as const
 export type ChangeMappingStatus = typeof changeMappingStatuses[number]
+export const changeMappingStages = ['QUEUED', 'GENERATING', 'VERIFYING'] as const
+
+export interface ChangeMappingProgress {
+  mapping_status?: ChangeMappingStatus | null
+  mapping_stage?: typeof changeMappingStages[number] | null
+  mapping_attempt_id?: string | null
+  mapping_can_stop?: boolean | null
+  mapping_can_regenerate?: boolean | null
+  mapping_message?: string | null
+}
 
 import type {
   IdentificationAreaStatus,
@@ -79,12 +89,11 @@ export interface ChangePeriodSnapshot extends Omit<ChangePeriodProgress, 'status
   reason?: string
 }
 
-export interface ChangeResultReference extends ChangeTaskMetadata {
+export interface ChangeResultReference extends ChangeTaskMetadata, ChangeMappingProgress {
   result_id: number
   request_id: string
   status: ChangeResultStatus
   matrix_status?: 'NOT_READY' | 'READY'
-  mapping_status?: ChangeMappingStatus
   phase: string
   inputs: ChangeResultInputs
   periods: {

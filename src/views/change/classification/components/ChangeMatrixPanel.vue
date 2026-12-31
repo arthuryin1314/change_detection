@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
+import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
@@ -35,6 +37,7 @@ const emit = defineEmits<{
 const canQuery = computed(() => (
   props.state.kind === 'calculating' || props.state.kind === 'confirming'
   || props.state.kind === 'query-paused' || props.state.kind === 'failed' || props.state.kind === 'partial'
+  || (props.state.kind === 'ready' && props.state.result.mapping_attempt_id !== undefined)
 ))
 const result = computed(() => 'result' in props.state ? props.state.result : undefined)
 const detectLabel = computed(() => {
@@ -202,9 +205,24 @@ const progress = computed(() => {
       :result="result"
       :unit="unit"
     />
+    <ChangeMappingActions
+      v-if="result !== undefined"
+      :key="result.result_id"
+      :result-id="result.result_id"
+      :mapping="result"
+      :disabled="state.kind === 'query-paused'"
+      @refresh="emit('refresh')"
+    />
+    <ResultVectorExport
+      v-if="result !== undefined"
+      :key="result.result_id"
+      :result-id="result.result_id"
+      source="classification_change"
+      :submission-unavailable-reason="changeVectorSubmissionUnavailableReason(result)"
+    />
     <ChangeResultVisualization
-      v-if="state.kind === 'ready' && canShowChangeMap(state.result.mapping_status)"
-      :result="state.result"
+      v-if="result !== undefined"
+      :result="result"
       :unit="unit"
       scene="change"
       resource-source="current"

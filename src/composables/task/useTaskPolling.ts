@@ -34,11 +34,14 @@ export function useTaskPolling<T>(
       }
       void run()
       const timer = setInterval(poll, interval)
+      const document = globalThis.document
+      const window = globalThis.window
+      const navigator = globalThis.navigator
       function updateVisibility() {
         canPoll = !document.hidden && navigator.onLine
         if (canPoll && shouldPoll()) void run()
       }
-      if (typeof document !== 'undefined') {
+      if (document !== undefined && window !== undefined) {
         canPoll = !document.hidden && navigator.onLine
         document.addEventListener('visibilitychange', updateVisibility)
         window.addEventListener('online', updateVisibility)
@@ -47,7 +50,7 @@ export function useTaskPolling<T>(
       onCleanup(() => {
         clearInterval(timer)
         controller.abort()
-        if (typeof document === 'undefined') return
+        if (document === undefined || window === undefined) return
         document.removeEventListener('visibilitychange', updateVisibility)
         window.removeEventListener('online', updateVisibility)
         window.removeEventListener('offline', updateVisibility)

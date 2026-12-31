@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import type { ChangeResultDetail } from '@/types/change/classification'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import type { AreaUnit } from '@/types/common'
-import { changeMappingLabels } from '@/utils/change/classificationProgress'
+import { changeMappingLabel } from '@/utils/change/classificationProgress'
+import { getPublicErrorMessage } from '@/utils/http/apiError'
 
 const props = defineProps<{
   result: ChangeResultDetail
@@ -19,10 +20,8 @@ const calculatedTime = computed(() => {
   const date = new Date(props.result.calculated_at)
   return Number.isFinite(date.getTime()) ? dateFormat.format(date) : '未记录'
 })
-const mappingLabel = computed(() => {
-  const status = props.result.mapping_status
-  return status === undefined ? null : changeMappingLabels[status]
-})
+const mappingLabel = computed(() => changeMappingLabel(props.result))
+const mappingMessage = computed(() => getPublicErrorMessage(props.result.mapping_message))
 
 const matrixRows = computed(() => props.result.classes.map((classDefinition, rowIndex) => ({
   id: classDefinition.id,
@@ -78,13 +77,16 @@ const gridDetails = computed(() => {
       role="status"
     >
       {{ mappingLabel }}
+      <template v-if="mappingMessage !== undefined">
+        · {{ mappingMessage }}
+      </template>
     </p>
     <p
       v-if="hasNoChanges"
       class="no-changes"
       role="status"
     >
-      {{ result.mapping_status === undefined || result.mapping_status === 'SUCCEEDED'
+      {{ result.mapping_status == null || result.mapping_status === 'SUCCEEDED'
         ? '检测完成，未发现变化（0 个图斑）'
         : '变化面积表已保存，未发现地物类别变化。' }}
     </p>
