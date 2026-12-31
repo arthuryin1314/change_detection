@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import {
+  checkBinaryChangeResult,
   getBinaryChangePreview,
   getBinaryChangeRaster,
   getBinaryChangeResult,
@@ -8,12 +9,14 @@ import {
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { BinaryChangeResult } from '@/types/change/binary'
 import { usePreferencesStore } from '@/stores/preferences'
+import { useUsersStore } from '@/stores/users'
 import { isUnavailableBinaryRasterStatus } from '@/utils/change/binaryRasterStatus'
 import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError, getRequestError, parseRequestErrorBody } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { AREA_UNIT_LABELS, convertAreaFromM2, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
+import BinaryChangeRepairPanel from '@/components/change/BinaryChangeRepairPanel.vue'
 
 const { taskId } = defineProps<{ taskId: string }>()
 
@@ -26,18 +29,18 @@ const result = shallowRef<BinaryChangeResult | null>(null)
 const preview = shallowRef<string | null>(null)
 const resultError = shallowRef<ReadError | null>(null)
 const previewError = shallowRef<ReadError | null>(null)
-const retryCount = shallowRef(0)
+const resultRefresh = shallowRef({ manual: false, count: 0 })
 const checking = shallowRef(false)
 const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
 const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
 const formatter = new Intl.NumberFormat('zh-CN')
 const preferences = usePreferencesStore()
+const users = useUsersStore()
 const percentFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
 const resultReadProblem = '暂时无法读取这次检测的结果。'
 const previewReadProblem = '变化图暂时打不开。'
 const rasterAvailable = computed(() => result.value?.raster_status === 'available')
-const rasterLost = computed(() => result.value?.raster_status === 'missing' || result.value?.raster_status === 'corrupt')
 let controller: AbortController
 
 function formatArea(areaM2: number): string {
@@ -63,7 +66,12 @@ function openReport(): void {
 }
 
 function recheck(): void {
-  if (!checking.value) retryCount.value += 1
+  if (!checking.value) resultRefresh.value = { manual: true, count: resultRefresh.value.count + 1 }
+}
+
+function reloadResult(historyUnavailable?: true): void {
+  if (historyUnavailable) result.value = null
+  resultRefresh.value = { manual: false, count: resultRefresh.value.count + 1 }
 }
 
 function releasePreview(): void {
@@ -113,24 +121,30 @@ function describeReadError(failure: ReturnType<typeof getRequestError>, isPrevie
   return { message, retryable: true }
 }
 
-async function loadPreview(id: string, signal: AbortSignal): Promise<void> {
+function currentRead(id: string, session: number, signal: AbortSignal): boolean {
+  return !signal.aborted && session === users.sessionVersion && id === taskId
+}
+
+async function loadPreview(id: string, session: number, signal: AbortSignal): Promise<void> {
   previewError.value = null
   try {
     const image = await getBinaryChangePreview(id, signal)
-    if (!signal.aborted && rasterAvailable.value) preview.value = URL.createObjectURL(image)
+    if (currentRead(id, session, signal) && rasterAvailable.value) preview.value = URL.createObjectURL(image)
   } catch (error) {
     await parseRequestErrorBody(error)
-    if (signal.aborted) return
+    if (!currentRead(id, session, signal)) return
     const failure = getRequestError(error, previewReadProblem, 'request')
     if (!failure.notified && !applyRasterFailure(failure)) previewError.value = describeReadError(failure, true)
   }
 }
 
 function retryPreview(): void {
-  if (previewError.value?.retryable === true) void loadPreview(taskId, controller.signal)
+  if (previewError.value?.retryable === true) void loadPreview(taskId, users.sessionVersion, controller.signal)
 }
 
-watch([() => taskId, retryCount], async ([id], [previousId], onCleanup) => {
+watch([() => taskId, () => users.sessionVersion, resultRefresh], async (
+  [id, session, refresh], [previousId, previousSession], onCleanup,
+) => {
   const taskController = new AbortController()
   controller = taskController
   const { signal } = taskController
@@ -138,7 +152,7 @@ watch([() => taskId, retryCount], async ([id], [previousId], onCleanup) => {
     taskController.abort()
     releasePreview()
   })
-  if (id !== previousId) result.value = null
+  if (id !== previousId || session !== previousSession) result.value = null
   resultError.value = null
   previewError.value = null
   downloadError.value = null
@@ -146,33 +160,40 @@ watch([() => taskId, retryCount], async ([id], [previousId], onCleanup) => {
 
   checking.value = true
   try {
-    const detail = await getBinaryChangeResult(id, signal)
-    if (signal.aborted) return
+    const detail = refresh.manual && result.value !== null
+      ? await checkBinaryChangeResult(id, signal)
+      : await getBinaryChangeResult(id, signal)
+    if (!currentRead(id, session, signal)) return
     result.value = detail
   } catch (error) {
-    if (!signal.aborted) resultError.value = describeReadError(getRequestError(error, resultReadProblem, 'request'), false)
+    if (currentRead(id, session, signal)) {
+      const failure = getRequestError(error, resultReadProblem, 'request')
+      if (failure.status === 403 || failure.status === 404 || failure.status === 410) result.value = null
+      resultError.value = describeReadError(failure, false)
+    }
     return
   } finally {
-    if (!signal.aborted) checking.value = false
+    if (currentRead(id, session, signal)) checking.value = false
   }
-  if (rasterAvailable.value) await loadPreview(id, signal)
+  if (rasterAvailable.value) await loadPreview(id, session, signal)
 }, { immediate: true })
 
 async function download(): Promise<void> {
   if (!rasterAvailable.value || checking.value || downloading.value) return
   const { signal } = controller
   const id = taskId
+  const session = users.sessionVersion
   downloading.value = true
   downloadError.value = null
   try {
     const raster = await getBinaryChangeRaster(id, signal)
-    if (signal.aborted || !rasterAvailable.value) return
+    if (!currentRead(id, session, signal) || !rasterAvailable.value) return
     downloadBlob(raster, `binary-change-${id}.tif`)
   } catch (error) {
     const failure = await getDownloadError(error, '这次没有下载到 GeoTIFF，请稍后再点“下载 GeoTIFF”。')
-    if (!signal.aborted && failure !== null && !applyRasterFailure(failure)) downloadError.value = failure.message
+    if (currentRead(id, session, signal) && failure !== null && !applyRasterFailure(failure)) downloadError.value = failure.message
   } finally {
-    if (!signal.aborted) downloading.value = false
+    if (currentRead(id, session, signal)) downloading.value = false
   }
 }
 </script>
@@ -227,21 +248,19 @@ async function download(): Promise<void> {
             下载 GeoTIFF
           </el-button>
           <ResultVectorExport
-            :key="`${result.task_id}:${retryCount}`"
+            :key="`${result.task_id}:${resultRefresh.count}`"
             :result-id="result.task_id"
             source="binary_change"
+            :submission-unavailable-reason="rasterAvailable ? null : '变化图文件暂不可用，不能生成新矢量。'"
           />
         </div>
       </header>
-      <p
-        v-if="!rasterAvailable"
-        role="alert"
-      >
-        {{ result.raster_message }}。变化图、GeoTIFF 下载和 PDF 报告暂不可用，已保存的任务资料和统计仍可查看。
-      </p>
-      <p v-if="rasterLost">
-        如需重新检测，请先在“变化历史”中删除这条记录，再提交相同任务。
-      </p>
+      <BinaryChangeRepairPanel
+        :key="`${users.sessionVersion}:${result.task_id}`"
+        :result="result"
+        :checking="checking"
+        @result-changed="reloadResult"
+      />
       <p
         v-if="resultError !== null"
         role="alert"

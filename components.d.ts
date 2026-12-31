@@ -14,6 +14,7 @@ declare module 'vue' {
     AccountFieldHint: typeof import('./src/components/auth/AccountFieldHint.vue')['default']
     AreaUnitSelect: typeof import('./src/components/result/AreaUnitSelect.vue')['default']
     BaseOlMap: typeof import('./src/components/map/BaseOlMap.vue')['default']
+    BinaryChangeRepairPanel: typeof import('./src/components/change/BinaryChangeRepairPanel.vue')['default']
     BinaryChangeResultDetail: typeof import('./src/components/change/BinaryChangeResultDetail.vue')['default']
     ChangeMappingActions: typeof import('./src/components/change/ChangeMappingActions.vue')['default']
     ChangeMatrixSummary: typeof import('./src/components/change/ChangeMatrixSummary.vue')['default']

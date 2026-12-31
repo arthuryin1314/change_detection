@@ -469,6 +469,11 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   }
   const submissions = []
   runtime.post = async (path, payload) => {
+    if (path === resultPath + '/check') {
+      reads.push(path)
+      assert.equal(payload, undefined)
+      return original
+    }
     submissions.push([path, payload])
     return { ...task, request_id: payload.request_id }
   }
@@ -496,7 +501,7 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.doesNotMatch(textOf(root), /暂时无法读取二值检测结果文件/)
   assert.equal(button('下载 GeoTIFF').disabled, false)
   assert.equal(await resolveObjectURL(nodes(root).find(node => node.tag === 'img').src).text(), 'restored-preview')
-  assert.deepEqual(reads, [resultPath, resultPath, resultPath + '/preview'])
+  assert.deepEqual(reads, [resultPath, resultPath + '/check', resultPath + '/preview'])
   assert.equal(submissions.length, 1)
   const [[path, { request_id, ...payload }]] = submissions
   assert.equal(path, '/binary-change-tasks')
@@ -504,6 +509,150 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
     before_image_id: 10, after_image_id: 11, model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
   })
+})
+
+test('受损二值结果经本人确认修复，处理期间保留旧统计，成功后恢复同一历史的变化图', async t => {
+  const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
+  const original = {
+    ...detail,
+    raster_status: 'missing',
+    raster_message: '二值变化图文件已丢失',
+    raster_url: null, preview_url: null, report_url: null,
+    changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08,
+    repair_allowed: true,
+  }
+  const posts = []
+  const response = Promise.withResolvers()
+  let repair = null
+  runtime.post = async (path, payload) => {
+    assert.equal(path, resultPath + '/repairs')
+    posts.push(payload)
+    return response.promise
+  }
+  runtime.get = async path => {
+    if (path === resultPath) return { ...repair?.status === 'SUCCEEDED' ? detail : original, repair }
+    if (path === resultPath + '/preview') return new Blob(['repaired-preview'], { type: 'image/png' })
+    assert.equal(path, `${resultPath}/repairs/requests/${repair.request_id}`)
+    return repair
+  }
+  const { root, app } = mount(Detail, { taskId: task.task_id })
+  t.after(() => app.unmount())
+  const button = label => nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === label)
+  await flush()
+  assert.match(textOf(root), /二值变化图文件已丢失.*变化面积\s+8 公顷/)
+  assert.equal(button('下载 GeoTIFF').disabled, true)
+  assert.deepEqual(posts, [])
+
+  button('使用原版本修复').onClick()
+  await flush()
+  assert.match(textOf(root), /v1\.3\.2.*0\.67/)
+  assert.deepEqual(posts, [])
+  const confirm = button('确认修复')
+  const submitted = confirm.onClick()
+  void confirm.onClick()
+  assert.equal(posts.length, 1)
+  repair = {
+    id: '0123456789abcdef0123456789abcdea', task_id: task.task_id, request_id: posts[0].request_id, personal_task_id: 94,
+    status: 'QUEUED', execution_stage: null, failure: null, created_at: task.started_at, finished_at: null,
+  }
+  response.resolve(repair)
+  await submitted
+  await flush()
+  assert.match(textOf(root), /修复排队中.*变化面积\s+8 公顷/)
+
+  repair = { ...repair, status: 'SUCCEEDED', finished_at: task.finished_at }
+  await button('查询修复进度').onClick()
+  await flush()
+  assert.match(textOf(root), /修复成功/)
+  assert.equal(button('下载 GeoTIFF').disabled, false)
+  assert.equal(await resolveObjectURL(nodes(root).find(node => node.tag === 'img').src).text(), 'repaired-preview')
+  assert.equal(posts.length, 1)
+})
+
+test('修复回执丢失后刷新，用原编号找回失败结果并保留原统计和有效矢量', async t => {
+  const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
+  const original = {
+    ...detail, raster_status: 'corrupt', raster_message: '二值变化图文件已损坏',
+    repair_allowed: true, changed_pixels: 2, changed_area_m2: 80_000, change_ratio: 0.08,
+    raster_url: null, preview_url: null, report_url: null,
+  }
+  let post
+  let found = false
+  const queries = []
+  runtime.post = async (path, payload) => {
+    assert.equal(path, resultPath + '/repairs')
+    assert.equal(post, undefined)
+    post = payload
+    throw Object.assign(new Error('connectivity lost'), { isAxiosError: true, code: 'ERR_NETWORK' })
+  }
+  runtime.get = async path => {
+    if (path === resultPath) return original
+    assert.equal(path, `${resultPath}/repairs/requests/${post.request_id}`)
+    queries.push(path)
+    if (!found) throw { isAxiosError: true, response: { status: 404, data: { code: 404,
+      data: { error_code: 'BINARY_REPAIR_REQUEST_UNKNOWN', resubmission_allowed: true },
+    } } }
+    return {
+      id: '0123456789abcdef0123456789abcdea', task_id: task.task_id, request_id: post.request_id,
+      personal_task_id: 94, status: 'FAILED', execution_stage: null,
+      failure: { code: 'BINARY_REPAIR_MISMATCH', message: '修复文件和原成果校验结果不一致。' },
+      created_at: task.started_at, finished_at: task.finished_at,
+    }
+  }
+  runtime.vectorQuery = query => ({ ...query, id: 81, status: 'ready',
+    expires_at: new Date(Date.now() + 3600000).toISOString(), size_bytes: 500, reason: null })
+  const initial = mount(Detail, { taskId: task.task_id })
+  let root = initial.root
+  const button = label => nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
+  await flush()
+  button('使用原版本修复').onClick()
+  await flush()
+  await button('确认修复').onClick()
+  await flush()
+  assert.match(textOf(root), /暂未确认这次修复是否已受理/)
+  assert.equal(queries.length, 1)
+  initial.app.unmount()
+
+  found = true
+  const reopened = mount(Detail, { taskId: task.task_id })
+  root = reopened.root
+  t.after(() => reopened.app.unmount())
+  await flush()
+  assert.match(textOf(root), /上次修复失败.*校验结果不一致.*变化面积\s+8 公顷/)
+  assert.equal(button('下载矢量').disabled, false)
+  assert.equal(button('下载 GeoTIFF').disabled, true)
+  assert.deepEqual(queries, [queries[0], queries[0]])
+})
+
+test('换账号后忽略旧详情的迟到核对响应和修复入口', async t => {
+  const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
+  const checked = Promise.withResolvers()
+  let visibleToAccount = true
+  let checkSignal
+  runtime.get = async path => {
+    assert.equal(path, resultPath)
+    if (!visibleToAccount) throw { isAxiosError: true, response: { status: 404, data: { message: '未找到二值检测结果' } } }
+    return { ...detail, raster_status: 'temporarily_unreadable', raster_message: '暂时无法读取',
+      raster_url: null, preview_url: null, report_url: null }
+  }
+  runtime.post = async (path, _, { signal }) => {
+    assert.equal(path, resultPath + '/check')
+    checkSignal = signal
+    return checked.promise
+  }
+  const { root, app, users } = mount(Detail, { taskId: task.task_id })
+  t.after(() => app.unmount())
+  await flush()
+  nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '重新检查').onClick()
+  await flush()
+  visibleToAccount = false
+  users.startSession({ token: 'next-token', userInfo: { ...user, id: 9 } }, users.sessionVersion)
+  await flush()
+  assert.equal(checkSignal.aborted, true)
+  checked.resolve({ ...detail, raster_status: 'missing', repair_allowed: true })
+  await flush()
+  assert.match(textOf(root), /未找到二值检测结果/)
+  assert.doesNotMatch(textOf(root), /前期样例|使用原版本修复|变化面积/)
 })
 
 test('二值历史详情显示原版本已停用，仍可查看原统计和预览并下载原 GeoTIFF', async () => {

@@ -119,6 +119,58 @@ test('矢量失败消息保留原任务原因，并将新成品标为最新一�
   assert.doesNotMatch(content, /重试导出/)
 })
 
+test('打开二值修复消息先查询当前状态，历史已删除时收回跳转入口', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const result = '0123456789abcdef0123456789abcdef'
+  const title = '二值检测成果修复失败'
+  const reason = '修复文件和原文件校验结果不一致。'
+  const message = { id: 1, operation_type: 'binary_repair', outcome: 'failed', title, reason,
+    created_at: row().created_at, read_at: null }
+  const target = { kind: 'binary_repair', id: result, result_id: result, history_available: true }
+  const tasks = []
+  let historyAvailable = true
+  http.get = async url => {
+    assert.equal(url, '/tasks/34')
+    tasks.push(url)
+    return { ...row(tasks.length, 'FAILED', 'FAILED'), kind: 'binary_repair', title, failure_reason: reason,
+      attempts: [], target: { ...target, history_available: historyAvailable } }
+  }
+  http.post = () => assert.fail('打开修复消息不能再次提交')
+  const root = { children: [] }
+  const routes = [
+    { path: '/', component: { render: () => null } },
+    { path: '/change-history', name: 'ChangeHistory', component: { render: () => null } },
+  ]
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  await router.push('/')
+  const app = renderer.createApp(TaskDetail, { id: 34, message }).use(createPinia()).use(router)
+  for (const name of ['ElDialog', 'ElButton', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const textOf = node => nodes(node).map(child => child.text ?? '').join('')
+  const button = label => nodes(root).find(node => node.tag === 'ElButton' && textOf(node).trim() === label)
+  assert.equal(tasks.length, 1)
+  assert.match(textOf(root), /修复文件和原文件校验结果不一致/)
+  assert.doesNotMatch(textOf(root), /重试原任务/)
+  await button('查看已保存结果').onClick()
+  assert.equal(router.currentRoute.value.name, 'ChangeHistory')
+  assert.equal(router.currentRoute.value.query.resultId, `binary:${result}`)
+
+  historyAvailable = false
+  await button('立即查询').onClick()
+  await nextTick()
+  assert.equal(button('查看已保存结果'), undefined)
+  assert.match(textOf(root), /原结果已不可查看/)
+})
+
 test('二值任务在列表、抽屉和详情使用三步进度，详情保留已知的失败阶段并可回到原检测', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')

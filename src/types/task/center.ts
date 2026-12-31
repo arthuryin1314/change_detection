@@ -3,12 +3,12 @@ import type { ResultModelVersion } from '@/types/model/productionCatalog'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { VectorExportItem } from '@/types/result/vectorExport'
 
-export const taskKinds = ['identification', 'binary_change', 'classification_change', 'vector_export'] as const
+export const taskKinds = ['identification', 'binary_change', 'classification_change', 'binary_repair', 'vector_export'] as const
 export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
 export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
 
 export type TaskKind = typeof taskKinds[number]
-export type InferenceTaskKind = Exclude<TaskKind, 'vector_export'>
+export type InferenceTaskKind = Exclude<TaskKind, 'vector_export' | 'binary_repair'>
 export type TaskStatus = typeof taskStatuses[number]
 
 export interface TaskPageQuery {
@@ -19,7 +19,7 @@ export interface TaskPageQuery {
 }
 
 export interface TaskTarget extends ChangeMappingProgress {
-  kind: InferenceTaskKind
+  kind: Exclude<TaskKind, 'vector_export'>
   id: string
   result_id?: string | null
   request_id?: string | null

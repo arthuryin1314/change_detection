@@ -1,6 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import type { InferenceTaskKind, TaskStatus, TaskTarget } from '@/types/task/center'
 import type { VectorExportItem } from '@/types/result/vectorExport'
+import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 
 export const taskRoutes: Record<InferenceTaskKind, string> = {
   identification: 'Identification',
@@ -25,6 +26,12 @@ export function classificationChangeHistoryRoute(target: TaskTarget, status: Tas
   if (target.kind !== 'classification_change' || target.result_id == null
     || !(target.history_available ?? (status === 'SUCCEEDED' || status === 'PARTIAL'))) return null
   return { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
+}
+
+export function binaryRepairHistoryRoute(target: TaskTarget): RouteLocationRaw | null {
+  if (target.kind !== 'binary_repair' || !target.history_available
+    || target.result_id == null || !isBinaryChangeTaskId(target.result_id)) return null
+  return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.result_id}` } }
 }
 
 export function taskIdFromQuery(value: unknown): number | null {

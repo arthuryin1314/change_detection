@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
+import { binaryRepairHistoryRoute, classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import TaskExecutionActions from './TaskExecutionActions.vue'
@@ -59,6 +59,14 @@ const classificationHistory = computed(() => {
   const target = versionedTask.value
   return task.value === undefined || target === null ? null : classificationChangeHistoryRoute(target, task.value.status)
 })
+const repairHistory = computed(() => versionedTask.value === null ? null : binaryRepairHistoryRoute(versionedTask.value))
+const openLabel = computed(() => {
+  if (task.value?.kind === 'binary_repair') {
+    return repairHistory.value !== null && error.value === null ? '查看已保存结果' : null
+  }
+  if (exportItem.value !== null) return '查看来源结果'
+  return task.value?.target != null ? '回到原任务' : null
+})
 const mappingTarget = computed(() => {
   const target = versionedTask.value
   if (target?.kind !== 'classification_change' || !target.history_available || target.result_id == null) return null
@@ -93,7 +101,7 @@ const { refresh, manualQuerying } = useTaskPolling(() => [id, actionCheck.value]
     if (signal.aborted || taskId !== id) return true
     const failure = getRequestError(cause, '暂时查不到任务详情，请稍后再试')
     if (failure.kind === 'cancelled') return true
-    removed.value = failure.status === 404 || failure.status === 403
+    removed.value = failure.status === 404 || failure.status === 403 || failure.status === 410
     error.value = removed.value ? null : failure.message
     return removed.value
   }
@@ -104,7 +112,7 @@ async function openOriginal(action?: 'retry' | 'create') {
   if (item === undefined || navigating.value) return
   const target = item.target
   const exported = item.export_item
-  const inferenceRoute = target === null ? null : {
+  const inferenceRoute = target === null ? null : target.kind === 'binary_repair' ? repairHistory.value : {
     name: taskRoutes[target.kind],
     query: { task: item.id },
     ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[target.kind]}-${action}` }),
@@ -207,6 +215,12 @@ async function openOriginal(action?: 'retry' | 'create') {
         <RouterLink :to="{ name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${versionedTask.result_id}` } }">
           查看已保存结果
         </RouterLink>
+      </p>
+      <p
+        v-if="task.kind === 'binary_repair' && repairHistory === null && error === null"
+        class="task-meta"
+      >
+        原结果已不可查看。
       </p>
       <p
         v-if="classificationHistory !== null && error === null"
@@ -326,7 +340,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         立即查询
       </el-button>
       <TaskExecutionActions
-        v-if="task !== undefined"
+        v-if="task !== undefined && task.kind !== 'binary_repair'"
         :task-id="task.id"
         :attempt-no="task.current_attempt_no ?? null"
         :can-cancel="task.can_cancel === true"
@@ -343,7 +357,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         {{ removalLabel }}
       </el-button>
       <el-button
-        v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.model != null"
+        v-if="versionedTask != null && versionedTask.kind !== 'binary_repair' && task?.status === 'FAILED' && versionedTask.model != null"
         key="retry-task"
         :disabled="retryUnavailableReason !== null || error !== null"
         :loading="navigating"
@@ -352,7 +366,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         重试原任务…
       </el-button>
       <el-button
-        v-if="versionedTask != null && task?.status === 'FAILED' && versionedTask.current_model?.status === 'CURRENT'"
+        v-if="versionedTask != null && versionedTask.kind !== 'binary_repair' && task?.status === 'FAILED' && versionedTask.current_model?.status === 'CURRENT'"
         key="create-task"
         :disabled="inputUnavailableReason !== null || error !== null"
         :loading="navigating"
@@ -361,13 +375,13 @@ async function openOriginal(action?: 'retry' | 'create') {
         使用当前版本 {{ versionedTask.current_model.version }} 新建…
       </el-button>
       <el-button
-        v-if="task?.target != null || exportItem !== null"
+        v-if="openLabel !== null"
         key="open-result"
         type="primary"
         :loading="navigating"
         @click="openOriginal()"
       >
-        {{ exportItem === null ? '回到原任务' : '查看来源结果' }}
+        {{ openLabel }}
       </el-button>
     </template>
   </el-dialog>

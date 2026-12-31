@@ -9,6 +9,7 @@ export const taskKindLabels: Record<TaskKind, string> = {
   identification: '地物识别',
   binary_change: '二值变化检测',
   classification_change: '地物分类对比',
+  binary_repair: '二值成果修复',
   vector_export: '矢量导出',
 }
 
@@ -41,7 +42,7 @@ export function activeTask(task: PersonalTask): boolean {
 }
 
 export function taskRemovalLabel(task: PersonalTask): string | null {
-  if (task.kind === 'vector_export') return null
+  if (task.kind === 'vector_export' || task.kind === 'binary_repair') return null
   if (task.status === 'CANCELLED') return '移除已取消记录'
   if (task.status === 'STOPPED') return '移除已停止记录'
   return task.status === 'FAILED' ? '移除失败记录' : null
@@ -60,6 +61,18 @@ export function taskProgress(task: PersonalTask) {
     }
   }
   const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
+  if (task.kind === 'binary_repair') {
+    const steps = ['排队', '修复', '完成']
+    if (task.status === 'SUCCEEDED') return { steps, active: steps.length, message: '修复成功，已补回受损文件。' }
+    if (task.status === 'QUEUED') return { steps, active: 0, message: queue ?? '修复排队中' }
+    if (task.status === 'RUNNING') {
+      const phase = task.phase === 'RECOVERING' ? '正在核对修复进度'
+        : task.phase === 'PREPARING' ? '正在准备原图和原模型版本'
+          : task.phase === 'INFERENCING' ? '正在用原条件重新推理' : '正在修复'
+      return { steps, active: 1, message: phase }
+    }
+    return { steps, active: -1, message: task.failure_reason ?? taskStatusLabels[task.status] }
+  }
   const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
   const isComparison = task.kind === 'classification_change'
   const steps = isComparison ? changePhaseSteps : inferenceSteps

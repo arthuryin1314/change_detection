@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
-import type { BinaryChangeInput, BinaryChangeResult, BinaryChangeRetry, BinaryChangeTask } from '@/types/change/binary'
+import type { BinaryChangeInput, BinaryChangeRepair, BinaryChangeResult, BinaryChangeRetry, BinaryChangeTask } from '@/types/change/binary'
 import type { AreaUnit } from '@/types/common'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import { isBinaryChangeRequestId, isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
@@ -33,6 +33,31 @@ function readBinaryChangeReceipt(data: unknown, requestId: string): BinaryChange
     throw new AxiosError('暂时无法确认二值检测提交。', AxiosError.ERR_BAD_RESPONSE)
   }
   return receipt
+}
+
+function readBinaryChangeRepair(data: unknown, taskId: string, requestId?: string): BinaryChangeRepair {
+  if (!isRecord(data) || data.task_id !== taskId || typeof data.request_id !== 'string'
+    || !isBinaryChangeRequestId(data.request_id) || (requestId !== undefined && data.request_id !== requestId)
+    || typeof data.id !== 'string' || !isBinaryChangeTaskId(data.id)
+    || typeof data.personal_task_id !== 'number' || !Number.isSafeInteger(data.personal_task_id) || data.personal_task_id <= 0
+    || !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'].some(status => status === data.status)
+    || ![null, 'PREPARING', 'INFERENCING', 'RECOVERING'].some(stage => stage === data.execution_stage)
+    || (data.failure !== null && (!isRecord(data.failure)
+      || typeof data.failure.code !== 'string' || typeof data.failure.message !== 'string'))
+    || typeof data.created_at !== 'string' || (data.finished_at !== null && typeof data.finished_at !== 'string')) {
+    throw new AxiosError('暂时无法核对二值检测修复状态。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return data as unknown as BinaryChangeRepair
+}
+
+function readBinaryChangeResult(data: unknown, taskId: string): BinaryChangeResult {
+  if (!isRecord(data) || data.task_id !== taskId
+    || (data.repair_allowed !== undefined && typeof data.repair_allowed !== 'boolean')
+    || (data.repair_unavailable_reason != null && typeof data.repair_unavailable_reason !== 'string')) {
+    throw new AxiosError('暂时无法核对二值检测结果。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  if (data.repair != null) readBinaryChangeRepair(data.repair, taskId)
+  return data as unknown as BinaryChangeResult
 }
 
 export async function createBinaryChangeTask(
@@ -71,7 +96,24 @@ export async function getBinaryChangeTask(
 }
 
 export async function getBinaryChangeResult(taskId: string, signal: AbortSignal): Promise<BinaryChangeResult> {
-  return request.get(`${binaryTaskPath(taskId)}/result`, { signal, silentError: true })
+  return readBinaryChangeResult(await request.get(`${binaryTaskPath(taskId)}/result`, { signal, silentError: true }), taskId)
+}
+
+export async function checkBinaryChangeResult(taskId: string, signal: AbortSignal): Promise<BinaryChangeResult> {
+  return readBinaryChangeResult(await request.post(`${binaryTaskPath(taskId)}/result/check`, undefined, { signal, silentError: true }), taskId)
+}
+
+export async function createBinaryChangeRepair(taskId: string, requestId: string, signal: AbortSignal): Promise<BinaryChangeRepair> {
+  return readBinaryChangeRepair(await request.post(`${binaryTaskPath(taskId)}/result/repairs`, { request_id: requestId }, {
+    signal, silentError: true,
+  }), taskId, requestId)
+}
+
+export async function getBinaryChangeRepair(taskId: string, requestId: string, signal: AbortSignal): Promise<BinaryChangeRepair> {
+  if (!isBinaryChangeRequestId(requestId)) throw new Error('二值检测修复编号无效。')
+  return readBinaryChangeRepair(await request.get(`${binaryTaskPath(taskId)}/result/repairs/requests/${requestId}`, {
+    signal, silentError: true,
+  }), taskId, requestId)
 }
 
 export async function getBinaryChangePreview(taskId: string, signal: AbortSignal): Promise<Blob> {

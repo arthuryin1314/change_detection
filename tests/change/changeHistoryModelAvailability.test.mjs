@@ -44,11 +44,12 @@ const server = await createTestServer({
           }
           if (url.startsWith('/binary-change-tasks/')) return api.binary(url, options)
           throw new Error('Unexpected history request: ' + url)
-        }, post(url, body) {
+        }, post(url, body, options) {
           const api = globalThis.__changeHistoryTest
           if (url === '/exports/vector') return api.vectorSubmit(body)
           if (/^\\/exports\\/\\d+\\/download$/.test(url)) return api.vectorDownload(Number(url.split('/')[2]))
           if (url === '/binary-change-tasks') api.binarySubmissions.push(body)
+          if (url.startsWith('/binary-change-tasks/') && url.endsWith('/result/check')) return api.binary(url, options)
           if (url === '/identification-results') return api.repairIdentification(body)
           if (url === '/identification-results/history/delete-preview') return api.identificationDeletePreview(body)
           if (url === '/identification-results/history/delete-confirm') return api.identificationDeleteConfirm(body)
@@ -74,6 +75,7 @@ test.after(async () => { await server.close(); delete globalThis.__changeHistory
 
 const binaryTaskId = '00000000000000000000000000000178'
 const binaryResultPath = `/binary-change-tasks/${binaryTaskId}/result`
+const binaryCheckPath = binaryResultPath + '/check'
 const user = { id: 7, username: '历史用户', telNum: '13800000000', is_admin: false, phone_verified: true }
 
 function nodes(node) {
@@ -416,7 +418,7 @@ async function mount({
   }
   api.binary = async (url, options) => {
     binaryRequests.push(url)
-    if (url === binaryResultPath) {
+    if (url === binaryResultPath || url === binaryCheckPath) {
       if (binaryResultError !== null) throw binaryResultError
       return {
         task_id: binaryTaskId, status: 'SUCCEEDED',
@@ -1037,13 +1039,13 @@ test('打开已确认丢失的二值历史时，保留原记录、任务资料�
   try {
     const alert = nodes(context.root).find(node => node.role === 'alert')
     assert.match(textOf(alert), /二值检测结果文件已确认丢失/)
-    assert.match(textOf(alert), /变化图、GeoTIFF 下载和 PDF 报告.*不可用/)
+    assert.match(textOf(alert), /变化图、GeoTIFF 下载和生成 PDF 报告.*不可用/)
     const visible = textOf(context.root)
     assert.match(visible, /1 条.*已完成/)
     assert.match(visible, new RegExp(`任务编号\\s+${binaryTaskId}`))
     assert.match(visible, /前期影像\s+前期影像.*2026-07-02.*后期影像\s+后期影像.*2026-07-15.*旧版本 v1\.0.*判定阈值\s+0.5/)
     assert.match(visible, /变化面积\s+8 公顷.*两期共同有效面积\s+100 公顷.*变化占比\s+8%/)
-    assert.match(visible, /删除这条记录.*再提交相同任务/)
+    assert.match(visible, /保留这条历史可继续查看原统计.*删除后可按相同条件重新检测/)
     assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
     assert.deepEqual(api.binarySubmissions, [])
@@ -1065,7 +1067,7 @@ test('待核对的二值历史保持未知统计，返回列表和重新检查�
     assert.match(textOf(alert), /二值检测结果文件待核对/)
     const visible = textOf(context.root)
     assert.match(visible, /变化面积\s+未知.*两期共同有效面积\s+未知.*变化占比\s+未知/)
-    assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|未发现变化|删除这条记录/)
+    assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|未发现变化|删除后可按相同条件重新检测|使用原版本修复/)
     assert.deepEqual(context.binaryRequests, [binaryResultPath])
     assert.deepEqual(api.binarySubmissions, [])
 
@@ -1075,7 +1077,7 @@ test('待核对的二值历史保持未知统计，返回列表和重新检查�
     await context.openRow('前期影像')
     await clickButton(context.root, '重新检查')
     assert.equal(context.router.currentRoute.value.query.resultId, `binary:${binaryTaskId}`)
-    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath, binaryResultPath])
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath, binaryCheckPath])
     assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
 })
@@ -1097,7 +1099,7 @@ test('重新检查二值详情时若断网，仍可看已读资料并在同一�
     assert.match(textOf(alert), /网络已断开.*网络恢复后，请点“重新检查”/)
     assert.match(textOf(context.root), /旧版本 v1.0.*变化面积\s+8 公顷/)
     assert.doesNotMatch(textOf(context.root), /缺失|损坏|正在读取检测结果|正在加载二值变化图/)
-    assert.deepEqual(failedRequests, [binaryResultPath])
+    assert.deepEqual(failedRequests, [binaryCheckPath])
 
     await clickButton(context.root, '重新检查')
     assert.match(textOf(context.root), /旧版本 v1.0/)
@@ -1106,7 +1108,7 @@ test('重新检查二值详情时若断网，仍可看已读资料并在同一�
     assert.deepEqual(context.listRequests, [{ page: 2, mode: 'binary' }])
     assert.deepEqual(context.binaryRequests, [
       binaryResultPath, binaryResultPath + '/preview',
-      binaryResultPath, binaryResultPath + '/preview',
+      binaryCheckPath, binaryResultPath + '/preview',
     ])
     assert.deepEqual(api.binarySubmissions, [])
   } finally { context.close() }
@@ -1146,7 +1148,7 @@ test('二值结果读出后变化图报告损坏，保留已读统计并禁用�
     assert.match(textOf(alert), /二值检测结果文件已损坏/)
     const visible = textOf(context.root)
     assert.match(visible, /旧版本 v1.0.*变化面积\s+8 公顷/)
-    assert.match(visible, /删除这条记录.*再提交相同任务/)
+    assert.match(visible, /保留这条历史可继续查看原统计.*删除后可按相同条件重新检测/)
     assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析|开始检测/)
     for (const label of ['下载 GeoTIFF', '预览 PDF 报告']) {
       const button = nodes(context.root).find(node => ['button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)

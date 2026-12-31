@@ -28,6 +28,18 @@ export interface BinaryChangeRetry {
 
 type BinaryChangeFailure = { code: string; message: string }
 
+export interface BinaryChangeRepair {
+  id: string
+  task_id: string
+  request_id: string
+  personal_task_id: number
+  status: BinaryChangeStatus
+  execution_stage: 'PREPARING' | 'INFERENCING' | 'RECOVERING' | null
+  failure: BinaryChangeFailure | null
+  created_at: string
+  finished_at: string | null
+}
+
 export interface BinaryChangeAttempt {
   attempt_no: number
   status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT' | 'CANCELLED' | 'STOPPING' | 'STOPPED'
@@ -94,6 +106,10 @@ type BinaryChangeAreaStatistics = {
 export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics & {
   raster_status: BinaryChangeRasterStatus
   raster_message: string | null
+  repair_allowed?: boolean
+  repair_unavailable_reason?: string | null
+  repair?: BinaryChangeRepair | null
+  current_model?: BinaryChangeModelSource | null
   changed_pixels: number | null
   artifact: {
     width: number
