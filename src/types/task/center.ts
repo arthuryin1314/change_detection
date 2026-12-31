@@ -2,13 +2,14 @@ import type { ChangeMappingProgress, ChangePeriodSnapshot } from '@/types/change
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { VectorExportItem } from '@/types/result/vectorExport'
+import type { PdfReportItem } from '@/types/change/pdfReport'
 
-export const taskKinds = ['identification', 'binary_change', 'classification_change', 'binary_repair', 'vector_export'] as const
+export const taskKinds = ['identification', 'binary_change', 'classification_change', 'binary_repair', 'vector_export', 'pdf_report'] as const
 export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
 export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
 
 export type TaskKind = typeof taskKinds[number]
-export type InferenceTaskKind = Exclude<TaskKind, 'vector_export' | 'binary_repair'>
+export type InferenceTaskKind = Exclude<TaskKind, 'vector_export' | 'binary_repair' | 'pdf_report'>
 export type TaskStatus = typeof taskStatuses[number]
 
 export interface TaskPageQuery {
@@ -71,6 +72,7 @@ export interface PersonalTask {
   input_unavailable_reason?: string | null
   legacy_unverified: boolean
   export_item?: VectorExportItem | null
+  report_item?: PdfReportItem | null
 }
 
 export interface TaskAttempt {

@@ -198,6 +198,8 @@ export type ChangeHistoryDeletionId = number | `binary:${string}`
 
 export interface ChangeHistoryDeletionPreview extends HistoryDeletionPreview<ChangeHistoryDeletionId> {
   binary_repairs_to_stop?: number
+  pdf_reports_to_delete?: number
+  pdf_reports_to_stop?: number
   binary_rasters_to_delete?: number
 }
 

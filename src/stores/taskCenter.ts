@@ -85,12 +85,16 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     snapshots.delete(id)
   }
 
+  function checkTask(id: number): void {
+    actionCheck.value = { taskId: id }
+  }
+
   async function cancelTask(id: number, attemptNo: number): Promise<void> {
     const session = users.sessionVersion
     try {
       await cancelQueuedTask(id, attemptNo)
     } finally {
-      if (session === users.sessionVersion) actionCheck.value = { taskId: id }
+      if (session === users.sessionVersion) checkTask(id)
     }
   }
 
@@ -101,7 +105,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
       const item = await stopRunningTask(id, attemptNo)
       if (session === users.sessionVersion) remember(item, request)
     } finally {
-      if (session === users.sessionVersion) actionCheck.value = { taskId: id }
+      if (session === users.sessionVersion) checkTask(id)
     }
   }
 
@@ -113,6 +117,6 @@ export const useTaskCenterStore = defineStore('task-center', () => {
 
   return {
     snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, actionCheck,
-    task, loadPage, loadDetail, markTaskUnavailable, removeTerminalTask, cancelTask, stopTask,
+    task, loadPage, loadDetail, markTaskUnavailable, checkTask, removeTerminalTask, cancelTask, stopTask,
   }
 })

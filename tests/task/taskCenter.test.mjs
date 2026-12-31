@@ -119,6 +119,61 @@ test('矢量失败消息保留原任务原因，并将新成品标为最新一�
   assert.doesNotMatch(content, /重试导出/)
 })
 
+test('从任务中心或成功消息打开 PDF，读取已保存报告和资料差异', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { taskProgress } = await server.ssrLoadModule('/src/utils/task/display.ts')
+  const title = '地物分类对比 · PDF 报告 · 样例 · 公顷'
+  const report = {
+    id: 53, task_id: 34, source: 'classification_change', result_id: '178', unit: 'ha',
+    status: 'ready', phase: 'READY', progress: 100, reason: null, size_bytes: 512,
+    expires_at: new Date(Date.now() + 3600000).toISOString(), generated_at: new Date().toISOString(),
+    material_changes: [{ period: 'before', field: 'name', label: '影像名称', before: '原名称', after: '新名称' }],
+  }
+  const task = {
+    ...row(1, 'READY', 'SUCCEEDED'), kind: 'pdf_report', title, report_item: report, attempts: [],
+    target: { kind: 'pdf_report', id: '53', result_id: '178' },
+  }
+  const pendingTask = {
+    ...task, status: 'RUNNING', phase: 'RENDERING_PDF',
+    report_item: { ...report, status: 'running', phase: 'RENDERING_PDF', progress: 80 },
+  }
+  assert.match(taskProgress(pendingTask).message, /PDF 正在导出.*排版生成 PDF.*80%/)
+  const reads = []
+  http.get = async url => {
+    reads.push(url)
+    if (url === '/tasks/34') return task
+    assert.equal(url, '/exports/pdf/53')
+    return report
+  }
+  http.post = () => assert.fail('打开 PDF 消息不能自动生成报告')
+  const message = { id: 1, operation_type: 'pdf_report', outcome: 'success', title, reason: null,
+    created_at: row().created_at, read_at: null }
+  const root = { children: [] }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  await router.push('/')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'pdf-user', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const app = renderer.createApp(TaskDetail, { id: 34, message }).use(pinia).use(router)
+  for (const name of ['ElDialog', 'ElButton']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const content = nodes(root).map(node => node.text ?? '').join('')
+  assert.deepEqual(reads, ['/tasks/34', '/exports/pdf/53'])
+  assert.match(content, /生成时间.*到期时间.*影像资料已修改.*原名称.*新名称/)
+  assert.match(content, /预览 PDF.*下载 PDF/)
+  assert.doesNotMatch(content, /重试原任务|重新导出 PDF/)
+})
+
 test('打开二值修复消息先查询当前状态，历史已删除时收回跳转入口', async t => {
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
   const result = '0123456789abcdef0123456789abcdef'

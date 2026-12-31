@@ -18,6 +18,8 @@ export function messageAction(outcome: NotificationOutcome | null): string {
 
 export function reminderTitle({ operation_type, outcome, title }: NotificationItem): string {
   if (operation_type === 'vector_export') return title
+  if (operation_type === 'pdf_report' && outcome === 'success') return 'PDF 导出完成'
+  if (operation_type === 'pdf_report' && outcome === 'failed') return 'PDF 导出失败'
   if (operation_type === 'model_validation' && outcome === 'success') return '模型验证通过'
   if (operation_type === 'model_validation' && outcome === 'failed') return '模型验证失败'
   return outcome === null ? '新消息' : outcomeDisplay[outcome].label

@@ -33,12 +33,12 @@ const server = await createTestServer({
           const api = globalThis.__changeHistoryTest
           const { params } = options
           if (url === '/exports/vector') return api.vectorQuery(params)
+          if (url === '/exports/pdf') return api.pdfLookup(params, options.signal)
+          if (url.startsWith('/exports/pdf/') && url.endsWith('/preview')) return api.pdfPreview(Number(url.split('/')[3]), options)
           if (url === '/identification-results/history') return api.identificationList(params)
           if (url.startsWith('/identification-results/history/')) return api.identificationDetail(url.split('/').at(-1))
           if (url.startsWith('/identification-results/')) return api.identificationTask(url.split('/').at(-1))
           if (url === '/change-results/history/unified') return api.list(params.page, params.page_size, params.mode)
-          if (url === '/change-results/history/178/report.pdf') return api.classificationReport(options)
-          if (url.startsWith('/heavy-tasks/')) return api.heavyTask(url, options)
           if (url.startsWith('/change-results/history/')) {
             return api.detail(Number(url.split('/').at(-1)))
           }
@@ -47,6 +47,8 @@ const server = await createTestServer({
         }, post(url, body, options) {
           const api = globalThis.__changeHistoryTest
           if (url === '/exports/vector') return api.vectorSubmit(body)
+          if (url === '/exports/pdf') return api.pdfSubmit(body)
+          if (url.startsWith('/exports/pdf/') && url.endsWith('/download')) return api.pdfDownload(Number(url.split('/')[3]))
           if (/^\\/exports\\/\\d+\\/download$/.test(url)) return api.vectorDownload(Number(url.split('/')[2]))
           if (url === '/binary-change-tasks') api.binarySubmissions.push(body)
           if (url.startsWith('/binary-change-tasks/') && url.endsWith('/result/check')) return api.binary(url, options)
@@ -86,6 +88,14 @@ function textOf(node) {
   return nodes(node).map(child => child.text).join(' ')
 }
 
+function readyPdf(query, id = 42) {
+  return {
+    ...query, id, task_id: id + 100, status: 'ready', phase: 'READY', progress: 100, reason: null,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(), generated_at: new Date().toISOString(),
+    size_bytes: 400, material_changes: [],
+  }
+}
+
 async function flush() {
   await setImmediate()
   await nextTick()
@@ -113,18 +123,18 @@ async function mountPage({ name, path, page, url }) {
   app.use(pinia).use(router)
   const users = useUsersStore(pinia)
   users.startSession({ token: 'history-test-token', userInfo: user }, users.sessionVersion)
-  for (const name of ['ElButton', 'ElSelect', 'ElOption', 'ElTag', 'ElAlert', 'ElEmpty', 'ElPagination']) {
+  for (const name of ['ElButton', 'ElSelect', 'ElOption', 'ElTag', 'ElAlert', 'ElEmpty', 'ElPagination', 'ElProgress']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, slots.default ? slots.default() : [])
     } }))
   }
   app.component('ElDialog', defineComponent({
     props: { modelValue: Boolean },
-    emits: ['close'],
+    emits: ['close', 'update:modelValue'],
     setup(props, { emit, slots }) {
       return () => props.modelValue ? h('dialog', {}, [
-        h('button', { 'aria-label': '关闭弹窗', onClick: () => emit('close') }),
-        ...slots.default(), ...slots.footer(),
+        h('button', { 'aria-label': '关闭弹窗', onClick: () => { emit('update:modelValue', false); emit('close') } }),
+        ...slots.default(), ...(slots.footer?.() ?? []),
       ]) : null
     },
   }))
@@ -401,7 +411,29 @@ async function mount({
   const listRequests = []
   const detailRequests = []
   const binaryRequests = []
-  const classificationReportRequests = []
+  const reportQueries = []
+  const reportSubmissions = []
+  const pdfFiles = new Map()
+  api.pdfLookup = async query => {
+    reportQueries.push(query)
+    return pdfFiles.get(query.unit) ?? null
+  }
+  api.pdfSubmit = async query => {
+    reportSubmissions.push(query)
+    const saved = pdfFiles.get(query.unit)
+    if (saved !== undefined) return { ...saved, created: false }
+    const item = readyPdf(query, 40 + reportSubmissions.length)
+    pdfFiles.set(query.unit, item)
+    return { ...item, created: true }
+  }
+  api.pdfPreview = async (id, options) => {
+    assert.equal(options.responseType, 'blob')
+    const report = [...pdfFiles.values()].find(item => item.id === id)
+    assert.ok(report, '应以已保存的报告编号预览')
+    return new Blob([report.source === 'binary_change' ? 'saved-binary-report' : `classification-report-${report.unit}`],
+      { type: 'application/pdf' })
+  }
+  api.pdfDownload = async id => ({ url: `/api/exports/pdf/${id}/download/file/saved` })
   api.list = async (page, pageSize, mode) => {
     listRequests.push({ page, mode })
     const rows = mode === 'classification'
@@ -438,17 +470,11 @@ async function mount({
       return new Blob(['preview'], { type: 'image/png' })
     }
     if (url === binaryResultPath + '/raster') return new Blob(['raster'], { type: 'image/tiff' })
-    assert.equal(url, binaryResultPath + '/report.pdf')
-    return new Blob(['saved-binary-report'], { type: 'application/pdf' })
-  }
-  api.classificationReport = async (options) => {
-    classificationReportRequests.push(options.params)
-    assert.equal(options.responseType, 'blob')
-    return new Blob(['original-classification-report'], { type: 'application/pdf' })
+    assert.fail(`Unexpected binary request: ${url}`)
   }
   const { root, router, close } = await mountPage({ name: 'ChangeHistory', path: '/change-history', page: Page, url })
   return {
-    root, router, listRequests, detailRequests, binaryRequests, classificationReportRequests,
+    root, router, listRequests, detailRequests, binaryRequests, reportQueries, reportSubmissions, pdfFiles,
     close,
     async selectMode(mode) {
       const filter = nodes(root).find(node => node['aria-label'] === '检测模式')
@@ -463,10 +489,8 @@ async function mount({
       await flush()
     },
     async openReport() {
-      const button = nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('预览 PDF 报告'))
-      assert.ok(button, '历史详情应有 PDF 报告入口')
-      button.onClick()
-      await flush()
+      await clickButton(root, '导出 PDF')
+      await clickButton(root, '预览 PDF')
       const frame = nodes(root).find(node => node.tag === 'iframe')
       assert.ok(frame, '历史报告应在弹窗中预览')
       return frame
@@ -495,20 +519,18 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
     const oldDocument = globalThis.document
     const downloads = []
     globalThis.document = { createElement: () => ({
-      click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
+      click() { downloads.push(this.href) },
     }) }
     try {
-      const downloadButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).includes('导出 PDF'))
-      assert.ok(downloadButton, '历史报告弹窗应提供 PDF 下载入口')
-      downloadButton.onClick()
-      assert.deepEqual(downloads.map(record => record.filename), [`二值变化检测报告-${binaryTaskId}.pdf`])
-      assert.equal(await downloads[0].blob.text(), 'saved-binary-report')
+      await clickButton(context.root, '下载 PDF')
+      assert.deepEqual(downloads, ['/api/exports/pdf/41/download/file/saved'])
       assert.equal(await resolveObjectURL(frame.src).text(), 'saved-binary-report')
     } finally {
       if (oldDocument === undefined) delete globalThis.document
       else globalThis.document = oldDocument
     }
-    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview', binaryResultPath + '/report.pdf'])
+    assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
+    assert.deepEqual(context.reportSubmissions, [{ source: 'binary_change', result_id: binaryTaskId, unit: 'ha' }])
 
     context.router.back()
     await flush()
@@ -614,49 +636,53 @@ test('混合变化历史仍可预览并删除文件不可用的二值结果与�
   } finally { context.close() }
 })
 
-test('删除二值历史时核对将停止的修复数量，新增修复后须更新预览并重新确认', async () => {
-  const context = await mount({ url: '/change-history?mode=binary' })
-  const id = `binary:${binaryTaskId}`
-  const previews = []
-  const confirmations = []
-  const list = api.list
-  api.deletePreview = async body => {
-    previews.push(body)
-    const changed = previews.length > 1
-    return { deletable_ids: [id], excluded: [], binary_repairs_to_stop: changed ? 1 : 0,
-      binary_rasters_to_delete: changed ? 1 : 0,
-      confirmation_token: changed ? 'new-preview' : 'earlier-preview' }
-  }
-  api.deleteConfirm = async body => {
-    confirmations.push(body)
-    if (body.confirmation_token === 'earlier-preview') {
-      throw { isAxiosError: true, response: { status: 409, data: { code: 409,
-        message: '删除范围已变化，请重新核对', data: { error_code: 'BINARY_REPAIR_DELETE_PREVIEW_CHANGED' },
-      } } }
+for (const errorCode of ['BINARY_REPAIR_DELETE_PREVIEW_CHANGED', 'PDF_REPORT_DELETE_PREVIEW_CHANGED']) {
+  test(`删除二值历史时核对修复和 PDF，删除范围变化后重新确认（${errorCode}）`, async () => {
+    const context = await mount({ url: '/change-history?mode=binary' })
+    const id = `binary:${binaryTaskId}`
+    const previews = []
+    const confirmations = []
+    const list = api.list
+    api.deletePreview = async body => {
+      previews.push(body)
+      const changed = previews.length > 1
+      return { deletable_ids: [id], excluded: [], binary_repairs_to_stop: changed ? 1 : 0,
+        binary_rasters_to_delete: changed ? 1 : 0, pdf_reports_to_stop: changed ? 1 : 0, pdf_reports_to_delete: changed ? 2 : 0,
+        confirmation_token: changed ? 'new-preview' : 'earlier-preview' }
     }
-    api.list = async (...args) => ({ ...await list(...args), items: [], total: 0 })
-    return { deleted_ids: [id], skipped: [] }
-  }
-  const dialog = () => nodes(context.root).find(node => node.tag === 'dialog')
-  try {
-    await check(context.root, '选择 前期影像 → 后期影像')
-    await clickButton(context.root, '查看可删除的记录')
-    assert.doesNotMatch(textOf(dialog()), /将停止|成果栅格文件/)
-    await clickButton(context.root, '确认删除 1 条')
-    assert.match(textOf(dialog()), /删除影响范围已变化.*尚未删除任何记录/)
-    assert.doesNotMatch(textOf(dialog()), /确认删除 1 条/)
-    assert.deepEqual(api.messages, [])
+    api.deleteConfirm = async body => {
+      confirmations.push(body)
+      if (body.confirmation_token === 'earlier-preview') {
+        throw { isAxiosError: true, response: { status: 409, data: { code: 409,
+          message: '删除范围已变化，请重新核对', data: { error_code: errorCode },
+        } } }
+      }
+      api.list = async (...args) => ({ ...await list(...args), items: [], total: 0 })
+      return { deleted_ids: [id], skipped: [] }
+    }
+    const dialog = () => nodes(context.root).find(node => node.tag === 'dialog')
+    try {
+      await check(context.root, '选择 前期影像 → 后期影像')
+      await clickButton(context.root, '查看可删除的记录')
+      assert.doesNotMatch(textOf(dialog()), /将停止|成果栅格文件/)
+      await clickButton(context.root, '确认删除 1 条')
+      assert.match(textOf(dialog()), /删除影响范围已变化.*尚未删除任何记录/)
+      assert.doesNotMatch(textOf(dialog()), /确认删除 1 条/)
+      assert.deepEqual(api.messages, [])
 
-    await clickButton(context.root, '重新核对删除范围')
-    assert.deepEqual(previews, [{ result_ids: [id] }, { result_ids: [id] }])
-    assert.match(textOf(dialog()), /确认删除后将停止 1 项二值成果修复/)
-    assert.match(textOf(dialog()), /将同时删除 1 个二值成果栅格文件/)
-    assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }])
-    await clickButton(context.root, '确认删除 1 条')
-    assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }, { confirmation_token: 'new-preview' }])
-    assert.doesNotMatch(textOf(context.root), /前期影像/)
-  } finally { context.close() }
-})
+      await clickButton(context.root, '重新核对删除范围')
+      assert.deepEqual(previews, [{ result_ids: [id] }, { result_ids: [id] }])
+      assert.match(textOf(dialog()), /确认删除后将停止 1 项二值成果修复/)
+      assert.match(textOf(dialog()), /将同时删除 1 个二值成果栅格文件/)
+      assert.match(textOf(dialog()), /将停止 1 项 PDF 导出/)
+      assert.match(textOf(dialog()), /将同时删除 2 份已导出的 PDF 报告/)
+      assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }])
+      await clickButton(context.root, '确认删除 1 条')
+      assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }, { confirmation_token: 'new-preview' }])
+      assert.doesNotMatch(textOf(context.root), /前期影像/)
+    } finally { context.close() }
+  })
+}
 
 test('混合变化历史只勾选分类对比时，二值结果仍可查看', async () => {
   const context = await mount()
@@ -1174,7 +1200,7 @@ test('代理 5xx 返回的非公开错误不出现在二值结果详情', async 
   } finally { context.close() }
 })
 
-test('二值结果读出后变化图报告损坏，保留已读统计并禁用相关操作，重新检查可恢复', async () => {
+test('二值结果读出后发现变化图损坏，仍可读取原 PDF 并继续检查变化图', async () => {
   const context = await mount({
     url: `/change-history?resultId=binary:${binaryTaskId}`,
     binaryPreviewError: {
@@ -1192,12 +1218,16 @@ test('二值结果读出后变化图报告损坏，保留已读统计并禁用�
     assert.match(textOf(alert), /二值检测结果文件已损坏/)
     const visible = textOf(context.root)
     assert.match(visible, /旧版本 v1.0.*变化面积\s+8 公顷/)
+    assert.match(visible, /已生成且仍有效的 PDF 报告可预览和下载，矢量成品也可下载/)
     assert.match(visible, /保留这条历史可继续查看原统计.*删除后可按相同条件重新检测/)
     assert.doesNotMatch(visible, /正在读取检测结果|正在加载二值变化图|重新分析|开始检测/)
-    for (const label of ['下载 GeoTIFF', '预览 PDF 报告']) {
-      const button = nodes(context.root).find(node => ['button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
-      assert.equal(button.disabled, true, label)
-    }
+    const rasterButton = nodes(context.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '下载 GeoTIFF')
+    assert.equal(rasterButton.disabled, true)
+    context.pdfFiles.set('ha', readyPdf({ source: 'binary_change', result_id: binaryTaskId, unit: 'ha' }))
+    const frame = await context.openReport()
+    assert.equal(await resolveObjectURL(frame.src).text(), 'saved-binary-report')
+    assert.deepEqual(context.reportSubmissions, [])
+    await clickButton(context.root, '关闭')
     assert.deepEqual(context.binaryRequests, [binaryResultPath, binaryResultPath + '/preview'])
     const read = api.binary
     api.binary = (path, options) => (path === binaryResultPath + '/preview'
@@ -1295,12 +1325,12 @@ test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，�
     assert.equal((text.match(/原模型不可用/g) || []).length, 2)
     assert.match(text, /原模型不可用，不能用它重新检测/)
     assert.match(text, /历史模型/)
-    assert.match(text, /预览 PDF 报告/)
+    assert.match(text, /导出 PDF/)
     assert.match(text, /可查看/)
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
     const frame = await context.openReport()
-    assert.equal(await resolveObjectURL(frame.src).text(), 'original-classification-report')
-    assert.deepEqual(context.classificationReportRequests, [{ unit: 'ha' }])
+    assert.equal(await resolveObjectURL(frame.src).text(), 'classification-report-ha')
+    assert.deepEqual(context.reportSubmissions, [{ source: 'classification_change', result_id: '178', unit: 'ha' }])
     assert.deepEqual(context.binaryRequests, [])
   } finally { context.close() }
 })
@@ -1312,14 +1342,17 @@ test('制图待接续的分类历史展示原计算时间和矩阵，暂停新�
     assert.ok(matrix())
     assert.match(textOf(history.root), /计算于.*2026/)
     assert.match(textOf(history.root), /制图待核对或接续/)
-    const pdf = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
-    assert.equal(pdf?.disabled, true)
+    api.pdfLookup = async () => { throw { isAxiosError: true, response: { status: 409,
+      data: { code: 409, message: '制图完成后可生成 PDF 报告。' } } } }
+    await clickButton(history.root, '导出 PDF')
+    assert.match(textOf(history.root), /制图完成后可生成 PDF 报告。/)
+    assert.ok(!nodes(history.root).some(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF'))
     const vector = nodes(history.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
     assert.equal(vector?.disabled, true)
     await selectAreaUnit(history.root, 'm2')
     assert.match(textOf(matrix()), /123/)
     assert.match(textOf(matrix()), /平方米/)
-    assert.deepEqual(history.classificationReportRequests, [])
+    assert.deepEqual(history.reportSubmissions, [])
   } finally { history.close() }
 })
 
@@ -1361,16 +1394,15 @@ test('部分完成历史登记转移栅格时可提交矢量导出', async () =>
 })
 
 test('分类历史区分已核实原本无图和转移图来源不明', async () => {
-  for (const [mappingStatus, reportDisabled, notice] of [
-    ['LEGACY_NO_MAP', false, /旧记录原本没有转移图/],
-    ['UNVERIFIED', true, /暂时无法确认转移图来源，核实后可生成 PDF 报告/],
+  for (const [mappingStatus, notice] of [
+    ['LEGACY_NO_MAP', /旧记录原本没有转移图/],
+    ['UNVERIFIED', /暂时无法确认转移图来源，核实后可生成 PDF 报告/],
   ]) {
     const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus })
     try {
       assert.ok(nodes(history.root).some(node => node.tag === 'table'))
       assert.match(textOf(history.root), notice)
-      const report = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
-      assert.equal(report?.disabled, reportDisabled)
+      assert.ok(nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '导出 PDF'))
     } finally { history.close() }
   }
 })
@@ -1437,35 +1469,40 @@ test('分类历史补图确认超时时重用请求编号，随后自动跟进�
     t.mock.timers.tick(1500)
     await flush()
     assert.match(textOf(history.root), /制图已完成/)
-    const report = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
-    assert.equal(report?.disabled, false)
+    assert.ok(nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '导出 PDF'))
   } finally { history.close() }
 })
 
-test('分类对比历史切换面积单位后重新生成报告，下载与该次预览一致', async () => {
+test('分类对比历史的报告单位只查询，明确导出后可下载，并能切回原单位复用', async () => {
   const history = await mount({ url: '/change-history?resultId=178' })
-  const units = []
-  api.classificationReport = async ({ params }) => {
-    units.push(params.unit)
-    return new Blob([`classification-report-${params.unit}`], { type: 'application/pdf' })
-  }
   const downloads = []
   const originalDocument = globalThis.document
   globalThis.document = { createElement: () => ({
-    click() { downloads.push({ blob: resolveObjectURL(this.href), filename: this.download }) },
+    click() { downloads.push(this.href) },
   }) }
   try {
     const initialPreview = await history.openReport()
     assert.equal(await resolveObjectURL(initialPreview.src).text(), 'classification-report-ha')
-    await clickButton(history.root, '关闭')
+    const select = nodes(history.root).find(node => node['aria-label'] === '报告单位')
+    select['onUpdate:modelValue']('m2')
+    await flush()
     assert.equal(resolveObjectURL(initialPreview.src), undefined)
-    await selectAreaUnit(history.root, 'm2')
-    const preview = await history.openReport()
+    assert.deepEqual(history.reportSubmissions.map(query => query.unit), ['ha'])
+    const submit = nodes(history.root).filter(node => node.tag === 'ElButton' && textOf(node).trim() === '导出 PDF').at(-1)
+    await submit.onClick()
+    await flush()
+    await clickButton(history.root, '预览 PDF')
+    const preview = nodes(history.root).find(node => node.tag === 'iframe')
     assert.equal(await resolveObjectURL(preview.src).text(), 'classification-report-m2')
-    await clickButton(history.root, '导出 PDF')
-    assert.equal(downloads[0].filename, '变化检测报告-178-m2.pdf')
-    assert.equal(await downloads[0].blob.text(), 'classification-report-m2')
-    assert.deepEqual(units, ['ha', 'm2'])
+    await clickButton(history.root, '下载 PDF')
+    assert.deepEqual(downloads, ['/api/exports/pdf/42/download/file/saved'])
+    select['onUpdate:modelValue']('ha')
+    await flush()
+    await clickButton(history.root, '预览 PDF')
+    const reopened = nodes(history.root).find(node => node.tag === 'iframe')
+    assert.equal(await resolveObjectURL(reopened.src).text(), 'classification-report-ha')
+    assert.deepEqual(history.reportQueries.map(query => query.unit), ['ha', 'm2', 'ha'])
+    assert.deepEqual(history.reportSubmissions.map(query => query.unit), ['ha', 'm2'])
   } finally {
     if (originalDocument === undefined) delete globalThis.document
     else globalThis.document = originalDocument
@@ -1480,62 +1517,49 @@ test('模型仍有关联时不误报不可用', async () => {
   } finally { context.close() }
 })
 
-test('关闭正在排队的分类报告会停止页面查询，重开后忽略旧回包', async t => {
+test('关闭正在排队的分类报告会停止页面查询，重开后按原编号复用并忽略旧回包', async t => {
   const context = await mount({ url: '/change-history?resultId=178' })
-  const firstReport = Promise.withResolvers()
-  const secondReport = Promise.withResolvers()
   const lateStatus = Promise.withResolvers()
-  const reportRequests = []
-  const statusRequests = []
-  api.classificationReport = options => {
-    reportRequests.push(options)
-    return reportRequests.length === 1 ? firstReport.promise : secondReport.promise
+  const reads = []
+  const submissions = []
+  const query = { source: 'classification_change', result_id: '178', unit: 'ha' }
+  const pending = {
+    ...readyPdf(query), status: 'queued', phase: 'QUEUED', progress: 0,
+    expires_at: null, generated_at: null, size_bytes: null,
   }
-  api.heavyTask = (url, options) => {
-    statusRequests.push({ url, signal: options.signal })
-    if (statusRequests.length === 2) return lateStatus.promise
-    return Promise.resolve({ state: 'waiting', reason: 'cpu' })
+  api.pdfSubmit = body => {
+    submissions.push(body)
+    return Promise.resolve({ ...pending, created: true })
+  }
+  api.pdfLookup = (query, signal) => {
+    reads.push({ query, signal })
+    if (reads.length === 1) return Promise.resolve(null)
+    if (reads.length === 2) return lateStatus.promise
+    context.pdfFiles.set('ha', readyPdf(query))
+    return Promise.resolve(context.pdfFiles.get('ha'))
   }
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    await clickButton(context.root, '预览 PDF 报告')
-    const first = reportRequests[0]
-    assert.ok(first.signal && !first.signal.aborted)
-    assert.match(first.headers?.['X-Heavy-Task-Id'], /^[\da-f-]{36}$/u)
+    await clickButton(context.root, '导出 PDF')
+    assert.deepEqual(submissions, [query])
+    assert.match(textOf(context.root), /等待空闲的导出资源.*可以离开/)
     t.mock.timers.tick(1000)
     await flush()
-    assert.equal(statusRequests[0].url, `/heavy-tasks/${first.headers['X-Heavy-Task-Id']}`)
-    assert.match(textOf(context.root), /等待服务器空闲/u)
+    assert.equal(reads.length, 2)
+    await clickButton(context.root, '关闭')
+    assert.equal(reads[1].signal.aborted, true)
+    const frame = await context.openReport()
+    assert.equal(await resolveObjectURL(frame.src).text(), 'classification-report-ha')
+    lateStatus.resolve(pending)
+    await flush()
+    assert.match(textOf(context.root), /PDF 已导出/)
+    assert.doesNotMatch(textOf(context.root), /等待空闲的导出资源/)
+    assert.deepEqual(submissions, [query])
     t.mock.timers.tick(1000)
     await flush()
-    nodes(context.root).find(node => node['aria-label'] === '关闭弹窗').onClick()
-    assert.equal(first.signal.aborted, true)
-    assert.equal(statusRequests[1].signal.aborted, true)
-    await clickButton(context.root, '预览 PDF 报告')
-    const second = reportRequests[1]
-    assert.match(second.headers?.['X-Heavy-Task-Id'], /^[\da-f-]{36}$/u)
-    assert.notEqual(second.headers['X-Heavy-Task-Id'], first.headers['X-Heavy-Task-Id'])
-
-    lateStatus.resolve({ state: 'waiting', reason: 'cpu' })
-    firstReport.reject(new Error('迟到的报告故障'))
-    await flush()
-    assert.match(textOf(context.root), /等待服务器回应 PDF 报告请求/u)
-    assert.doesNotMatch(textOf(context.root), /等待服务器空闲/u)
-    assert.ok(!nodes(context.root).some(node => node.tag === 'ElAlert'))
-    assert.deepEqual(api.messages, [])
-
-    secondReport.resolve(new Blob(['new report'], { type: 'application/pdf' }))
-    await flush()
-    const frame = nodes(context.root).find(node => node.tag === 'iframe')
-    assert.equal(await resolveObjectURL(frame.src).text(), 'new report')
-    t.mock.timers.tick(1000)
-    await flush()
-    assert.equal(statusRequests.length, 2)
+    assert.equal(reads.length, 3)
   } finally {
-    firstReport.resolve(new Blob())
-    secondReport.resolve(new Blob())
     lateStatus.resolve(null)
-    delete api.heavyTask
     context.close()
   }
 })

@@ -18,6 +18,7 @@ declare module 'vue' {
     BinaryChangeResultDetail: typeof import('./src/components/change/BinaryChangeResultDetail.vue')['default']
     ChangeMappingActions: typeof import('./src/components/change/ChangeMappingActions.vue')['default']
     ChangeMatrixSummary: typeof import('./src/components/change/ChangeMatrixSummary.vue')['default']
+    ChangeReportExport: typeof import('./src/components/change/ChangeReportExport.vue')['default']
     ChangeReportPreview: typeof import('./src/components/change/ChangeReportPreview.vue')['default']
     ChangeResultVisualization: typeof import('./src/components/change/ChangeResultVisualization.vue')['default']
     ClassAreaSummary: typeof import('./src/components/result/ClassAreaSummary.vue')['default']

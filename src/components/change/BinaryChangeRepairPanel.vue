@@ -65,7 +65,7 @@ async function confirmRepair(): Promise<void> {
       <p role="alert">
         {{ result.raster_message }}。变化图、GeoTIFF 下载和生成 PDF 报告暂不可用。
       </p>
-      <p>已保存的任务资料和统计仍可查看，仍有效的矢量成品可以下载。</p>
+      <p>已保存的任务资料和统计仍可查看。已生成且仍有效的 PDF 报告可预览和下载，矢量成品也可下载。</p>
     </template>
     <p
       v-if="statusText !== null"

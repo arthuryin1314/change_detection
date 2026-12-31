@@ -4,6 +4,7 @@ import { isRecord } from '@/utils/http/apiError'
 import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
 import { isChangeMappingProgress, readChangeModel } from '@/api/change/classificationContract'
 import { isVectorExportItem } from '@/api/result/vectorExport'
+import { isPdfReportItem } from '@/api/change/pdfReport'
 import {
   attemptStatuses, taskKinds, taskStatuses,
   type PersonalTask, type TaskAttempt, type TaskDetail, type TaskPage, type TaskPageQuery, type TaskRemovalPreview,
@@ -74,6 +75,9 @@ function personalTask(value: unknown): value is PersonalTask {
     && (value.kind === 'vector_export'
       ? target === null && isVectorExportItem(value.export_item)
       : value.export_item == null)
+    && (value.kind === 'pdf_report'
+      ? isPdfReportItem(value.report_item) && value.report_item.task_id === value.id
+      : value.report_item == null)
     && typeof value.legacy_unverified === 'boolean'
 }
 

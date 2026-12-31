@@ -51,7 +51,7 @@ export function changeMappingInProgress(mappingStatus: ChangeMappingProgress['ma
 
 export function changeReportUnavailableReason(mappingStatus: ChangeMappingProgress['mapping_status']): string | null {
   if (changeMappingInProgress(mappingStatus)) return '制图完成后可生成 PDF 报告。'
-  if (mappingStatus === 'FAILED' || mappingStatus === 'STOPPED') return '生成 PDF 报告前需要补齐转移图。'
+  if (mappingStatus === 'FAILED' || mappingStatus === 'STOPPED') return '请先重新生成变化转移图，再生成完整报告。'
   if (mappingStatus === 'UNVERIFIED') return '暂时无法确认转移图来源，核实后可生成 PDF 报告。'
   return null
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import {
   checkBinaryChangeResult,
   getBinaryChangePreview,
@@ -33,7 +33,6 @@ const resultRefresh = shallowRef({ manual: false, count: 0 })
 const checking = shallowRef(false)
 const downloadError = shallowRef<string | null>(null)
 const downloading = shallowRef(false)
-const reportPreview = useTemplateRef<InstanceType<typeof ChangeReportPreview>>('reportPreview')
 const formatter = new Intl.NumberFormat('zh-CN')
 const preferences = usePreferencesStore()
 const users = useUsersStore()
@@ -59,10 +58,6 @@ function getPreviewWidth({ width, height }: NonNullable<BinaryChangeResult['arti
   const longestSide = Math.max(width, height)
   const minPreviewSize = 420
   return longestSide < minPreviewSize ? `${minPreviewSize * width / longestSide}px` : 'auto'
-}
-
-function openReport(): void {
-  if (rasterAvailable.value && !checking.value && reportPreview.value !== null) void reportPreview.value.open()
 }
 
 function recheck(): void {
@@ -230,14 +225,12 @@ async function download(): Promise<void> {
           >
             重新检查
           </el-button>
-          <el-button
-            type="primary"
-            plain
-            :disabled="!rasterAvailable || checking"
-            @click="openReport"
-          >
-            预览 PDF 报告
-          </el-button>
+          <ChangeReportPreview
+            :key="result.task_id"
+            :result-id="result.task_id"
+            :unit="preferences.areaUnit"
+            source="binary_change"
+          />
           <el-button
             type="primary"
             plain
@@ -392,13 +385,6 @@ async function download(): Promise<void> {
           >
         </div>
       </template>
-      <ChangeReportPreview
-        v-if="rasterAvailable"
-        :key="result.task_id"
-        ref="reportPreview"
-        :result-id="result.task_id"
-        :unit="preferences.areaUnit"
-      />
     </template>
   </section>
 </template>

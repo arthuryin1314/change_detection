@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import { getImageDetails } from '@/api/image/catalog'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/change/classification'
@@ -24,20 +24,14 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: []; refresh: [] }>()
 const reportUnavailableReason = computed(() => changeReportUnavailableReason(props.result.mapping_status))
-const reportAvailable = computed(() => reportUnavailableReason.value === null)
 const vectorSubmissionUnavailableReason = computed(() => changeVectorSubmissionUnavailableReason(props.result))
 
-const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 const imagePreview = useHistoryImagePreview(getImageDetails)
 const imagePreviewView = imagePreview.view
 onBeforeUnmount(imagePreview.close)
 
 function imageName(snapshot: ChangeResultSnapshot): string {
   return snapshot.source?.image.name ?? '未记录影像名称'
-}
-
-function openReport(): void {
-  if (reportAvailable.value && reportPreview.value !== null) void reportPreview.value.open()
 }
 
 function setImagePreviewVisible(value: boolean): void {
@@ -68,14 +62,12 @@ function setImagePreviewVisible(value: boolean): void {
         <el-button @click="emit('close')">
           返回列表
         </el-button>
-        <el-button
-          type="primary"
-          plain
-          :disabled="!reportAvailable"
-          @click="openReport"
-        >
-          预览 PDF 报告
-        </el-button>
+        <ChangeReportPreview
+          :key="result.result_id"
+          :result-id="result.result_id"
+          :unit="unit"
+          source="classification_change"
+        />
         <el-button
           :loading="refreshing"
           @click="emit('refresh')"
@@ -156,12 +148,6 @@ function setImagePreviewVisible(value: boolean): void {
       />
     </section>
   </article>
-
-  <ChangeReportPreview
-    ref="reportPreview"
-    :result-id="result.result_id"
-    :unit="unit"
-  />
 
   <ImagePreviewDialog
     :model-value="imagePreviewView.visible"

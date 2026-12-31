@@ -198,6 +198,12 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       <p v-if="preview.binary_rasters_to_delete !== undefined && preview.binary_rasters_to_delete > 0">
         将同时删除 {{ preview.binary_rasters_to_delete }} 个二值成果栅格文件。
       </p>
+      <p v-if="preview.pdf_reports_to_stop !== undefined && preview.pdf_reports_to_stop > 0">
+        将停止 {{ preview.pdf_reports_to_stop }} 项 PDF 导出。
+      </p>
+      <p v-if="preview.pdf_reports_to_delete !== undefined && preview.pdf_reports_to_delete > 0">
+        将同时删除 {{ preview.pdf_reports_to_delete }} 份已导出的 PDF 报告。
+      </p>
     </template>
 
     <ClassificationChangeHistoryDetail

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { taskIdFromQuery } from '@/router/taskNavigation'
@@ -53,12 +53,10 @@ const currentResult = computed(() => {
   return 'result' in state ? state.result : undefined
 })
 const savedMatrixId = computed(() => currentResult.value?.matrix_status === 'READY' ? currentResult.value.result_id : null)
-const reportResultId = computed(() => sessionView.value.lastSuccessfulReport?.changeResultId ?? currentResult.value?.result_id)
 const taskCenter = useTaskCenterStore()
 watch(() => taskCenter.actionCheck, check => {
   if (check !== null && check.taskId === sessionView.value.taskId) void session.value.refreshChange()
 })
-const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 const selectionRequests = shallowRef<Partial<Record<ChangePeriod, AbortController>>>({})
 const selectionErrors = shallowRef<Partial<Record<ChangePeriod, string>>>({})
 const selectionPending = computed(() => Object.values(selectionRequests.value).some(controller => controller !== undefined))
@@ -187,12 +185,6 @@ function submitChange(action: 'detectChange' | 'retryChange'): void {
 
 function refreshChange(): void {
   void session.value.refresh()
-}
-
-function openReport(): void {
-  if (sessionView.value.lastSuccessfulReport !== null && reportPreview.value !== null) {
-    void reportPreview.value.open()
-  }
 }
 
 function refreshSavedMapping(): void {
@@ -394,6 +386,13 @@ const acceptSelection = useImageCatalogSelection(
         >
           查看历史详情
         </el-button>
+        <ChangeReportPreview
+          v-if="savedMatrixId !== null && savedMatrixId !== sessionView.lastSuccessfulReport?.changeResultId"
+          :key="savedMatrixId"
+          :result-id="savedMatrixId"
+          :unit="preferences.areaUnit"
+          source="classification_change"
+        />
       </template>
     </ChangeMatrixPanel>
     <section
@@ -414,22 +413,14 @@ const acceptSelection = useImageCatalogSelection(
           :result-id="sessionView.lastSuccessfulReport.changeResultId"
           source="classification_change"
         />
-        <el-button
-          type="primary"
-          plain
-          @click="openReport"
-        >
-          预览 PDF 报告
-        </el-button>
+        <ChangeReportPreview
+          :key="sessionView.lastSuccessfulReport.changeResultId"
+          :result-id="sessionView.lastSuccessfulReport.changeResultId"
+          :unit="preferences.areaUnit"
+          source="classification_change"
+        />
       </div>
     </section>
-
-    <ChangeReportPreview
-      v-if="reportResultId !== undefined"
-      ref="reportPreview"
-      :result-id="reportResultId"
-      :unit="preferences.areaUnit"
-    />
   </main>
 </template>
 

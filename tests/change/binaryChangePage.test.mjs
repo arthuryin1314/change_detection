@@ -73,7 +73,7 @@ function mount(Component, props) {
   app.use(pinia)
   const users = useUsersStore(pinia)
   users.startSession({ token: 'binary-test-token', userInfo: user }, users.sessionVersion)
-  for (const name of ['el-button', 'el-select', 'el-option', 'el-alert', 'ElSteps', 'ElStep', 'RouterLink']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-alert', 'el-progress', 'ElSteps', 'ElStep', 'RouterLink']) {
     app.component(name, defineComponent({
       setup(_, { attrs, slots }) {
         return () => h(name, attrs, slots.default ? slots.default() : [])
@@ -83,7 +83,7 @@ function mount(Component, props) {
   app.component('ElDialog', defineComponent({
     props: { modelValue: Boolean },
     setup(props, { slots }) {
-      return () => props.modelValue ? h('el-dialog', {}, [...slots.default(), ...slots.footer()]) : null
+      return () => props.modelValue ? h('el-dialog', {}, [...slots.default(), ...(slots.footer?.() ?? [])]) : null
     },
   }))
   app.mount(root)
@@ -491,7 +491,8 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.match(visible, /暂时无法读取二值检测结果文件/)
   assert.match(visible, /前期影像\s+前期样例.*后期影像\s+后期样例.*实际版本\s+v1.3.2.*判定阈值\s+0.67/)
   assert.match(visible, /变化面积\s+8 公顷.*两期共同有效面积\s+100 公顷.*变化占比\s+8%/)
-  for (const label of ['下载 GeoTIFF', '预览 PDF 报告']) assert.equal(button(label).disabled, true, label)
+  assert.equal(button('下载 GeoTIFF').disabled, true)
+  assert.ok(button('导出 PDF'), '已生成的 PDF 仍可查询')
   assert.doesNotMatch(visible, /删除这条历史/)
   assert.deepEqual(reads, [resultPath])
 
@@ -798,9 +799,16 @@ test('详情打开后下载 GeoTIFF 遇到文件丢失，清除旧预览并保�
 
 test('二值提交可选第二页的生产模型，拒绝相同记录并在同日两条记录完成后展示详情', async (t) => {
   const reports = []
-  const reportPending = Promise.withResolvers()
   const reportStatusRequests = []
-  let reportTaskId
+  const reportsByUnit = new Map()
+  const reportFiles = new Map()
+  const buildReport = (query, id, status = 'queued') => ({
+    ...query, id, task_id: 100 + id, status, phase: status === 'ready' ? 'READY' : 'QUEUED',
+    progress: status === 'ready' ? 100 : 0,
+    expires_at: status === 'ready' ? new Date(Date.now() + 3600000).toISOString() : null,
+    generated_at: status === 'ready' ? new Date().toISOString() : null,
+    reason: null, size_bytes: status === 'ready' ? 500 : null, material_changes: [],
+  })
   const exports = []
   runtime.vectorQuery = query => {
     exports.push(query)
@@ -820,19 +828,27 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     if (path === taskPath) return task
     if (path === resultPath) return detail
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
-    if (path === resultPath + '/report.pdf') {
-      assert.equal(options.responseType, 'blob')
-      assert.equal(options.timeout, 120000)
-      reports.push({ path, params: options.params })
-      if (reports.length === 1) {
-        reportTaskId = options.headers?.['X-Heavy-Task-Id']
-        await reportPending.promise
+    if (path === '/exports/pdf') {
+      const { unit } = options.params
+      reportStatusRequests.push(unit)
+      const item = reportsByUnit.get(unit)
+      if (item === undefined) return null
+      if (item.status === 'queued') {
+        const running = { ...item, status: 'running', phase: 'PREPARING_IMAGES', progress: 45 }
+        reportsByUnit.set(unit, running)
+        return running
       }
-      return new Blob([`binary-report-${options.params?.unit}`], { type: 'application/pdf' })
+      if (item.status === 'running') {
+        const ready = buildReport(options.params, item.id, 'ready')
+        reportsByUnit.set(unit, ready)
+        return ready
+      }
+      return item
     }
-    if (path.startsWith('/heavy-tasks/')) {
-      reportStatusRequests.push(path)
-      return { state: reportStatusRequests.length === 1 ? 'waiting' : 'running', reason: 'cpu' }
+    if (path.startsWith('/exports/pdf/') && path.endsWith('/preview')) {
+      assert.equal(options.responseType, 'blob')
+      assert.equal(options.fileFormat, 'pdf')
+      return new Blob([reportFiles.get(path.split('/')[3])], { type: 'application/pdf' })
     }
     assert.equal(path, '/models/list')
     const { page, pageSize } = options.params
@@ -845,6 +861,17 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
   }
   const submissions = []
   runtime.post = async (path, payload) => {
+    if (path === '/exports/pdf') {
+      reports.push(payload)
+      const id = reports.length
+      const item = buildReport(payload, id, id === 1 ? 'queued' : 'ready')
+      reportsByUnit.set(item.unit, item)
+      reportFiles.set(String(id), `binary-report-${item.unit}`)
+      return { ...item, created: true }
+    }
+    if (path.startsWith('/exports/pdf/') && path.endsWith('/download')) {
+      return { url: `/api${path}/file/saved` }
+    }
     assert.equal(path, '/binary-change-tasks')
     submissions.push(payload)
     return { ...task, request_id: payload.request_id, status: 'RUNNING', finished_at: null }
@@ -901,19 +928,20 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       assert.match(textOf(root), new RegExp(`两期共同有效面积\\s+${area} ${label}`))
     }
     assert.equal(submissions.length, 1)
-    const previewButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('预览 PDF 报告'))
-    assert.ok(previewButton, '完成后应提供 PDF 预览入口')
-    previewButton.onClick()
+    const pdfButton = label => nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === label)
+    const exportButton = pdfButton('导出 PDF')
+    assert.ok(exportButton, '完成后应提供 PDF 导出入口')
+    exportButton.onClick()
     await flush()
-    assert.match(reportTaskId, /^[\da-f-]{36}$/u)
+    assert.match(textOf(root), /PDF 正在导出.*等待空闲的导出资源.*可以离开此页/u)
     t.mock.timers.tick(1000)
     await flush()
-    assert.match(textOf(root), /等待服务器空闲.*请留在本页.*变化检测历史.*重新打开/u)
+    assert.match(textOf(root), /PDF 正在导出.*准备图件和缩略图/u)
+    assert.equal(nodes(root).find(node => node.tag === 'el-progress')?.percentage, 45)
     t.mock.timers.tick(1000)
     await flush()
-    assert.match(textOf(root), /正在生成 PDF 报告.*请留在本页/u)
-    assert.deepEqual(reportStatusRequests, [`/heavy-tasks/${reportTaskId}`, `/heavy-tasks/${reportTaskId}`])
-    reportPending.resolve()
+    assert.deepEqual(reportStatusRequests, ['ha', 'ha', 'ha'])
+    pdfButton('预览 PDF').onClick()
     await flush()
     const frame = nodes(root).find(node => node.tag === 'iframe')
     assert.ok(frame, '报告应在弹窗中预览')
@@ -924,15 +952,12 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       click() { downloads.push({ url: this.href, blob: resolveObjectURL(this.href), filename: this.download }) },
     }) }
     try {
-      const downloadButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF'))
+      const downloadButton = pdfButton('下载 PDF')
       assert.ok(downloadButton, '预览弹窗应提供 PDF 下载入口')
-      downloadButton.onClick()
-      assert.equal(await downloads[0].blob.text(), 'binary-report-ha')
-      assert.equal(downloads[0].filename, `二值变化检测报告-${task.task_id}.pdf`)
-      t.mock.timers.tick(1)
-      assert.equal(resolveObjectURL(downloads[0].url), undefined)
+      await downloadButton.onClick()
+      assert.equal(downloads[0].url, '/api/exports/pdf/1/download/file/saved')
       assert.equal(await resolveObjectURL(frame.src).text(), 'binary-report-ha')
-      assert.deepEqual(reports, [{ path: resultPath + '/report.pdf', params: { unit: 'ha' } }])
+      assert.deepEqual(reports, [{ source: 'binary_change', result_id: task.task_id, unit: 'ha' }])
 
       const closeButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === '关闭')
       closeButton.onClick()
@@ -940,15 +965,17 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
       assert.equal(resolveObjectURL(frame.src), undefined)
       unitSelect['onUpdate:modelValue']('km2')
       await flush()
-      previewButton.onClick()
+      exportButton.onClick()
+      await flush()
+      pdfButton('预览 PDF').onClick()
       await flush()
       const newFrame = nodes(root).find(node => node.tag === 'iframe')
       assert.equal(await resolveObjectURL(newFrame.src).text(), 'binary-report-km2')
-      nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('导出 PDF')).onClick()
-      assert.equal(await downloads[1].blob.text(), 'binary-report-km2')
+      await pdfButton('下载 PDF').onClick()
+      assert.equal(downloads[1].url, '/api/exports/pdf/2/download/file/saved')
       assert.deepEqual(reports, [
-        { path: resultPath + '/report.pdf', params: { unit: 'ha' } },
-        { path: resultPath + '/report.pdf', params: { unit: 'km2' } },
+        { source: 'binary_change', result_id: task.task_id, unit: 'ha' },
+        { source: 'binary_change', result_id: task.task_id, unit: 'km2' },
       ])
 
       const format = nodes(root).find(node => node['aria-label'] === '矢量格式')
@@ -972,10 +999,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     const historyButton = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('变化历史'))
     historyButton.onClick()
     assert.deepEqual(destinations, [{ name: 'ChangeHistory', query: { mode: 'binary' } }])
-  } finally {
-    reportPending.resolve()
-    app.unmount()
-  }
+  } finally { app.unmount() }
 })
 
 test('轮询发现影像无共同有效区域时提示重选，用户可更换影像后再提交', async (t) => {

@@ -4,6 +4,7 @@ import { changeMappingInProgress, changeMappingLabel, changePhaseSteps, changePr
 import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { inferenceWaitLabel, stoppedInferenceMessage } from '@/utils/result/inferenceProgress'
 import { vectorStatusLabels } from '@/utils/result/vectorExport'
+import { pdfReportPhase } from '@/utils/change/pdfReport'
 
 export const taskKindLabels: Record<TaskKind, string> = {
   identification: '地物识别',
@@ -11,6 +12,7 @@ export const taskKindLabels: Record<TaskKind, string> = {
   classification_change: '地物分类对比',
   binary_repair: '二值成果修复',
   vector_export: '矢量导出',
+  pdf_report: 'PDF 导出',
 }
 
 export const taskStatusLabels: Record<TaskStatus, string> = {
@@ -42,13 +44,24 @@ export function activeTask(task: PersonalTask): boolean {
 }
 
 export function taskRemovalLabel(task: PersonalTask): string | null {
-  if (task.kind === 'vector_export' || task.kind === 'binary_repair') return null
+  if (task.kind === 'vector_export' || task.kind === 'binary_repair' || task.kind === 'pdf_report') return null
   if (task.status === 'CANCELLED') return '移除已取消记录'
   if (task.status === 'STOPPED') return '移除已停止记录'
   return task.status === 'FAILED' ? '移除失败记录' : null
 }
 
 export function taskProgress(task: PersonalTask) {
+  const report = task.report_item
+  if (report != null) {
+    const steps = ['排队', '生成 PDF', '完成']
+    const active = report.status === 'queued' ? 0 : report.status === 'running' ? 1 : steps.length
+    const phase = pdfReportPhase(report)
+    return {
+      steps,
+      active,
+      message: activeTask(task) ? `PDF 正在导出 · ${phase} · ${report.progress}%` : phase,
+    }
+  }
   const exported = task.export_item
   if (exported != null) {
     const steps = ['排队', '生成矢量', '完成']

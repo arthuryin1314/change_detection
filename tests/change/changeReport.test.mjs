@@ -1,254 +1,163 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { setTimeout } from 'node:timers/promises'
 import { AxiosError } from 'axios'
 import { createTestServer } from '../support/vite.mjs'
 
 const server = await createTestServer()
-const { useChangeReport } = await server.ssrLoadModule('/src/composables/report/useChangeReport.ts')
+const { usePdfReport } = await server.ssrLoadModule('/src/composables/report/usePdfReport.ts')
 test.after(async () => { await server.close() })
 
-function setup() {
+const ha = { source: 'classification_change', result_id: '150', unit: 'ha' }
+const m2 = { ...ha, unit: 'm2' }
+const running = {
+  ...ha, id: 42, task_id: 182, status: 'running', phase: 'PREPARING_IMAGES', progress: 45,
+  expires_at: null, generated_at: null, size_bytes: null, reason: null, material_changes: [],
+}
+const expired = { ...running, status: 'expired', phase: 'EXPIRED', progress: 100 }
+const ready = {
+  ...running, status: 'ready', phase: 'READY', progress: 100, size_bytes: 400,
+  expires_at: new Date(Date.now() + 86_400_000).toISOString(), generated_at: new Date().toISOString(),
+}
+
+test('打开报告和切换单位只查询，明确导出后才受理，重新打开复用已有报告', async t => {
   const calls = []
-  const pending = []
-  const report = useChangeReport({
-    api: {
-      getReport(resultId, unit, signal) {
-        const promise = Promise.withResolvers()
-        calls.push({ resultId, unit, signal })
-        pending.push(promise)
-        return promise.promise
-      },
+  let saved = null
+  const report = usePdfReport({
+    find: async query => { calls.push(['find', query.unit]); return query.unit === 'ha' ? saved : null },
+    submit: async query => { calls.push(['submit', query.unit]); saved = running; return running },
+  })
+  t.after(report.close)
+  await report.open(ha)
+  await report.open(m2)
+  await report.open(ha)
+  assert.deepEqual(calls, [['find', 'ha'], ['find', 'm2'], ['find', 'ha']])
+
+  await report.submit()
+  assert.equal(report.item.value.progress, 45)
+  report.close()
+  await report.open(ha)
+  assert.equal(report.item.value.id, 42)
+  assert.deepEqual(calls.slice(3), [['submit', 'ha'], ['find', 'ha']])
+})
+
+test('打开旧消息先查原报告，已有明确重试时查看新版，全程只读', async t => {
+  const reads = []
+  const report = usePdfReport({
+    get: async id => { reads.push(['report', id]); return expired },
+    find: async query => { reads.push(['lookup', query.unit]); return { ...ready, id: 45, task_id: 185 } },
+    submit: async () => assert.fail('打开消息不能重新导出'),
+  })
+  t.after(report.close)
+  await report.open(ha, 42)
+  assert.deepEqual(reads, [['report', 42], ['lookup', 'ha']])
+  assert.equal(report.item.value.id, 45)
+  assert.equal(report.canRead.value, true)
+})
+
+test('报告过期时关闭已有预览，手动重新导出使用原报告编号', async t => {
+  let result = ready
+  const submissions = []
+  const report = usePdfReport({
+    find: async () => result,
+    submit: async query => { submissions.push(query); return { ...running, id: 45, task_id: 185 } },
+    preview: async () => new Blob(['report'], { type: 'application/pdf' }),
+  })
+  t.after(report.close)
+  await report.open(ha)
+  await report.read('preview')
+  const url = report.previewUrl.value
+  assert.equal(await (await fetch(url)).text(), 'report')
+
+  result = expired
+  await report.refresh()
+  assert.equal(report.canRead.value, false)
+  assert.equal(report.previewUrl.value, null)
+  await assert.rejects(fetch(url))
+  assert.deepEqual(submissions, [])
+  await report.submit()
+  assert.deepEqual(submissions, [{ ...ha, retry_export_id: 42 }])
+})
+
+test('导出回执丢失后先查询确认，已受理进度可恢复', async t => {
+  let submissions = 0
+  const report = usePdfReport({
+    find: async () => submissions === 0 ? null : running,
+    submit: async () => {
+      submissions += 1
+      throw new AxiosError('Request timeout', AxiosError.ECONNABORTED)
     },
   })
-  return { report, calls, pending }
-}
-
-test('same result and unit while loading is idempotent', async () => {
-  const context = setup()
-  const first = context.report.open(150, 'ha')
-  const second = context.report.open(150, 'ha')
-  assert.equal(context.calls.length, 1)
-  context.pending[0].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
-  await Promise.all([first, second])
-  assert.equal(context.report.status.value, 'ready')
+  t.after(report.close)
+  await report.open(ha)
+  await report.submit()
+  assert.match(report.error.value, /无法确认 PDF 导出是否受理.*重新查询/)
+  assert.equal(report.canSubmit.value, false)
+  await report.refresh()
+  assert.equal(report.item.value.id, 42)
+  assert.equal(report.error.value, null)
+  assert.equal(submissions, 1)
 })
 
-test('changing unit while loading cancels old request and keeps new blob', async () => {
-  const context = setup()
-  const first = context.report.open(150, 'ha')
-  const second = context.report.open(150, 'm2')
-  assert.equal(context.calls.length, 2)
-  assert.equal(context.calls[0].signal.aborted, true)
-  context.pending[0].resolve(new Blob(['old'], { type: 'application/pdf' }))
-  context.pending[1].resolve(new Blob(['new'], { type: 'application/pdf' }))
-  await Promise.all([first, second])
-  assert.equal(context.report.status.value, 'ready')
-  assert.equal(context.report.unit.value, 'm2')
-  assert.equal(await context.report.blob.value.text(), 'new')
+test('文件授权失败后重新查询当前状态，删除的报告不能再预览或下载', async t => {
+  let removed = false
+  const missing = () => new AxiosError('deleted', undefined, undefined, undefined, {
+    status: 404, data: { code: 404, message: '报告已删除。' },
+  })
+  const report = usePdfReport({
+    get: async () => { if (removed) throw missing(); return ready },
+    download: async () => { removed = true; throw missing() },
+  })
+  t.after(report.close)
+  await report.open(ha, 42)
+  await report.read('download')
+  assert.equal(report.item.value, null)
+  assert.equal(report.canRead.value, false)
+  assert.equal(report.canSubmit.value, false)
+  assert.match(report.error.value, /报告已删除/)
 })
 
-test('report errors show the specific missing source periods and resource categories', async () => {
-  const context = setup()
-  const error = {
-    isAxiosError: true,
-    response: {
-      status: 409,
-      data: new Blob([JSON.stringify({
-        message: '报告所需资源缺失',
-        data: { error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', actions: ['check_result'], missing_items: [
-          { period: 'before', resource: 'area' },
-          { period: 'after', resource: 'original' },
-        ] },
-      })], { type: 'application/json' }),
-    },
+test('分类报告查询明确列出两期资料缺项，保留重新生成转移图的指引', async t => {
+  let data = {
+    code: 409, message: '报告所需资料不全，请关闭预览核对原检测结果',
+    data: { error_code: 'REPORT_ITEMS_MISSING', missing_items: [
+      { period: 'before', resource: 'area' }, { period: 'after', resource: 'original' },
+      { period: 'before', resource: 'mask' },
+    ] },
   }
-  const promise = context.report.open(150, 'ha')
-  context.pending[0].reject(error)
-  await promise
-  assert.equal(context.report.status.value, 'error')
-  assert.equal(context.report.error.value,
-    '检测结果已保存。报告暂时无法生成。请关闭预览，核对变化前面积统计、变化后原图是否可用。')
-})
-
-test('缺少用于生成报告的后台文件时，让开发人员检查具体资料', async () => {
-  const context = setup()
-  const request = context.report.open(150, 'ha')
-  context.pending[0].reject({
-    isAxiosError: true,
-    response: { status: 409, data: { code: 409, data: {
-      error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED',
-      missing_items: [{ period: 'before', resource: 'mask' }, { resource: 'transition_artifact' }],
-    } } },
+  const report = usePdfReport({
+    find: async () => { throw new AxiosError('not ready', undefined, undefined, undefined, { status: 409, data }) },
   })
-  await request
-  assert.equal(context.report.error.value,
-    '检测结果已保存。变化前分类图或有效区域文件、变化图或图例暂时不可用，无法生成报告。请联系开发人员。')
+  t.after(report.close)
+  await report.open(ha)
+  assert.match(report.error.value, /核对变化前面积统计、变化后原图/)
+  assert.match(report.error.value, /变化前分类图或有效区域文件暂不可用，请联系开发人员/)
+  assert.doesNotMatch(report.error.value, /关闭预览/)
+  assert.equal(report.canSubmit.value, false)
+
+  data = {
+    code: 409, message: '请先重新生成变化转移图，再生成完整报告。',
+    data: { error_code: 'CHANGE_MAPPING_MISSING', missing_items: [{ resource: 'transition_artifact' }] },
+  }
+  await report.refresh()
+  assert.equal(report.error.value, '请先重新生成变化转移图，再生成完整报告。')
 })
 
-test('生成已保存的二值报告时发现栅格损坏，说明原因并引导重新检查原结果', async () => {
-  const { report, calls, pending } = setup()
-  const request = report.open('0123456789abcdef0123456789abcdef', 'ha')
-  pending[0].reject({
-    isAxiosError: true,
-    response: { status: 409, data: new Blob([JSON.stringify({
-      code: 409,
-      message: '二值检测结果文件已损坏',
-      data: {
-        error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', raster_status: 'corrupt',
-        missing_items: [{ resource: 'raster' }], actions: ['check_result'],
-      },
-    })], { type: 'application/json' }) },
-  })
-  await request
-  assert.equal(report.status.value, 'error')
-  assert.equal(report.error.value, '检测结果已保存。二值检测结果文件已损坏。请关闭预览后点“重新检查”。')
-  assert.equal(report.blobUrl.value, null)
-  assert.equal(calls.length, 1)
-})
-
-test('二值报告缺原图时仍提示核对原图', async () => {
-  const { report, pending } = setup()
-  const request = report.open('0123456789abcdef0123456789abcdef', 'ha')
-  pending[0].reject({
-    isAxiosError: true,
-    response: { status: 409, data: { code: 409, message: '前期原图无法读取', data: {
-      error_code: 'REPORT_ITEMS_MISSING', status: 'SUCCEEDED', missing_items: [{ period: 'before', resource: 'original' }],
-    } } },
-  })
-  await request
-  assert.equal(report.error.value, '检测结果已保存。报告暂时无法生成。请关闭预览，核对前期原图是否可用。')
-})
-
-test('报告暂时读不到分类图时保留检测结果，只在员工重试后请求同一份报告', async () => {
-  const context = setup()
-  const request = context.report.open(150, 'ha')
-  context.pending[0].reject({
-    isAxiosError: true,
-    response: { status: 409, data: { code: 409, data: {
-      error_code: 'RESOURCE_BUSY', status: 'SUCCEEDED', retryable: true, auto_retry: false, actions: ['retry'],
-    } } },
-  })
-  await request
-  assert.equal(context.report.error.value, '检测结果已保存。暂时读不到分类图，报告还没生成。请稍后点“重试”。')
-  assert.equal(context.calls.length, 1)
-  const retry = context.report.retry()
-  assert.equal(context.calls[1].resultId, 150)
-  assert.equal(context.calls[1].unit, 'ha')
-  context.pending[1].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
-  await retry
-  assert.equal(context.report.status.value, 'ready')
-})
-
-test('报告内部异常且检测状态未知时，只说明本次未能打开报告', async () => {
-  const context = setup()
-  const promise = context.report.open(150, 'ha')
-  context.pending[0].reject({
-    isAxiosError: true,
-    response: {
-      status: 500,
-      data: {
-        code: 500, message: '服务器出现问题，请联系开发人员',
-        data: { error_code: 'INTERNAL_ERROR', trace_id: 'report-diagnostic' },
-      },
+test('二值报告受理时发现变化图损坏，保留具体原因和重新检查的指引', async t => {
+  const binary = { ...ha, source: 'binary_change', result_id: '00000000000000000000000000000150' }
+  const report = usePdfReport({
+    find: async () => null,
+    submit: async () => {
+      throw new AxiosError('not ready', undefined, undefined, undefined, {
+        status: 409,
+        data: { code: 409, message: '二值检测结果文件已损坏。', data: {
+          error_code: 'ARTIFACT_UNAVAILABLE', raster_status: 'corrupt',
+          missing_items: [{ resource: 'raster' }],
+        } },
+      })
     },
   })
-  await promise
-  assert.equal(context.report.status.value, 'error')
-  assert.equal(context.report.error.value, '系统暂时无法打开报告，请联系开发人员。')
-})
-
-for (const [name, status, data] of [
-  ['网关 502', 502, new Blob(['Bad Gateway'])],
-  ['空文件', 200, new Blob([])],
-  ['HTTP 200 的 HTML 页面', 200, new Blob(['<html>Proxy</html>'])],
-  ['截断的 PDF', 200, new Blob(['%PDF-1.7\n'])],
-]) {
-  test(`预览 PDF 失败（${name}）时说明如何重试，并在成功前保持报告不可下载`, async () => {
-    const { report, calls, pending } = setup()
-    const request = report.open(150, 'ha')
-    pending[0].reject(new AxiosError('报告暂时打不开', AxiosError.ERR_BAD_RESPONSE, undefined, undefined, {
-      status, data,
-    }))
-    await request
-    assert.equal(report.status.value, 'error')
-    assert.equal(report.blob.value, null)
-    assert.equal(report.blobUrl.value, null)
-    assert.equal(report.error.value, '报告暂时打不开，请稍后点“重试”。')
-
-    const retry = report.retry()
-    assert.equal(calls[1].resultId, 150)
-    assert.equal(calls[1].unit, 'ha')
-    pending[1].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
-    await retry
-    assert.equal(report.status.value, 'ready')
-  })
-}
-
-for (const [name, status, data, expected] of [
-  ['登录过期', 401, null, '登录已过期，请重新登录'],
-  ['业务拒绝', 409, { code: 409, message: '报告使用的面积单位无效，请重新选择' },
-    '报告使用的面积单位无效，请重新选择'],
-  ['结果已保存但服务器出现问题', 500, { code: 500, data: { error_code: 'INTERNAL_ERROR', status: 'SUCCEEDED' } },
-    '结果已保存，系统暂时无法打开报告，请联系开发人员。'],
-]) {
-  test(`报告预览保留${name}的专用提示`, async () => {
-    const { report, pending } = setup()
-    const request = report.open(150, 'ha')
-    pending[0].reject(new AxiosError('Request failed', undefined, undefined, undefined, { status, data }))
-    await request
-    assert.equal(report.error.value, expected)
-  })
-}
-
-test('new request clears old blob before the replacement arrives', async () => {
-  const context = setup()
-  const first = context.report.open(150, 'ha')
-  context.pending[0].resolve(new Blob(['old'], { type: 'application/pdf' }))
-  await first
-  assert.equal(context.report.status.value, 'ready')
-
-  const second = context.report.open(150, 'm2')
-  assert.equal(context.report.blobUrl.value, null)
-  assert.equal(context.report.blob.value, null)
-  context.pending[1].resolve(new Blob(['new'], { type: 'application/pdf' }))
-  await second
-  assert.equal(await context.report.blob.value.text(), 'new')
-})
-
-test('downloading releases the download URL and preserves the open PDF preview', async () => {
-  const context = setup()
-  const originalDocument = globalThis.document
-  const anchors = []
-  globalThis.document = {
-    createElement() {
-      const anchor = {
-        href: '', download: '',
-        click() {
-          anchors.push({ filename: this.download, href: this.href, response: fetch(this.href) })
-        },
-      }
-      return anchor
-    },
-  }
-  try {
-    const request = context.report.open(150, 'ha')
-    context.pending[0].resolve(new Blob(['pdf'], { type: 'application/pdf' }))
-    await request
-    const previewHref = context.report.blobUrl.value
-    context.report.download('report.pdf')
-    const [{ href, filename, response }] = anchors
-    assert.equal(filename, 'report.pdf')
-    assert.equal(await (await response).text(), 'pdf')
-    await setTimeout(0)
-    await assert.rejects(fetch(href))
-    assert.equal(context.report.blobUrl.value, previewHref)
-    assert.equal(await (await fetch(previewHref)).text(), 'pdf')
-    assert.equal(context.calls.length, 1)
-    context.report.close()
-    await assert.rejects(fetch(previewHref))
-  } finally {
-    context.report.close()
-    globalThis.document = originalDocument
-  }
+  t.after(report.close)
+  await report.open(binary)
+  await report.submit()
+  assert.equal(report.error.value, '二值检测结果文件已损坏。请到检测结果点“重新检查”。')
 })

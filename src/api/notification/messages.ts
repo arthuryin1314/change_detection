@@ -99,6 +99,9 @@ export function openNotification(id: number) {
     if (data.item.operation_type === 'change_mapping') {
       return target.status !== 'available' || isId(target.change_result_id)
     }
+    if (data.item.operation_type === 'pdf_report') {
+      return target.status !== 'available' || isId(target.task_id)
+    }
     if ('task_id' in target) return target.status === 'available' && isId(target.task_id)
     return (target.model_id === null || isId(target.model_id))
       && (target.version_id === null || isId(target.version_id))

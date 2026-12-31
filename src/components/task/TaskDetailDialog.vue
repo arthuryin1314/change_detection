@@ -4,12 +4,14 @@ import { useRouter } from 'vue-router'
 import { binaryRepairHistoryRoute, classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
+import ChangeReportExport from '@/components/change/ChangeReportExport.vue'
 import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore, type TaskInspection } from '@/stores/taskCenter'
 import type { NotificationItem } from '@/types/notification/messages'
+import type { PdfReportQuery } from '@/types/change/pdfReport'
 import type { PersonalTask } from '@/types/task/center'
 import { getRequestError } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
@@ -31,8 +33,17 @@ const unavailable = computed(() => removed.value || center.unavailableTaskIds.ha
 const task = computed(() => inspection.value === null || unavailable.value ? undefined : center.task(id))
 const removalLabel = computed(() => task.value === undefined ? null : taskRemovalLabel(task.value))
 const exportItem = computed(() => task.value?.export_item ?? null)
+const reportItem = computed(() => task.value?.report_item ?? null)
+const reportQuery = computed<PdfReportQuery | null>(() => {
+  const item = reportItem.value
+  return item === null ? null : { source: item.source, result_id: item.result_id, unit: item.unit }
+})
 const exportMessage = computed(() => message?.operation_type === 'vector_export' ? message : null)
-const title = computed(() => task.value?.kind === 'vector_export' ? task.value.title : exportMessage.value?.title ?? '任务详情')
+const title = computed(() => {
+  const item = task.value
+  if (item?.kind === 'pdf_report') return 'PDF 报告'
+  return item?.kind === 'vector_export' ? item.title : exportMessage.value?.title ?? '任务详情'
+})
 const retryUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
@@ -64,6 +75,7 @@ const openLabel = computed(() => {
   if (task.value?.kind === 'binary_repair') {
     return repairHistory.value !== null && error.value === null ? '查看已保存结果' : null
   }
+  if (reportItem.value !== null) return null
   if (exportItem.value !== null) return '查看来源结果'
   return task.value?.target != null ? '回到原任务' : null
 })
@@ -89,30 +101,35 @@ const attemptStatus = {
 }
 const actionCheck = computed(() => center.actionCheck?.taskId === id ? center.actionCheck : null)
 
-const { refresh, manualQuerying } = useTaskPolling(() => [id, actionCheck.value] as const, async ([taskId], signal) => {
-  try {
-    const result = await center.loadDetail(taskId, signal)
-    if (result === null || taskId !== id) return true
-    inspection.value = result
-    removed.value = false
-    error.value = null
-    return true
-  } catch (cause) {
-    if (signal.aborted || taskId !== id) return true
-    const failure = getRequestError(cause, '暂时查不到任务详情，请稍后再试')
-    if (failure.kind === 'cancelled') return true
-    removed.value = failure.status === 404 || failure.status === 403 || failure.status === 410
-    error.value = removed.value ? null : failure.message
-    return removed.value
-  }
-}, () => !unavailable.value, () => task.value === undefined || activeTask(task.value) || error.value !== null ? 1500 : 7500)
+const { refresh, manualQuerying } = useTaskPolling(
+  () => [id, actionCheck.value] as const,
+  async ([taskId], signal) => {
+    try {
+      const result = await center.loadDetail(taskId, signal)
+      if (result === null || taskId !== id) return true
+      inspection.value = result
+      removed.value = false
+      error.value = null
+      return true
+    } catch (cause) {
+      if (signal.aborted || taskId !== id) return true
+      const failure = getRequestError(cause, '暂时查不到任务详情，请稍后再试')
+      if (failure.kind === 'cancelled') return true
+      removed.value = failure.status === 404 || failure.status === 403 || failure.status === 410
+      error.value = removed.value ? null : failure.message
+      return removed.value
+    }
+  },
+  () => !unavailable.value && reportItem.value === null,
+  () => task.value === undefined || activeTask(task.value) || error.value !== null ? 1500 : 7500,
+)
 
 async function openOriginal(action?: 'retry' | 'create') {
   const item = task.value
   if (item === undefined || navigating.value) return
   const target = item.target
   const exported = item.export_item
-  const inferenceRoute = target === null ? null : target.kind === 'binary_repair' ? repairHistory.value : {
+  const inferenceRoute = target === null || target.kind === 'pdf_report' ? null : target.kind === 'binary_repair' ? repairHistory.value : {
     name: taskRoutes[target.kind],
     query: { task: item.id },
     ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[target.kind]}-${action}` }),
@@ -174,6 +191,11 @@ async function openOriginal(action?: 'retry' | 'create') {
     <VectorExportTaskDetails
       v-if="exportItem !== null"
       :item="exportItem"
+    />
+    <ChangeReportExport
+      v-else-if="reportItem !== null && reportQuery !== null"
+      :query="reportQuery"
+      :report-id="reportItem.id"
     />
     <template v-else-if="task !== undefined && state !== null">
       <header class="task-heading">
@@ -332,7 +354,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         关闭
       </el-button>
       <el-button
-        v-if="!unavailable && task?.kind !== 'vector_export' && exportMessage === null"
+        v-if="!unavailable && task?.kind !== 'vector_export' && task?.kind !== 'pdf_report' && exportMessage === null"
         key="query-task"
         :loading="manualQuerying"
         @click="refresh"
@@ -340,7 +362,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         立即查询
       </el-button>
       <TaskExecutionActions
-        v-if="task !== undefined && task.kind !== 'binary_repair'"
+        v-if="task !== undefined && task.kind !== 'binary_repair' && task.kind !== 'pdf_report'"
         :task-id="task.id"
         :attempt-no="task.current_attempt_no ?? null"
         :can-cancel="task.can_cancel === true"

@@ -81,7 +81,7 @@ const server = await createTestServer({
           globalThis.__changePageErrors.selectors.push(image => emit('select', image))
           return () => h('div')
         } })`
-      if (['/ChangeReportPreview.vue', '/ChangeResultVisualization.vue'].some(name => id.endsWith(name))) {
+      if (id.endsWith('/ChangeResultVisualization.vue')) {
         return 'export default { render() { return null } }'
       }
       if (id.endsWith('.vue')) return compileTestComponent(id, 'change-page-errors')
@@ -451,7 +451,7 @@ test('原页在制图期间显示已保存的矩阵，查询断开时仍可换�
     assert.match(matrixText(), /计算于.*2026/)
     assert.match(matrixText(), /制图进行中/)
     assert.ok(nodes(matrix).some(node => node.text?.trim() === '查看历史详情'))
-    assert.ok(!nodes(context.root).some(node => node.text === '预览 PDF 报告'))
+    assert.ok(nodes(context.root).some(node => node.text?.trim() === '导出 PDF'))
 
     t.mock.timers.tick(2000)
     await flush()
@@ -462,7 +462,7 @@ test('原页在制图期间显示已保存的矩阵，查询断开时仍可换�
   } finally { context.app.unmount() }
 })
 
-test('原页停图时保留面积表，其他页面完成补图后自动显示完整报告入口', async t => {
+test('原页停图时保留面积表和已有报告入口，其他页面完成补图后更新制图状态', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let submitted
   let status = 'RUNNING'
@@ -503,12 +503,13 @@ test('原页停图时保留面积表，其他页面完成补图后自动显示�
     await flush()
     assert.ok(nodes(context.root).some(node => node.tag === 'table'))
     assert.ok(button('重新生成转移图'))
-    assert.equal(button('预览 PDF 报告'), undefined)
+    assert.ok(button('导出 PDF'))
+    assert.match(matrixProgress(context.root), /请先重新生成变化转移图，再生成完整报告/)
 
     status = 'SUCCEEDED'
     t.mock.timers.tick(10_000)
     await flush()
-    assert.ok(button('预览 PDF 报告'))
+    assert.ok(button('导出 PDF'))
     assert.equal(button('重新生成转移图'), undefined)
     assert.equal(runtime.requests.filter(({ method, url }) => method === 'POST' && url === '/change-results').length, 1)
   } finally { context.app.unmount() }
@@ -551,9 +552,9 @@ test('刷新恢复原矩阵，制图最终失败后仍可查看且不提供普�
   } finally { restored.app.unmount() }
 })
 
-for (const [mappingStatus, canReport, notice, name] of [
-  ['LEGACY_NO_MAP', true, /旧记录原本没有转移图/, '原页允许为原本无图的旧记录预览报告'],
-  ['UNVERIFIED', false, /暂时无法确认转移图来源，核实后可生成 PDF 报告/, '原页说明转移图来源不明时报告需等待核实'],
+for (const [mappingStatus, notice, name] of [
+  ['LEGACY_NO_MAP', /旧记录原本没有转移图/, '原页允许为原本无图的旧记录导出报告'],
+  ['UNVERIFIED', /暂时无法确认转移图来源，核实后可生成 PDF 报告/, '原页说明转移图来源不明时报告需等待核实'],
 ]) {
   test(name, async () => {
     const context = await mount(async payload => ({
@@ -564,7 +565,7 @@ for (const [mappingStatus, canReport, notice, name] of [
       const display = nodes(context.root)
       assert.ok(display.some(node => node.tag === 'table'))
       assert.match(display.map(node => node.text ?? '').join(' '), notice)
-      assert.equal(display.some(node => node.text?.trim() === '预览 PDF 报告'), canReport)
+      assert.ok(display.some(node => node.text?.trim() === '导出 PDF'))
     } finally { context.app.unmount() }
   })
 }
