@@ -21,12 +21,13 @@ export function useBinaryChangeTask(storageKey: () => string | null) {
   const waitSeconds = shallowRef<number | null>(null)
   const pending = computed(() => {
     const current = task.value
-    return current !== null && (current.status === 'QUEUED' || current.status === 'RUNNING' || current.cleanup_pending)
+    return current !== null && (current.status === 'QUEUED' || current.status === 'RUNNING'
+      || current.status === 'STOPPING' || current.cleanup_pending)
   })
   const progress = computed(() => {
     const current = task.value
     if (current === null) return null
-    return binaryProgress(current.status, current.wait_reason, current.started_at !== null)
+    return binaryProgress(current.status, current.wait_reason, current.started_at !== null, current.stop_preserves_shared_work)
   })
   watch(() => progress.value?.waiting === true, (waiting, _, onCleanup) => {
     waitSeconds.value = waiting ? 0 : null

@@ -2,7 +2,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { ArrowRight, Files, Picture } from '@element-plus/icons-vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
-import TaskCancellationButton from './TaskCancellationButton.vue'
+import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useTaskCenterStore } from '@/stores/taskCenter'
@@ -35,7 +35,11 @@ const query = computed<TaskPageQuery>(() => ({
 const rows = computed(() => (ids.value ?? []).flatMap(id => {
   const task = center.task(id)
   if (task === undefined || !included(task)) return []
-  return [{ task, progress: taskProgress(task), periods: activeTask(task) ? taskPeriods(task.periods) : [], removalLabel: taskRemovalLabel(task) }]
+  return [{
+    task, progress: taskProgress(task),
+    periods: activeTask(task) || task.status === 'STOPPED' ? taskPeriods(task.periods, task.status) : [],
+    removalLabel: taskRemovalLabel(task),
+  }]
 }))
 
 function included(task: PersonalTask): boolean {
@@ -52,7 +56,7 @@ watch([query, () => users.sessionVersion], () => {
 })
 
 const { refresh, manualQuerying } = useTaskPolling(
-  () => ({ filters: query.value, session: users.sessionVersion, removed: center.unavailableTaskIds.size, cancellation: center.cancellationCheck }),
+  () => ({ filters: query.value, session: users.sessionVersion, removed: center.unavailableTaskIds.size, action: center.actionCheck }),
   async ({ filters, session }, signal) => {
     if (!users.token) return true
     try {
@@ -216,10 +220,12 @@ function filterByKind(event: Event) {
           aria-hidden="true"
         />
       </button>
-      <TaskCancellationButton
+      <TaskExecutionActions
         :task-id="task.id"
         :attempt-no="task.current_attempt_no ?? null"
         :can-cancel="task.can_cancel === true"
+        :can-stop="task.can_stop === true"
+        :kind="task.kind"
       />
       <button
         v-if="!compact && removalLabel !== null"
@@ -306,7 +312,7 @@ function filterByKind(event: Event) {
   background: #f7faff;
 }
 
-.task-entry :deep(.task-cancel-button) {
+.task-entry :deep(.task-execution-button) {
   display: flex;
   margin: 0 5px 8px auto;
 }

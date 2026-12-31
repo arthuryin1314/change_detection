@@ -75,7 +75,8 @@ export interface IdentificationTaskView {
   taskId: number | null
   attemptNo: number | null
   canCancel: boolean
-  cancelled: boolean
+  canStop: boolean
+  endedByUser: boolean
   actualModel: string | null
   originallySelectedVersion: string | null
   pendingVersion: string | null
@@ -342,7 +343,7 @@ export function createIdentificationSession(
   const taskView = computed<IdentificationTaskView>(() => {
     const result = latestResult.value
     const failed = result?.status === 'FAILED' && result.task_id != null
-    const cancelled = result?.status === 'CANCELLED'
+    const endedByUser = result?.status === 'CANCELLED' || result?.status === 'STOPPED'
     const inputReason = result?.input_unavailable_reason ?? (catalogSelection.value === null
       ? '原影像已不可用，请重新选择影像。' : null)
     const busy = isIdentifying.value || needsQuery.value
@@ -350,7 +351,8 @@ export function createIdentificationSession(
       taskId: result?.task_id ?? null,
       attemptNo: result?.current_attempt_no ?? null,
       canCancel: result?.can_cancel === true,
-      cancelled,
+      canStop: result?.can_stop === true,
+      endedByUser,
       actualModel: latestProgress.value?.actualModel ?? null,
       originallySelectedVersion: latestProgress.value?.selectedVersion ?? null,
       pendingVersion: state.value.kind === 'identifying' || pendingSubmission.value !== null
@@ -362,14 +364,15 @@ export function createIdentificationSession(
       canRetry: failed && result.retryable === true && result.attempt_no != null && inputReason === null && !busy,
       retryReason: result?.retry_unavailable_reason ?? null,
       currentVersion: newTaskModel.value?.version ?? null,
-      canCreate: (failed || cancelled) && newTaskModel.value !== null && inputReason === null && !busy,
-      inputReason: failed || cancelled ? inputReason : null,
+      canCreate: (failed || endedByUser) && newTaskModel.value !== null && inputReason === null && !busy,
+      inputReason: failed || endedByUser ? inputReason : null,
       canRefresh: failed && catalogSelection.value !== null && !busy,
     }
   })
   const identificationStatus = computed(() => {
     const current = state.value
     if (current.kind !== 'identifying') return ''
+    if (latestResult.value?.status === 'STOPPING' && latestProgress.value !== undefined) return latestProgress.value.label
     const label = current.statusMessage ?? (current.stage === 'processing' || current.stage === 'queued'
       ? latestProgress.value?.label ?? IDENTIFICATION_STAGE_LABELS[current.stage]
       : IDENTIFICATION_STAGE_LABELS[current.stage])
@@ -800,7 +803,7 @@ export function createIdentificationSession(
           ? api.getIdentificationResult(target.resultId) : api.getIdentificationRequest(target.requestId),
         watchResult: result => {
           recordResult(result, result.failure_detail)
-          if (result.status === 'PROCESSING') showProcessing(result)
+          if (result.status === 'PROCESSING' || result.status === 'STOPPING') showProcessing(result)
         },
         active: () => currentRequestSeq === requestSeq,
         reconnect: reason => setWaitingStage('reconnecting', undefined, reason),
@@ -808,7 +811,7 @@ export function createIdentificationSession(
         now: currentTime,
       })
       if (currentRequestSeq !== requestSeq || outcome.kind === 'abandoned') return null
-      if (outcome.kind === 'cancelled') {
+      if (outcome.kind === 'ended-by-user') {
         setSelection(selectedImage(), model)
         return null
       }

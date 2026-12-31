@@ -20,7 +20,7 @@ import { hasCompleteChangeMatrix, isChangeMappingProgress, isChangeMappingStatus
 
 function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReference) {
   if (!isRecord(result) || typeof result.request_id !== 'string'
-    || (result.status !== 'PROCESSING' && result.status !== 'SUCCEEDED' && result.status !== 'FAILED' && result.status !== 'CANCELLED')
+    || !['PROCESSING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'STOPPING', 'STOPPED'].includes(result.status)
     || !isRecord(result.periods) || !isRecord(result.periods.before) || !isRecord(result.periods.after)) {
     throw new AxiosError('暂时无法读取检测任务回执。', AxiosError.ERR_BAD_RESPONSE)
   }

@@ -32,7 +32,7 @@ function period(value: unknown): boolean {
   return isRecord(value)
     && ['PENDING', 'PROCESSING', 'SUCCEEDED'].some(status => status === value.status)
     && (value.source == null || ['REUSED', 'CREATED', 'WAITING'].some(source => source === value.source))
-    && (value.task_status == null || ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED'].some(status => status === value.task_status))
+    && (value.task_status == null || ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'].some(status => status === value.task_status))
     && (value.wait_reason == null || inferenceWaitReasons.some(reason => reason === value.wait_reason))
     && (value.execution_stage == null || ['PREPARING', 'INFERENCING', 'RECOVERING'].some(stage => stage === value.execution_stage))
     && (value.queue_position == null || id(value.queue_position))
@@ -45,6 +45,10 @@ function personalTask(value: unknown): value is PersonalTask {
   return id(value.id) && taskKinds.some(kind => kind === value.kind) && typeof value.title === 'string'
     && taskStatuses.some(status => status === value.status) && typeof value.phase === 'string'
     && (value.can_cancel === undefined || typeof value.can_cancel === 'boolean')
+    && (value.can_stop === undefined || typeof value.can_stop === 'boolean')
+    && (value.stop_requested_at == null || date(value.stop_requested_at))
+    && (value.stop_confirmed_at == null || date(value.stop_confirmed_at))
+    && (value.stop_preserves_shared_work === undefined || typeof value.stop_preserves_shared_work === 'boolean')
     && date(value.created_at) && date(value.updated_at) && count(value.revision)
     && (value.current_attempt_no == null || id(value.current_attempt_no))
     && (periods === null || isRecord(periods) && period(periods.before) && period(periods.after))
@@ -92,6 +96,10 @@ export async function getTaskPage(query: TaskPageQuery, signal?: AbortSignal): P
 
 export async function getTaskDetail(taskId: number, signal?: AbortSignal): Promise<TaskDetail> {
   const data: unknown = await request.get(`${path}/${taskId}`, { ...options, signal })
+  return readTaskDetail(data, taskId)
+}
+
+function readTaskDetail(data: unknown, taskId: number): TaskDetail {
   if (!isRecord(data)) throw invalidTaskResponse()
   const { attempts } = data
   if (!Array.isArray(attempts) || !attempts.every(attempt) || !personalTask(data) || data.id !== taskId) {
@@ -116,6 +124,11 @@ export async function previewTaskRemoval(taskId: number, signal: AbortSignal): P
 export async function cancelQueuedTask(taskId: number, attemptNo: number): Promise<void> {
   const result: unknown = await request.post(`${path}/${taskId}/cancel`, { expected_attempt_no: attemptNo }, options)
   if (result !== null) throw invalidTaskResponse()
+}
+
+export async function stopRunningTask(taskId: number, attemptNo: number): Promise<TaskDetail> {
+  const data: unknown = await request.post(`${path}/${taskId}/stop`, { expected_attempt_no: attemptNo }, options)
+  return readTaskDetail(data, taskId)
 }
 
 export async function confirmTaskRemoval(taskId: number, confirmationToken: string): Promise<void> {

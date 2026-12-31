@@ -552,6 +552,99 @@ test('较旧的取消确认遇到并发开跑后刷新状态，保留提示而�
   assert.equal(button('确认取消'), undefined)
 })
 
+test('分类对比停止前说明保留的一期，服务端确认停止后才可移除', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  let task = {
+    ...row(1, 'INFERENCING'), title: '2023 对 2024', can_stop: true, current_attempt_no: 1,
+    periods: { before: { status: 'SUCCEEDED' }, after: { status: 'PROCESSING', task_status: 'RUNNING' } },
+  }
+  const freshDetail = Promise.withResolvers()
+  let detailReads = 0
+  http.get = async path => {
+    if (path === '/tasks/34') {
+      detailReads++
+      return detailReads === 1 ? freshDetail.promise : { ...task, attempts: [] }
+    }
+    return { items: [task], total: 1, active_count: task.status === 'STOPPED' ? 0 : 1 }
+  }
+  const posts = []
+  http.post = async (path, body) => {
+    posts.push([path, body])
+    task = { ...task, status: 'STOPPING', phase: 'STOPPING', revision: 2, can_stop: false }
+    return { ...task, attempts: [] }
+  }
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { app, button, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => { app.unmount(); t.mock.timers.reset() })
+  await setImmediate()
+
+  await button('停止任务').onClick()
+  await nextTick()
+  assert.match(text(), /正在核对.*最新进度/)
+  assert.equal(button('确认停止'), undefined)
+  freshDetail.resolve({ ...task, attempts: [] })
+  await setImmediate()
+  assert.match(text(), /保留.*前期影像/)
+  assert.match(text(), /停止.*后期影像.*面积统计.*制图/)
+  await button('继续执行').onClick()
+  await nextTick()
+  assert.deepEqual(posts, [])
+
+  await button('停止任务').onClick()
+  await setImmediate()
+  await button('确认停止').onClick()
+  await setImmediate()
+  assert.deepEqual(posts, [['/tasks/34/stop', { expected_attempt_no: 1 }]])
+  assert.match(text(), /正在停止/)
+  assert.equal(button('移除已停止记录'), undefined)
+
+  task = { ...task, status: 'STOPPED', phase: 'STOPPED', revision: 3, stop_preserves_shared_work: true }
+  t.mock.timers.tick(1500)
+  await setImmediate()
+  assert.match(text(), /已停止.*其他任务仍需要的计算会继续/)
+  assert.ok(button('移除已停止记录'))
+})
+
+test('确认停止重新读取两期状态，只描述仍受影响的计算和已保存成果', async t => {
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  const stale = {
+    ...row(1, 'ENSURING_AFTER'), can_stop: true, current_attempt_no: 1,
+    periods: { before: { status: 'SUCCEEDED' }, after: { status: 'PROCESSING' } },
+  }
+  let current = {
+    ...stale, phase: 'COMPUTING_MATRIX', revision: 2,
+    periods: { before: { status: 'SUCCEEDED' }, after: { status: 'SUCCEEDED' } }, attempts: [],
+  }
+  http.get = async path => path === '/tasks/34' ? current : { items: [stale], total: 1, active_count: 1 }
+  http.post = () => assert.fail('只打开确认窗口不能提交停止')
+  const { app, button, find, text } = mountTaskView(TaskList, {}, pinia)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await button('停止任务').onClick()
+  await setImmediate()
+
+  const textContent = text(find('ElDialog'))
+  assert.match(textContent, /停止.*变化面积统计、制图.*保留前期影像和后期影像/)
+  assert.doesNotMatch(textContent, /后期影像分类/)
+  assert.ok(button('确认停止'))
+
+  await button('继续执行').onClick()
+  await nextTick()
+  current = { ...current, current_attempt_no: 2, revision: 3 }
+  await button('停止任务').onClick()
+  await setImmediate()
+  assert.match(text(find('ElDialog')), /任务进度已变化/)
+  assert.equal(button('确认停止'), undefined)
+})
+
 test('已取消消息打开包含已取消尝试的最新详情，只提供查看和移除', async t => {
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
   const pinia = createPinia()

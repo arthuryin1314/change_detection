@@ -878,21 +878,26 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
   } finally { context.close() }
 })
 
-test('二值成果被已取消的任务保留时，预览给出解除关联的操作', async () => {
-  const context = await mount({ url: '/change-history?mode=binary' })
-  const resultId = `binary:${binaryTaskId}`
-  api.deletePreview = async body => {
-    assert.deepEqual(body, { result_ids: [resultId] })
-    return { deletable_ids: [], excluded: [{ result_id: resultId, reason: 'CANCELLED_TASK', references: [] }], confirmation_token: null }
-  }
-  try {
-    await check(context.root, '选择 前期影像 → 后期影像')
-    await clickButton(context.root, '查看可删除的记录')
-    const preview = textOf(nodes(context.root).find(node => node.tag === 'dialog'))
-    assert.match(preview, /可删除 0 条.*我的任务.*移除关联的已取消记录/s)
-    assert.doesNotMatch(preview, /仍用于分类对比|确认删除/)
-  } finally { context.close() }
-})
+for (const [reason, label, explanation] of [
+  ['CANCELLED_TASK', '已取消', /可删除 0 条.*我的任务.*移除关联的已取消记录/s],
+  ['STOPPED_TASK', '正在停止或已停止', /可删除 0 条.*等关联任务停止.*我的任务.*移除记录/s],
+]) {
+  test(`二值成果被${label}的任务保留时，预览给出解除关联的操作`, async () => {
+    const context = await mount({ url: '/change-history?mode=binary' })
+    const resultId = `binary:${binaryTaskId}`
+    api.deletePreview = async body => {
+      assert.deepEqual(body, { result_ids: [resultId] })
+      return { deletable_ids: [], excluded: [{ result_id: resultId, reason, references: [] }], confirmation_token: null }
+    }
+    try {
+      await check(context.root, '选择 前期影像 → 后期影像')
+      await clickButton(context.root, '查看可删除的记录')
+      const preview = textOf(nodes(context.root).find(node => node.tag === 'dialog'))
+      assert.match(preview, explanation)
+      assert.doesNotMatch(preview, /仍用于分类对比|确认删除/)
+    } finally { context.close() }
+  })
+}
 
 test('按二值模式筛选后单独删除二值结果，分类对比仍可查看', async () => {
   const context = await mount({ url: '/change-history?mode=binary' })

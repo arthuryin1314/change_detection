@@ -7,6 +7,7 @@ import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
+import { stoppedInferenceMessage } from '@/utils/result/inferenceProgress'
 import {
   canShowChangeMap, changeProcessingPhases, changeReportUnavailableReason, changeVectorSubmissionUnavailableReason,
 } from '@/utils/change/classificationProgress'
@@ -41,7 +42,7 @@ const canQuery = computed(() => (
 ))
 const result = computed(() => 'result' in props.state ? props.state.result : undefined)
 const detectLabel = computed(() => {
-  if (props.state.kind === 'failed' || props.state.kind === 'cancelled') return '使用当前版本新建检测'
+  if (['failed', 'cancelled', 'stopped'].includes(props.state.kind)) return '使用当前版本新建检测'
   if (props.state.kind === 'partial') return '按当前条件提交'
   if (props.state.kind === 'ready' || props.state.kind === 'deleted') return '重新检测'
   return '开始检测'
@@ -68,6 +69,9 @@ const progress = computed(() => {
     if (phase === 'SUCCEEDED') {
       return { phase, message: '检测已完成，正在查询已保存结果。', periods, updatedAt, notice: state.reason }
     }
+    if (phase === 'STOPPING' || phase === 'STOPPED') {
+      return { phase, message: stoppedInferenceMessage(phase, undefined), periods, updatedAt, notice: state.reason }
+    }
     const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
     const message = state.result === undefined
       ? `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
@@ -93,6 +97,9 @@ const progress = computed(() => {
     return { phase: 'FAILED', message: state.reason, periods: state.periods }
   }
   if (state.kind === 'cancelled') return { phase: 'CANCELLED', message: '已取消排队' }
+  if (state.kind === 'stopped') {
+    return { phase: 'STOPPED', message: stoppedInferenceMessage('STOPPED', state.preservesSharedWork), periods: state.periods }
+  }
   return null
 })
 </script>
@@ -184,6 +191,20 @@ const progress = computed(() => {
       </p>
       <p v-if="inputUnavailableReason !== null">
         {{ inputUnavailableReason }}
+      </p>
+    </div>
+    <div
+      v-if="state.kind === 'stopped'"
+      class="model-status"
+    >
+      <p v-if="canDetect && currentVersion !== null">
+        新建将沿用所选影像和顺序，统一使用 {{ currentVersion.version }}。符合条件的已保存成果可以复用。
+      </p>
+      <p v-else-if="inputUnavailableReason !== null">
+        {{ inputUnavailableReason }}
+      </p>
+      <p v-else-if="currentVersion === null">
+        暂无可用的当前版本，请选择可用模型。
       </p>
     </div>
     <p

@@ -254,6 +254,58 @@ test('原二值检测页取消排队后显示终态，相同输入只能明确�
   assert.notEqual(requests[0].request_id, requests[1].request_id)
 })
 
+test('原二值检测页停止后继续查询直至确认，保留选择并提供新建', async t => {
+  runtime.route.query = {}
+  let current = { ...task, personal_task_id: 34, attempt_no: 1, can_stop: true, status: 'RUNNING', finished_at: null }
+  let writes = 0
+  const personalTask = () => ({
+    id: current.personal_task_id, kind: 'binary_change', title: '前期 → 后期', status: current.status,
+    current_attempt_no: current.attempt_no, can_stop: current.can_stop,
+    phase: current.status, revision: writes, created_at: '2026-12-02T11:00:00Z', updated_at: '2026-12-02T11:00:00Z',
+    periods: null, queue_position: null, wait_reason: null, failure_reason: null,
+    retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
+    target: { kind: 'binary_change', id: current.task_id, before_sha256: 'a'.repeat(64), after_sha256: 'b'.repeat(64) },
+  })
+  runtime.post = async (path, body) => {
+    writes++
+    if (path === '/tasks/34/stop') {
+      assert.deepEqual(body, { expected_attempt_no: 1 })
+      current = { ...current, status: 'STOPPING', can_stop: false }
+      return personalTask()
+    }
+    assert.equal(path, '/binary-change-tasks')
+    return { ...current, request_id: body.request_id }
+  }
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    if (path === '/tasks/34') return personalTask()
+    if (path === '/images/10') return { id: 10, image_name: '前期' }
+    if (path === '/images/11') return { id: 11, image_name: '后期' }
+    assert.equal(path, taskPath)
+    return current
+  }
+  const { root, app } = await mountPage()
+  t.after(() => app.unmount())
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  const button = label => nodes(root).find(node => ['el-button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
+  await (await fillDetectionForm(root)).onClick()
+  await flush()
+  await button('停止任务').onClick()
+  await flush()
+  await button('确认停止').onClick()
+  await flush()
+  assert.match(textOf(root), /正在停止/)
+  assert.equal(button('使用当前版本 v1.3.2 新建'), undefined)
+
+  current = { ...current, status: 'STOPPED' }
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.match(textOf(root), /前期.*后期.*已停止/)
+  assert.ok(button('使用当前版本 v1.3.2 新建'))
+  assert.equal(button('使用原版本和阈值重试'), undefined)
+  assert.equal(writes, 2)
+})
+
 test('二值查询出错时保留已知阶段，手动查询与退避共用同一轮轮询并自动恢复', async t => {
   const manualResponse = Promise.withResolvers()
   let queries = 0

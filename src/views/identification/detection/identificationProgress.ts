@@ -1,7 +1,7 @@
 import type { ImageRecord } from '@/types/image/catalog'
 import type { IdentificationResultDetail, IdentificationResultReference } from '@/types/identification/results'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
-import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
+import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel, stoppedInferenceMessage } from '@/utils/result/inferenceProgress'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import type { SavedIdentificationProgress } from './identificationSubmission'
 
@@ -20,6 +20,9 @@ export function identificationProgress(result: IdentificationResultReference, fa
   }
   if (result.status === 'SUCCEEDED') return { ...update, label: '识别完成' }
   if (result.status === 'CANCELLED') return { ...update, label: '已取消排队' }
+  if (result.status === 'STOPPING' || result.status === 'STOPPED') {
+    return { ...update, label: stoppedInferenceMessage(result.status, result.stop_preserves_shared_work) }
+  }
   const position = result.queue_position
   const waiting = inferenceWaitLabel(result.wait_reason)
   if (result.task_status === 'QUEUED') {
@@ -41,7 +44,7 @@ export interface IdentificationLookup {
 type ProgressOutcome =
   | { kind: 'succeeded'; resultId: string }
   | { kind: 'abandoned' }
-  | { kind: 'cancelled' }
+  | { kind: 'ended-by-user' }
   | { kind: 'failed' | 'mismatch' | 'deleted'; reason: string }
   | { kind: 'paused'; lookup: IdentificationLookup; reason: string; cause?: unknown }
 
@@ -125,7 +128,7 @@ export async function followIdentificationProgress(
       return { kind: 'failed', reason }
     }
     if (result.status === 'SUCCEEDED') return { kind: 'succeeded', resultId: result.result_id }
-    if (result.status === 'CANCELLED') return { kind: 'cancelled' }
+    if (result.status === 'CANCELLED' || result.status === 'STOPPED') return { kind: 'ended-by-user' }
     reconnectDeadline = flow.now() + timeout
     reconnectDelay = 1000
     await flow.wait()

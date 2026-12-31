@@ -9,6 +9,7 @@ defineProps<{
 const reasonText = {
   REFERENCED: '这条识别结果仍用于分类对比，暂时不能删除。',
   CANCELLED_TASK: '请先到“我的任务”移除关联的已取消记录，再删除这条成果。',
+  STOPPED_TASK: '请先等关联任务停止，再到“我的任务”移除记录后删除这条成果。',
   NOT_AVAILABLE: '记录已不存在或无法访问。',
 } satisfies Record<HistoryDeletionExclusion<DeleteId>['reason'], string>
 </script>

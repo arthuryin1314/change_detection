@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
-import TaskCancellationButton from './TaskCancellationButton.vue'
+import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
@@ -73,11 +73,15 @@ const inputUnavailableReason = computed(() => {
     ? checked.inputUnavailableReason
     : item.input_unavailable_reason) ?? null
 })
-const periodRows = computed(() => task.value?.status === 'CANCELLED' ? [] : taskPeriods(task.value?.periods ?? null))
-const attemptStatus = { PROCESSING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消' }
-const cancellationCheck = computed(() => center.cancellationCheck?.taskId === id ? center.cancellationCheck : null)
+const periodRows = computed(() => task.value === undefined || task.value.status === 'CANCELLED'
+  ? [] : taskPeriods(task.value.periods, task.value.status))
+const attemptStatus = {
+  PROCESSING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消',
+  STOPPING: '正在停止', STOPPED: '已停止',
+}
+const actionCheck = computed(() => center.actionCheck?.taskId === id ? center.actionCheck : null)
 
-const { refresh, manualQuerying } = useTaskPolling(() => [id, cancellationCheck.value] as const, async ([taskId], signal) => {
+const { refresh, manualQuerying } = useTaskPolling(() => [id, actionCheck.value] as const, async ([taskId], signal) => {
   try {
     const result = await center.loadDetail(taskId, signal)
     if (result === null || taskId !== id) return true
@@ -321,11 +325,13 @@ async function openOriginal(action?: 'retry' | 'create') {
       >
         立即查询
       </el-button>
-      <TaskCancellationButton
+      <TaskExecutionActions
         v-if="task !== undefined"
         :task-id="task.id"
         :attempt-no="task.current_attempt_no ?? null"
         :can-cancel="task.can_cancel === true"
+        :can-stop="task.can_stop === true && error === null"
+        :kind="task.kind"
       />
       <el-button
         v-if="allowRemoval && task !== undefined && removalLabel !== null"

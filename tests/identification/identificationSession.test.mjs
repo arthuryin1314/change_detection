@@ -284,6 +284,34 @@ test('识别轮询收到取消终态后保留选择，只能按原选择明确�
   assert.notEqual(createCalls[0].request_id, createCalls[1].request_id)
 })
 
+test('识别在后台确认停止前持续查询，确认后保留选择且不渲染未保存成果', async () => {
+  const stopping = deferred()
+  const stopped = deferred()
+  const result = { result_id: 'stopped-result', task_id: 34, current_attempt_no: 1 }
+  let reads = 0
+  const { session, createCalls, renderCalls, setCreateImpl } = await readySession(image, undefined, {
+    async getIdentificationRequest(requestId) {
+      return { ...result, request_id: requestId, ...await (++reads === 1 ? stopping.promise : stopped.promise) }
+    },
+  })
+  setCreateImpl(async () => ({ ...result, status: 'PROCESSING', task_status: 'RUNNING', can_stop: true }))
+  const run = session.identify()
+  await setImmediate()
+  assert.equal(session.view.value.task.canStop, true)
+  stopping.resolve({ status: 'STOPPING', task_status: 'STOPPING', can_stop: false })
+  await setImmediate()
+  assert.match(session.view.value.identificationStatus, /正在停止/)
+  assert.equal(session.view.value.task.canCreate, false)
+  stopped.resolve({ status: 'STOPPED', task_status: 'STOPPED', stop_preserves_shared_work: true })
+  assert.equal(await run, null)
+  assert.match(session.view.value.task.progress.label, /已停止.*其他任务仍需要的计算会继续/)
+  assert.equal(session.view.value.task.canRetry, false)
+  assert.equal(session.view.value.task.canCreate, true)
+  assert.equal(session.view.value.selectedImageId, image.id)
+  assert.deepEqual(renderCalls, [])
+  assert.equal(createCalls.length, 1)
+})
+
 test('识别会话要求先选择影像和模型', async () => {
   const context = setup()
   const { session } = context

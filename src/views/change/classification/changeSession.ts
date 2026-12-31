@@ -50,6 +50,7 @@ export type ChangePeriodState =
   | { kind: 'empty' }
   | ({ kind: 'queued' } & Selection)
   | ({ kind: 'processing' } & Selection)
+  | ({ kind: 'stopping' | 'stopped'; message: string } & Selection)
   | ({ kind: 'prepared'; resultId: string; identitySha256: string } & Selection)
   | ({ kind: 'failed'; reason: string } & Selection)
   | ({ kind: 'calculating' } & MatchedResult)
@@ -68,6 +69,7 @@ export type ChangeMatrixState =
   }
   | { kind: 'rejected' | 'deleted'; requestId: string; reason: string; errorCode: string | null }
   | { kind: 'cancelled'; requestId: string }
+  | { kind: 'stopped'; requestId: string; periods: ChangePeriodFeedback; preservesSharedWork: boolean | undefined }
   | {
     kind: 'failed'
     requestId: string
@@ -123,6 +125,7 @@ export interface ChangeSessionView {
   taskId: number | null
   attemptNo: number | null
   canCancel: boolean
+  canStop: boolean
   disposition: ChangeTaskMetadata['disposition']
   currentVersion: ChangeModelSelection | null
   retryUnavailableReason: string | null
@@ -273,7 +276,11 @@ export function createChangeSession(
   const retryFeedback = shallowRef<string | null>(null)
   const inputUnavailableReason = shallowRef<string | null>(null)
   const change = shallowRef<ChangeMatrixState>({ kind: 'idle' })
-  const cancellationAttempt = shallowRef<number | null>(null)
+  const executionActions = shallowRef<{
+    attemptNo: number
+    canCancel: boolean
+    canStop: boolean
+  } | null>(null)
   const verification = shallowRef<ChangeSessionView['verification']>('idle')
   const activeQuery = shallowRef<{ job: ActiveJob } | null>(null)
   const lastSuccessfulReport = shallowRef<ChangeReportReference | null>(null)
@@ -296,7 +303,7 @@ export function createChangeSession(
   const selectedModel = computed(() => api.modelCatalog().models.find(model => model.id === selectedModelId.value))
   const currentVersion = computed<ChangeModelSelection | null>(() => {
     const serverModel = currentModel.value
-    if ((change.value.kind === 'failed' || change.value.kind === 'cancelled') && serverModel !== undefined) {
+    if (['failed', 'cancelled', 'stopped'].includes(change.value.kind) && serverModel !== undefined) {
       return serverModel?.status === 'CURRENT' && serverModel.version_id !== null && serverModel.version !== null
         ? { version_id: serverModel.version_id, version: serverModel.version }
         : null
@@ -322,8 +329,9 @@ export function createChangeSession(
     selectedVersion: selectedVersion.value,
     actualModel: actualModel.value,
     taskId: activeJob?.taskId ?? null,
-    attemptNo: cancellationAttempt.value,
-    canCancel: (change.value.kind === 'confirming' || change.value.kind === 'query-paused') && cancellationAttempt.value !== null,
+    attemptNo: executionActions.value?.attemptNo ?? null,
+    canCancel: (change.value.kind === 'confirming' || change.value.kind === 'query-paused') && executionActions.value?.canCancel === true,
+    canStop: change.value.kind === 'confirming' && executionActions.value?.canStop === true,
     disposition: disposition.value,
     currentVersion: currentVersion.value,
     retryUnavailableReason: retryUnavailableReason.value,
@@ -407,7 +415,7 @@ export function createChangeSession(
     verification.value = 'idle'
     revision += 1
     activeJob = null
-    cancellationAttempt.value = null
+    executionActions.value = null
     cancelPoll()
     storage.remove()
     slots.before.state.value = { kind: 'empty' }
@@ -519,9 +527,11 @@ export function createChangeSession(
   function acceptPeriodFeedback(
     job: ActiveJob,
     progress: Record<ChangePeriod, ChangePeriodSnapshot>,
+    stopped?: 'STOPPING' | 'STOPPED',
   ): ChangePeriodFeedback {
-    const periods = describeChangePeriods(progress)
+    const periods = describeChangePeriods(progress, stopped)
     for (const period of ['before', 'after'] as const) {
+      if (stopped !== undefined && progress[period].status !== 'SUCCEEDED') continue
       const feedback = periods[period]
       if (feedback.source === undefined) feedback.source = job.periodSources[period]
       else job.periodSources[period] = feedback.source
@@ -534,12 +544,20 @@ export function createChangeSession(
     progress: ChangePeriodSnapshot,
     job: ActiveJob,
     feedback: ChangePeriodFeedback[ChangePeriod],
+    stopped?: 'STOPPING' | 'STOPPED',
   ): void {
     const slot = slots[period]
     const previous = slot.state.value
     const selection: Selection = {
       image: period === 'before' ? job.beforeImage : job.afterImage,
       modelId: job.modelId,
+    }
+    if (stopped !== undefined && progress.status !== 'SUCCEEDED') {
+      slot.facts.value = {}
+      slot.state.value = {
+        ...selection, kind: stopped === 'STOPPING' ? 'stopping' : 'stopped', message: feedback.status,
+      }
+      return
     }
     const source = progress.result_source
     const sameResult = 'resultId' in previous && previous.resultId === progress.result_id
@@ -732,8 +750,8 @@ export function createChangeSession(
     if (await followLatest(job, response) || !current(job)) return
     job.submission = undefined
     const previousUpdate = job.progress?.updatedAt
-    if (response.status === 'PROCESSING' && previousUpdate !== undefined
-      && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate)) {
+    if (response.status === 'PROCESSING' && (job.progress?.phase === 'STOPPING'
+      || previousUpdate !== undefined && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate))) {
       schedulePoll(job)
       return
     }
@@ -752,11 +770,16 @@ export function createChangeSession(
       pauseQuery(job, MISMATCHED_RESPONSE)
       return
     }
-    if (response.status === 'PROCESSING') {
-      cancellationAttempt.value = response.can_cancel === true ? response.current_attempt_no ?? null : null
-      const checking = response.checking === true
+    if (response.status === 'PROCESSING' || response.status === 'STOPPING' || response.status === 'STOPPED') {
+      const stopped = response.status === 'PROCESSING' ? undefined : response.status
+      executionActions.value = stopped !== undefined || response.current_attempt_no == null ? null : {
+        attemptNo: response.current_attempt_no,
+        canCancel: response.can_cancel === true,
+        canStop: response.can_stop === true,
+      }
+      const checking = stopped === undefined && response.checking === true
       const previousPeriods = job.progress?.periods
-      const periods = acceptPeriodFeedback(job, response.periods)
+      const periods = acceptPeriodFeedback(job, response.periods, stopped)
       for (const period of ['before', 'after'] as const) {
         const snapshot = response.periods[period]
         if (checking && previousPeriods !== undefined && snapshot.task_status === undefined
@@ -766,18 +789,26 @@ export function createChangeSession(
           }
           continue
         }
-        updatePeriodProgress(period, snapshot, job, periods[period])
+        updatePeriodProgress(period, snapshot, job, periods[period], stopped)
       }
       job.submitting = false
-      job.progress = { phase: response.phase, updatedAt: response.heartbeat_at, periods }
-      change.value = {
-        kind: 'confirming',
-        requestId: job.requestId,
-        reason: checking ? '正在核对任务状态。' : undefined,
-        progress: job.progress,
+      job.progress = { phase: stopped ?? response.phase, updatedAt: response.completed_at ?? response.heartbeat_at, periods }
+      if (stopped !== undefined) job.readOnly = true
+      if (stopped === 'STOPPED') {
+        change.value = {
+          kind: 'stopped', requestId: job.requestId, periods, preservesSharedWork: response.stop_preserves_shared_work,
+        }
+        cancelPoll()
+      } else {
+        change.value = {
+          kind: 'confirming',
+          requestId: job.requestId,
+          reason: checking ? '正在核对任务状态。' : undefined,
+          progress: job.progress,
+        }
+        schedulePoll(job)
       }
       persist(job)
-      schedulePoll(job)
       return
     }
     if (response.status === 'CANCELLED') {
@@ -807,7 +838,7 @@ export function createChangeSession(
   async function acceptSavedMatrix(result: ChangeResultDetail, job: ActiveJob, calculateMissing: boolean): Promise<void> {
     job.submitting = false
     job.matrix = result
-    cancellationAttempt.value = null
+    executionActions.value = null
     const periods = acceptPeriodFeedback(job, result.periods)
     const processing = result.status === 'PROCESSING'
     const reportAvailable = result.status === 'SUCCEEDED' && canPreviewChangeReport(result.mapping_status)
@@ -1031,7 +1062,7 @@ export function createChangeSession(
     retryUnavailableReason.value = null
     inputUnavailableReason.value = null
     verification.value = 'idle'
-    cancellationAttempt.value = null
+    executionActions.value = null
     revision += 1
     cancelPoll()
     const job: ActiveJob = {
@@ -1093,7 +1124,7 @@ export function createChangeSession(
     const inputs = currentInputs()
     const current = currentVersion.value
     if (inputs === null || current === null) return
-    const version = change.value.kind === 'failed' || change.value.kind === 'cancelled' || inputs.selectedVersion === undefined
+    const version = ['failed', 'cancelled', 'stopped'].includes(change.value.kind) || inputs.selectedVersion === undefined
       ? current
       : inputs.selectedVersion
     retryFeedback.value = null

@@ -60,7 +60,7 @@ const session = createIdentificationSession({
   renderIdentificationResult,
 }, undefined, () => identificationSubmissionStorage(users.userInfo?.id, storageScope.value))
 const sessionView = session.view
-watch(() => taskCenter.cancellationCheck, check => {
+watch(() => taskCenter.actionCheck, check => {
   if (check !== null && check.taskId === sessionView.value.task.taskId) {
     if (sessionView.value.canContinueQuery) observeIdentification(session.identify())
     else session.queryNow()
@@ -130,9 +130,9 @@ watch([originalTaskId, historyResultId, () => users.userInfo?.id, () => users.se
     })
   }
 }, { immediate: true })
-watch([() => route.hash, () => sessionView.value.task.failed], ([hash, failed]) => {
-  if (failed && (hash === '#identification-retry' || hash === '#identification-create')) {
-    document.getElementById(hash.slice(1))?.focus()
+watch([() => route.hash, () => sessionView.value.task.failed, () => sessionView.value.task.endedByUser], ([hash, failed, endedByUser]) => {
+  if ((failed || endedByUser) && (hash === '#identification-retry' || hash === '#identification-create')) {
+    globalThis.document?.getElementById(hash.slice(1))?.focus()
   }
 }, { flush: 'post' })
 

@@ -1,6 +1,6 @@
 export interface HistoryDeletionExclusion<Id> {
   result_id: Id
-  reason: 'REFERENCED' | 'CANCELLED_TASK' | 'NOT_AVAILABLE'
+  reason: 'REFERENCED' | 'CANCELLED_TASK' | 'STOPPED_TASK' | 'NOT_AVAILABLE'
   references: {
     result_id: number
     before_image_name: string | null

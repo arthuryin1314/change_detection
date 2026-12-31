@@ -68,6 +68,9 @@ const statusMessage = computed(() => {
     return '等待本期分类结果。'
   case 'processing':
     return '正在处理本期分类结果…'
+  case 'stopping':
+  case 'stopped':
+    return props.state.message
   case 'prepared':
     return PERIOD_CLASSIFICATION_READY
   case 'calculating':

@@ -8,7 +8,7 @@ import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
-import TaskCancellationButton from '@/components/task/TaskCancellationButton.vue'
+import TaskExecutionActions from '@/components/task/TaskExecutionActions.vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import { taskIdFromQuery } from '@/router/taskNavigation'
@@ -34,7 +34,7 @@ const {
   task, submission, awaitingReceipt, progress, waitSeconds, pending, submitting, refreshing, requestError,
   submit, refresh, reset, clear, restore, resume,
 } = useBinaryChangeTask(() => storageKey.value)
-watch(() => taskCenter.cancellationCheck, check => {
+watch(() => taskCenter.actionCheck, check => {
   if (check !== null && check.taskId === task.value?.personal_task_id) void refresh()
 })
 const progressPanel = useTemplateRef<HTMLElement>('progress-panel')
@@ -120,6 +120,7 @@ const modelUnavailable = computed(() => catalog.value.status === 'ready' && visi
 const currentModel = computed(() => selectedModel.value?.version)
 const originalFailed = computed(() => task.value?.status === 'FAILED' || task.value?.status === 'TIMEOUT')
 const originalCancelled = computed(() => task.value?.status === 'CANCELLED')
+const originalStopped = computed(() => task.value?.status === 'STOPPED')
 const beforeLabel = computed(() => before.value?.image_name ?? submission.value?.beforeName ?? task.value?.source.before.name)
 const afterLabel = computed(() => after.value?.image_name ?? submission.value?.afterName ?? task.value?.source.after.name)
 const beforeId = computed(() => before.value?.id ?? submission.value?.input.before_image_id ?? task.value?.source.before.id ?? null)
@@ -187,8 +188,8 @@ const currentPreparation = computed(() => {
   return captureSelection(source.before, source.after, source.model.id, version)
 })
 
-watch([() => route.hash, originalFailed], ([hash, failed]) => {
-  if (failed && (hash === '#binary-retry' || hash === '#binary-create')) globalThis.document?.getElementById(hash.slice(1))?.focus()
+watch([() => route.hash, originalFailed, originalStopped], ([hash, failed, stopped]) => {
+  if ((failed || stopped) && (hash === '#binary-retry' || hash === '#binary-create')) globalThis.document?.getElementById(hash.slice(1))?.focus()
 }, { flush: 'post' })
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
@@ -301,7 +302,7 @@ async function retryOriginal(): Promise<void> {
           </el-select>
         </label>
         <el-button
-          v-if="!originalFailed && !originalCancelled"
+          v-if="!originalFailed && !originalCancelled && !originalStopped"
           type="primary"
           :disabled="preparation === null || formLocked"
           :loading="submitting"
@@ -377,14 +378,16 @@ async function retryOriginal(): Promise<void> {
         <p v-if="waitSeconds !== null">
           本页已等待 {{ waitSeconds }} 秒
         </p>
-        <p v-if="pending && !task.cleanup_pending">
+        <p v-if="pending && !task.cleanup_pending && task.status !== 'STOPPING'">
           检测任务已提交，可以离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。
         </p>
-        <TaskCancellationButton
+        <TaskExecutionActions
           v-if="task.personal_task_id != null"
           :task-id="task.personal_task_id"
           :attempt-no="task.attempt_no ?? null"
           :can-cancel="task.can_cancel === true"
+          :can-stop="task.can_stop === true && requestError === null"
+          kind="binary_change"
         />
       </section>
       <p
@@ -412,7 +415,7 @@ async function retryOriginal(): Promise<void> {
         </ol>
       </section>
       <div
-        v-if="originalFailed || originalCancelled"
+        v-if="originalFailed || originalCancelled || originalStopped"
         class="task-controls"
       >
         <el-button

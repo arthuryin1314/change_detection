@@ -20,7 +20,7 @@ import ModelInputRequirements from '@/components/model/ModelInputRequirements.vu
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
-import TaskCancellationButton from '@/components/task/TaskCancellationButton.vue'
+import TaskExecutionActions from '@/components/task/TaskExecutionActions.vue'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
 import ChangePeriodPanel from './components/ChangePeriodPanel.vue'
@@ -55,7 +55,7 @@ const currentResult = computed(() => {
 const savedMatrixId = computed(() => currentResult.value?.matrix_status === 'READY' ? currentResult.value.result_id : null)
 const reportResultId = computed(() => sessionView.value.lastSuccessfulReport?.changeResultId ?? currentResult.value?.result_id)
 const taskCenter = useTaskCenterStore()
-watch(() => taskCenter.cancellationCheck, check => {
+watch(() => taskCenter.actionCheck, check => {
   if (check !== null && check.taskId === sessionView.value.taskId) void session.value.refreshChange()
 })
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
@@ -115,7 +115,7 @@ watch(() => sessionView.value.taskId, taskId => {
 })
 
 watch([() => route.hash, () => sessionView.value.change.kind], async ([hash, kind]) => {
-  if (kind !== 'failed' || (hash !== '#classification-retry' && hash !== '#classification-create')) return
+  if ((kind !== 'failed' && kind !== 'stopped') || (hash !== '#classification-retry' && hash !== '#classification-create')) return
   await nextTick()
   document.getElementById(hash.slice(1))?.focus()
 })
@@ -374,11 +374,13 @@ const acceptSelection = useImageCatalogSelection(
       @refresh="refreshChange"
     >
       <template #task-actions>
-        <TaskCancellationButton
+        <TaskExecutionActions
           v-if="sessionView.taskId !== null"
           :task-id="sessionView.taskId"
           :attempt-no="sessionView.attemptNo"
           :can-cancel="sessionView.canCancel"
+          :can-stop="sessionView.canStop"
+          kind="classification_change"
         />
         <el-button
           v-if="savedMatrixId !== null"

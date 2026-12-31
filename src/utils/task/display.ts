@@ -2,7 +2,7 @@ import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
 import { binaryProgress } from '@/utils/change/binaryProgress'
 import { changeMappingInProgress, changeMappingLabel, changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
-import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
+import { inferenceWaitLabel, stoppedInferenceMessage } from '@/utils/result/inferenceProgress'
 import { vectorStatusLabels } from '@/utils/result/vectorExport'
 
 export const taskKindLabels: Record<TaskKind, string> = {
@@ -14,6 +14,7 @@ export const taskKindLabels: Record<TaskKind, string> = {
 
 export const taskStatusLabels: Record<TaskStatus, string> = {
   QUEUED: '排队中', RUNNING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', CANCELLED: '已取消',
+  STOPPING: '正在停止', STOPPED: '已停止',
 }
 
 const inferenceSteps = ['排队', '准备任务', '处理', '完成']
@@ -34,7 +35,7 @@ export function taskTime(time: string): string {
 }
 
 export function activeTask(task: PersonalTask): boolean {
-  return task.status === 'QUEUED' || task.status === 'RUNNING'
+  return task.status === 'QUEUED' || task.status === 'RUNNING' || task.status === 'STOPPING'
     || (task.kind === 'classification_change' && task.target?.history_available === true
       && changeMappingInProgress(task.target.mapping_status))
 }
@@ -42,6 +43,7 @@ export function activeTask(task: PersonalTask): boolean {
 export function taskRemovalLabel(task: PersonalTask): string | null {
   if (task.kind === 'vector_export') return null
   if (task.status === 'CANCELLED') return '移除已取消记录'
+  if (task.status === 'STOPPED') return '移除已停止记录'
   return task.status === 'FAILED' ? '移除失败记录' : null
 }
 
@@ -59,14 +61,17 @@ export function taskProgress(task: PersonalTask) {
   }
   const queue = task.queue_position === null ? null : `排队第 ${task.queue_position} 位`
   const terminalText = task.failure_reason ?? finalMessages[task.status] ?? taskStatusLabels[task.status]
-  if (task.kind === 'binary_change' && task.status !== 'PARTIAL') {
-    const hasStarted = ['PREPARING', 'RUNNING', 'INFERENCING'].includes(task.phase)
-    const { steps, active, message } = binaryProgress(task.status, task.wait_reason, hasStarted)
-    return { steps, active, message: activeTask(task) ? [queue, message].filter(Boolean).join(' · ') : terminalText }
-  }
-
   const isComparison = task.kind === 'classification_change'
   const steps = isComparison ? changePhaseSteps : inferenceSteps
+  if (task.kind === 'binary_change' && task.status !== 'PARTIAL') {
+    const hasStarted = ['PREPARING', 'RUNNING', 'INFERENCING'].includes(task.phase)
+    const { steps, active, message } = binaryProgress(task.status, task.wait_reason, hasStarted, task.stop_preserves_shared_work)
+    return { steps, active, message: activeTask(task) || task.status === 'STOPPED' ? [queue, message].filter(Boolean).join(' · ') : terminalText }
+  }
+  if (task.status === 'STOPPING' || task.status === 'STOPPED') {
+    return { steps, active: -1, message: stoppedInferenceMessage(task.status, task.stop_preserves_shared_work) }
+  }
+
   const phase = (isComparison ? changeProcessingPhases : inferencePhases).get(task.phase)
   const mapping = isComparison && task.target?.history_available ? task.target : null
   const mappingLabel = mapping === null ? null : changeMappingLabel(mapping)
@@ -86,11 +91,12 @@ export function taskProgress(task: PersonalTask) {
   return { steps, active, message }
 }
 
-export function taskPeriods(periods: PersonalTask['periods']) {
+export function taskPeriods(periods: PersonalTask['periods'], status: TaskStatus) {
   if (periods === null) return []
-  const described = describeChangePeriods(periods)
+  const stopped = status === 'STOPPING' || status === 'STOPPED' ? status : undefined
+  const described = describeChangePeriods(periods, stopped)
   return (['before', 'after'] as const).map(period => {
-    const queue = periods[period].queue_position
+    const queue = stopped === undefined ? periods[period].queue_position : null
     return {
       label: period === 'before' ? '前期影像' : '后期影像',
       ...described[period],

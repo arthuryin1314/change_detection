@@ -12,3 +12,8 @@ const waitLabels = new Map<InferenceWaitReason, string>([
 export function inferenceWaitLabel(reason: InferenceWaitReason | null | undefined): string | undefined {
   return reason == null ? undefined : waitLabels.get(reason)
 }
+
+export function stoppedInferenceMessage(status: 'STOPPING' | 'STOPPED', preservesSharedWork: boolean | undefined): string {
+  if (status === 'STOPPING') return '正在停止，等待后台确认。'
+  return preservesSharedWork ? '任务已停止。其他任务仍需要的计算会继续。' : '任务已停止。'
+}

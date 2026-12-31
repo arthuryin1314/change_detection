@@ -4,8 +4,8 @@ import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { VectorExportItem } from '@/types/result/vectorExport'
 
 export const taskKinds = ['identification', 'binary_change', 'classification_change', 'vector_export'] as const
-export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED'] as const
-export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED'] as const
+export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
+export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'] as const
 
 export type TaskKind = typeof taskKinds[number]
 export type InferenceTaskKind = Exclude<TaskKind, 'vector_export'>
@@ -53,6 +53,10 @@ export interface PersonalTask {
   title: string
   status: TaskStatus
   can_cancel?: boolean
+  can_stop?: boolean
+  stop_requested_at?: string | null
+  stop_confirmed_at?: string | null
+  stop_preserves_shared_work?: boolean
   phase: string
   created_at: string
   updated_at: string

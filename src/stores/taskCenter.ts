@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { shallowReactive, shallowRef, watch } from 'vue'
-import { cancelQueuedTask, confirmTaskRemoval, getTaskDetail, getTaskPage } from '@/api/task/center'
+import { cancelQueuedTask, confirmTaskRemoval, getTaskDetail, getTaskPage, stopRunningTask } from '@/api/task/center'
 import { useUsersStore } from '@/stores/users'
 import type { PersonalTask, TaskAttempt, TaskPageQuery, TaskTarget } from '@/types/task/center'
 
@@ -24,7 +24,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
   const activeCount = shallowRef(0)
   const drawerOpen = shallowRef(false)
   const selectedTaskId = shallowRef<number | null>(null)
-  const cancellationCheck = shallowRef<{ taskId: number } | null>(null)
+  const actionCheck = shallowRef<{ taskId: number } | null>(null)
   let requestNumber = 0
   let countRequest = 0
 
@@ -34,7 +34,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     activeCount.value = 0
     drawerOpen.value = false
     selectedTaskId.value = null
-    cancellationCheck.value = null
+    actionCheck.value = null
   }, { flush: 'sync' })
 
   function task(id: number): PersonalTask | undefined {
@@ -90,7 +90,18 @@ export const useTaskCenterStore = defineStore('task-center', () => {
     try {
       await cancelQueuedTask(id, attemptNo)
     } finally {
-      if (session === users.sessionVersion) cancellationCheck.value = { taskId: id }
+      if (session === users.sessionVersion) actionCheck.value = { taskId: id }
+    }
+  }
+
+  async function stopTask(id: number, attemptNo: number): Promise<void> {
+    const session = users.sessionVersion
+    const request = ++requestNumber
+    try {
+      const item = await stopRunningTask(id, attemptNo)
+      if (session === users.sessionVersion) remember(item, request)
+    } finally {
+      if (session === users.sessionVersion) actionCheck.value = { taskId: id }
     }
   }
 
@@ -101,7 +112,7 @@ export const useTaskCenterStore = defineStore('task-center', () => {
   }
 
   return {
-    snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, cancellationCheck,
-    task, loadPage, loadDetail, markTaskUnavailable, removeTerminalTask, cancelTask,
+    snapshots, unavailableTaskIds, activeCount, drawerOpen, selectedTaskId, actionCheck,
+    task, loadPage, loadDetail, markTaskUnavailable, removeTerminalTask, cancelTask, stopTask,
   }
 })

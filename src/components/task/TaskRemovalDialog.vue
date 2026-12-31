@@ -68,7 +68,7 @@ async function submit() {
   if (!isCurrent()) return
   emit('removed')
   emit('close')
-  ElMessage({ type: 'success', message: task.status === 'CANCELLED' ? '已移除取消记录。' : '已移除失败记录。' })
+  ElMessage({ type: 'success', message: `已移除${task.status === 'CANCELLED' ? '取消' : task.status === 'STOPPED' ? '停止' : '失败'}记录。` })
 }
 
 function close() {

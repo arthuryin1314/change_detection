@@ -230,6 +230,44 @@ test('分类对比查询到取消后停止轮询，保留两期选择供明确�
   assert.deepEqual(context.calls.retry, [])
 })
 
+test('分类对比仅保留已完整保存的一期，停止后按相同条件明确新建', async () => {
+  let reads = 0
+  const periods = {
+    before: { status: 'SUCCEEDED', result_id: 'saved-before', identity_sha256: 'a'.repeat(64) },
+    after: { status: 'PROCESSING', task_status: 'RUNNING' },
+  }
+  const context = setup({
+    createImpl: async payload => ({
+      ...processingChange(payload.request_id), task_id: 34, current_attempt_no: 1, can_stop: true, periods,
+    }),
+    getImpl: async requestId => {
+      const status = ++reads === 1 ? 'STOPPING' : 'STOPPED'
+      return {
+        ...processingChange(requestId), status, phase: status, task_id: 34, current_attempt_no: 1,
+        can_stop: false, periods, stop_preserves_shared_work: true,
+      }
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  assert.equal(context.session.view.value.canStop, true)
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.progress.phase, 'STOPPING')
+  assert.equal(context.session.view.value.canDetectChange, false)
+  await context.scheduler.runNext()
+  const view = context.session.view.value
+  assert.equal(view.change.kind, 'stopped')
+  assert.equal(view.before.resultId, 'saved-before')
+  assert.equal(view.after.kind, 'stopped')
+  assert.equal(view.beforeImage.id, 1)
+  assert.equal(view.afterImage.id, 2)
+  assert.equal(view.canRetryChange, false)
+  await context.session.detectChange()
+  assert.equal(context.calls.create.length, 2)
+  assert.notEqual(context.calls.create[1].request_id, context.calls.create[0].request_id)
+  assert.deepEqual(context.calls.retry, [])
+})
+
 test('提交保留选择时的模型与影像内容版本，并展示服务端实际受理的模型', async () => {
   const models = shallowReactive([modelA])
   const context = setup({

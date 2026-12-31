@@ -96,12 +96,14 @@ export function readChangeTaskMetadata(value: Record<string, unknown>): ChangeTa
   const current = readChangeModel(value.current_model)
   const reason = readNullableText(value.retry_unavailable_reason)
   const inputReason = readNullableText(value.input_unavailable_reason)
-  const { disposition, can_cancel: canCancel } = value
+  const { disposition, can_cancel: canCancel, can_stop: canStop, stop_preserves_shared_work: preservesSharedWork } = value
   if ((value.latest_request_id !== undefined && latest === undefined)
     || (value.canonical_request_id !== undefined && canonical === undefined)
     || (value.task_id !== undefined && taskId === undefined)
     || (value.current_attempt_no !== undefined && attemptNo === undefined)
     || (canCancel !== undefined && typeof canCancel !== 'boolean')
+    || (canStop !== undefined && typeof canStop !== 'boolean')
+    || (preservesSharedWork !== undefined && typeof preservesSharedWork !== 'boolean')
     || (value.model !== undefined && model === undefined)
     || (value.current_model !== undefined && current === undefined)
     || (value.retry_unavailable_reason !== undefined && reason === undefined)
@@ -110,6 +112,7 @@ export function readChangeTaskMetadata(value: Record<string, unknown>): ChangeTa
   return {
     latest_request_id: latest, canonical_request_id: canonical, task_id: taskId, model, current_model: current, disposition,
     current_attempt_no: attemptNo, can_cancel: canCancel,
+    can_stop: canStop, stop_preserves_shared_work: preservesSharedWork,
     retry_unavailable_reason: reason === null ? null : getPublicErrorMessage(reason),
     input_unavailable_reason: inputReason === null ? null : getPublicErrorMessage(inputReason),
   }

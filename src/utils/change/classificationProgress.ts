@@ -120,9 +120,13 @@ function describePeriod(period: ChangePeriodSnapshot): PeriodFeedback {
 
 export function describeChangePeriods(
   periods: Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>,
+  stopped?: 'STOPPING' | 'STOPPED',
 ): ChangePeriodFeedback {
+  const describe = (period: ChangePeriodSnapshot) => stopped !== undefined && period.status !== 'SUCCEEDED'
+    ? { status: stopped === 'STOPPING' ? '正在停止本期处理' : '本项已停止，未使用本期成果', failed: false }
+    : describePeriod(period)
   return {
-    before: describePeriod(periods.before),
-    after: describePeriod(periods.after),
+    before: describe(periods.before),
+    after: describe(periods.after),
   }
 }

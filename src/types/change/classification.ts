@@ -1,4 +1,4 @@
-export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'STOPPING' | 'STOPPED'
 export const changeMappingStatuses = [
   'NOT_STARTED', 'RUNNING', 'RECOVERY_PENDING', 'STOPPING', 'FAILED', 'STOPPED',
   'SUCCEEDED', 'LEGACY_NO_MAP', 'UNVERIFIED',
@@ -62,6 +62,8 @@ export interface ChangeTaskMetadata {
   task_id?: number | null
   current_attempt_no?: number | null
   can_cancel?: boolean
+  can_stop?: boolean
+  stop_preserves_shared_work?: boolean
   disposition?: 'ACCEPTED' | 'MERGED' | 'REUSED'
   model?: ChangeResultModel | null
   current_model?: ChangeResultModel | null

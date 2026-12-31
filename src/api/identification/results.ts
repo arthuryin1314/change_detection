@@ -38,7 +38,7 @@ function readIdentificationReceipt<T extends IdentificationResultReference>(
   value: T, expected: { requestId?: string; resultId?: string; taskId?: number },
 ): T {
   if (!isRecord(value) || typeof value.result_id !== 'string' || !resultIdentifier.test(value.result_id)
-    || (value.status !== 'PROCESSING' && value.status !== 'SUCCEEDED' && value.status !== 'FAILED' && value.status !== 'CANCELLED')
+    || !['PROCESSING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'STOPPING', 'STOPPED'].includes(value.status)
     || (expected.resultId !== undefined && value.result_id !== expected.resultId)
     || (expected.requestId !== undefined && value.request_id !== expected.requestId)
     || (expected.taskId !== undefined && value.task_id !== expected.taskId)
@@ -51,8 +51,10 @@ function readIdentificationReceipt<T extends IdentificationResultReference>(
     || (value.image_content_sha256 != null && typeof value.image_content_sha256 !== 'string')
     || (value.updated_at != null && (typeof value.updated_at !== 'string' || !Number.isFinite(Date.parse(value.updated_at))))
     || (value.wait_reason != null && !inferenceWaitReasons.some(reason => reason === value.wait_reason))
-    || (value.task_status !== undefined && !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED'].includes(value.task_status))
+    || (value.task_status !== undefined && !['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED', 'STOPPING', 'STOPPED'].includes(value.task_status))
     || (value.can_cancel !== undefined && typeof value.can_cancel !== 'boolean')
+    || (value.can_stop !== undefined && typeof value.can_stop !== 'boolean')
+    || (value.stop_preserves_shared_work !== undefined && typeof value.stop_preserves_shared_work !== 'boolean')
     || (value.execution_stage != null && !['PREPARING', 'INFERENCING', 'RECOVERING'].includes(value.execution_stage))
     || (value.failure != null && (!isRecord(value.failure)
       || typeof value.failure.code !== 'string' || typeof value.failure.message !== 'string'))

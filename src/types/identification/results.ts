@@ -1,7 +1,7 @@
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 
-export type IdentificationResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+export type IdentificationResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'STOPPING' | 'STOPPED'
 export type IdentificationAreaStatus = 'NOT_COMPUTED' | 'SUCCEEDED' | 'FAILED'
 export type IdentificationArtifactStatus = 'AVAILABLE' | 'BUSY' | 'UNVERIFIED' | 'UNREADABLE' | 'MISSING'
 
@@ -29,8 +29,10 @@ export interface RetryIdentificationResultPayload {
 export interface IdentificationResultReference {
   result_id: string
   status: IdentificationResultStatus
-  task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT' | 'CANCELLED'
+  task_status?: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMEOUT' | 'CANCELLED' | 'STOPPING' | 'STOPPED'
   can_cancel?: boolean
+  can_stop?: boolean
+  stop_preserves_shared_work?: boolean
   wait_reason?: InferenceWaitReason | null
   failure?: { code: string; message: string } | null
   request_id?: string | null
