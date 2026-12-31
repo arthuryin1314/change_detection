@@ -182,9 +182,11 @@ async function act(): Promise<void> {
         class="export-status"
         role="status"
       >
-        {{ item.reason ?? vectorStatusLabels[item.status] }}
         <template v-if="pending">
-          可离开本页，到消息与任务中心查看。保持提交标签页打开，生成后尝试自动下载。
+          {{ item.reason ?? (item.status === 'queued' ? '排队中，' : '正在后台生成，') }}您可以继续使用系统的其他功能。生成完成后将尝试自动下载，若刷新或关闭系统，可前往消息与任务中心手动下载。
+        </template>
+        <template v-else>
+          {{ item.reason ?? vectorStatusLabels[item.status] }}
         </template>
       </span>
     </template>
