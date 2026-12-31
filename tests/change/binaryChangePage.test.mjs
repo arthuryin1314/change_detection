@@ -624,6 +624,70 @@ test('修复回执丢失后刷新，用原编号找回失败结果并保留原�
   assert.deepEqual(queries, [queries[0], queries[0]])
 })
 
+test('未受理的修复显示最新条件，重新检查恢复后结束核对并保留矢量格式', async t => {
+  const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
+  const damaged = { ...detail, raster_status: 'missing', raster_message: '变化图文件已丢失', repair_allowed: true,
+    raster_url: null, preview_url: null, report_url: null }
+  let result = damaged
+  let requestId
+  const receipts = []
+  const formats = []
+  runtime.vectorQuery = query => {
+    formats.push(query.format)
+    return { ...query, id: 81, status: 'ready', expires_at: new Date(Date.now() + 3600000).toISOString(),
+      size_bytes: 500, reason: null }
+  }
+  runtime.post = async (path, body) => {
+    if (path === resultPath + '/check') return result
+    assert.equal(path, resultPath + '/repairs')
+    assert.equal(requestId, undefined)
+    requestId = body.request_id
+    throw { isAxiosError: true, code: 'ERR_NETWORK' }
+  }
+  runtime.get = async path => {
+    if (path === resultPath) return result
+    if (path === resultPath + '/preview') return new Blob(['restored'], { type: 'image/png' })
+    assert.equal(path, resultPath + '/repairs/requests/' + requestId)
+    receipts.push(path)
+    throw { isAxiosError: true, response: { status: 404, data: { code: 404,
+      data: { error_code: 'BINARY_REPAIR_REQUEST_UNKNOWN', resubmission_allowed: true },
+    } } }
+  }
+  const first = mount(Detail, { taskId: task.task_id })
+  t.after(() => first.app.unmount())
+  const root = first.root
+  const format = () => nodes(root).find(node => node['aria-label'] === '矢量格式')
+  const button = label => nodes(root).find(node => node.tag === 'el-button' && textOf(node).trim() === label)
+  await flush()
+  format().onChange({ target: { value: 'shp' } })
+  await flush()
+  button('使用原版本修复').onClick()
+  await flush()
+  await button('确认修复').onClick()
+  await flush()
+  assert.ok(button('再次确认修复'))
+  assert.equal(receipts.length, 1)
+
+  result = { ...damaged, repair_allowed: false, repair_unavailable_reason: '原版本已停用，无法使用原版本修复。' }
+  await button('重新检查').onClick()
+  await flush()
+  assert.match(textOf(root), /原版本已停用，无法使用原版本修复/)
+  assert.equal(button('再次确认修复'), undefined)
+
+  result = { ...detail, repair_allowed: false }
+  await button('重新检查').onClick()
+  await flush()
+  assert.doesNotMatch(textOf(root), /核对这次修复是否已受理|暂未确认这次修复/)
+  assert.equal(button('下载 GeoTIFF').disabled, false)
+  assert.equal(format().value, 'shp')
+  assert.deepEqual(formats, ['gpkg', 'shp', 'shp', 'shp'])
+
+  const reopened = mount(Detail, { taskId: task.task_id })
+  t.after(() => reopened.app.unmount())
+  await flush()
+  assert.equal(receipts.length, 1)
+})
+
 test('换账号后忽略旧详情的迟到核对响应和修复入口', async t => {
   const { default: Detail } = await server.ssrLoadModule('/src/components/change/BinaryChangeResultDetail.vue')
   const checked = Promise.withResolvers()

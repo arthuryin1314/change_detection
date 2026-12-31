@@ -171,6 +171,12 @@ test('打开二值修复消息先查询当前状态，历史已删除时收回�
   assert.match(textOf(root), /原结果已不可查看/)
 })
 
+test('Worker 重启核对二值修复状态时，不沿用上次的推理阶段', async () => {
+  const { taskProgress } = await server.ssrLoadModule('/src/utils/task/display.ts')
+  const task = { ...row(1, 'INFERENCING'), kind: 'binary_repair', wait_reason: 'VERIFYING' }
+  assert.equal(taskProgress(task).message, '正在核对修复进度')
+})
+
 test('二值任务在列表、抽屉和详情使用三步进度，详情保留已知的失败阶段并可回到原检测', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')

@@ -195,6 +195,9 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       <p v-if="preview.binary_repairs_to_stop !== undefined && preview.binary_repairs_to_stop > 0">
         确认删除后将停止 {{ preview.binary_repairs_to_stop }} 项二值成果修复。
       </p>
+      <p v-if="preview.binary_rasters_to_delete !== undefined && preview.binary_rasters_to_delete > 0">
+        将同时删除 {{ preview.binary_rasters_to_delete }} 个二值成果栅格文件。
+      </p>
     </template>
 
     <ClassificationChangeHistoryDetail

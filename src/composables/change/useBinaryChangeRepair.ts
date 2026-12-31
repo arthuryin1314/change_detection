@@ -1,8 +1,8 @@
-import { computed, onScopeDispose, shallowRef } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { createBinaryChangeRepair, getBinaryChangeRepair } from '@/api/change/binary'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
 import { useUsersStore } from '@/stores/users'
-import type { BinaryChangeRepair } from '@/types/change/binary'
+import type { BinaryChangeRepair, BinaryChangeResult } from '@/types/change/binary'
 import { isBinaryChangeRequestId } from '@/utils/change/binaryTaskId'
 import { getRequestError } from '@/utils/http/apiError'
 import { createRequestId } from '@/utils/http/requestId'
@@ -13,7 +13,7 @@ function repairInProgress(repair: BinaryChangeRepair | null): boolean {
 
 export function useBinaryChangeRepair(
   taskId: string,
-  latest: () => BinaryChangeRepair | null,
+  currentResult: () => BinaryChangeResult,
   refreshResult: (historyUnavailable?: true) => void,
 ) {
   const users = useUsersStore()
@@ -27,7 +27,7 @@ export function useBinaryChangeRepair(
   const unavailable = shallowRef(false)
   const error = shallowRef<string | null>(null)
   const repair = computed(() => {
-    const server = latest()
+    const server = currentResult().repair ?? null
     const local = receipt.value
     if (local === null || (server !== null && (server.personal_task_id > local.personal_task_id
       || (server.id === local.id && !repairInProgress(server))))) return server
@@ -60,6 +60,13 @@ export function useBinaryChangeRepair(
       // Keep the receipt number in memory when the browser blocks storage.
     }
   }
+
+  watch([canResubmit, () => currentResult().raster_status], ([receiptUnknown, rasterStatus]) => {
+    if (!receiptUnknown || rasterStatus !== 'available') return
+    savePendingRequest(null)
+    canResubmit.value = false
+    error.value = null
+  })
 
   function current(signal = lifetime.signal): boolean {
     return !signal.aborted && !lifetime.signal.aborted && users.sessionVersion === session

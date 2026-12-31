@@ -77,8 +77,8 @@ export function previewChangeHistoryDeletion(
   return request.post<ChangeHistoryDeletionPreview>('/change-results/history/delete-preview', {
     result_ids: resultIds,
   }, { silentError: true, readOnly: true }).then(result => {
-    const count = result.binary_repairs_to_stop
-    if (count !== undefined && (!Number.isSafeInteger(count) || count < 0)) {
+    const counts = [result.binary_repairs_to_stop, result.binary_rasters_to_delete]
+    if (counts.some(count => count !== undefined && (!Number.isSafeInteger(count) || count < 0))) {
       throw new AxiosError('暂时无法核对删除影响范围。', AxiosError.ERR_BAD_RESPONSE)
     }
     return result

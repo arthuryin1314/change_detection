@@ -5,11 +5,12 @@ import type { VectorExportFormat, VectorExportRequest, VectorExportSource } from
 import { getRequestError } from '@/utils/http/apiError'
 import { vectorExportPending, vectorFileSize, vectorFormatLabels, vectorStatusLabels } from '@/utils/result/vectorExport'
 
-const { resultId, source, fixedFormat = null, submissionUnavailableReason = null } = defineProps<{
+const { resultId, source, fixedFormat = null, submissionUnavailableReason = null, refreshRevision = 0 } = defineProps<{
   resultId: string | number
   source: VectorExportSource
   fixedFormat?: VectorExportFormat | null
   submissionUnavailableReason?: string | null
+  refreshRevision?: number
 }>()
 const exports = useVectorExportsStore()
 const format = shallowRef<VectorExportFormat>('gpkg')
@@ -36,7 +37,7 @@ const buttonText = computed(() => {
   return '导出矢量'
 })
 
-watch([query, visible, refreshCount], ([requested, shown], _, onCleanup) => {
+watch([query, visible, refreshCount, () => refreshRevision], ([requested, shown], _, onCleanup) => {
   if (!shown) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())

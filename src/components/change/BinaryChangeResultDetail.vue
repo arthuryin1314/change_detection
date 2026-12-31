@@ -248,8 +248,9 @@ async function download(): Promise<void> {
             下载 GeoTIFF
           </el-button>
           <ResultVectorExport
-            :key="`${result.task_id}:${resultRefresh.count}`"
+            :key="`${users.sessionVersion}:${result.task_id}`"
             :result-id="result.task_id"
+            :refresh-revision="resultRefresh.count"
             source="binary_change"
             :submission-unavailable-reason="rasterAvailable ? null : '变化图文件暂不可用，不能生成新矢量。'"
           />

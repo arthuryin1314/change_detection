@@ -64,6 +64,9 @@ export function taskProgress(task: PersonalTask) {
   if (task.kind === 'binary_repair') {
     const steps = ['排队', '修复', '完成']
     if (task.status === 'SUCCEEDED') return { steps, active: steps.length, message: '修复成功，已补回受损文件。' }
+    if (task.wait_reason === 'VERIFYING' && (task.status === 'QUEUED' || task.status === 'RUNNING')) {
+      return { steps, active: task.status === 'QUEUED' ? 0 : 1, message: '正在核对修复进度' }
+    }
     if (task.status === 'QUEUED') return { steps, active: 0, message: queue ?? '修复排队中' }
     if (task.status === 'RUNNING') {
       const phase = task.phase === 'RECOVERING' ? '正在核对修复进度'

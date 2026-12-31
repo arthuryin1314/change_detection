@@ -9,7 +9,7 @@ const emit = defineEmits<{ 'result-changed': [historyUnavailable?: true] }>()
 const confirming = shallowRef(false)
 const { repair, active, pending, canResubmit, unavailable, submitting, error, submit, refresh, manualQuerying } = useBinaryChangeRepair(
   result.task_id,
-  () => result.repair ?? null,
+  () => result,
   historyUnavailable => emit('result-changed', historyUnavailable),
 )
 const confirmedDamage = computed(() => result.raster_status === 'missing' || result.raster_status === 'corrupt')
@@ -101,7 +101,7 @@ async function confirmRepair(): Promise<void> {
     >
       {{ active ? '查询修复进度' : '查询修复受理情况' }}
     </el-button>
-    <template v-if="confirmedDamage && !active && !submitting && !pending">
+    <template v-if="confirmedDamage && !active && !submitting">
       <p v-if="result.repair_allowed">
         可用原影像、原模型版本和原参数重新计算。核实与原结果一致后才补回受损文件。
       </p>

@@ -624,6 +624,7 @@ test('删除二值历史时核对将停止的修复数量，新增修复后须�
     previews.push(body)
     const changed = previews.length > 1
     return { deletable_ids: [id], excluded: [], binary_repairs_to_stop: changed ? 1 : 0,
+      binary_rasters_to_delete: changed ? 1 : 0,
       confirmation_token: changed ? 'new-preview' : 'earlier-preview' }
   }
   api.deleteConfirm = async body => {
@@ -640,7 +641,7 @@ test('删除二值历史时核对将停止的修复数量，新增修复后须�
   try {
     await check(context.root, '选择 前期影像 → 后期影像')
     await clickButton(context.root, '查看可删除的记录')
-    assert.doesNotMatch(textOf(dialog()), /将停止/)
+    assert.doesNotMatch(textOf(dialog()), /将停止|成果栅格文件/)
     await clickButton(context.root, '确认删除 1 条')
     assert.match(textOf(dialog()), /删除影响范围已变化.*尚未删除任何记录/)
     assert.doesNotMatch(textOf(dialog()), /确认删除 1 条/)
@@ -649,6 +650,7 @@ test('删除二值历史时核对将停止的修复数量，新增修复后须�
     await clickButton(context.root, '重新核对删除范围')
     assert.deepEqual(previews, [{ result_ids: [id] }, { result_ids: [id] }])
     assert.match(textOf(dialog()), /确认删除后将停止 1 项二值成果修复/)
+    assert.match(textOf(dialog()), /将同时删除 1 个二值成果栅格文件/)
     assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }])
     await clickButton(context.root, '确认删除 1 条')
     assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }, { confirmation_token: 'new-preview' }])
