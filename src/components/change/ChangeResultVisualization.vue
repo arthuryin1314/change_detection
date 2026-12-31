@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
 import type Map from 'ol/Map.js'
+import type RenderEvent from 'ol/render/Event.js'
 import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
 import { get as getProjection, transformExtent } from 'ol/proj.js'
@@ -42,12 +43,25 @@ import {
 
 type VisualizationMode = 'transition' | 'before' | 'after' | 'overlay'
 type ClassificationPeriod = 'before' | 'after'
+type TransitionPart = 'manifest' | 'visualization_png' | 'legend'
 
 const classificationPeriods = ['before', 'after'] as const
 const classificationLabels = { before: '变化前', after: '变化后' }
 const classificationState = reactive<Record<ClassificationPeriod, { loading: boolean; error: string | null }>>({
   before: { loading: false, error: null },
   after: { loading: false, error: null },
+})
+const transitionFileParts = ['visualization_png', 'legend'] as const
+const transitionParts = ['manifest', ...transitionFileParts] as const
+const transitionLabels: Record<TransitionPart, string> = {
+  manifest: '变化结果图',
+  visualization_png: '变化结果图',
+  legend: '转移图例',
+}
+const transitionState = reactive<Record<TransitionPart, { loading: boolean; error: string | null }>>({
+  manifest: { loading: false, error: null },
+  visualization_png: { loading: false, error: null },
+  legend: { loading: false, error: null },
 })
 
 const props = defineProps<{
@@ -67,8 +81,6 @@ const beforeUrl = shallowRef<string | null>(null)
 const afterUrl = shallowRef<string | null>(null)
 const legend = shallowRef<TransitionLegendItem[] | null>(null)
 const artifacts = shallowRef<ChangeResultArtifacts | null>(null)
-const transitionLoading = shallowRef(false)
-const error = shallowRef<string | null>(null)
 const downloadBusy = shallowRef<ArtifactKey | 'zip' | null>(null)
 const downloadError = shallowRef<string | null>(null)
 const transitionLayers: ImageLayer<ImageStatic>[] = []
@@ -115,9 +127,12 @@ const visibleBeforeUrl = computed(() => (
 const visibleAfterUrl = computed(() => (
   activeMode.value === 'after' || activeMode.value === 'overlay' ? afterUrl.value : null
 ))
+const transitionLoading = computed(() => transitionParts.some(part => transitionState[part].loading))
+const legendLoading = computed(() => transitionState.manifest.loading || transitionState.legend.loading)
 const mapLoading = computed(() => {
   const mode = activeMode.value
-  return ((mode === 'transition' || mode === 'overlay') && transitionLoading.value && transitionUrl.value === null)
+  return ((mode === 'transition' || mode === 'overlay')
+    && (transitionState.manifest.loading || transitionState.visualization_png.loading))
     || ((mode === 'before' || mode === 'overlay') && classificationState.before.loading)
     || ((mode === 'after' || mode === 'overlay') && classificationState.after.loading)
 })
@@ -134,7 +149,8 @@ const mapExtent = computed(() => {
 })
 const projectionUnavailable = computed(() => resultGrid.value !== null && mapExtent.value === null)
 const legendUnavailable = computed(() => (
-  hasTransitionSnapshot(props.result) && !transitionLoading.value && legend.value === null
+  hasTransitionSnapshot(props.result) && !legendLoading.value && legend.value === null
+  && transitionState.legend.error === null && transitionState.manifest.error === null
 ))
 
 function descriptor(name: ArtifactKey): ChangeArtifactDescriptor | null {
@@ -230,24 +246,45 @@ async function loadTransitionLegend(result: ChangeResultDetail, filename: string
   legend.value = parseLegend(JSON.parse(text))
 }
 
-async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
-  let metadata = result.artifacts ?? null
-  if (metadata === null && props.resourceSource === 'current') {
-    metadata = await getChangeResultArtifacts(result.request_id, signal)
+function loadTransitionFiles(): void {
+  for (const part of transitionFileParts) {
+    if (descriptor(part) !== null) void loadTransitionPart(part)
   }
-  if (revision !== requestRevision || signal.aborted) return
-  artifacts.value = metadata
+}
 
-  const visual = metadata?.visualization_png
-  const legendDescriptor = metadata?.legend
-  const outcomes = await Promise.allSettled([
-    visual === undefined || transitionUrl.value !== null
-      ? undefined : loadTransitionImage(result, visual.filename, signal, revision),
-    legendDescriptor === undefined || legend.value !== null
-      ? undefined : loadTransitionLegend(result, legendDescriptor.filename, signal, revision),
-  ])
-  const failure = outcomes.find(outcome => outcome.status === 'rejected')
-  if (failure !== undefined) throw failure.reason
+async function loadTransitionPart(part: TransitionPart): Promise<void> {
+  const state = transitionState[part]
+  if (abortController === null || state.loading) return
+  const { signal } = abortController
+  const result = props.result
+  const revision = requestRevision
+  state.loading = true
+  state.error = null
+  try {
+    if (part === 'manifest') {
+      const metadata = await getChangeResultArtifacts(result.request_id, signal)
+      if (revision !== requestRevision || signal.aborted) return
+      artifacts.value = metadata
+      loadTransitionFiles()
+    } else {
+      const file = descriptor(part)
+      if (file === null) return
+      if (part === 'visualization_png' && transitionUrl.value === null) {
+        await loadTransitionImage(result, file.filename, signal, revision)
+      }
+      if (part === 'legend' && legend.value === null) {
+        await loadTransitionLegend(result, file.filename, signal, revision)
+      }
+    }
+  } catch (reason) {
+    if (revision !== requestRevision || signal.aborted) return
+    const failure = getRequestError(reason, `${transitionLabels[part]}暂时打不开`, 'map')
+    if (!failure.notified && failure.kind !== 'cancelled') {
+      state.error = `${failure.message.replace(/[。！]$/, '')}。变化面积表仍可查看。`
+    }
+  } finally {
+    if (revision === requestRevision) state.loading = false
+  }
 }
 
 async function loadClassificationImage(period: ClassificationPeriod, result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
@@ -289,52 +326,27 @@ function loadVisibleClassifications(): void {
   }
 }
 
-async function loadResources(result: ChangeResultDetail): Promise<void> {
+function loadResources(result: ChangeResultDetail): void {
   requestRevision += 1
-  const revision = requestRevision
   abortController?.abort()
-  const controller = new AbortController()
-  abortController = controller
+  abortController = new AbortController()
   for (const period of classificationPeriods) {
     classificationState[period].loading = false
     classificationState[period].error = null
+  }
+  for (const part of transitionParts) {
+    transitionState[part].loading = false
+    transitionState[part].error = null
   }
   releaseImages()
   artifacts.value = result.artifacts ?? null
   legend.value = null
   selectedCode.value = null
   highlightRevision += 1
-  error.value = null
-  transitionLoading.value = true
-  if (!mapAvailable.value || !hasTransitionSnapshot(result)) {
-    transitionLoading.value = false
-    return
-  }
-  const transition = loadTransition(result, controller.signal, revision)
+  if (!mapAvailable.value || !hasTransitionSnapshot(result)) return
+  if (artifacts.value === null && props.resourceSource === 'current') void loadTransitionPart('manifest')
+  else loadTransitionFiles()
   loadVisibleClassifications()
-  await transition
-  if (revision === requestRevision) transitionLoading.value = false
-}
-
-async function loadTransition(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
-  try {
-    await loadVisualization(result, signal, revision)
-  } catch (reason) {
-    if (revision !== requestRevision || signal.aborted) return
-    const failure = getRequestError(reason, '变化结果图暂时打不开', 'map')
-    if (!failure.notified && failure.kind !== 'cancelled') {
-      error.value = `${failure.message.replace(/[。！]$/, '')}。变化统计仍可查看。`
-    }
-  }
-}
-
-async function retryTransition(): Promise<void> {
-  if (abortController === null || transitionLoading.value) return
-  const revision = requestRevision
-  error.value = null
-  transitionLoading.value = true
-  await loadTransition(props.result, abortController.signal, revision)
-  if (revision === requestRevision) transitionLoading.value = false
 }
 
 function onMapReady(map: Map, restored: boolean): void {
@@ -371,13 +383,20 @@ function addLayer(url: string | null, opacity: number, zIndex: number, kind: 'tr
     const identity = `${result.request_id}:${result.result_id}:${result.mapping_attempt_id ?? ''}`
     if (visibleMapping !== identity) {
       const revision = requestRevision
-      const recordDisplay = () => {
-        if (!map.getTargetElement()?.isConnected) return
-        layer.un('postrender', recordDisplay)
-        if (revision === requestRevision && url === visibleTransitionUrl.value && visibleMapping !== identity) {
+      let waitingForFrame = false
+      const recordDisplay = (event: RenderEvent) => {
+        const canvas = event.context?.canvas
+        if (waitingForFrame || canvas === undefined || !('isConnected' in canvas)) return
+        waitingForFrame = true
+        // OpenLayers attaches the canvas after the layer's postrender event.
+        window.requestAnimationFrame(() => {
+          waitingForFrame = false
+          if (!canvas.isConnected || revision !== requestRevision || !transitionLayers.includes(layer)
+            || url !== visibleTransitionUrl.value || visibleMapping === identity) return
+          layer.un('postrender', recordDisplay)
           visibleMapping = identity
           markClassificationChangeVisible('transition-map-visible', result)
-        }
+        })
       }
       layer.on('postrender', recordDisplay)
     }
@@ -523,7 +542,7 @@ watch(
     () => props.result.artifacts?.legend?.filename,
     () => props.result.mapping_status == null ? props.result : undefined,
   ],
-  () => { void loadResources(props.result) },
+  () => loadResources(props.result),
   { immediate: true },
 )
 watch(activeMode, loadVisibleClassifications)
@@ -659,21 +678,26 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <div
-      v-if="mapAvailable && error !== null"
-      class="visualization-state error-state"
-      role="alert"
+    <template
+      v-for="part in transitionParts"
+      :key="part"
     >
-      {{ error }}
-      <el-button
-        link
-        @click="retryTransition"
+      <div
+        v-if="mapAvailable && transitionState[part].error !== null"
+        class="visualization-state error-state"
+        role="alert"
       >
-        重试加载变化结果图
-      </el-button>
-    </div>
+        {{ transitionState[part].error }}
+        <el-button
+          link
+          @click="loadTransitionPart(part)"
+        >
+          重试加载{{ transitionLabels[part] }}
+        </el-button>
+      </div>
+    </template>
     <div
-      v-else-if="mapAvailable && legacyMessage !== ''"
+      v-if="mapAvailable && legacyMessage !== ''"
       class="visualization-state legacy-state"
     >
       {{ legacyMessage }}
@@ -724,7 +748,7 @@ onBeforeUnmount(() => {
           <h4>实际转移图例</h4><span v-if="legend !== null">{{ entries.length }} 项</span>
         </div>
         <p
-          v-if="legend === null && transitionLoading"
+          v-if="legend === null && legendLoading"
           class="legend-message"
           role="status"
         >

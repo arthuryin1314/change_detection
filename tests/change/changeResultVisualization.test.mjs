@@ -13,7 +13,6 @@ const calls = { metadata: [], artifact: [], render: [], downloads: [], scenes: [
 const layers = []
 const fits = []
 const map = {
-  getTargetElement: () => ({ isConnected: true }),
   getView: () => ({ fit: extent => fits.push(extent) }),
   addLayer: layer => layers.push(layer),
   removeLayer: layer => {
@@ -240,10 +239,7 @@ for (const [resourceSource, scene, id, render] of [
   })
 }
 
-test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录一次矩阵显示', async t => {
-  const markName = 'classification-change:matrix-visible'
-  const displayMarks = () => performance.getEntriesByName(markName, 'mark').map(entry => entry.detail)
-  const unit = shallowRef('ha')
+function mockAnimationFrames(t) {
   const previousWindow = globalThis.window
   const frames = new Map()
   let frameId = 0
@@ -255,11 +251,22 @@ test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录�
     },
     cancelAnimationFrame: id => frames.delete(id),
   }
-  const paintFrame = () => {
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  return () => {
     const pending = [...frames.values()]
     frames.clear()
     pending.forEach(callback => callback())
   }
+}
+
+test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录一次矩阵显示', async t => {
+  const markName = 'classification-change:matrix-visible'
+  const displayMarks = () => performance.getEntriesByName(markName, 'mark').map(entry => entry.detail)
+  const unit = shallowRef('ha')
+  const paintFrame = mockAnimationFrames(t)
   const result = baseResult({
     status: 'PROCESSING', phase: 'GENERATING_ARTIFACTS', matrix_status: 'READY', mapping_status: 'RUNNING',
     matrix_m2: Array.from({ length: 6 }, () => Array(6).fill(20000)),
@@ -268,8 +275,6 @@ test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录�
   const { app, root, currentResult } = mount(result, next => renderMatrix(next, unit.value))
   t.after(() => {
     app.unmount()
-    if (previousWindow === undefined) delete globalThis.window
-    else globalThis.window = previousWindow
     performance.clearMarks(markName)
   })
 
@@ -646,7 +651,7 @@ test('主图显示后图例失败，单独重试图例保留已显示的图层',
   await settle()
   const [transitionLayer] = layers
   assert.ok(transitionLayer)
-  findButton(root, '重试加载变化结果图').onClick()
+  findButton(root, '重试加载转移图例').onClick()
   await settle()
 
   assert.match(textOf(root), /水体 → 林地/)
@@ -654,9 +659,57 @@ test('主图显示后图例失败，单独重试图例保留已显示的图层',
   assert.deepEqual(requests, ['visualization.png', 'legend.json', 'legend.json'])
 })
 
-test('转移主图绘制后按结果和制图批次各记录一次显示时间', async t => {
+for (const [failingFile, loadingFile, retryLabel] of [
+  ['visualization.png', 'legend.json', '重试加载变化结果图'],
+  ['legend.json', 'visualization.png', '重试加载转移图例'],
+]) {
+  test(`${failingFile} 失败后无需等待 ${loadingFile} 即可单独重试`, async t => {
+    const state = globalThis.__changeVisualizationTest
+    const pending = Promise.withResolvers()
+    const image = new Blob(['image'], { type: 'image/png' })
+    const legend = new Blob(['{"transitions":[]}'], { type: 'application/json' })
+    const files = { 'visualization.png': image, 'legend.json': legend }
+    const requests = []
+    state.artifact = async filename => {
+      const first = !requests.includes(filename)
+      requests.push(filename)
+      if (filename === loadingFile) return pending.promise
+      if (first) throw new Error('文件暂时不可用')
+      return files[filename]
+    }
+    const { app, root } = mount(baseResult({
+      artifacts: {
+        visualization_png: { filename: 'visualization.png' },
+        legend: { filename: 'legend.json' },
+      },
+    }))
+    t.after(() => {
+      app.unmount()
+      pending.resolve(files[loadingFile])
+      state.artifact = null
+    })
+
+    await settle()
+    const retry = findButton(root, retryLabel)
+    assert.ok(retry)
+    retry.onClick()
+    await settle()
+    assert.deepEqual(requests, ['visualization.png', 'legend.json', failingFile])
+    assert.equal(findButton(root, retryLabel), null)
+
+    pending.resolve(files[loadingFile])
+    await settle()
+    assert.equal(layers.length, 1)
+    assert.match(textOf(root), /实际转移图例0 项/)
+  })
+}
+
+test('转移主图进入页面后一帧按结果和制图批次各记录一次显示时间', async t => {
   const markName = 'classification-change:transition-map-visible'
   const displayMarks = () => performance.getEntriesByName(markName, 'mark').map(entry => entry.detail)
+  const paintFrame = mockAnimationFrames(t)
+  const canvas = { isConnected: false }
+  const renderLayer = () => layers[0].dispatchEvent({ type: 'postrender', context: { canvas } })
   const result = baseResult({
     mapping_status: 'SUCCEEDED',
     mapping_attempt_id: 'mapping-1',
@@ -675,29 +728,50 @@ test('转移主图绘制后按结果和制图批次各记录一次显示时间',
 
   await settle()
   assert.deepEqual(displayMarks(), [])
-  layers[0].dispatchEvent('postrender')
-  layers[0].dispatchEvent('postrender')
+  renderLayer()
+  renderLayer()
+  assert.deepEqual(displayMarks(), [])
+  paintFrame()
+  assert.deepEqual(displayMarks(), [])
+  renderLayer()
+  canvas.isConnected = true
+  paintFrame()
   assert.deepEqual(displayMarks(), [first])
 
   findButton(root, '变化后分类').onClick()
   await settle()
-  layers[0].dispatchEvent('postrender')
+  renderLayer()
   findButton(root, '转移主图').onClick()
   await settle()
-  layers[0].dispatchEvent('postrender')
+  renderLayer()
+  paintFrame()
   assert.deepEqual(displayMarks(), [first])
 
   currentResult.value = { ...result, mapping_attempt_id: 'mapping-2' }
   await settle()
   assert.deepEqual(displayMarks(), [first])
-  layers[0].dispatchEvent('postrender')
+  renderLayer()
+  paintFrame()
   assert.deepEqual(displayMarks(), [first, { ...first, mappingAttemptId: 'mapping-2' }])
+
+  currentResult.value = { ...result, mapping_attempt_id: 'mapping-3' }
+  await settle()
+  renderLayer()
+  currentResult.value = { ...result, mapping_attempt_id: 'mapping-4' }
+  await settle()
+  paintFrame()
+  assert.deepEqual(displayMarks().map(mark => mark.mappingAttemptId), ['mapping-1', 'mapping-2'])
+
+  renderLayer()
+  paintFrame()
+  assert.deepEqual(displayMarks().map(mark => mark.mappingAttemptId), ['mapping-1', 'mapping-2', 'mapping-4'])
 })
 
 test('切换结果后旧 PNG 到达时不覆盖当前主图或增加显示计时', async t => {
   const state = globalThis.__changeVisualizationTest
   const oldImage = Promise.withResolvers()
   const markName = 'classification-change:transition-map-visible'
+  const paintFrame = mockAnimationFrames(t)
   const image = new Blob(['image'], { type: 'image/png' })
   state.artifact = filename => filename === 'old.png' ? oldImage.promise : Promise.resolve(image)
   performance.clearMarks(markName)
@@ -727,7 +801,8 @@ test('切换结果后旧 PNG 到达时不覆盖当前主图或增加显示计时
   assert.deepEqual(layers, [currentLayer])
   assert.deepEqual(performance.getEntriesByName(markName, 'mark'), [])
 
-  currentLayer.dispatchEvent('postrender')
+  currentLayer.dispatchEvent({ type: 'postrender', context: { canvas: { isConnected: true } } })
+  paintFrame()
   assert.deepEqual(performance.getEntriesByName(markName, 'mark').map(entry => entry.detail), [
     { requestId: nextResult.request_id, resultId: nextResult.result_id },
   ])
