@@ -17,26 +17,31 @@ const canRepair = computed(() => confirmedDamage.value && result.repair_allowed 
   && !active.value && !unavailable.value && !submitting.value && (!pending.value || canResubmit.value))
 const failureReason = computed(() => getPublicErrorMessage(repair.value?.failure?.message))
 const unavailableReason = computed(() => getPublicErrorMessage(result.repair_unavailable_reason))
+const statusLabels = {
+  QUEUED: '修复排队中',
+  STOPPING: '正在停止修复',
+  STOPPED: '修复已停止，已保存的结果仍可查看。',
+  CANCELLED: '修复已取消，已保存的结果仍可查看。',
+  TIMEOUT: '修复超时，已保存的结果仍可查看。',
+}
 const statusText = computed(() => {
   const current = repair.value
   if (current === null) return null
-  switch (current.status) {
-    case 'QUEUED': return '修复排队中'
-    case 'RUNNING': {
-      if (current.execution_stage === 'PREPARING') return '正在准备原图和原模型版本'
-      if (current.execution_stage === 'INFERENCING') return '正在用原条件重新推理'
-      if (current.execution_stage === 'RECOVERING') return '正在核对修复进度'
-      return '正在修复'
-    }
-    case 'SUCCEEDED': return result.raster_status === 'available' ? '修复成功，已补回受损文件。' : '上次修复成功，本次检查发现文件仍不可用。'
-    case 'STOPPING': return '正在停止修复'
-    case 'STOPPED': return '修复已停止，已保存的结果仍可查看。'
-    case 'CANCELLED': return '修复已取消，已保存的结果仍可查看。'
-    case 'TIMEOUT': return '修复超时，已保存的结果仍可查看。'
-    case 'FAILED': return result.raster_status === 'available'
+  if (current.status === 'RUNNING') {
+    if (current.execution_stage === 'PREPARING') return '正在准备原图和原模型版本'
+    if (current.execution_stage === 'INFERENCING') return '正在用原条件重新推理'
+    if (current.execution_stage === 'RECOVERING') return '正在核对修复进度'
+    return '正在修复'
+  }
+  if (current.status === 'SUCCEEDED') {
+    return result.raster_status === 'available' ? '修复成功，已补回受损文件。' : '上次修复成功，本次检查发现文件仍不可用。'
+  }
+  if (current.status === 'FAILED') {
+    return result.raster_status === 'available'
       ? '上次修复失败。当前变化图已可使用。'
       : '上次修复失败，已保存的结果仍可查看。'
   }
+  return statusLabels[current.status]
 })
 
 watch([canRepair, () => checking], ([available, loading]) => {
@@ -67,7 +72,9 @@ async function confirmRepair(): Promise<void> {
       role="status"
     >
       {{ statusText }}
-      <template v-if="active">可离开本页，在消息与任务中心查看进度。</template>
+      <template v-if="active">
+        可离开本页，在消息与任务中心查看进度。
+      </template>
     </p>
     <p
       v-if="failureReason !== undefined"
@@ -103,7 +110,9 @@ async function confirmRepair(): Promise<void> {
       </p>
       <p v-if="result.current_model != null">
         如需使用当前版本 {{ result.current_model.name }} · {{ result.current_model.version }}（阈值 {{ result.current_model.threshold }}），
-        请在 <RouterLink :to="{ name: 'BinaryChange' }">二值变化检测</RouterLink> 中选择影像和模型，另行提交检测。
+        请在 <RouterLink :to="{ name: 'BinaryChange' }">
+          二值变化检测
+        </RouterLink> 中选择影像和模型，另行提交检测。
       </p>
       <p>保留这条历史可继续查看原统计，按相同条件提交时会回到这条记录。删除后可按相同条件重新检测。原记录、统计和关联成品将无法再查看。</p>
     </template>
@@ -127,7 +136,9 @@ async function confirmRepair(): Promise<void> {
     <p>原模型 {{ result.source.model.name }} · {{ result.source.model.version }}，判定阈值 {{ result.source.model.threshold }}。</p>
     <p>确认修复后会占用计算资源。只有核实新文件与原结果一致才补回受损文件。期间可继续查看已保存的资料和统计。</p>
     <template #footer>
-      <el-button @click="confirming = false">取消</el-button>
+      <el-button @click="confirming = false">
+        取消
+      </el-button>
       <el-button
         type="primary"
         :disabled="!canRepair || checking"
