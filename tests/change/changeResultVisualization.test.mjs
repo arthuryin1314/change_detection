@@ -7,11 +7,13 @@ import { compileTestComponent, createTestServer } from '../support/vite.mjs'
 
 const componentPath = '/src/components/change/ChangeResultVisualization.vue'
 const matrixPath = '/src/views/change/classification/components/ChangeMatrixPanel.vue'
+const matrixSummaryPath = '/src/components/change/ChangeMatrixSummary.vue'
 const historyPath = '/src/views/change/history/components/ClassificationChangeHistoryDetail.vue'
 const calls = { metadata: [], artifact: [], render: [], downloads: [], scenes: [] }
 const layers = []
 const fits = []
 const map = {
+  getTargetElement: () => ({ isConnected: true }),
   getView: () => ({ fit: extent => fits.push(extent) }),
   addLayer: layer => layers.push(layer),
   removeLayer: layer => {
@@ -51,11 +53,11 @@ const server = await createTestServer({
       }
     },
     load(id) {
-      if ([componentPath, matrixPath, historyPath].some(path => id.replaceAll('\\', '/').endsWith(path))) {
+      if ([componentPath, matrixPath, matrixSummaryPath, historyPath].some(path => id.replaceAll('\\', '/').endsWith(path))) {
         return compileTestComponent(id, 'change-visualization-test')
       }
       if ([
-        'ChangeAnalysisProgress.vue', 'ChangeMappingActions.vue', 'ChangeMatrixSummary.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
+        'ChangeAnalysisProgress.vue', 'ChangeMappingActions.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
         'ResultSourceSummary.vue', 'ResultVectorExport.vue',
       ].some(name => id.endsWith('/' + name))) {
         return `export default { render() { return null } }`
@@ -102,7 +104,7 @@ const { default: Visualization } = await server.ssrLoadModule(componentPath)
 const { default: ChangeMatrixPanel } = await server.ssrLoadModule(matrixPath)
 const { default: HistoryDetail } = await server.ssrLoadModule(historyPath)
 const renderer = createRenderer({
-  createElement: tag => ({ tag, children: [] }),
+  createElement: tag => ({ tag, children: [], isConnected: true }),
   createText: text => ({ text }),
   createComment: text => ({ text }),
   setText: (node, text) => { node.text = text },
@@ -175,12 +177,19 @@ function findButton(node, label) {
   return null
 }
 
-for (const [resourceSource, scene, id, render] of [
-  ['current', 'change', 'request-history', result => h(ChangeMatrixPanel, {
-    state: { kind: 'ready', result }, unit: 'ha', canDetect: true, querying: false,
+function renderMatrix(result, unit = 'ha') {
+  const state = result.status === 'PROCESSING'
+    ? { kind: 'confirming', requestId: result.request_id, result }
+    : { kind: 'ready', result }
+  return h(ChangeMatrixPanel, {
+    state, unit, canDetect: true, querying: false,
     canRetry: false, actualModel: null, selectedVersion: null, currentVersion: null,
     retryFeedback: null, retryUnavailableReason: null, inputUnavailableReason: null, disposition: undefined,
-  })],
+  })
+}
+
+for (const [resourceSource, scene, id, render] of [
+  ['current', 'change', 'request-history', renderMatrix],
   ['history', 'changeHistory', 41, result => h(HistoryDetail, {
     result: { ...result, model_available: true }, unit: 'ha', refreshing: false, refreshError: null,
   })],
@@ -230,6 +239,56 @@ for (const [resourceSource, scene, id, render] of [
     assert.deepEqual(completedDownloads, ['visualization.png', '变化检测结果-41.zip'])
   })
 }
+
+test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录一次矩阵显示', async t => {
+  const markName = 'classification-change:matrix-visible'
+  const displayMarks = () => performance.getEntriesByName(markName, 'mark').map(entry => entry.detail)
+  const unit = shallowRef('ha')
+  const previousWindow = globalThis.window
+  const frames = new Map()
+  let frameId = 0
+  globalThis.window = {
+    requestAnimationFrame(callback) {
+      frameId += 1
+      frames.set(frameId, callback)
+      return frameId
+    },
+    cancelAnimationFrame: id => frames.delete(id),
+  }
+  const paintFrame = () => {
+    const pending = [...frames.values()]
+    frames.clear()
+    pending.forEach(callback => callback())
+  }
+  const result = baseResult({
+    status: 'PROCESSING', phase: 'GENERATING_ARTIFACTS', matrix_status: 'READY', mapping_status: 'RUNNING',
+    matrix_m2: Array.from({ length: 6 }, () => Array(6).fill(20000)),
+  })
+  performance.clearMarks(markName)
+  const { app, root, currentResult } = mount(result, next => renderMatrix(next, unit.value))
+  t.after(() => {
+    app.unmount()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    performance.clearMarks(markName)
+  })
+
+  assert.deepEqual(displayMarks(), [])
+  await settle()
+  assert.match(textOf(root), /2公顷/)
+  paintFrame()
+  assert.deepEqual(displayMarks(), [])
+  paintFrame()
+  assert.deepEqual(displayMarks(), [{ requestId: result.request_id, resultId: result.result_id }])
+
+  unit.value = 'm2'
+  currentResult.value = { ...result, mapping_stage: 'VERIFYING' }
+  await settle()
+  assert.match(textOf(root), /20000平方米/)
+  paintFrame()
+  paintFrame()
+  assert.equal(displayMarks().length, 1)
+})
 
 test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', async t => {
   const state = globalThis.__changeVisualizationTest
@@ -508,6 +567,170 @@ test('已返回的分类图独立显示，未选中的图层晚到时保留当�
   pending.resolve(new Blob(['unused'], { type: 'image/png' }))
   await settle()
   assert.deepEqual(layers, [beforeLayer], '其他图层到达时无需重新解码已显示的分类图')
+})
+
+test('主图 PNG 仍在下载时可查看先返回的图例和转移统计', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const pendingImage = Promise.withResolvers()
+  const image = new Blob(['transition'], { type: 'image/png' })
+  const previousDocument = globalThis.document
+  const previousCreateImageBitmap = globalThis.createImageBitmap
+  const pixels = new Uint8ClampedArray([0x12, 0x34, 0x56, 255, 1, 2, 3, 255])
+  globalThis.createImageBitmap = async () => ({ width: 2, height: 1, close() {} })
+  globalThis.document = {
+    getElementById: () => null,
+    createElement: () => ({
+      getContext: () => ({
+        drawImage() {},
+        getImageData: () => ({ data: pixels }),
+        putImageData() {},
+      }),
+      toBlob: callback => callback(image),
+    }),
+  }
+  state.artifact = filename => filename === 'visualization.png'
+    ? pendingImage.promise
+    : Promise.resolve(new Blob([JSON.stringify({ transitions: [
+      { code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } },
+    ] })], { type: 'application/json' }))
+  const { app, root } = mount(baseResult({
+    artifacts: {
+      visualization_png: { filename: 'visualization.png' },
+      legend: { filename: 'legend.json' },
+    },
+  }))
+  t.after(() => {
+    app.unmount()
+    pendingImage.resolve(image)
+    state.artifact = null
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+    if (previousCreateImageBitmap === undefined) delete globalThis.createImageBitmap
+    else globalThis.createImageBitmap = previousCreateImageBitmap
+  })
+
+  await settle()
+  assert.match(textOf(root), /正在加载所选图层/)
+  assert.match(textOf(root), /水体 → 林地/)
+  assert.equal(layers.length, 0)
+
+  findButton(root, '水体 → 林地').onClick()
+  pendingImage.resolve(image)
+  await settle()
+  assert.equal(layers.length, 1)
+  assert.deepEqual([...pixels], [0x12, 0x34, 0x56, 255, 1, 2, 3, 31])
+})
+
+test('主图显示后图例失败，单独重试图例保留已显示的图层', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const requests = []
+  state.artifact = async filename => {
+    requests.push(filename)
+    if (filename !== 'legend.json') return new Blob(['image'], { type: 'image/png' })
+    if (requests.length === 2) throw new Error('图例暂时不可用')
+    return new Blob([JSON.stringify({ transitions: [
+      { code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } },
+    ] })], { type: 'application/json' })
+  }
+  const { app, root } = mount(baseResult({
+    artifacts: {
+      visualization_png: { filename: 'visualization.png' },
+      legend: { filename: 'legend.json' },
+    },
+  }))
+  t.after(() => {
+    app.unmount()
+    state.artifact = null
+  })
+
+  await settle()
+  const [transitionLayer] = layers
+  assert.ok(transitionLayer)
+  findButton(root, '重试加载变化结果图').onClick()
+  await settle()
+
+  assert.match(textOf(root), /水体 → 林地/)
+  assert.deepEqual(layers, [transitionLayer])
+  assert.deepEqual(requests, ['visualization.png', 'legend.json', 'legend.json'])
+})
+
+test('转移主图绘制后按结果和制图批次各记录一次显示时间', async t => {
+  const markName = 'classification-change:transition-map-visible'
+  const displayMarks = () => performance.getEntriesByName(markName, 'mark').map(entry => entry.detail)
+  const result = baseResult({
+    mapping_status: 'SUCCEEDED',
+    mapping_attempt_id: 'mapping-1',
+    artifacts: {
+      visualization_png: { filename: 'visualization.png' },
+      legend: { filename: 'legend.json' },
+    },
+  })
+  const first = { requestId: result.request_id, resultId: result.result_id, mappingAttemptId: 'mapping-1' }
+  performance.clearMarks(markName)
+  const { app, root, currentResult } = mount(result)
+  t.after(() => {
+    app.unmount()
+    performance.clearMarks(markName)
+  })
+
+  await settle()
+  assert.deepEqual(displayMarks(), [])
+  layers[0].dispatchEvent('postrender')
+  layers[0].dispatchEvent('postrender')
+  assert.deepEqual(displayMarks(), [first])
+
+  findButton(root, '变化后分类').onClick()
+  await settle()
+  layers[0].dispatchEvent('postrender')
+  findButton(root, '转移主图').onClick()
+  await settle()
+  layers[0].dispatchEvent('postrender')
+  assert.deepEqual(displayMarks(), [first])
+
+  currentResult.value = { ...result, mapping_attempt_id: 'mapping-2' }
+  await settle()
+  assert.deepEqual(displayMarks(), [first])
+  layers[0].dispatchEvent('postrender')
+  assert.deepEqual(displayMarks(), [first, { ...first, mappingAttemptId: 'mapping-2' }])
+})
+
+test('切换结果后旧 PNG 到达时不覆盖当前主图或增加显示计时', async t => {
+  const state = globalThis.__changeVisualizationTest
+  const oldImage = Promise.withResolvers()
+  const markName = 'classification-change:transition-map-visible'
+  const image = new Blob(['image'], { type: 'image/png' })
+  state.artifact = filename => filename === 'old.png' ? oldImage.promise : Promise.resolve(image)
+  performance.clearMarks(markName)
+  const result = baseResult({
+    mapping_status: 'SUCCEEDED',
+    artifacts: { visualization_png: { filename: 'old.png' } },
+  })
+  const { app, currentResult } = mount(result)
+  t.after(() => {
+    app.unmount()
+    oldImage.resolve(image)
+    state.artifact = null
+    performance.clearMarks(markName)
+  })
+
+  const nextResult = {
+    ...result, result_id: 42, request_id: 'request-current',
+    artifacts: { visualization_png: { filename: 'new.png' } },
+  }
+  currentResult.value = nextResult
+  await settle()
+  const [currentLayer] = layers
+  assert.ok(currentLayer)
+
+  oldImage.resolve(image)
+  await settle()
+  assert.deepEqual(layers, [currentLayer])
+  assert.deepEqual(performance.getEntriesByName(markName, 'mark'), [])
+
+  currentLayer.dispatchEvent('postrender')
+  assert.deepEqual(performance.getEntriesByName(markName, 'mark').map(entry => entry.detail), [
+    { requestId: nextResult.request_id, resultId: nextResult.result_id },
+  ])
 })
 
 test('转移图例返回前保留分类图，不提前显示空图例或空统计', async t => {

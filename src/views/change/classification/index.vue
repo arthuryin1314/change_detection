@@ -175,8 +175,14 @@ function retryAreas(period: ChangePeriod): void {
   void session.value.retryAreas(period)
 }
 
-function detectChange(): void {
-  void session.value.detectChange()
+function submitChange(action: 'detectChange' | 'retryChange'): void {
+  const previous = sessionView.value.change
+  const startTime = performance.now()
+  void session.value[action]()
+  const current = sessionView.value.change
+  if (current.kind === 'calculating' && current !== previous) {
+    performance.mark('classification-change:submitted', { startTime, detail: { requestId: current.requestId } })
+  }
 }
 
 function refreshChange(): void {
@@ -369,8 +375,8 @@ const acceptSelection = useImageCatalogSelection(
       :retry-unavailable-reason="sessionView.retryUnavailableReason"
       :retry-feedback="sessionView.retryFeedback"
       :input-unavailable-reason="sessionView.inputUnavailableReason"
-      @detect="detectChange"
-      @retry="session.retryChange()"
+      @detect="submitChange('detectChange')"
+      @retry="submitChange('retryChange')"
       @refresh="refreshChange"
     >
       <template #task-actions>

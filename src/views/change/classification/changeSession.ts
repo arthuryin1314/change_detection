@@ -184,6 +184,7 @@ type ActiveJob = ChangeInputs & {
 }
 
 const POLL_INTERVAL_MS = 2000
+const RESULT_POLL_INTERVAL_MS = 1000
 const MAX_UNCONFIRMED_QUERY_RETRIES = 3
 const MAX_QUERY_INTERVAL_MS = 30000
 const MISMATCHED_RESPONSE = '暂时无法确认这次检测的状态，原任务编号已保留。请点“立即查询”，不用重新提交。'
@@ -510,14 +511,17 @@ export function createChangeSession(
     }
   }
 
-  function schedulePoll(job: ActiveJob, delay = POLL_INTERVAL_MS): void {
+  function schedulePoll(job: ActiveJob, delay?: number): void {
     cancelPoll()
     if (!current(job)) return
+    const phase = job.progress?.phase
+    const interval = delay ?? (phase === 'COMPUTING_MATRIX' || phase === 'GENERATING_ARTIFACTS'
+      ? RESULT_POLL_INTERVAL_MS : POLL_INTERVAL_MS)
     pollHandle = scheduler.setTimeout(async () => {
       pollHandle = undefined
       if (change.value.kind === 'ready' || change.value.kind === 'partial') await refresh()
       else await poll(job)
-    }, delay)
+    }, interval)
   }
 
   function followSavedMapping(job: ActiveJob): void {

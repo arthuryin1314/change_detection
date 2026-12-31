@@ -1,15 +1,54 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, useTemplateRef, watch } from 'vue'
 import type { ChangeResultDetail } from '@/types/change/classification'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import type { AreaUnit } from '@/types/common'
 import { changeMappingLabel } from '@/utils/change/classificationProgress'
+import { markClassificationChangeVisible } from '@/utils/change/classificationTiming'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
 
 const props = defineProps<{
   result: ChangeResultDetail
   unit: AreaUnit
+  measureVisibility?: boolean
 }>()
+
+const matrixTable = useTemplateRef<HTMLTableElement>('matrixTable')
+let visibilityFrame: number | undefined
+let visibleMatrix: string | undefined
+
+function cancelVisibilityCheck(): void {
+  if (visibilityFrame === undefined) return
+  window.cancelAnimationFrame(visibilityFrame)
+  visibilityFrame = undefined
+}
+
+function scheduleVisibilityCheck(): void {
+  cancelVisibilityCheck()
+  if (typeof window === 'undefined' || !props.measureVisibility || !matrixTable.value?.isConnected) return
+  const result = props.result
+  const identity = `${result.request_id}:${result.result_id}`
+  if (visibleMatrix === identity) return
+  // The second frame gives the already-updated table a chance to be painted.
+  visibilityFrame = window.requestAnimationFrame(() => {
+    visibilityFrame = window.requestAnimationFrame(() => {
+      visibilityFrame = undefined
+      if (matrixTable.value?.isConnected) {
+        visibleMatrix = identity
+        markClassificationChangeVisible('matrix-visible', result)
+      }
+    })
+  })
+}
+
+watch(
+  [matrixTable, () => props.result.request_id, () => props.result.result_id, () => props.measureVisibility],
+  scheduleVisibilityCheck,
+  { flush: 'post' },
+)
+onActivated(scheduleVisibilityCheck)
+onDeactivated(cancelVisibilityCheck)
+onBeforeUnmount(cancelVisibilityCheck)
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
@@ -139,7 +178,7 @@ const gridDetails = computed(() => {
       这条记录没有保存用于计算的地图网格信息。仍可查看下方的变化面积表。
     </p>
     <div class="matrix-scroll">
-      <table>
+      <table ref="matrixTable">
         <thead>
           <tr>
             <th class="axis-cell">

@@ -25,6 +25,7 @@ import { downloadBlob } from '@/utils/file/download'
 import { getDownloadError, getRequestError } from '@/utils/http/apiError'
 import type { AreaUnit } from '@/types/common'
 import { canShowChangeMap, changeMappingInProgress } from '@/utils/change/classificationProgress'
+import { markClassificationChangeVisible } from '@/utils/change/classificationTiming'
 import type {
   ChangeArtifactDescriptor,
   ChangeResultArtifacts,
@@ -77,6 +78,7 @@ let highlightRevision = 0
 let abortController: AbortController | null = null
 let downloadController: AbortController
 let mapFitted = false
+let visibleMapping: string | undefined
 type ArtifactKey = 'transition_geotiff' | 'visualization_png' | 'legend'
 
 const resultGrid = computed<ClassificationRenderGrid | null>(() => {
@@ -212,6 +214,22 @@ function fetchArtifact(result: ChangeResultDetail, filename: string, signal: Abo
     : getChangeResultArtifact(result.request_id, filename, signal)
 }
 
+async function loadTransitionImage(result: ChangeResultDetail, filename: string, signal: AbortSignal, revision: number): Promise<void> {
+  const blob = await fetchArtifact(result, filename, signal)
+  if (revision !== requestRevision || signal.aborted) return
+  transitionBlob.value = blob
+  transitionUrl.value = createUrl(blob)
+  const selected = entries.value.find(entry => entry.code === selectedCode.value)
+  if (selected !== undefined) void buildHighlight(selected, highlightRevision)
+}
+
+async function loadTransitionLegend(result: ChangeResultDetail, filename: string, signal: AbortSignal, revision: number): Promise<void> {
+  const blob = await fetchArtifact(result, filename, signal)
+  const text = await blob.text()
+  if (revision !== requestRevision || signal.aborted) return
+  legend.value = parseLegend(JSON.parse(text))
+}
+
 async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
   let metadata = result.artifacts ?? null
   if (metadata === null && props.resourceSource === 'current') {
@@ -221,20 +239,15 @@ async function loadVisualization(result: ChangeResultDetail, signal: AbortSignal
   artifacts.value = metadata
 
   const visual = metadata?.visualization_png
-  if (visual !== undefined) {
-    const blob = await fetchArtifact(result, visual.filename, signal)
-    if (revision !== requestRevision || signal.aborted) return
-    transitionBlob.value = blob
-    transitionUrl.value = createUrl(blob)
-  }
-
   const legendDescriptor = metadata?.legend
-  if (legendDescriptor !== undefined) {
-    const blob = await fetchArtifact(result, legendDescriptor.filename, signal)
-    const text = await blob.text()
-    if (revision !== requestRevision || signal.aborted) return
-    legend.value = parseLegend(JSON.parse(text))
-  }
+  const outcomes = await Promise.allSettled([
+    visual === undefined || transitionUrl.value !== null
+      ? undefined : loadTransitionImage(result, visual.filename, signal, revision),
+    legendDescriptor === undefined || legend.value !== null
+      ? undefined : loadTransitionLegend(result, legendDescriptor.filename, signal, revision),
+  ])
+  const failure = outcomes.find(outcome => outcome.status === 'rejected')
+  if (failure !== undefined) throw failure.reason
 }
 
 async function loadClassificationImage(period: ClassificationPeriod, result: ChangeResultDetail, signal: AbortSignal, revision: number): Promise<void> {
@@ -353,6 +366,22 @@ function addLayer(url: string | null, opacity: number, zIndex: number, kind: 'tr
     opacity,
     zIndex,
   })
+  if (kind === 'transition' && props.resourceSource === 'current') {
+    const result = props.result
+    const identity = `${result.request_id}:${result.result_id}:${result.mapping_attempt_id ?? ''}`
+    if (visibleMapping !== identity) {
+      const revision = requestRevision
+      const recordDisplay = () => {
+        if (!map.getTargetElement()?.isConnected) return
+        layer.un('postrender', recordDisplay)
+        if (revision === requestRevision && url === visibleTransitionUrl.value && visibleMapping !== identity) {
+          visibleMapping = identity
+          markClassificationChangeVisible('transition-map-visible', result)
+        }
+      }
+      layer.on('postrender', recordDisplay)
+    }
+  }
   map.addLayer(layer)
   transitionLayers.push(layer)
 }

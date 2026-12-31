@@ -567,6 +567,44 @@ test('提交两期影像、模型和选择时版本，并轮询至矩阵与面�
   assert.equal(context.scheduler.tasks.size, 0)
 })
 
+test('两期分类齐备后加快矩阵和自动制图查询，共享一个在途请求', async () => {
+  const pendingMatrix = Promise.withResolvers()
+  const context = setup({
+    getImpl: async requestId => {
+      if (context.calls.get.length === 1) {
+        return processingChange(requestId, { phase: 'COMPUTING_MATRIX', before: 'SUCCEEDED', after: 'SUCCEEDED' })
+      }
+      if (context.calls.get.length === 2) return pendingMatrix.promise
+      return { ...succeededChange(requestId), matrix_status: 'READY', mapping_status: 'SUCCEEDED' }
+    },
+  })
+  await selectInputs(context.session)
+  await context.session.detectChange()
+  const requestId = context.calls.create[0].request_id
+  assert.deepEqual(context.scheduler.delays, [2000])
+
+  await context.scheduler.runNext()
+  assert.deepEqual(context.scheduler.delays, [2000, 1000])
+  const querying = context.scheduler.runNext()
+  await context.session.refresh()
+  assert.deepEqual(context.calls.get, [requestId, requestId])
+
+  const matrix = {
+    ...succeededChange(requestId),
+    status: 'PROCESSING', phase: 'GENERATING_ARTIFACTS', completed_at: null,
+    matrix_status: 'READY', mapping_status: 'RUNNING',
+  }
+  pendingMatrix.resolve(matrix)
+  await querying
+  assert.equal(context.session.view.value.change.result.mapping_status, 'RUNNING')
+  assert.deepEqual(context.scheduler.delays, [2000, 1000, 1000])
+
+  await context.scheduler.runNext()
+  assert.equal(context.session.view.value.change.kind, 'ready')
+  assert.equal(context.scheduler.tasks.size, 0)
+  assert.deepEqual(context.calls.create.map(item => item.request_id), [requestId])
+})
+
 test('POST 即使重放已完成任务也按响应内容直接完成且不再排轮询', async () => {
   const context = setup({
     createImpl: async payload => succeededChange(payload.request_id),

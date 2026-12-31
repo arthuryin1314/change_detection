@@ -225,6 +225,7 @@ const progress = computed(() => {
       class="matrix-result"
       :result="result"
       :unit="unit"
+      measure-visibility
     />
     <ChangeMappingActions
       v-if="result !== undefined"
