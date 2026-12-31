@@ -1,12 +1,13 @@
 import type { AreaUnit } from '@/types/common'
 import { AxiosError, type AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
-import { isRecord } from '@/utils/http/apiError'
+import { getRequestError, isRecord } from '@/utils/http/apiError'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
-import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import type { HistoryDeletionConfirmation, HistoryDeletionResult } from '@/types/result/historyDeletion'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import type {
   ChangeHistoryDeletionId,
+  ChangeHistoryDeletionPreview,
   ChangeHistoryPage,
   ChangeHistoryDetail,
   ChangeHistoryMode,
@@ -72,16 +73,28 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
 
 export function previewChangeHistoryDeletion(
   resultIds: ChangeHistoryDeletionId[],
-): Promise<HistoryDeletionPreview<ChangeHistoryDeletionId>> {
-  return request.post<HistoryDeletionPreview<ChangeHistoryDeletionId>>('/change-results/history/delete-preview', {
+): Promise<ChangeHistoryDeletionPreview> {
+  return request.post<ChangeHistoryDeletionPreview>('/change-results/history/delete-preview', {
     result_ids: resultIds,
-  }, { silentError: true, readOnly: true })
+  }, { silentError: true, readOnly: true }).then(result => {
+    const count = result.binary_repairs_to_stop
+    if (count !== undefined && (!Number.isSafeInteger(count) || count < 0)) {
+      throw new AxiosError('暂时无法核对删除影响范围。', AxiosError.ERR_BAD_RESPONSE)
+    }
+    return result
+  })
 }
 
-export function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionResult<ChangeHistoryDeletionId>> {
-  return request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
-    confirmation_token: token,
-  }, { silentError: true })
+export async function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionConfirmation<ChangeHistoryDeletionId>> {
+  try {
+    return await request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
+      confirmation_token: token,
+    }, { silentError: true })
+  } catch (error) {
+    const failure = getRequestError(error)
+    if (failure.status === 409 && failure.data?.error_code === 'BINARY_REPAIR_DELETE_PREVIEW_CHANGED') return { previewChanged: true }
+    throw error
+  }
 }
 
 export function createChangeResult(

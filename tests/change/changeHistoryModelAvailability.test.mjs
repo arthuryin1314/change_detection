@@ -614,6 +614,48 @@ test('混合变化历史仍可预览并删除文件不可用的二值结果与�
   } finally { context.close() }
 })
 
+test('删除二值历史时核对将停止的修复数量，新增修复后须更新预览并重新确认', async () => {
+  const context = await mount({ url: '/change-history?mode=binary' })
+  const id = `binary:${binaryTaskId}`
+  const previews = []
+  const confirmations = []
+  const list = api.list
+  api.deletePreview = async body => {
+    previews.push(body)
+    const changed = previews.length > 1
+    return { deletable_ids: [id], excluded: [], binary_repairs_to_stop: changed ? 1 : 0,
+      confirmation_token: changed ? 'new-preview' : 'earlier-preview' }
+  }
+  api.deleteConfirm = async body => {
+    confirmations.push(body)
+    if (body.confirmation_token === 'earlier-preview') {
+      throw { isAxiosError: true, response: { status: 409, data: { code: 409,
+        message: '删除范围已变化，请重新核对', data: { error_code: 'BINARY_REPAIR_DELETE_PREVIEW_CHANGED' },
+      } } }
+    }
+    api.list = async (...args) => ({ ...await list(...args), items: [], total: 0 })
+    return { deleted_ids: [id], skipped: [] }
+  }
+  const dialog = () => nodes(context.root).find(node => node.tag === 'dialog')
+  try {
+    await check(context.root, '选择 前期影像 → 后期影像')
+    await clickButton(context.root, '查看可删除的记录')
+    assert.doesNotMatch(textOf(dialog()), /将停止/)
+    await clickButton(context.root, '确认删除 1 条')
+    assert.match(textOf(dialog()), /删除影响范围已变化.*尚未删除任何记录/)
+    assert.doesNotMatch(textOf(dialog()), /确认删除 1 条/)
+    assert.deepEqual(api.messages, [])
+
+    await clickButton(context.root, '重新核对删除范围')
+    assert.deepEqual(previews, [{ result_ids: [id] }, { result_ids: [id] }])
+    assert.match(textOf(dialog()), /确认删除后将停止 1 项二值成果修复/)
+    assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }])
+    await clickButton(context.root, '确认删除 1 条')
+    assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }, { confirmation_token: 'new-preview' }])
+    assert.doesNotMatch(textOf(context.root), /前期影像/)
+  } finally { context.close() }
+})
+
 test('混合变化历史只勾选分类对比时，二值结果仍可查看', async () => {
   const context = await mount()
   const requests = []

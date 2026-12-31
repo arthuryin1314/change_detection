@@ -18,3 +18,5 @@ export interface HistoryDeletionResult<Id> {
   deleted_ids: Id[]
   skipped: HistoryDeletionExclusion<Id>[]
 }
+
+export type HistoryDeletionConfirmation<Id> = HistoryDeletionResult<Id> | { previewChanged: true }

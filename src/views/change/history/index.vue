@@ -191,6 +191,12 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       </label>
     </template>
 
+    <template #deletion-impact="{ preview }">
+      <p v-if="preview.binary_repairs_to_stop !== undefined && preview.binary_repairs_to_stop > 0">
+        确认删除后将停止 {{ preview.binary_repairs_to_stop }} 项二值成果修复。
+      </p>
+    </template>
+
     <ClassificationChangeHistoryDetail
       v-if="sessionView.detail !== null && sessionView.detail.mode === 'classification'"
       :key="sessionView.detail.result.result_id"

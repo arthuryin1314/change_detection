@@ -1,7 +1,7 @@
-<script setup lang="ts" generic="DeleteId extends string | number">
+<script setup lang="ts" generic="DeleteId extends string | number, Preview extends HistoryDeletionPreview<DeleteId>">
 import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import type { HistoryDeletionConfirmation, HistoryDeletionPreview } from '@/types/result/historyDeletion'
 import { getRequestError } from '@/utils/http/apiError'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import type {
@@ -17,8 +17,8 @@ const props = defineProps<{
   subtitle: string
   backLabel: string
   rows: HistoryListRow<DeleteId>[]
-  previewDeletion: (ids: DeleteId[]) => Promise<HistoryDeletionPreview<DeleteId>>
-  confirmDeletion: (token: string) => Promise<HistoryDeletionResult<DeleteId>>
+  previewDeletion: (ids: DeleteId[]) => Promise<Preview>
+  confirmDeletion: (token: string) => Promise<HistoryDeletionConfirmation<DeleteId>>
   total: number
   page: number
   pageSize: number
@@ -32,6 +32,12 @@ const props = defineProps<{
   filterKey?: string
 }>()
 
+defineSlots<{
+  default?(): unknown
+  'header-actions'?(): unknown
+  'deletion-impact'?(props: { preview: Preview }): unknown
+}>()
+
 const emit = defineEmits<{
   back: []
   open: [id: string | number]
@@ -43,9 +49,9 @@ const emit = defineEmits<{
 
 const checkedIds = shallowRef<DeleteId[]>([])
 const deletionDialog = shallowRef<
-  | { status: 'closed' | 'loading' }
+  | { status: 'closed' | 'loading' | 'stale' }
   | { status: 'error'; message: string }
-  | { status: 'preview' | 'confirming'; data: HistoryDeletionPreview<DeleteId>; labels: Map<DeleteId, string> }
+  | { status: 'preview' | 'confirming'; data: Preview; labels: Map<DeleteId, string> }
 >({ status: 'closed' })
 const review = computed(() => {
   const dialog = deletionDialog.value
@@ -71,7 +77,8 @@ watch([() => props.page, () => props.filterKey, () => props.listStatus], () => {
 onBeforeUnmount(() => { deletionRevision += 1 })
 
 async function requestDeletionPreview(): Promise<void> {
-  if (props.listStatus !== 'ready' || deletionDialog.value.status !== 'closed') return
+  const { status } = deletionDialog.value
+  if (props.listStatus !== 'ready' || (status !== 'closed' && status !== 'stale')) return
   const labels = new Map<DeleteId, string>()
   for (const row of props.rows) {
     if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) {
@@ -109,6 +116,10 @@ async function submitDeletion(): Promise<void> {
   try {
     const data = await props.confirmDeletion(preview.data.confirmation_token)
     if (revision !== deletionRevision) return
+    if ('previewChanged' in data) {
+      deletionDialog.value = { status: 'stale' }
+      return
+    }
     checkedIds.value = []
     deletionDialog.value = { status: 'closed' }
     emit('deletionCompleted', data.deleted_ids)
@@ -234,6 +245,12 @@ async function submitDeletion(): Promise<void> {
         正在检查所选记录…
       </p>
       <p
+        v-else-if="deletionDialog.status === 'stale'"
+        role="alert"
+      >
+        删除影响范围已变化。尚未删除任何记录，请重新核对后再确认。
+      </p>
+      <p
         v-else-if="deletionDialog.status === 'error'"
         role="alert"
       >
@@ -247,6 +264,10 @@ async function submitDeletion(): Promise<void> {
         <p v-if="!confirming">
           确认前不会删除任何记录。
         </p>
+        <slot
+          name="deletion-impact"
+          :preview="review.data"
+        />
         <template v-if="review.data.deletable_ids.length > 0">
           <ul>
             <li
@@ -270,6 +291,13 @@ async function submitDeletion(): Promise<void> {
           @click="closeDeletionDialog"
         >
           {{ closeLabel }}
+        </el-button>
+        <el-button
+          v-if="deletionDialog.status === 'stale'"
+          type="primary"
+          @click="requestDeletionPreview"
+        >
+          重新核对删除范围
         </el-button>
         <el-button
           v-if="review !== null && review.data.confirmation_token !== null"
