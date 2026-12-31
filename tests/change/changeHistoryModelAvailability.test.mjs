@@ -343,6 +343,7 @@ async function mount({
   binaryResultError = null,
   binaryPreviewError = null,
   mappingStatus,
+  transitionRaster,
 } = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
@@ -360,7 +361,10 @@ async function mount({
   if (mappingStatus !== undefined) {
     const names = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地']
     Object.assign(detail, {
-      matrix_status: 'READY', mapping_status: mappingStatus, status: 'PROCESSING',
+      matrix_status: 'READY', mapping_status: mappingStatus,
+      status: ['FAILED', 'STOPPED'].includes(mappingStatus) ? 'FAILED'
+        : ['LEGACY_NO_MAP', 'UNVERIFIED', 'SUCCEEDED'].includes(mappingStatus) ? 'SUCCEEDED' : 'PROCESSING',
+      artifacts: transitionRaster === undefined ? null : { transition_geotiff: transitionRaster },
       before: { ...snapshot, result_id: 'before', identity_sha256: 'before-identity' },
       after: { ...snapshot, result_id: 'after', identity_sha256: 'after-identity' },
       classes: names.map((name, id) => ({ id, name })),
@@ -1265,6 +1269,58 @@ test('制图待接续的分类历史展示原计算时间和矩阵，暂停新�
     assert.match(textOf(matrix()), /平方米/)
     assert.deepEqual(history.classificationReportRequests, [])
   } finally { history.close() }
+})
+
+test('部分完成历史缺转移栅格时暂停新矢量，仍可下载已生成的另一格式', async () => {
+  api.vectorQuery = query => query.format === 'gpkg' ? null : {
+    ...query, id: 83, status: 'ready', size_bytes: 320,
+    expires_at: new Date(Date.now() + 3600000).toISOString(), reason: null,
+  }
+  api.vectorDownload = id => ({ url: `/api/exports/${id}/download/file/cached` })
+  const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus: 'FAILED' })
+  const downloads = []
+  const originalDocument = globalThis.document
+  globalThis.document = { createElement: () => ({ click() { downloads.push(this.href) } }) }
+  try {
+    const generate = nodes(history.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
+    assert.equal(generate?.disabled, true)
+    assert.match(textOf(history.root), /补齐转移栅格后可生成新的矢量文件/)
+    const format = nodes(history.root).find(node => node['aria-label'] === '矢量格式')
+    format.onChange({ target: { value: 'shp' } })
+    await flush()
+    await clickButton(history.root, '下载矢量')
+    assert.deepEqual(downloads, ['/api/exports/83/download/file/cached'])
+  } finally {
+    globalThis.document = originalDocument
+    history.close()
+  }
+})
+
+test('部分完成历史登记转移栅格时可提交矢量导出', async () => {
+  const history = await mount({
+    url: '/change-history?mode=classification&resultId=178', mappingStatus: 'STOPPED',
+    transitionRaster: { filename: 'transition.tif', media_type: 'image/tiff' },
+  })
+  try {
+    const generate = nodes(history.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
+    assert.ok(generate)
+    assert.equal(generate.disabled, false)
+  } finally { history.close() }
+})
+
+test('分类历史区分已核实原本无图和转移图来源不明', async () => {
+  for (const [mappingStatus, reportDisabled, notice] of [
+    ['LEGACY_NO_MAP', false, /旧记录原本没有转移图/],
+    ['UNVERIFIED', true, /暂时无法确认转移图来源，核实后可生成 PDF 报告/],
+  ]) {
+    const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus })
+    try {
+      assert.ok(nodes(history.root).some(node => node.tag === 'table'))
+      assert.match(textOf(history.root), notice)
+      const report = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
+      assert.equal(report?.disabled, reportDisabled)
+    } finally { history.close() }
+  }
 })
 
 test('分类历史刷新断网时保留矩阵，重新查询后更新制图阶段', async () => {

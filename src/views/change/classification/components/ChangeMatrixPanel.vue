@@ -5,7 +5,9 @@ import ChangeResultVisualization from '@/components/change/ChangeResultVisualiza
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
-import { canShowChangeMap, changeProcessingPhases } from '@/utils/change/classificationProgress'
+import {
+  canShowChangeMap, changeProcessingPhases, changeReportUnavailableReason, changeVectorSubmissionUnavailableReason,
+} from '@/utils/change/classificationProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
@@ -73,9 +75,14 @@ const progress = computed(() => {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
   }
   if (state.kind === 'partial') {
+    const message = [
+      '部分完成。变化面积表已保存，按相同条件再次提交会复用这份面积表。',
+      changeReportUnavailableReason(state.result.mapping_status),
+      changeVectorSubmissionUnavailableReason(state.result),
+    ].filter(Boolean).join(' ')
     return {
       phase: 'PARTIAL',
-      message: '部分完成。变化面积表已保存，按相同条件再次提交会复用这份面积表。生成报告前需要完成制图并核对图件。',
+      message,
       periods: state.periods,
     }
   }

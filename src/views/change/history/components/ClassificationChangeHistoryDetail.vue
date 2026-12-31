@@ -11,7 +11,9 @@ import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePre
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
-import { canPreviewChangeReport, canShowChangeMap, changeMappingInProgress } from '@/utils/change/classificationProgress'
+import {
+  canShowChangeMap, changeMappingInProgress, changeReportUnavailableReason, changeVectorSubmissionUnavailableReason,
+} from '@/utils/change/classificationProgress'
 
 const props = defineProps<{
   result: ChangeHistoryDetail
@@ -20,8 +22,9 @@ const props = defineProps<{
   refreshError: string | null
 }>()
 const emit = defineEmits<{ close: []; refresh: [] }>()
-const reportAvailable = computed(() => canPreviewChangeReport(props.result.mapping_status))
-const mappingPending = computed(() => changeMappingInProgress(props.result.mapping_status))
+const reportUnavailableReason = computed(() => changeReportUnavailableReason(props.result.mapping_status))
+const reportAvailable = computed(() => reportUnavailableReason.value === null)
+const vectorSubmissionUnavailableReason = computed(() => changeVectorSubmissionUnavailableReason(props.result))
 
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 const imagePreview = useHistoryImagePreview(getImageDetails)
@@ -59,7 +62,7 @@ function setImagePreviewVisible(value: boolean): void {
           :key="result.result_id"
           :result-id="result.result_id"
           source="classification_change"
-          :submission-unavailable-reason="mappingPending ? '制图完成后可生成新的矢量文件。' : null"
+          :submission-unavailable-reason="vectorSubmissionUnavailableReason"
         />
         <el-button @click="emit('close')">
           返回列表
@@ -96,11 +99,14 @@ function setImagePreviewVisible(value: boolean): void {
       原模型不可用，不能用它重新检测。已保存的变化面积表仍可查看。
     </p>
     <p
-      v-if="!reportAvailable"
+      v-if="reportUnavailableReason !== null"
       class="artifact-notice"
       role="status"
     >
-      {{ mappingPending ? '制图完成后可生成 PDF 报告和普通 ZIP。' : '生成 PDF 报告和普通 ZIP 前需要补齐并核对转移图文件。' }}
+      {{ reportUnavailableReason }}
+      <template v-if="changeMappingInProgress(result.mapping_status)">
+        普通 ZIP 也需要完整图件。
+      </template>
     </p>
 
     <div class="period-sources">

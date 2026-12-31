@@ -487,6 +487,7 @@ test('刷新恢复原矩阵，制图最终失败后仍可查看且不提供普�
     assert.ok(display.some(node => node.tag === 'table'))
     assert.ok(display.some(node => node.tag === 'time' && node.datetime === matrixAt))
     assert.match(matrixProgress(restored.root), /部分完成/)
+    assert.match(matrixProgress(restored.root), /补齐转移栅格后可生成新的矢量文件/)
     assert.ok(display.some(node => node.text?.includes('制图失败，待补图')))
     assert.ok(!display.some(node => node.id === 'classification-retry'))
     assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
@@ -494,6 +495,24 @@ test('刷新恢复原矩阵，制图最终失败后仍可查看且不提供普�
     ])
   } finally { restored.app.unmount() }
 })
+
+for (const [mappingStatus, canReport, notice, name] of [
+  ['LEGACY_NO_MAP', true, /旧记录原本没有转移图/, '原页允许为原本无图的旧记录预览报告'],
+  ['UNVERIFIED', false, /暂时无法确认转移图来源，核实后可生成 PDF 报告/, '原页说明转移图来源不明时报告需等待核实'],
+]) {
+  test(name, async () => {
+    const context = await mount(async payload => ({
+      ...completedChange(payload, 5000), matrix_status: 'READY', mapping_status: mappingStatus,
+    }))
+    try {
+      await context.detect()
+      const display = nodes(context.root)
+      assert.ok(display.some(node => node.tag === 'table'))
+      assert.match(display.map(node => node.text ?? '').join(' '), notice)
+      assert.equal(display.some(node => node.text?.trim() === '预览 PDF 报告'), canReport)
+    } finally { context.app.unmount() }
+  })
+}
 
 function matrixProgress(root) {
   const progress = nodes(root).find(node => node['aria-label'] === '变化分析进度')

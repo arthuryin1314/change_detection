@@ -1,4 +1,4 @@
-import type { ChangeMappingStatus, ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
+import type { ChangeMappingStatus, ChangePeriodSnapshot, ChangeResultDetail, ChangeResultReference } from '@/types/change/classification'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
@@ -27,7 +27,7 @@ export const changeMappingLabels: Record<ChangeMappingStatus, string> = {
 }
 
 export function canPreviewChangeReport(mappingStatus: ChangeMappingStatus | undefined): boolean {
-  return mappingStatus === undefined || mappingStatus === 'SUCCEEDED' || mappingStatus === 'LEGACY_NO_MAP'
+  return changeReportUnavailableReason(mappingStatus) === null
 }
 
 export function canShowChangeMap(mappingStatus: ChangeMappingStatus | undefined): boolean {
@@ -36,6 +36,24 @@ export function canShowChangeMap(mappingStatus: ChangeMappingStatus | undefined)
 
 export function changeMappingInProgress(mappingStatus: ChangeMappingStatus | undefined): boolean {
   return mappingStatus === 'NOT_STARTED' || mappingStatus === 'RUNNING' || mappingStatus === 'RECOVERY_PENDING'
+}
+
+export function changeReportUnavailableReason(mappingStatus: ChangeMappingStatus | undefined): string | null {
+  if (changeMappingInProgress(mappingStatus)) return '制图完成后可生成 PDF 报告。'
+  if (mappingStatus === 'FAILED' || mappingStatus === 'STOPPED') return '生成 PDF 报告前需要补齐转移图。'
+  if (mappingStatus === 'UNVERIFIED') return '暂时无法确认转移图来源，核实后可生成 PDF 报告。'
+  return null
+}
+
+export function changeVectorSubmissionUnavailableReason(
+  result: Pick<ChangeResultDetail, 'mapping_status' | 'artifacts'>,
+): string | null {
+  const { mapping_status: status, artifacts } = result
+  if (changeMappingInProgress(status)) return '制图完成后可生成新的矢量文件。'
+  if ((status === 'FAILED' || status === 'STOPPED') && artifacts?.transition_geotiff?.filename !== 'transition.tif') {
+    return '补齐转移栅格后可生成新的矢量文件。'
+  }
+  return null
 }
 
 export const changeProcessingPhases = new Map<string, { step: number; message: string }>([
