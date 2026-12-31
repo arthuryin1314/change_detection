@@ -16,7 +16,7 @@ import type {
   RetryChangeResultPayload,
   ChangeResultArtifacts,
 } from '@/types/change/classification'
-import { readChangeInputs, readChangeModel, readChangeTaskMetadata } from './classificationContract'
+import { hasCompleteChangeMatrix, isChangeMappingStatus, readChangeInputs, readChangeModel, readChangeTaskMetadata } from './classificationContract'
 
 function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReference) {
   if (!isRecord(result) || typeof result.request_id !== 'string'
@@ -28,6 +28,11 @@ function readSubmissionReceipt(result: ChangeResultDetail | ChangeResultReferenc
   const metadata = readChangeTaskMetadata(result)
   if (inputs === undefined || metadata === undefined) {
     throw new AxiosError('暂时无法核对检测任务的输入或版本。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  if ((result.matrix_status !== undefined && result.matrix_status !== 'READY' && result.matrix_status !== 'NOT_READY')
+    || (result.mapping_status !== undefined && !isChangeMappingStatus(result.mapping_status))
+    || ((result.matrix_status === 'READY' || result.status === 'SUCCEEDED') && !hasCompleteChangeMatrix(result, true))) {
+    throw new AxiosError('暂时无法读取变化矩阵，请重新查询。', AxiosError.ERR_BAD_RESPONSE)
   }
   return { ...result, inputs, ...metadata }
 }
@@ -51,7 +56,14 @@ export function listChangeHistory(
 export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail> {
   return request.get<ChangeHistoryDetail>(`/change-results/history/${resultId}`, {
     silentError: true,
-  }).then(result => result.model === undefined ? result : { ...result, model: readChangeModel(result.model) })
+  }).then(result => {
+    if (!isRecord(result) || result.result_id !== resultId
+      || (result.mapping_status !== undefined && !isChangeMappingStatus(result.mapping_status))
+      || (result.matrix_status === 'READY' && !hasCompleteChangeMatrix(result, false))) {
+      throw new AxiosError('暂时无法读取这条变化记录的矩阵，请刷新后重试。', AxiosError.ERR_BAD_RESPONSE)
+    }
+    return result.model === undefined ? result : { ...result, model: readChangeModel(result.model) }
+  })
 }
 
 export function previewChangeHistoryDeletion(

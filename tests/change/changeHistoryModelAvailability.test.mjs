@@ -342,6 +342,7 @@ async function mount({
   binaryRaster = {},
   binaryResultError = null,
   binaryPreviewError = null,
+  mappingStatus,
 } = {}) {
   const source = { image: { id: 1, name: '历史影像' }, model: { id: 145, name: '历史模型' } }
   const snapshot = {
@@ -356,8 +357,19 @@ async function mount({
     before: snapshot, after: snapshot, classes: [{ id: 0, name: '耕地' }],
     matrix_m2: [[123]], common_valid_area_m2: 123,
   }
+  if (mappingStatus !== undefined) {
+    const names = ['耕地', '林地', '草地', '水域', '建设用地', '未利用地']
+    Object.assign(detail, {
+      matrix_status: 'READY', mapping_status: mappingStatus, status: 'PROCESSING',
+      before: { ...snapshot, result_id: 'before', identity_sha256: 'before-identity' },
+      after: { ...snapshot, result_id: 'after', identity_sha256: 'after-identity' },
+      classes: names.map((name, id) => ({ id, name })),
+      matrix_m2: names.map((_, row) => names.map((_, column) => row === 0 && column === 4 ? 123 : 0)),
+    })
+  }
   const classification = {
     mode: 'classification', result_id: 178, model_available: modelAvailable, result_status: 'AVAILABLE',
+    mapping_status: mappingStatus,
     completed_at: completedAt,
     source: {
       before: { name: '历史影像', capture_date: null }, after: { name: '历史影像', capture_date: null },
@@ -1235,6 +1247,43 @@ test('旧模型清空后原分类直达链接仍展示矩阵和报告入口，�
     assert.deepEqual(context.classificationReportRequests, [{ unit: 'ha' }])
     assert.deepEqual(context.binaryRequests, [])
   } finally { context.close() }
+})
+
+test('制图待接续的分类历史展示原计算时间和矩阵，暂停新报告与新矢量导出', async () => {
+  const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus: 'RECOVERY_PENDING' })
+  try {
+    const matrix = () => nodes(history.root).find(node => node.tag === 'table')
+    assert.ok(matrix())
+    assert.match(textOf(history.root), /计算于.*2026/)
+    assert.match(textOf(history.root), /制图待核对或接续/)
+    const pdf = nodes(history.root).find(node => node.tag === 'ElButton' && textOf(node).trim() === '预览 PDF 报告')
+    assert.equal(pdf?.disabled, true)
+    const vector = nodes(history.root).find(node => node.tag === 'button' && textOf(node).trim() === '导出矢量')
+    assert.equal(vector?.disabled, true)
+    await selectAreaUnit(history.root, 'm2')
+    assert.match(textOf(matrix()), /123/)
+    assert.match(textOf(matrix()), /平方米/)
+    assert.deepEqual(history.classificationReportRequests, [])
+  } finally { history.close() }
+})
+
+test('分类历史刷新断网时保留矩阵，重新查询后更新制图阶段', async () => {
+  const history = await mount({ url: '/change-history?mode=classification&resultId=178', mappingStatus: 'RUNNING' })
+  const originalDetail = api.detail
+  try {
+    api.detail = async () => { throw { isAxiosError: true, code: 'ERR_NETWORK' } }
+    await clickButton(history.root, '刷新')
+    assert.ok(nodes(history.root).some(node => node.tag === 'table'))
+    assert.match(textOf(history.root), /网络连接失败/)
+    api.detail = async id => ({
+      ...await originalDetail(id), status: 'FAILED', mapping_status: 'FAILED',
+    })
+    await clickButton(history.root, '刷新')
+    assert.ok(nodes(history.root).some(node => node.tag === 'table'))
+    assert.match(textOf(history.root), /制图失败，待补图/)
+    assert.match(textOf(history.root), /部分完成/)
+    assert.doesNotMatch(textOf(history.root), /网络连接失败/)
+  } finally { history.close() }
 })
 
 test('分类对比历史切换面积单位后重新生成报告，下载与该次预览一致', async () => {

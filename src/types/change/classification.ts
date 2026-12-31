@@ -1,4 +1,9 @@
 export type ChangeResultStatus = 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+export const changeMappingStatuses = [
+  'NOT_STARTED', 'RUNNING', 'RECOVERY_PENDING', 'FAILED', 'STOPPED',
+  'SUCCEEDED', 'LEGACY_NO_MAP', 'UNVERIFIED',
+] as const
+export type ChangeMappingStatus = typeof changeMappingStatuses[number]
 
 import type {
   IdentificationAreaStatus,
@@ -78,6 +83,8 @@ export interface ChangeResultReference extends ChangeTaskMetadata {
   result_id: number
   request_id: string
   status: ChangeResultStatus
+  matrix_status?: 'NOT_READY' | 'READY'
+  mapping_status?: ChangeMappingStatus
   phase: string
   inputs: ChangeResultInputs
   periods: {
@@ -113,8 +120,8 @@ export interface ChangeResultSnapshot {
 }
 
 export interface ChangeResultDetail extends ChangeResultReference {
-  status: 'SUCCEEDED'
-  completed_at: string
+  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
+  matrix_status?: 'READY'
   calculated_at: string
   classes: Array<{ id: number; name: string }>
   before: ChangeResultSnapshot
@@ -194,7 +201,13 @@ interface ChangeHistoryItemBase {
 }
 
 export type ChangeHistoryItem = ChangeHistoryItemBase & (
-  | { mode: 'classification'; result_id: number; model_available: boolean; model?: ChangeResultModel | null }
+  | {
+    mode: 'classification'
+    result_id: number
+    model_available: boolean
+    model?: ChangeResultModel | null
+    mapping_status?: ChangeMappingStatus
+  }
   | { mode: 'binary'; result_id: string }
 )
 

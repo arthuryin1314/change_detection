@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import { getImageDetails } from '@/api/image/catalog'
-import { taskIdFromQuery, taskRoutes } from '@/router/taskNavigation'
+import { classificationChangeHistoryRoute, taskIdFromQuery, taskRoutes } from '@/router/taskNavigation'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import type { InferenceTaskKind, PersonalTask, TaskTarget } from '@/types/task/center'
@@ -27,15 +27,15 @@ export function useOriginalTask(
       if (!target.history_succeeded && task.status !== 'SUCCEEDED') return null
       return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.result_id ?? target.id}` } }
     }
+    if (target.kind === 'classification_change') return classificationChangeHistoryRoute(target, task.status)
     if (task.status !== 'SUCCEEDED' && task.status !== 'PARTIAL') return null
-    if (target.kind === 'identification') return {
+    return {
       name: 'IdentificationHistory',
       query: {
         resultId: target.id,
         ...(target.request_id == null ? {} : { sourceRequest: target.request_id, sourceResult: target.id }),
       },
     }
-    return target.result_id == null ? null : { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
   })
   const savedModel = computed(() => {
     const target = authorizedTask.value?.target

@@ -1,5 +1,5 @@
 import type { RouteLocationRaw } from 'vue-router'
-import type { InferenceTaskKind } from '@/types/task/center'
+import type { InferenceTaskKind, TaskStatus, TaskTarget } from '@/types/task/center'
 import type { VectorExportItem } from '@/types/result/vectorExport'
 
 export const taskRoutes: Record<InferenceTaskKind, string> = {
@@ -19,6 +19,12 @@ export function vectorExportResultRoute({ source, result_id }: VectorExportItem)
   return source === 'binary_change'
     ? { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${result_id}` } }
     : { name: 'ChangeHistory', query: { mode: 'classification', resultId: result_id } }
+}
+
+export function classificationChangeHistoryRoute(target: TaskTarget, status: TaskStatus): RouteLocationRaw | null {
+  if (target.kind !== 'classification_change' || target.result_id == null
+    || !(target.history_available ?? (status === 'SUCCEEDED' || status === 'PARTIAL'))) return null
+  return { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
 }
 
 export function taskIdFromQuery(value: unknown): number | null {

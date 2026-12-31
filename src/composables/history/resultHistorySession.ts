@@ -26,6 +26,7 @@ export interface ResultHistoryView<Id, Item, Detail> {
   detailStatus: HistoryDetailStatus
   listError: string | null
   detailError: string | null
+  detailRefreshing: boolean
 }
 
 export interface ResultHistorySession<Id, Item, Detail> {
@@ -33,7 +34,7 @@ export interface ResultHistorySession<Id, Item, Detail> {
   load(): Promise<void>
   loadList(page?: number): Promise<void>
   openDetail(resultId: Id): Promise<void>
-  refreshDetail(): Promise<void>
+  refreshDetail(keepOnError?: (error: unknown) => boolean): Promise<void>
   closeDetail(): void
   destroy(): void
 }
@@ -68,6 +69,7 @@ export function createResultHistorySession<Id, Item, Detail>(
   const detailStatus = shallowRef<HistoryDetailStatus>('idle')
   const listError = shallowRef<string | null>(null)
   const detailError = shallowRef<string | null>(null)
+  const detailRefreshing = shallowRef(false)
   let listRevision = 0
   let detailRevision = 0
   let destroyed = false
@@ -83,6 +85,7 @@ export function createResultHistorySession<Id, Item, Detail>(
     detailStatus: detailStatus.value,
     listError: listError.value,
     detailError: detailError.value,
+    detailRefreshing: detailRefreshing.value,
   }))
 
   async function loadList(targetPage?: number): Promise<void> {
@@ -105,12 +108,16 @@ export function createResultHistorySession<Id, Item, Detail>(
     }
   }
 
-  async function openDetail(resultId: Id): Promise<void> {
+  async function openDetail(resultId: Id, keepOnError?: (error: unknown) => boolean): Promise<void> {
     const requestRevision = ++detailRevision
+    const previous = keepOnError === undefined ? null : detail.value
     selectedId.value = resultId
-    detail.value = null
-    detailStatus.value = 'loading'
     detailError.value = null
+    detailRefreshing.value = previous !== null
+    if (previous === null) {
+      detail.value = null
+      detailStatus.value = 'loading'
+    }
     try {
       const response = await api.get(resultId)
       if (destroyed || requestRevision !== detailRevision) return
@@ -118,8 +125,13 @@ export function createResultHistorySession<Id, Item, Detail>(
       detailStatus.value = 'ready'
     } catch (error) {
       if (destroyed || requestRevision !== detailRevision) return
-      detailStatus.value = 'error'
       detailError.value = formatError(error, 'detail')
+      if (previous === null || keepOnError?.(error) !== true) {
+        detail.value = null
+        detailStatus.value = 'error'
+      }
+    } finally {
+      if (requestRevision === detailRevision) detailRefreshing.value = false
     }
   }
 
@@ -129,9 +141,9 @@ export function createResultHistorySession<Id, Item, Detail>(
     await Promise.all(requests)
   }
 
-  async function refreshDetail(): Promise<void> {
-    if (selectedId.value === null) return
-    await openDetail(selectedId.value)
+  async function refreshDetail(keepOnError?: (error: unknown) => boolean): Promise<void> {
+    if (selectedId.value === null || detailRefreshing.value) return
+    await openDetail(selectedId.value, keepOnError)
   }
 
   function closeDetail(): void {
@@ -140,6 +152,7 @@ export function createResultHistorySession<Id, Item, Detail>(
     detail.value = null
     detailStatus.value = 'idle'
     detailError.value = null
+    detailRefreshing.value = false
   }
 
   function destroy(): void {

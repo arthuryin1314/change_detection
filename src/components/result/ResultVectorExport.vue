@@ -5,10 +5,11 @@ import type { VectorExportFormat, VectorExportRequest, VectorExportSource } from
 import { getRequestError } from '@/utils/http/apiError'
 import { vectorExportPending, vectorFileSize, vectorFormatLabels, vectorStatusLabels } from '@/utils/result/vectorExport'
 
-const { resultId, source, fixedFormat = null } = defineProps<{
+const { resultId, source, fixedFormat = null, submissionUnavailableReason = null } = defineProps<{
   resultId: string | number
   source: VectorExportSource
   fixedFormat?: VectorExportFormat | null
+  submissionUnavailableReason?: string | null
 }>()
 const exports = useVectorExportsStore()
 const format = shallowRef<VectorExportFormat>('gpkg')
@@ -24,6 +25,8 @@ const snapshot = computed(() => lookup.value?.query === query.value ? lookup.val
 const item = computed(() => exports.item(query.value))
 const status = computed(() => item.value?.status)
 const pending = computed(() => status.value !== undefined && vectorExportPending(status.value))
+const canAct = computed(() => snapshot.value?.error === null && busy.value === null
+  && !refreshing.value && !pending.value && (status.value === 'ready' || submissionUnavailableReason === null))
 const buttonText = computed(() => {
   if (busy.value === 'submitting') return '正在提交…'
   if (busy.value === 'downloading') return '正在打开下载…'
@@ -75,7 +78,7 @@ function selectFormat(event: Event): void {
 }
 
 async function act(): Promise<void> {
-  if (snapshot.value === null || snapshot.value.error !== null || busy.value !== null || refreshing.value || pending.value) return
+  if (!canAct.value) return
   const requested = query.value
   const current = item.value
   busy.value = current?.status === 'ready' ? 'downloading' : 'submitting'
@@ -147,13 +150,18 @@ async function act(): Promise<void> {
       <button
         v-if="!pending"
         type="button"
-        :disabled="refreshing || busy !== null"
+        :disabled="!canAct"
         @click="act"
       >
         {{ buttonText }}
       </button>
       <span
-        v-if="item === undefined"
+        v-if="submissionUnavailableReason !== null && status !== 'ready' && !pending"
+        class="export-status"
+        role="status"
+      >{{ submissionUnavailableReason }}</span>
+      <span
+        v-else-if="item === undefined"
         class="export-status"
       >成品保留 24 小时</span>
       <span

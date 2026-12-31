@@ -1,11 +1,11 @@
-import type { ChangePeriodSnapshot } from '@/types/change/classification'
+import type { ChangeMappingStatus, ChangePeriodSnapshot } from '@/types/change/classification'
 import type { ResultModelVersion } from '@/types/model/productionCatalog'
 import type { InferenceWaitReason } from '@/types/result/inferenceProgress'
 import type { VectorExportItem } from '@/types/result/vectorExport'
 
 export const taskKinds = ['identification', 'binary_change', 'classification_change', 'vector_export'] as const
 export const taskStatuses = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED'] as const
-export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'FAILED', 'TIMEOUT', 'CANCELLED'] as const
+export const attemptStatuses = ['PROCESSING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'TIMEOUT', 'CANCELLED'] as const
 
 export type TaskKind = typeof taskKinds[number]
 export type InferenceTaskKind = Exclude<TaskKind, 'vector_export'>
@@ -32,6 +32,8 @@ export interface TaskTarget {
   model_version?: string | null
   threshold?: number | null
   history_succeeded?: boolean | null
+  history_available?: boolean | null
+  mapping_status?: ChangeMappingStatus | null
   selected_model_version_id?: number | null
   selected_model_version?: string | null
   model?: ResultModelVersion | null

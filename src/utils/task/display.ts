@@ -1,6 +1,6 @@
 import type { PersonalTask, TaskKind, TaskStatus } from '@/types/task/center'
 import { binaryProgress } from '@/utils/change/binaryProgress'
-import { changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
+import { changeMappingLabels, changePhaseSteps, changeProcessingPhases, describeChangePeriods } from '@/utils/change/classificationProgress'
 import { inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 import { vectorStatusLabels } from '@/utils/result/vectorExport'
 
@@ -65,6 +65,14 @@ export function taskProgress(task: PersonalTask) {
   const isComparison = task.kind === 'classification_change'
   const steps = isComparison ? changePhaseSteps : inferenceSteps
   const phase = (isComparison ? changeProcessingPhases : inferencePhases).get(task.phase)
+  const mappingStatus = isComparison && task.target?.history_available ? task.target.mapping_status : null
+  if (mappingStatus != null && task.status !== 'SUCCEEDED') {
+    return {
+      steps,
+      active: steps.length - 2,
+      message: `变化面积表已保存，${changeMappingLabels[mappingStatus]}。`,
+    }
+  }
   const active = task.status === 'SUCCEEDED' ? steps.length : phase?.step ?? (task.status === 'QUEUED' ? 0 : -1)
   const waiting = inferenceWaitLabel(task.wait_reason)
   const message = activeTask(task)

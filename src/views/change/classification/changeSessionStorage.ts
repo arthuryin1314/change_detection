@@ -27,6 +27,7 @@ export type StoredJob = ChangeInputs & {
   readOnly?: boolean
   modelConfirmed?: true
   pauseReason?: string
+  matrixSaved?: true
   progress?: ChangeProgress
   submission?: PendingSubmission
   // 旧会话只保留文字，其中的时间是浏览器收到回复的时刻。
@@ -56,6 +57,7 @@ function isStoredJob(value: unknown): value is StoredJob {
     && (value.readOnly === undefined || typeof value.readOnly === 'boolean')
     && (value.modelConfirmed === undefined || value.modelConfirmed === true)
     && (value.pauseReason === undefined || typeof value.pauseReason === 'string')
+    && (value.matrixSaved === undefined || value.matrixSaved === true)
     && (value.lastKnownProgress === undefined || typeof value.lastKnownProgress === 'string')
     && (value.progress === undefined || isStoredProgress(value.progress))
     && (selectedVersion === undefined || (isRecord(selectedVersion)

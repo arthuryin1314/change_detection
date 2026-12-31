@@ -11,9 +11,11 @@ const props = defineProps<{
   updatedAt?: string
 }>()
 
-const activeStep = computed(() => (
-  props.phase === 'SUCCEEDED' ? steps.length : changeProcessingPhases.get(props.phase)?.step ?? -1
-))
+const activeStep = computed(() => {
+  if (props.phase === 'SUCCEEDED') return steps.length
+  if (props.phase === 'PARTIAL') return steps.length - 2
+  return changeProcessingPhases.get(props.phase)?.step ?? -1
+})
 const updatedTime = computed(() => {
   if (typeof props.updatedAt !== 'string') return null
   const date = new Date(props.updatedAt)

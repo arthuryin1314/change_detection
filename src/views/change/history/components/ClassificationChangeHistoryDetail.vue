@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { getImageDetails } from '@/api/image/catalog'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
 import type { ChangeHistoryDetail, ChangeResultSnapshot } from '@/types/change/classification'
@@ -11,9 +11,17 @@ import { useHistoryImagePreview } from '@/composables/history/useHistoryImagePre
 import ChangeReportPreview from '@/components/change/ChangeReportPreview.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
+import { canPreviewChangeReport, canShowChangeMap, changeMappingInProgress } from '@/utils/change/classificationProgress'
 
-defineProps<{ result: ChangeHistoryDetail; unit: AreaUnit }>()
+const props = defineProps<{
+  result: ChangeHistoryDetail
+  unit: AreaUnit
+  refreshing: boolean
+  refreshError: string | null
+}>()
 const emit = defineEmits<{ close: []; refresh: [] }>()
+const reportAvailable = computed(() => canPreviewChangeReport(props.result.mapping_status))
+const mappingPending = computed(() => changeMappingInProgress(props.result.mapping_status))
 
 const reportPreview = ref<InstanceType<typeof ChangeReportPreview> | null>(null)
 const imagePreview = useHistoryImagePreview(getImageDetails)
@@ -24,17 +32,8 @@ function imageName(snapshot: ChangeResultSnapshot): string {
   return snapshot.source?.image.name ?? '未记录影像名称'
 }
 
-function formatDate(value: string | null): string {
-  if (value === null) return '未记录'
-  return new Intl.DateTimeFormat('zh-CN', {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-    hour12: false,
-  }).format(new Date(value))
-}
-
 function openReport(): void {
-  if (reportPreview.value !== null) void reportPreview.value.open()
+  if (reportAvailable.value && reportPreview.value !== null) void reportPreview.value.open()
 }
 
 function setImagePreviewVisible(value: boolean): void {
@@ -54,15 +53,13 @@ function setImagePreviewVisible(value: boolean): void {
           <span>→</span>
           {{ imageName(result.after) }}
         </h2>
-        <p>
-          计算于 {{ formatDate(result.calculated_at) }}
-        </p>
       </div>
       <div class="detail-actions">
         <ResultVectorExport
           :key="result.result_id"
           :result-id="result.result_id"
           source="classification_change"
+          :submission-unavailable-reason="mappingPending ? '制图完成后可生成新的矢量文件。' : null"
         />
         <el-button @click="emit('close')">
           返回列表
@@ -70,21 +67,40 @@ function setImagePreviewVisible(value: boolean): void {
         <el-button
           type="primary"
           plain
+          :disabled="!reportAvailable"
           @click="openReport"
         >
           预览 PDF 报告
         </el-button>
-        <el-button @click="emit('refresh')">
+        <el-button
+          :loading="refreshing"
+          @click="emit('refresh')"
+        >
           刷新
         </el-button>
       </div>
     </header>
+
+    <p
+      v-if="refreshError !== null"
+      class="artifact-notice"
+      role="alert"
+    >
+      {{ refreshError }}。当前显示上次查询到的矩阵和制图状态。
+    </p>
 
     <p v-if="result.model != null">
       {{ [result.model.name, result.model.version, resultModelVersionLabels[result.model.status]].filter(Boolean).join(' · ') }}
     </p>
     <p v-else-if="!result.model_available">
       原模型不可用，不能用它重新检测。已保存的变化面积表仍可查看。
+    </p>
+    <p
+      v-if="!reportAvailable"
+      class="artifact-notice"
+      role="status"
+    >
+      {{ mappingPending ? '制图完成后可生成 PDF 报告和普通 ZIP。' : '生成 PDF 报告和普通 ZIP 前需要补齐并核对转移图文件。' }}
     </p>
 
     <div class="period-sources">
@@ -120,6 +136,7 @@ function setImagePreviewVisible(value: boolean): void {
         :unit="unit"
       />
       <ChangeResultVisualization
+        v-if="canShowChangeMap(result.mapping_status)"
         :result="result"
         :unit="unit"
         scene="changeHistory"
@@ -129,6 +146,7 @@ function setImagePreviewVisible(value: boolean): void {
   </article>
 
   <ChangeReportPreview
+    v-if="reportAvailable"
     ref="reportPreview"
     :result-id="result.result_id"
     :unit="unit"
@@ -199,6 +217,11 @@ function setImagePreviewVisible(value: boolean): void {
 .detail-actions {
   align-items: center;
   flex-wrap: wrap;
+}
+
+.artifact-notice {
+  margin: 0;
+  color: #435c79;
 }
 
 .period-sources > * {

@@ -3,11 +3,26 @@ import { computed } from 'vue'
 import type { ChangeResultDetail } from '@/types/change/classification'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
 import type { AreaUnit } from '@/types/common'
+import { changeMappingLabels } from '@/utils/change/classificationProgress'
 
 const props = defineProps<{
   result: ChangeResultDetail
   unit: AreaUnit
 }>()
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'medium',
+  timeStyle: 'medium',
+  hour12: false,
+})
+const calculatedTime = computed(() => {
+  const date = new Date(props.result.calculated_at)
+  return Number.isFinite(date.getTime()) ? dateFormat.format(date) : '未记录'
+})
+const mappingLabel = computed(() => {
+  const status = props.result.mapping_status
+  return status === undefined ? null : changeMappingLabels[status]
+})
 
 const matrixRows = computed(() => props.result.classes.map((classDefinition, rowIndex) => ({
   id: classDefinition.id,
@@ -54,12 +69,24 @@ const gridDetails = computed(() => {
 
 <template>
   <div class="matrix-content">
+    <p class="matrix-note">
+      计算于 <time :datetime="result.calculated_at">{{ calculatedTime }}</time>
+    </p>
+    <p
+      v-if="mappingLabel !== null"
+      class="matrix-mapping-status"
+      role="status"
+    >
+      {{ mappingLabel }}
+    </p>
     <p
       v-if="hasNoChanges"
       class="no-changes"
       role="status"
     >
-      检测完成，未发现变化（0 个图斑）
+      {{ result.mapping_status === undefined || result.mapping_status === 'SUCCEEDED'
+        ? '检测完成，未发现变化（0 个图斑）'
+        : '变化面积表已保存，未发现地物类别变化。' }}
     </p>
     <div class="summary-card">
       <span>共同有效面积</span>
@@ -276,5 +303,11 @@ td.diagonal {
   margin: 12px 0 0;
   color: #667085;
   font-size: 13px;
+}
+
+.matrix-mapping-status {
+  margin: 8px 0 12px;
+  color: #435c79;
+  font-weight: 700;
 }
 </style>

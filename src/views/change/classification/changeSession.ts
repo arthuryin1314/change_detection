@@ -23,7 +23,7 @@ import type {
   ResultSourceSnapshot,
 } from '@/types/identification/results'
 import { getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
-import { describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from '@/utils/change/classificationProgress'
+import { canPreviewChangeReport, describeChangePeriods, PERIOD_CLASSIFICATION_READY, type ChangePeriodFeedback } from '@/utils/change/classificationProgress'
 
 import {
   changeSessionStorage,
@@ -64,6 +64,7 @@ export type ChangeMatrixState =
     requestId: string
     reason?: string
     progress?: ChangeProgress
+    result?: ChangeResultDetail
   }
   | { kind: 'rejected' | 'deleted'; requestId: string; reason: string; errorCode: string | null }
   | { kind: 'cancelled'; requestId: string }
@@ -75,7 +76,7 @@ export type ChangeMatrixState =
     retryable: boolean
     periods: ChangePeriodFeedback
   }
-  | { kind: 'ready'; requestId: string; result: ChangeResultDetail; periods: ChangePeriodFeedback }
+  | { kind: 'ready' | 'partial'; requestId: string; result: ChangeResultDetail; periods: ChangePeriodFeedback }
 
 export interface ChangeSessionApi {
   modelCatalog(): ProductionCatalog
@@ -175,6 +176,7 @@ type ActiveJob = ChangeInputs & {
   readOnly?: boolean
   periodSources: Partial<Record<ChangePeriod, string>>
   progress?: ChangeProgress
+  matrix?: ChangeResultDetail
   submission?: PendingSubmission
 }
 
@@ -245,25 +247,17 @@ function validChangeResult(
   result: ChangeResultDetail,
   inputs: ChangeInputs,
 ): boolean {
-  return result.status === 'SUCCEEDED'
-    && responseMatchesInputs(result, inputs)
+  return responseMatchesInputs(result, inputs)
     && result.before.source_image_id === inputs.beforeImage.id
     && result.after.source_image_id === inputs.afterImage.id
     && (result.before.source == null || result.before.source.image.id === inputs.beforeImage.id)
     && (result.after.source == null || result.after.source.image.id === inputs.afterImage.id)
-    && validClassDefinitions(result.classes)
     && result.periods.before.status === 'SUCCEEDED'
     && result.periods.after.status === 'SUCCEEDED'
     && result.periods.before.result_id === result.before.result_id
     && result.periods.before.identity_sha256 === result.before.identity_sha256
     && result.periods.after.result_id === result.after.result_id
     && result.periods.after.identity_sha256 === result.after.identity_sha256
-    && result.matrix_m2.length === 6
-    && result.matrix_m2.every(row => (
-      row.length === 6 && row.every(value => Number.isFinite(value) && value >= 0)
-    ))
-    && Number.isFinite(result.common_valid_area_m2)
-    && result.common_valid_area_m2 > 0
 }
 
 export function createChangeSession(
@@ -397,6 +391,7 @@ export function createChangeSession(
       afterImage: job.afterImage,
       selectedVersion: job.selectedVersion,
       pauseReason,
+      matrixSaved: job.matrix === undefined ? undefined : true,
       progress: job.progress,
       submission: job.submission,
     })
@@ -424,7 +419,7 @@ export function createChangeSession(
 
   function pauseQuery(job: ActiveJob, reason: string): void {
     cancelPoll()
-    change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress }
+    change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress, result: job.matrix }
     persist(job, reason)
   }
 
@@ -487,6 +482,9 @@ export function createChangeSession(
 
   function rejectSubmission(job: ActiveJob, reason: string, errorCode: string | null): void {
     const deleted = errorCode === 'CHANGE_RESULT_DELETED'
+    if (job.matrix !== undefined && lastSuccessfulReport.value?.changeResultId === job.matrix.result_id) {
+      lastSuccessfulReport.value = null
+    }
     cancelPoll()
     activeJob = null
     storage.remove()
@@ -590,6 +588,10 @@ export function createChangeSession(
     },
   ): void {
     if (!current(job)) return
+    if (job.matrix !== undefined) {
+      pauseQuery(job, MISMATCHED_RESPONSE)
+      return
+    }
     job.submitting = false
     job.submission = undefined
     const failureReason = failure.reasonCode === 'INVALID_CHANGE_AREA' ? INVALID_CHANGE_AREA : failure.reason
@@ -724,12 +726,28 @@ export function createChangeSession(
     if (!confirmJobInputs(job, response.request_id, response.inputs) || !acceptTaskMetadata(job, response)) return
     if (await followLatest(job, response) || !current(job)) return
     job.submission = undefined
-    if (response.status === 'PROCESSING') {
-      const previousUpdate = job.progress?.updatedAt
-      if (previousUpdate !== undefined && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate)) {
-        schedulePoll(job)
+    const previousUpdate = job.progress?.updatedAt
+    if (response.status === 'PROCESSING' && previousUpdate !== undefined
+      && Date.parse(response.heartbeat_at) < Date.parse(previousUpdate)) {
+      schedulePoll(job)
+      return
+    }
+    if (response.matrix_status === 'READY' || response.status === 'SUCCEEDED') {
+      if (!('before' in response) || !validChangeResult(response, job) || (job.matrix !== undefined
+        && (response.result_id !== job.matrix.result_id || response.calculated_at !== job.matrix.calculated_at
+          || response.before.identity_sha256 !== job.matrix.before.identity_sha256
+          || response.after.identity_sha256 !== job.matrix.after.identity_sha256))) {
+        pauseQuery(job, MISMATCHED_RESPONSE)
         return
       }
+      await acceptSavedMatrix(response, job, calculateMissing)
+      return
+    }
+    if (job.matrix !== undefined) {
+      pauseQuery(job, MISMATCHED_RESPONSE)
+      return
+    }
+    if (response.status === 'PROCESSING') {
       cancellationAttempt.value = response.can_cancel === true ? response.current_attempt_no ?? null : null
       const checking = response.checking === true
       const previousPeriods = job.progress?.periods
@@ -778,26 +796,39 @@ export function createChangeSession(
         progress: response.periods,
         completedAt: response.completed_at,
       })
-      return
     }
-    if (!validChangeResult(response as ChangeResultDetail, job)) {
-      pauseQuery(job, MISMATCHED_RESPONSE)
-      return
-    }
+  }
 
+  async function acceptSavedMatrix(result: ChangeResultDetail, job: ActiveJob, calculateMissing: boolean): Promise<void> {
     job.submitting = false
-    cancelPoll()
-    const result = response as ChangeResultDetail
+    job.matrix = result
+    cancellationAttempt.value = null
     const periods = acceptPeriodFeedback(job, result.periods)
-    change.value = { kind: 'ready', requestId: job.requestId, result, periods }
-    job.progress = { phase: 'SUCCEEDED', updatedAt: result.completed_at, periods }
+    const processing = result.status === 'PROCESSING'
+    const reportAvailable = result.status === 'SUCCEEDED' && canPreviewChangeReport(result.mapping_status)
+    job.progress = {
+      phase: processing ? result.phase : reportAvailable ? 'SUCCEEDED' : 'PARTIAL',
+      updatedAt: result.completed_at ?? result.heartbeat_at,
+      periods,
+    }
     job.readOnly = true
+    if (processing) {
+      change.value = { kind: 'confirming', requestId: job.requestId, progress: job.progress, result }
+      schedulePoll(job)
+    } else {
+      cancelPoll()
+      change.value = { kind: reportAvailable ? 'ready' : 'partial', requestId: job.requestId, result, periods }
+    }
     persist(job)
-    lastSuccessfulReport.value = {
-      changeResultId: result.result_id,
-      beforeImageName: result.before.source == null ? job.beforeImage.image_name : result.before.source.image.name ?? '未记录名称',
-      afterImageName: result.after.source == null ? job.afterImage.image_name : result.after.source.image.name ?? '未记录名称',
-      detectedAt: result.calculated_at,
+    if (reportAvailable) {
+      lastSuccessfulReport.value = {
+        changeResultId: result.result_id,
+        beforeImageName: result.before.source == null ? job.beforeImage.image_name : result.before.source.image.name ?? '未记录名称',
+        afterImageName: result.after.source == null ? job.afterImage.image_name : result.after.source.image.name ?? '未记录名称',
+        detectedAt: result.calculated_at,
+      }
+    } else if (lastSuccessfulReport.value?.changeResultId === result.result_id) {
+      lastSuccessfulReport.value = null
     }
     const before: MatchedResult = {
       image: job.beforeImage,
@@ -814,8 +845,8 @@ export function createChangeSession(
       classes: result.classes,
     }
     await Promise.all([
-      acceptAreaSnapshot('before', job, before, result.before, calculateMissing),
-      acceptAreaSnapshot('after', job, after, result.after, calculateMissing),
+      acceptAreaSnapshot('before', job, before, result.before, calculateMissing && result.matrix_status === undefined),
+      acceptAreaSnapshot('after', job, after, result.after, calculateMissing && result.matrix_status === undefined),
     ])
   }
 
@@ -843,6 +874,10 @@ export function createChangeSession(
         await handleSubmissionRejection(job, failure)
         return
       }
+      if (job.matrix !== undefined && (failure.status === 403 || failure.status === 404)) {
+        rejectSubmission(job, failure.reason, failure.errorCode)
+        return
+      }
       if (failure.taskFailed) {
         if (confirmJobInputs(job, failure.requestId, failure.inputs)
           && acceptTaskMetadata(job, failure.metadata) && !await followLatest(job, failure.metadata)) failJob(job, failure)
@@ -867,6 +902,7 @@ export function createChangeSession(
           requestId: job.requestId,
           reason: `${cause}${reason}${connection}系统将在 ${delay / 1000} 秒后自动查询。`,
           progress: job.progress,
+          result: job.matrix,
         }
         schedulePoll(job, delay)
         return
@@ -915,7 +951,7 @@ export function createChangeSession(
 
   async function refresh(): Promise<void> {
     const previous = change.value
-    if (previous.kind !== 'ready' && previous.kind !== 'failed') return refreshChange()
+    if (previous.kind !== 'ready' && previous.kind !== 'partial' && previous.kind !== 'failed') return refreshChange()
     const job = activeJob
     if (job === null || !current(job) || verification.value === 'checking') return
     verification.value = 'checking'
@@ -925,7 +961,8 @@ export function createChangeSession(
       const matches = response.request_id === job.requestId && responseMatchesInputs(response, job)
       const sameTerminalResult = previous.kind === 'failed'
         ? response.status === 'FAILED' || job.taskId !== undefined
-        : response.status === 'SUCCEEDED' && 'before' in response && validChangeResult(response, job)
+        : (response.matrix_status === 'READY' || response.status === 'SUCCEEDED') && 'before' in response
+          && validChangeResult(response, job)
           && response.result_id === previous.result.result_id
           && response.before.result_id === previous.result.before.result_id
           && response.before.identity_sha256 === previous.result.before.identity_sha256
@@ -941,6 +978,9 @@ export function createChangeSession(
       if (!current(job)) return
       const failure = getChangeResultFailure(error, '暂时无法核对文件状态')
       if (failure.errorCode === 'CHANGE_RESULT_DELETED' && failure.requestId === job.requestId) {
+        verification.value = 'idle'
+        rejectSubmission(job, failure.reason, failure.errorCode)
+      } else if (job.matrix !== undefined && (failure.status === 403 || failure.status === 404)) {
         verification.value = 'idle'
         rejectSubmission(job, failure.reason, failure.errorCode)
       } else if (previous.kind === 'failed' && failure.taskFailed && failure.requestId === job.requestId) {
@@ -1156,6 +1196,7 @@ export function createChangeSession(
         requestId: job.requestId,
         reason: job.progress === undefined ? '正在查询变化分析结果，请暂时留在本页。' : '正在核对任务状态。',
         progress: job.progress,
+        result: job.matrix,
       }
       persist(job)
     }
@@ -1206,7 +1247,7 @@ export function createChangeSession(
       },
     }
     activeJob = job
-    if (value.pauseReason !== undefined) {
+    if (value.pauseReason !== undefined && value.matrixSaved !== true) {
       const reason = value.pauseReason.replaceAll('“继续查询”', '“立即查询”')
       change.value = { kind: 'query-paused', requestId: job.requestId, reason, progress: job.progress }
       return
@@ -1217,7 +1258,7 @@ export function createChangeSession(
       reason: '正在核对上次未完成的变化分析。',
       progress: job.progress,
     }
-    schedulePoll(job)
+    schedulePoll(job, value.matrixSaved === true ? 0 : POLL_INTERVAL_MS)
   }
 
   restore()

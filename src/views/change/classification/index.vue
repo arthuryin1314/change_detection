@@ -48,6 +48,11 @@ const createSession = () => createChangeSession(sessionApi, {
 })
 const session = shallowRef(createSession())
 const sessionView = computed(() => session.value.view.value)
+const savedMatrixId = computed(() => {
+  const state = sessionView.value.change
+  if (!('result' in state) || state.result?.matrix_status !== 'READY') return null
+  return state.result.result_id
+})
 const taskCenter = useTaskCenterStore()
 watch(() => taskCenter.cancellationCheck, check => {
   if (check !== null && check.taskId === sessionView.value.taskId) void session.value.refreshChange()
@@ -362,6 +367,12 @@ const acceptSelection = useImageCatalogSelection(
           :attempt-no="sessionView.attemptNo"
           :can-cancel="sessionView.canCancel"
         />
+        <el-button
+          v-if="savedMatrixId !== null"
+          @click="router.push({ name: 'ChangeHistory', query: { mode: 'classification', resultId: savedMatrixId } })"
+        >
+          查看历史详情
+        </el-button>
       </template>
     </ChangeMatrixPanel>
     <section

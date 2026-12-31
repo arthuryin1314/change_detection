@@ -8,9 +8,10 @@ import {
   previewChangeHistoryDeletion,
 } from '@/api/change/classification'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
+import { changeMappingLabels } from '@/utils/change/classificationProgress'
 import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
-import { getApiErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorMessage, getRequestError } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -85,6 +86,14 @@ const isBinaryView = computed(() => {
   return detail === null ? mode.value === 'binary' : detail.mode === 'binary'
 })
 
+function refreshClassificationDetail(): void {
+  void session.refreshDetail(error => {
+    const failure = getRequestError(error)
+    return failure.kind === 'network' || failure.kind === 'timeout'
+      || (failure.status !== undefined && failure.status >= 500)
+  })
+}
+
 const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessionView.value.items.map(item => {
   const { before, after, model } = item.source
   const binary = item.mode === 'binary'
@@ -96,7 +105,13 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
   const deleteId: ChangeHistoryDeletionId = binary
     ? `${binaryIdPrefix}${item.result_id}`
     : item.result_id
-  const statusLabel = binary ? '已完成' : (item.result_status === 'AVAILABLE' ? '可查看' : '结果数据不完整')
+  const detail = sessionView.value.detail
+  const mappingStatus = binary ? undefined
+    : detail?.mode === 'classification' && detail.result.result_id === item.result_id
+      ? detail.result.mapping_status : item.mapping_status
+  const mappingLabel = mappingStatus === 'FAILED' || mappingStatus === 'STOPPED' ? '部分完成'
+    : mappingStatus === undefined ? '可查看' : changeMappingLabels[mappingStatus]
+  const statusLabel = binary ? '已完成' : item.result_status === 'AVAILABLE' ? mappingLabel : '结果数据不完整'
   return {
     id: String(deleteId),
     deleteId,
@@ -104,7 +119,8 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     subtitle: [modeLabels[item.mode], modelLabel ?? '未记录模型名称', version?.version, modelStatus].filter(Boolean).join(' · '),
     completedAt: item.completed_at,
     statusLabel,
-    statusType: binary || item.result_status === 'AVAILABLE' ? 'success' : 'warning',
+    statusType: binary || (item.result_status === 'AVAILABLE' && (mappingStatus === undefined
+      || mappingStatus === 'SUCCEEDED' || mappingStatus === 'LEGACY_NO_MAP')) ? 'success' : 'warning',
   }
 }))
 </script>
@@ -158,8 +174,10 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       :key="sessionView.detail.result.result_id"
       :result="sessionView.detail.result"
       :unit="preferences.areaUnit"
+      :refreshing="sessionView.detailRefreshing"
+      :refresh-error="sessionView.detailError"
       @close="backToList"
-      @refresh="session.refreshDetail"
+      @refresh="refreshClassificationDetail"
     />
     <div
       v-else-if="sessionView.detail !== null"

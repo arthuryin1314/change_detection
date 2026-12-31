@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
+import { classificationChangeHistoryRoute, taskActionPrefixes, taskRoutes, vectorExportResultRoute } from '@/router/taskNavigation'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import TaskCancellationButton from './TaskCancellationButton.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
@@ -46,6 +46,10 @@ const versionedTask = computed(() => {
   if (item === undefined) return null
   return checked?.updatedAt === item.updated_at && checked.target?.id === item.target?.id ? checked.target : item.target
 })
+const classificationHistory = computed(() => {
+  const target = versionedTask.value
+  return task.value === undefined || target === null ? null : classificationChangeHistoryRoute(target, task.value.status)
+})
 const inputUnavailableReason = computed(() => {
   const item = task.value
   const checked = inspection.value
@@ -55,7 +59,7 @@ const inputUnavailableReason = computed(() => {
     : item.input_unavailable_reason) ?? null
 })
 const periodRows = computed(() => task.value?.status === 'CANCELLED' ? [] : taskPeriods(task.value?.periods ?? null))
-const attemptStatus = { PROCESSING: '进行中', SUCCEEDED: '已完成', FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消' }
+const attemptStatus = { PROCESSING: '进行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消' }
 const cancellationCheck = computed(() => center.cancellationCheck?.taskId === id ? center.cancellationCheck : null)
 
 const { refresh, manualQuerying } = useTaskPolling(() => [id, cancellationCheck.value] as const, async ([taskId], signal) => {
@@ -185,6 +189,17 @@ async function openOriginal(action?: 'retry' | 'create') {
           查看已保存结果
         </RouterLink>
       </p>
+      <p
+        v-if="classificationHistory !== null && error === null"
+        class="task-meta"
+      >
+        <RouterLink
+          :to="classificationHistory"
+          @click="emit('navigate')"
+        >
+          查看已保存的变化面积表
+        </RouterLink>
+      </p>
       <section
         class="task-note"
         aria-label="当前进度"
@@ -244,7 +259,7 @@ async function openOriginal(action?: 'retry' | 'create') {
       >
         {{ inputUnavailableReason }}
       </p>
-      <section v-if="attempts.some(attempt => attempt.status === 'FAILED' || attempt.status === 'TIMEOUT')">
+      <section v-if="attempts.some(attempt => attempt.status === 'FAILED' || attempt.status === 'TIMEOUT' || attempt.status === 'PARTIAL')">
         <h4>历史尝试</h4>
         <ol class="task-attempts">
           <li

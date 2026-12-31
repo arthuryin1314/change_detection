@@ -1,4 +1,4 @@
-import type { ChangeResultInputs, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
+import { changeMappingStatuses, type ChangeMappingStatus, type ChangeResultInputs, type ChangeResultModel, type ChangeTaskMetadata } from '@/types/change/classification'
 import { getPublicErrorMessage, isRecord } from '@/utils/http/apiError'
 
 function readId(value: unknown): number | null | undefined {
@@ -18,6 +18,24 @@ function readRequestId(value: unknown): string | null | undefined {
 export function readContentVersion(value: unknown): string | null | undefined {
   if (value === null) return null
   if (typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)) return value
+}
+
+export function isChangeMappingStatus(value: unknown): value is ChangeMappingStatus {
+  return changeMappingStatuses.some(status => status === value)
+}
+
+export function hasCompleteChangeMatrix(value: Record<string, unknown>, requirePeriodIdentity: boolean): boolean {
+  const { before, after, classes, matrix_m2: matrix, common_valid_area_m2: area, calculated_at: calculatedAt } = value
+  return isRecord(before) && isRecord(after)
+    && (!requirePeriodIdentity || [before, after].every(snapshot => readId(snapshot.source_image_id) != null
+      && typeof snapshot.result_id === 'string' && typeof snapshot.identity_sha256 === 'string'))
+    && Array.isArray(classes) && classes.length === 6
+    && classes.every((item, index) => isRecord(item) && item.id === index && typeof item.name === 'string')
+    && Array.isArray(matrix) && matrix.length === 6
+    && matrix.every(row => Array.isArray(row) && row.length === 6
+      && row.every(cell => typeof cell === 'number' && Number.isFinite(cell) && cell >= 0))
+    && typeof area === 'number' && Number.isFinite(area) && area > 0
+    && typeof calculatedAt === 'string' && Number.isFinite(Date.parse(calculatedAt))
 }
 
 export function readChangeInputs(value: unknown): ChangeResultInputs | undefined {

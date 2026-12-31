@@ -427,6 +427,74 @@ function processingChange(payload, phase, periods) {
   }
 }
 
+test('原页在制图期间显示已保存的矩阵，查询断开时仍可换单位', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const context = await mount(async payload => ({
+    ...completedChange(payload, 5000),
+    status: 'PROCESSING',
+    phase: 'GENERATING_ARTIFACTS',
+    matrix_status: 'READY',
+    mapping_status: 'RUNNING',
+    heartbeat_at: '2026-09-10T00:00:05Z',
+    completed_at: null,
+  }), {
+    query: async () => { throw new AxiosError('offline', AxiosError.ERR_NETWORK) },
+  })
+  try {
+    await context.detect()
+    const matrix = nodes(context.root).find(node => node.class === 'matrix-panel')
+    const matrixText = () => nodes(matrix).map(node => node.text || '').join(' ')
+    assert.ok(nodes(matrix).some(node => node.tag === 'table'))
+    assert.match(matrixText(), /计算于.*2026/)
+    assert.match(matrixText(), /制图进行中/)
+    assert.ok(nodes(matrix).some(node => node.text?.trim() === '查看历史详情'))
+    assert.ok(!nodes(context.root).some(node => node.text === '预览 PDF 报告'))
+
+    t.mock.timers.tick(2000)
+    await flush()
+    assert.match(matrixText(), /暂时无法获取最新进度/)
+    await context.setUnit('km2')
+    assert.ok(nodes(matrix).some(node => node.text === '0.06'))
+    assert.ok(!nodes(matrix).some(node => node.id === 'classification-retry'))
+  } finally { context.app.unmount() }
+})
+
+test('刷新恢复原矩阵，制图最终失败后仍可查看且不提供普通重试', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matrixAt = '2026-09-10T00:00:05Z'
+  let submitted
+  const first = await mount(async payload => {
+    submitted = payload
+    return {
+      ...completedChange(payload, 5000), status: 'PROCESSING', phase: 'GENERATING_ARTIFACTS',
+      matrix_status: 'READY', mapping_status: 'RUNNING', heartbeat_at: matrixAt, completed_at: null,
+    }
+  })
+  try { await first.detect() } finally { first.app.unmount() }
+
+  const restored = await mount(undefined, {
+    selectInputs: false,
+    query: async () => ({
+      ...completedChange(submitted, 5000), status: 'FAILED', phase: 'FAILED', matrix_status: 'READY',
+      mapping_status: 'FAILED', completed_at: '2026-09-10T00:00:11Z',
+      error_data: { retryable: false },
+    }),
+  })
+  try {
+    t.mock.timers.tick(2000)
+    await flush()
+    const display = nodes(restored.root)
+    assert.ok(display.some(node => node.tag === 'table'))
+    assert.ok(display.some(node => node.tag === 'time' && node.datetime === matrixAt))
+    assert.match(matrixProgress(restored.root), /部分完成/)
+    assert.ok(display.some(node => node.text?.includes('制图失败，待补图')))
+    assert.ok(!display.some(node => node.id === 'classification-retry'))
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${submitted.request_id}`],
+    ])
+  } finally { restored.app.unmount() }
+})
+
 function matrixProgress(root) {
   const progress = nodes(root).find(node => node['aria-label'] === '变化分析进度')
   assert.ok(progress, '转移矩阵中应显示变化分析进度')

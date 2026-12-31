@@ -1,4 +1,4 @@
-import type { ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
+import type { ChangeMappingStatus, ChangePeriodSnapshot, ChangeResultReference } from '@/types/change/classification'
 import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { INFERENCE_QUEUE_LABEL, inferenceWaitLabel } from '@/utils/result/inferenceProgress'
 
@@ -14,6 +14,29 @@ export type ChangePeriodFeedback = Record<keyof ChangeResultReference['periods']
 export const PERIOD_CLASSIFICATION_READY = '本期分类结果已就绪，两期对比还没完成。请查看下方的检测进度。'
 
 export const changePhaseSteps = ['检查输入', '准备任务', '两期分类', '计算转移矩阵', '生成结果文件', '完成']
+
+export const changeMappingLabels: Record<ChangeMappingStatus, string> = {
+  NOT_STARTED: '制图尚未开始',
+  RUNNING: '制图进行中',
+  RECOVERY_PENDING: '制图待核对或接续',
+  FAILED: '制图失败，待补图',
+  STOPPED: '制图已停止，待补图',
+  SUCCEEDED: '制图已完成',
+  LEGACY_NO_MAP: '旧记录原本没有转移图',
+  UNVERIFIED: '转移图资料暂未确认',
+}
+
+export function canPreviewChangeReport(mappingStatus: ChangeMappingStatus | undefined): boolean {
+  return mappingStatus === undefined || mappingStatus === 'SUCCEEDED' || mappingStatus === 'LEGACY_NO_MAP'
+}
+
+export function canShowChangeMap(mappingStatus: ChangeMappingStatus | undefined): boolean {
+  return mappingStatus === undefined || mappingStatus === 'SUCCEEDED'
+}
+
+export function changeMappingInProgress(mappingStatus: ChangeMappingStatus | undefined): boolean {
+  return mappingStatus === 'NOT_STARTED' || mappingStatus === 'RUNNING' || mappingStatus === 'RECOVERY_PENDING'
+}
 
 export const changeProcessingPhases = new Map<string, { step: number; message: string }>([
   ['PREPARING', { step: 1, message: '正在检查所选影像和模型。' }],

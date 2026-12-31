@@ -5,7 +5,7 @@ import ChangeResultVisualization from '@/components/change/ChangeResultVisualiza
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
-import { changeProcessingPhases } from '@/utils/change/classificationProgress'
+import { canShowChangeMap, changeProcessingPhases } from '@/utils/change/classificationProgress'
 import type { ChangeMatrixState } from '../changeSession'
 import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
@@ -32,10 +32,12 @@ const emit = defineEmits<{
 
 const canQuery = computed(() => (
   props.state.kind === 'calculating' || props.state.kind === 'confirming'
-  || props.state.kind === 'query-paused' || props.state.kind === 'failed'
+  || props.state.kind === 'query-paused' || props.state.kind === 'failed' || props.state.kind === 'partial'
 ))
+const result = computed(() => 'result' in props.state ? props.state.result : undefined)
 const detectLabel = computed(() => {
   if (props.state.kind === 'failed' || props.state.kind === 'cancelled') return '使用当前版本新建检测'
+  if (props.state.kind === 'partial') return '按当前条件提交'
   if (props.state.kind === 'ready' || props.state.kind === 'deleted') return '重新检测'
   return '开始检测'
 })
@@ -62,11 +64,20 @@ const progress = computed(() => {
       return { phase, message: '检测已完成，正在查询已保存结果。', periods, updatedAt, notice: state.reason }
     }
     const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
-    const message = `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
+    const message = state.result === undefined
+      ? `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
+      : '变化面积表已保存，可换单位或到“变化历史”查看。PDF 报告、矢量和 ZIP 生成需等待制图。'
     return { phase, message, periods, updatedAt, notice: state.reason }
   }
   if (state.kind === 'ready') {
     return { phase: 'SUCCEEDED', message: '变化分析已完成', periods: state.periods }
+  }
+  if (state.kind === 'partial') {
+    return {
+      phase: 'PARTIAL',
+      message: '部分完成。变化面积表已保存，按相同条件再次提交会复用这份面积表。生成报告前需要完成制图并核对图件。',
+      periods: state.periods,
+    }
   }
   if (state.kind === 'failed') {
     return { phase: 'FAILED', message: state.reason, periods: state.periods }
@@ -122,7 +133,9 @@ const progress = computed(() => {
       class="model-status"
       role="status"
     >
-      {{ disposition === 'MERGED' ? '已关联正在处理的相同任务。' : '已使用符合条件的完整成果。' }}
+      {{ disposition === 'MERGED' ? '已关联正在处理的相同任务。'
+        : result?.mapping_status !== undefined && !canShowChangeMap(result.mapping_status)
+          ? '已使用同一任务保存的变化面积表。' : '已使用符合条件的完整成果。' }}
     </p>
     <p
       v-if="actualModel !== null"
@@ -177,13 +190,13 @@ const progress = computed(() => {
     />
 
     <ChangeMatrixSummary
-      v-if="state.kind === 'ready'"
+      v-if="result !== undefined"
       class="matrix-result"
-      :result="state.result"
+      :result="result"
       :unit="unit"
     />
     <ChangeResultVisualization
-      v-if="state.kind === 'ready'"
+      v-if="state.kind === 'ready' && canShowChangeMap(state.result.mapping_status)"
       :result="state.result"
       :unit="unit"
       scene="change"
@@ -191,7 +204,7 @@ const progress = computed(() => {
     />
 
     <div
-      v-else-if="progress === null"
+      v-if="progress === null"
       class="matrix-status"
     >
       <template v-if="state.kind === 'idle'">

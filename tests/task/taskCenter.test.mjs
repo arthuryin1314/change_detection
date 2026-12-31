@@ -245,6 +245,55 @@ test('分类任务详情说明原版停用并保留当前版本新建入口，�
   assert.deepEqual(requests, ['/tasks/34'])
 })
 
+test('部分完成消息能打开原分类历史，任务失权后撤掉入口', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', component: { render: () => null } },
+    { name: 'ChangeHistory', path: '/change/history', component: { render: () => null } },
+  ] })
+  await router.push('/')
+  let readable = true
+  http.get = async url => {
+    assert.equal(url, '/tasks/34')
+    if (!readable) throw new AxiosError('Forbidden', undefined, undefined, undefined, { status: 403 })
+    const task = row(1, 'FAILED', 'PARTIAL')
+    return {
+      ...task,
+      target: { kind: 'classification_change', id: 'attempt-uuid', result_id: '92', history_available: true, mapping_status: 'FAILED' },
+      attempts: [{ number: 1, status: 'PARTIAL', started_at: task.created_at, finished_at: task.updated_at, failure_reason: null }],
+    }
+  }
+  http.post = () => assert.fail('打开部分完成消息无需自动提交')
+  const message = {
+    id: 1, outcome: 'partial', title: '地物分类对比部分完成', reason: null, created_at: row().created_at, read_at: null,
+  }
+  const root = { children: [] }
+  const app = renderer.createApp(TaskDetail, { id: 34, message }).use(createPinia()).use(router)
+  for (const name of ['ElButton', 'ElDialog', 'ElSteps', 'ElStep']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const textOf = node => nodes(node).map(child => child.text ?? '').join('')
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+  assert.match(textOf(root), /变化面积表已保存，制图失败，待补图/)
+  assert.match(textOf(root), /第 1 次 · 部分完成/)
+  const history = () => nodes(root).find(node => node.tag === 'a' && textOf(node).includes('查看已保存的变化面积表'))
+  assert.equal(history()?.href, '/change/history?mode=classification&resultId=92')
+  assert.doesNotMatch(textOf(root), /重试原任务/)
+
+  readable = false
+  nodes(root).find(node => node.tag === 'ElButton' && textOf(node).includes('立即查询')).onClick()
+  await setImmediate()
+  await nextTick()
+  assert.equal(history(), undefined)
+  assert.match(textOf(root), /任务已不可查看/)
+})
+
 test('旧二值消息打开当前任务详情，显示原阈值和失败历史并可进入明确操作', async t => {
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
