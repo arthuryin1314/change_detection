@@ -157,12 +157,15 @@ test('删除受引用模型时按版本显示匿名分组、记录数与任务�
                 { scope: 'ordinary_users', records: [
                   { record_type: 'classification_comparison_history', count: 2 },
                   { record_type: 'classification_comparison_task', count: 1, status: 'PROCESSING' },
+                  { record_type: 'classification_comparison_task', count: 1, status: 'STOPPING' },
                   { record_type: 'identification_task', count: 2, status: 'QUEUED' },
                   { record_type: 'identification_task', count: 1, status: 'RUNNING' },
+                  { record_type: 'identification_task', count: 2, status: 'STOPPING' },
                 ] },
               ], system_records: [] },
               { version_id: 21, version: 'v2', accounts: [
                 { scope: 'other_admins', records: [
+                  { record_type: 'binary_change_task', count: 1, status: 'STOPPING' },
                   { record_type: 'identification_cleanup_pending', count: 1 },
                 ] },
               ], system_records: [
@@ -184,8 +187,11 @@ test('删除受引用模型时按版本显示匿名分组、记录数与任务�
     assert.match(versions[0], /版本 v1.*你.*地物识别历史[：\s]*3 条/)
     assert.match(versions[0], /普通用户合计.*地物分类对比历史[：\s]*2 条/)
     assert.match(versions[0], /地物分类对比任务（处理中）：1 条/)
+    assert.match(versions[0], /地物分类对比任务（正在停止）：1 条/)
     assert.match(versions[0], /地物识别任务（排队中）：2 条.*地物识别任务（运行中）：1 条/)
+    assert.match(versions[0], /地物识别任务（正在停止）：2 条/)
     assert.doesNotMatch(versions[0], /其他管理员合计/)
+    assert.match(versions[1], /其他管理员合计.*二值变化检测任务（正在停止）：1 条/)
     assert.match(versions[1], /版本 v2.*其他管理员合计.*等待清理临时文件的地物识别任务[：\s]*1 条/)
     assert.match(versions[1], /版本处理中[：\s]*1 条/)
     assert.doesNotMatch(versions.join(' '), /undefined/)

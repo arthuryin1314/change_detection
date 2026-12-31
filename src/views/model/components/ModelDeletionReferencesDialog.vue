@@ -22,6 +22,7 @@ const taskStatusLabels: Record<ModelDeletionTaskStatus, string> = {
   QUEUED: '排队中',
   RUNNING: '运行中',
   PROCESSING: '处理中',
+  STOPPING: '正在停止',
 }
 
 const recordLabels: Record<ModelDeletionRecordType, string> = {

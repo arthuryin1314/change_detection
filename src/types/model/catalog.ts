@@ -87,7 +87,7 @@ export type ModelDeletionRecordType =
   | 'build_cleanup_pending'
 
 export type ModelDeletionAccountScope = 'self' | 'ordinary_users' | 'other_admins'
-export type ModelDeletionTaskStatus = 'QUEUED' | 'RUNNING' | 'PROCESSING'
+export type ModelDeletionTaskStatus = 'QUEUED' | 'RUNNING' | 'PROCESSING' | 'STOPPING'
 
 interface ModelDeletionRecordCount {
   record_type: ModelDeletionRecordType
