@@ -431,6 +431,19 @@ test('历史旧记录只显示 legacy 矩阵提示且不请求不存在的 artif
   app.unmount()
 })
 
+test('历史旧记录缺少转移统计但保有三件附件时可以打包 ZIP', async t => {
+  const { app, root } = mount(baseResult({ transition: null, artifacts: {
+    transition_geotiff: { filename: 'transition.tif' },
+    visualization_png: { filename: 'visualization.png' },
+    legend: { filename: 'legend.json' },
+  } }), result => h(Visualization, { result, unit: 'ha', scene: 'changeHistory', resourceSource: 'history' }))
+  t.after(() => app.unmount())
+  await settle()
+  assert.ok(findZip(root))
+  assert.equal(textOf(findZip(root)), '打包 ZIP')
+  assert.ok(findButton(root, '下载 GeoTIFF'))
+})
+
 test('当前结果缺少内置文件描述时查当前元数据，叠加模式包含持久化的转移图层', async () => {
   calls.metadata.length = 0
   calls.artifact.length = 0

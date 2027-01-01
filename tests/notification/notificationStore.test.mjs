@@ -1,6 +1,7 @@
 /* eslint vue/one-component-per-file: "off" -- Element Plus adapters for the in-memory renderer. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AxiosError } from 'axios'
 import { setImmediate } from 'node:timers/promises'
 import { defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -154,8 +155,13 @@ async function mountCenter(pinia) {
   return { app, root, router }
 }
 
-for (const expired of [false, true]) {
-  test(`ZIP 完成弹窗${expired ? '过期后查看最新状态' : '直接发起浏览器下载'}`, async t => {
+for (const [scenario, label] of [
+  ['ready', '直接发起浏览器下载'],
+  ['expired', '过期后查看最新状态'],
+  ['removed', '消息已清除时关闭提醒并刷新列表'],
+]) {
+  test(`ZIP 完成弹窗${label}`, async t => {
+    const expired = scenario === 'expired'
     const { notifications, pinia } = await start()
     const title = '地物分类对比 · ZIP 打包完成'
     const message = { ...item(18), title, operation_type: 'change_zip' }
@@ -169,9 +175,14 @@ for (const expired of [false, true]) {
     }
     const downloadUrl = '/api/exports/change-zip/53/download/file/grant'
     let received = false
+    let listReads = 0
     const written = []
     http.get = async url => {
       if (url === '/notifications/unread') return unread(received ? 1 : 0, received ? 18 : 0, ['change_zip'])
+      if (url === '/notifications') {
+        listReads++
+        return { items: [], next_before_id: null }
+      }
       if (url === '/tasks/35') return task
       assert.equal(url, '/exports/change-zip')
       return original
@@ -181,6 +192,9 @@ for (const expired of [false, true]) {
         ? { cursor: 18, items: [message], has_more: false, counts }
         : { cursor: 0, items: [], has_more: false, counts }
       written.push(url)
+      if (url === '/notifications/18/open' && scenario === 'removed') {
+        throw new AxiosError('Not found', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 })
+      }
       if (url === '/notifications/18/open') return {
         item: { ...message, read_at: message.created_at }, unread_count: 0, target: { status: 'available', task_id: 35 },
       }
@@ -211,7 +225,12 @@ for (const expired of [false, true]) {
     assert.ok(button('下载 ZIP'))
     button('下载 ZIP').onClick()
     await flush()
-    if (expired) {
+    if (scenario === 'removed') {
+      assert.deepEqual(written, ['/notifications/18/open'])
+      assert.deepEqual(downloads, [])
+      assert.deepEqual(notifications.reminders, [])
+      assert.equal(listReads, 1)
+    } else if (expired) {
       assert.deepEqual(written, ['/notifications/18/open'])
       assert.deepEqual(downloads, [])
       assert.ok(button('重新打包'))

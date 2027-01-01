@@ -146,6 +146,42 @@ test('矢量失败消息保留原任务原因，并将新成品标为最新一�
   assert.doesNotMatch(content, /重试导出/)
 })
 
+test('打开失败的 ZIP 任务，保留原失败原因并标明最新一次的压缩进度', async t => {
+  const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
+  const reason = '写入成品时磁盘空间不足。'
+  const original = { id: 53, result_id: '178', status: 'failed', progress: 75, expires_at: null, size_bytes: null, reason }
+  const latest = { ...original, id: 54, status: 'running', progress: 42, reason: null }
+  const title = '分类对比 ZIP 打包 · 成果 #178'
+  http.get = async url => {
+    if (url === '/tasks/34') return {
+      ...row(1, 'FAILED', 'FAILED'), kind: 'change_zip', title, zip_item: original, failure_reason: reason, attempts: [],
+      target: { kind: 'change_zip', id: '53', result_id: '178' },
+    }
+    assert.equal(url, '/exports/change-zip')
+    return latest
+  }
+  http.post = () => assert.fail('打开旧 ZIP 任务不自动重打或领取')
+  const root = { children: [] }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  await router.push('/')
+  const app = renderer.createApp(TaskDetail, { id: 34, message: null }).use(createPinia()).use(router)
+  for (const name of ['ElDialog', 'ElButton']) {
+    app.component(name, { setup(_, { attrs, slots }) {
+      return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
+    } })
+  }
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const content = nodes(root).map(node => node.text ?? '').join('')
+  assert.match(content, /原打包任务.*ZIP 打包失败.*写入成品时磁盘空间不足/)
+  assert.match(content, /最新一次打包.*正在压缩 ZIP.*42%/)
+  assert.equal(nodes(root).find(node => node.tag === 'progress')?.value, 42)
+})
+
 test('从任务中心或成功消息打开 PDF，读取已保存报告和资料差异', async t => {
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
   const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')

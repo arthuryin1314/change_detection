@@ -20,18 +20,23 @@ export function useNotificationActions() {
     }
   }
 
+  async function openDetails(id: number, options?: { showDetails?: boolean }) {
+    try {
+      return await notifications.open(id, options)
+    } catch (cause) {
+      if (getRequestError(cause).status !== 404) throw cause
+      notifications.dismiss(id)
+      ElMessage.warning('这条消息已过期或已清除。')
+      await notifications.loadList()
+      return null
+    }
+  }
+
   function open(id: number, onOpen: () => void): void {
     void run(async () => {
-      try {
-        if (await notifications.open(id) !== null) onOpen()
-      } catch (cause) {
-        if (getRequestError(cause).status !== 404) throw cause
-        notifications.dismiss(id)
-        ElMessage.warning('这条消息已过期或已清除。')
-        await notifications.loadList()
-      }
+      if (await openDetails(id) !== null) onOpen()
     }, '暂时无法打开这条消息，请稍后再试。')
   }
 
-  return { pending, run, open }
+  return { pending, run, open, openDetails }
 }

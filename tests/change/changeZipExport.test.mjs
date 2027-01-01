@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AxiosError } from 'axios'
-import { setImmediate } from 'node:timers/promises'
+import { setImmediate, setTimeout as delay } from 'node:timers/promises'
 import { createPinia } from 'pinia'
 import { h, nextTick } from 'vue'
 import { compileTestComponent, createTestServer } from '../support/vite.mjs'
@@ -126,4 +126,26 @@ test('提交回执超时但重新查询确认已受理时，显示真实进度�
   assert.equal(submissions, 1)
   assert.equal(nodes(root).find(node => node.tag === 'progress')?.value, 37)
   assert.ok(!nodes(root).some(node => node.role === 'alert'))
+})
+
+test('压缩进度暂时查询失败时保留上次进度，并可立即查询恢复', async t => {
+  let readings = 0
+  http.get = async url => {
+    assert.equal(url, '/exports/change-zip')
+    if (++readings === 1) return running
+    if (readings === 2) throw new AxiosError('network', AxiosError.ERR_NETWORK)
+    return { ...running, progress: 62 }
+  }
+  http.post = () => assert.fail('重新查询进度不发起打包')
+
+  const root = await mount(t)
+  const progress = () => nodes(root).find(node => node.tag === 'progress')?.value
+  assert.equal(progress(), 37)
+  await delay(1700)
+  assert.match(textOf(root), /上次查到的进度/)
+  assert.equal(progress(), 37)
+  await button(root, '立即查询').onClick()
+  await flush()
+  assert.equal(progress(), 62)
+  assert.doesNotMatch(textOf(root), /上次查到的进度|网络连接失败/)
 })

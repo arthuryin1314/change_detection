@@ -610,7 +610,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div
-        v-if="hasDownloads && !transitionLoading && (!mapAvailable || legacyMessage === '')"
+        v-if="hasDownloads && !transitionLoading"
         class="download-actions"
       >
         <button
@@ -640,7 +640,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <ChangeZipExport
-      v-if="hasTransitionSnapshot(result)"
+      v-if="hasDownloads || hasTransitionSnapshot(result)"
       :key="result.result_id"
       :result-id="result.result_id"
       :submission-unavailable-reason="zipUnavailableReason"
@@ -695,7 +695,7 @@ onBeforeUnmount(() => {
       v-if="mapAvailable && legacyMessage !== ''"
       class="visualization-state legacy-state"
     >
-      {{ legacyMessage }}
+      {{ hasDownloads ? '这条旧记录缺少转移图统计，仍可下载已保存的文件。' : legacyMessage }}
     </div>
     <div
       v-else-if="mapAvailable && legendUnavailable"

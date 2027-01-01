@@ -22,6 +22,7 @@ const id = computed(() => String(resultId))
 const item = computed(() => zips.items.get(id.value))
 const status = computed(() => item.value?.status)
 const pending = computed(() => status.value === 'queued' || status.value === 'running')
+const showProgress = computed(() => pending.value && !denied.value && (checked.value || queryError.value !== null))
 const submitting = computed(() => zips.submitting.has(id.value))
 const downloading = computed(() => item.value != null && zips.downloading.has(item.value.id))
 const query = computed(() => ({ id: id.value, shown: shown.value, session: users.sessionVersion }))
@@ -113,6 +114,11 @@ async function act(): Promise<void> {
     class="change-zip"
     aria-label="分类对比 ZIP"
   >
+    <template v-if="showProgress && item != null">
+      <span v-if="queryError !== null">上次查到的进度</span>
+      <ChangeZipProgress :item="item" />
+      <span>可离开此页，在任务中心查看进度。</span>
+    </template>
     <template v-if="queryError !== null">
       <span
         class="zip-error"
@@ -124,7 +130,7 @@ async function act(): Promise<void> {
         :disabled="polling.manualQuerying.value"
         @click="polling.refresh()"
       >
-        重新查询
+        {{ showProgress ? '立即查询' : '重新查询' }}
       </button>
     </template>
     <span
@@ -132,12 +138,8 @@ async function act(): Promise<void> {
       role="status"
     >正在查询 ZIP 状态…</span>
     <template v-else>
-      <template v-if="pending && item != null">
-        <ChangeZipProgress :item="item" />
-        <span>可离开此页，在任务中心查看进度。</span>
-      </template>
       <button
-        v-else-if="status === 'ready' || submissionUnavailableReason === null"
+        v-if="!pending && (status === 'ready' || submissionUnavailableReason === null)"
         type="button"
         :disabled="submitting || downloading || polling.manualQuerying.value"
         @click="act"

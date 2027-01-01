@@ -22,7 +22,7 @@ const center = useTaskCenterStore()
 const zips = useChangeZipsStore()
 const users = useUsersStore()
 const tab = shallowRef<'tasks' | 'messages'>('tasks')
-const { pending, open, run } = useNotificationActions()
+const { pending, open, openDetails, run } = useNotificationActions()
 const messageTaskId = computed(() => {
   const opened = notifications.opened
   return opened !== null && 'task_id' in opened.target ? opened.target.task_id : null
@@ -58,7 +58,7 @@ function leaveForTask() {
 function downloadZipReminder(id: number) {
   void run(async () => {
     const version = users.sessionVersion
-    const detail = await notifications.open(id, { showDetails: false })
+    const detail = await openDetails(id, { showDetails: false })
     if (detail === null) return
     let downloaded = false
     try {

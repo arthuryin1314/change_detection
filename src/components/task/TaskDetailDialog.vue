@@ -5,7 +5,7 @@ import { binaryRepairHistoryRoute, classificationChangeHistoryRoute, taskActionP
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import ChangeReportExport from '@/components/change/ChangeReportExport.vue'
-import ChangeZipExport from '@/components/change/ChangeZipExport.vue'
+import ChangeZipTaskDetails from '@/components/task/ChangeZipTaskDetails.vue'
 import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
@@ -202,9 +202,10 @@ async function openOriginal(action?: 'retry' | 'create') {
       :query="reportQuery"
       :report-id="reportItem.id"
     />
-    <ChangeZipExport
+    <ChangeZipTaskDetails
       v-else-if="zipItem !== null"
-      :result-id="zipItem.result_id"
+      :item="zipItem"
+      :message-reason="message?.reason ?? null"
     />
     <template v-else-if="task !== undefined && state !== null">
       <header class="task-heading">
