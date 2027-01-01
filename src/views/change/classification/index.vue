@@ -352,7 +352,7 @@ const acceptSelection = useImageCatalogSelection(
 
     <ChangeMatrixPanel
       :state="sessionView.change"
-      :task-id="sessionView.taskId"
+      :task-admission="sessionView.taskAdmission"
       :unit="preferences.areaUnit"
       :can-detect="sessionView.canDetectChange && !selectionPending && selectionError === undefined"
       :can-retry="sessionView.canRetryChange && !selectionPending && selectionError === undefined"

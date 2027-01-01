@@ -123,6 +123,7 @@ export interface ChangeSessionView {
   selectedVersion: ChangeModelSelection | null
   actualModel: ChangeResultModel | null
   taskId: number | null
+  taskAdmission: { taskId: number; processing: boolean } | null
   attemptNo: number | null
   canCancel: boolean
   canStop: boolean
@@ -330,6 +331,7 @@ export function createChangeSession(
     selectedVersion: selectedVersion.value,
     actualModel: actualModel.value,
     taskId: activeJob?.taskId ?? null,
+    taskAdmission: getTaskAdmission(change.value, activeJob?.taskId),
     attemptNo: executionActions.value?.attemptNo ?? null,
     canCancel: (change.value.kind === 'confirming' || change.value.kind === 'query-paused') && executionActions.value?.canCancel === true,
     canStop: change.value.kind === 'confirming' && executionActions.value?.canStop === true,
@@ -359,6 +361,26 @@ export function createChangeSession(
     lastSuccessfulReport: lastSuccessfulReport.value,
     verification: verification.value,
   }))
+
+  function getTaskAdmission(state: ChangeMatrixState, taskId: number | undefined): ChangeSessionView['taskAdmission'] {
+    if (taskId === undefined) return null
+    switch (state.kind) {
+    case 'idle':
+    case 'calculating':
+    case 'rejected':
+    case 'deleted':
+      return null
+    case 'confirming':
+    case 'query-paused':
+      if (state.progress === undefined) return null
+      return {
+        taskId,
+        processing: !['SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELLED', 'STOPPED'].includes(state.progress.phase),
+      }
+    default:
+      return { taskId, processing: false }
+    }
+  }
 
   function currentInputs(): ChangeInputs | null {
     const modelId = selectedModelId.value
@@ -1298,7 +1320,7 @@ export function createChangeSession(
     change.value = {
       kind: 'confirming',
       requestId: value.requestId,
-      reason: '正在核对上次未完成的变化分析。',
+      reason: value.matrixSaved === true ? '正在查询已保存的变化分析结果。' : '正在核对上次未完成的变化分析。',
       progress: job.progress,
     }
     schedulePoll(job, value.matrixSaved === true ? 0 : POLL_INTERVAL_MS)

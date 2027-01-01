@@ -592,6 +592,44 @@ test('刷新恢复原矩阵，制图最终失败后仍可查看且不提供普�
   } finally { restored.app.unmount() }
 })
 
+test('部分完成的分类对比刷新查询期间仍显示任务详情', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = Promise.withResolvers()
+  let result
+  const first = await mount(async payload => {
+    result = {
+      ...completedChange(payload, 5000), status: 'FAILED', phase: 'FAILED', matrix_status: 'READY',
+      mapping_status: 'FAILED', completed_at: '2026-09-10T00:00:11Z',
+      task_id: 51, error_data: { retryable: false },
+    }
+    return result
+  })
+  try {
+    await first.detect()
+    assert.match(matrixProgress(first.root), /部分完成/)
+  } finally { first.app.unmount() }
+
+  const restored = await mount(undefined, { selectInputs: false, query: () => pending.promise })
+  try {
+    t.mock.timers.tick(0)
+    await flush()
+    assert.deepEqual(runtime.requests.map(({ method, url }) => [method, url]), [
+      ['GET', `/change-results/${result.request_id}`],
+    ])
+    const display = nodes(restored.root)
+    const details = display.find(node => node['aria-label'] === '任务详情')
+    assert.ok(details)
+    assert.deepEqual(nodes(details).find(node => node.tag === 'RouterLink').to,
+      { name: 'TaskCenter', query: { task: 51 } })
+    assert.ok(!display.some(node => node['aria-label'] === '已受理任务'))
+    assert.match(matrixProgress(restored.root), /变化分析部分完成.*变化面积表已保存/)
+  } finally {
+    pending.resolve(result)
+    restored.app.unmount()
+    await flush()
+  }
+})
+
 for (const [mappingStatus, notice, name] of [
   ['LEGACY_NO_MAP', /旧记录原本没有转移图/, '原页允许为原本无图的旧记录导出报告'],
   ['UNVERIFIED', /暂时无法确认转移图来源，核实后可生成 PDF 报告/, '原页说明转移图来源不明时报告需等待核实'],

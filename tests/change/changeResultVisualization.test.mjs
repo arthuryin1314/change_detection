@@ -188,7 +188,7 @@ function renderMatrix(result, unit = 'ha') {
     ? { kind: 'confirming', requestId: result.request_id, result }
     : { kind: 'ready', result }
   return h(ChangeMatrixPanel, {
-    state, taskId: null, unit, canDetect: true, querying: false,
+    state, taskAdmission: null, unit, canDetect: true, querying: false,
     canRetry: false, actualModel: null, selectedVersion: null, currentVersion: null,
     retryFeedback: null, retryUnavailableReason: null, inputUnavailableReason: null, disposition: undefined,
   })
