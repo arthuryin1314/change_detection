@@ -8,7 +8,7 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { IMAGE_CHUNK_TIMEOUT_MS, IMAGE_SAVE_TIMEOUT_MS } from './src/api/image/uploadTimeout'
-import { VECTOR_EXPORT_TIMEOUT_MS } from './src/api/result/vectorExportTimeout'
+import { EXPORT_DOWNLOAD_TIMEOUT_MS } from './src/api/result/exportDownloadTimeout'
 import { ACCOUNT_DELETION_TIMEOUT_MS } from './src/api/user/accountDeletionTimeout'
 
 const backendAgent = new Agent({ keepAlive: true })
@@ -49,12 +49,12 @@ export default defineConfig({
         proxyTimeout: 600000,
         agent: backendAgent,
       },
-      // 矢量下载授权校验文件，原生下载可能持续传输大文件。
-      '^/api/(?:(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector|exports/\\d+/download(?:/file/[A-Za-z0-9_-]+)?)(?:\\?|$)': {
+      // 成品校验与原生下载需要大文件传输的超时预算。
+      '^/api/(?:(?:identification-results/[0-9a-f]{32}|change-results/history/\\d+|binary-change-tasks/[0-9a-f]{32}/result)/vector|exports/(?:\\d+/download(?:/file/[A-Za-z0-9_-]+)?|change-zip(?:/\\d+/download(?:/file/[A-Za-z0-9_-]+)?)?))(?:\\?|$)': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
-        timeout: VECTOR_EXPORT_TIMEOUT_MS,
-        proxyTimeout: VECTOR_EXPORT_TIMEOUT_MS,
+        timeout: EXPORT_DOWNLOAD_TIMEOUT_MS,
+        proxyTimeout: EXPORT_DOWNLOAD_TIMEOUT_MS,
         agent: backendAgent,
       },
       // 识别状态请求短且频繁，关闭连接复用以避免复用已被后端关闭的套接字。

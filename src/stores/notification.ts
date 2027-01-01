@@ -206,7 +206,7 @@ export const useNotificationStore = defineStore('notification', () => {
       : item
   }
 
-  async function open(id: number) {
+  async function open(id: number, { showDetails = true } = {}) {
     const activeScope = scope
     const result = await openNotification(id)
     if (scope !== activeScope) return null
@@ -219,7 +219,7 @@ export const useNotificationStore = defineStore('notification', () => {
     const detail = canViewType(message.operation_type) ? result : {
       ...result, item: message, target: { status: 'forbidden' as const, model_id: null, version_id: null },
     }
-    opened.value = detail
+    if (showDetails) opened.value = detail
     return detail
   }
 

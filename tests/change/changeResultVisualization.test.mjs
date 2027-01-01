@@ -9,7 +9,7 @@ const componentPath = '/src/components/change/ChangeResultVisualization.vue'
 const matrixPath = '/src/views/change/classification/components/ChangeMatrixPanel.vue'
 const matrixSummaryPath = '/src/components/change/ChangeMatrixSummary.vue'
 const historyPath = '/src/views/change/history/components/ClassificationChangeHistoryDetail.vue'
-const calls = { metadata: [], artifact: [], render: [], downloads: [], scenes: [] }
+const calls = { metadata: [], artifact: [], render: [], scenes: [] }
 const layers = []
 const fits = []
 const map = {
@@ -24,7 +24,7 @@ let artifactMetadata = null
 
 globalThis.__changeVisualizationTest = {
   calls, map, get artifactMetadata() { return artifactMetadata },
-  failRender: null, render: null, artifact: null, savedResultId: null, zipError: null,
+  failRender: null, render: null, artifact: null, savedResultId: null,
 }
 const originalCreateObjectURL = URL.createObjectURL
 const originalRevokeObjectURL = URL.revokeObjectURL
@@ -55,6 +55,11 @@ const server = await createTestServer({
       if ([componentPath, matrixPath, matrixSummaryPath, historyPath].some(path => id.replaceAll('\\', '/').endsWith(path))) {
         return compileTestComponent(id, 'change-visualization-test')
       }
+      if (id.endsWith('/ChangeZipExport.vue')) {
+        return `import { h } from 'vue'; export default { props: ['resultId', 'submissionUnavailableReason'], render() {
+          return h('span', { 'data-zip-result': this.resultId }, this.submissionUnavailableReason ?? '打包 ZIP')
+        } }`
+      }
       if ([
         'ChangeAnalysisProgress.vue', 'ChangeMappingActions.vue', 'ChangeReportPreview.vue', 'ImagePreviewDialog.vue',
         'ResultSourceSummary.vue', 'ResultVectorExport.vue',
@@ -64,16 +69,8 @@ const server = await createTestServer({
       if (id === '\0change-test:change-results') {
         return `export async function getChangeResultArtifacts(requestId) { globalThis.__changeVisualizationTest.calls.metadata.push(requestId); return globalThis.__changeVisualizationTest.artifactMetadata }
 function getArtifact(source, id, filename) { const state = globalThis.__changeVisualizationTest; state.calls.artifact.push({ source, id, filename }); if (state.artifact !== null) return state.artifact(filename); if (filename === 'legend.json') return new Blob([JSON.stringify({ transitions: [{ code: 1, color: '#123456', before: { id: 0, name: '水体' }, after: { id: 1, name: '林地' } }] })], { type: 'application/json' }); return new Blob(['image']) }
-function getZip(source, id) {
-  const state = globalThis.__changeVisualizationTest
-  state.calls.downloads.push({ source, id })
-  if (state.zipError !== null) throw state.zipError
-  return new Blob(['zip'])
-}
 export async function getChangeResultArtifact(id, filename) { return getArtifact('current', id, filename) }
-export async function getChangeHistoryArtifact(id, filename) { return getArtifact('history', id, filename) }
-export async function getChangeResultDownloadZip(id) { return getZip('current', id) }
-export async function getChangeHistoryDownloadZip(id) { return getZip('history', id) }`
+export async function getChangeHistoryArtifact(id, filename) { return getArtifact('history', id, filename) }`
       }
       if (id === '\0change-test:image-catalog') return `export async function getImageDetails() { throw new Error('此测试不会打开影像预览') }`
       if (id === '\0change-test:identification-results') {
@@ -167,6 +164,15 @@ function textOf(node) {
   return (node.text || '') + (node.children || []).map(textOf).join('')
 }
 
+function findZip(node) {
+  if (node['data-zip-result'] !== undefined) return node
+  for (const child of node.children || []) {
+    const found = findZip(child)
+    if (found !== null) return found
+  }
+  return null
+}
+
 function findButton(node, label) {
   if (node.tag === 'button' && textOf(node).includes(label)) return node
   for (const child of node.children || []) {
@@ -196,11 +202,10 @@ for (const [resourceSource, scene, id, render] of [
     result, unit: 'ha', scene: 'change', resourceSource: 'history',
   })],
 ]) {
-  test(`T08 ${resourceSource} 来源在 ${scene} 场景使用对应的转移图、单文件与 ZIP`, async t => {
+  test(`T08 ${resourceSource} 来源使用对应的转移图和单文件，ZIP 以历史成果编号识别`, async t => {
     calls.metadata.length = 0
     calls.artifact.length = 0
     calls.render.length = 0
-    calls.downloads.length = 0
     calls.scenes.length = 0
     const completedDownloads = []
     const previousDocument = globalThis.document
@@ -214,6 +219,7 @@ for (const [resourceSource, scene, id, render] of [
     const { app, root } = mount(baseResult({
       artifacts: {
         visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
+        transition_geotiff: { filename: 'transition.tif', media_type: 'image/tiff' },
         legend: { filename: 'legend.json', media_type: 'application/json' },
       },
     }), render)
@@ -230,12 +236,10 @@ for (const [resourceSource, scene, id, render] of [
     assert.ok(textOf(root).includes('水体 → 林地'))
     findButton(root, '下载 PNG').onClick()
     await settle()
-    findButton(root, '下载全部 ZIP').onClick()
-    await settle()
-
     assert.deepEqual(calls.artifact.at(-1), { source: resourceSource, id, filename: 'visualization.png' })
-    assert.deepEqual(calls.downloads, [{ source: resourceSource, id }])
-    assert.deepEqual(completedDownloads, ['visualization.png', '变化检测结果-41.zip'])
+    assert.equal(findZip(root)?.['data-zip-result'], 41)
+    assert.equal(textOf(findZip(root)), '打包 ZIP')
+    assert.deepEqual(completedDownloads, ['visualization.png'])
   })
 }
 
@@ -295,57 +299,19 @@ test('制图中完整矩阵可读可换单位，绘制和后续刷新只记录�
   assert.equal(displayMarks().length, 1)
 })
 
-test('历史 ZIP 下载显示公开的权限错误，并保留当前地图', async t => {
-  const state = globalThis.__changeVisualizationTest
-  const data = new Blob([JSON.stringify({ message: '无权下载此变化结果' })], {
-    type: 'application/json',
-  })
-  state.zipError = new AxiosError(
-    'Request failed with status code 403', undefined, undefined, undefined, { status: 403, data },
-  )
-  const { app, root } = mount(baseResult({ artifacts: {
-    visualization_png: { filename: 'visualization.png', media_type: 'image/png' },
-    legend: { filename: 'legend.json', media_type: 'application/json' },
-  } }), result => h(HistoryDetail, {
-    result: { ...result, model_available: true }, unit: 'ha', refreshing: false, refreshError: null,
-  }))
-  t.after(() => {
-    app.unmount()
-    state.zipError = null
-  })
-
-  await settle()
-  const currentLayer = layers[0]
-  assert.ok(currentLayer)
-  await findButton(root, '下载全部 ZIP').onClick()
-  await settle()
-  assert.match(textOf(root), /无权下载此变化结果/)
-  assert.doesNotMatch(textOf(root), /Request failed/)
-  assert.equal(layers[0], currentLayer)
-  assert.equal(findButton(root, '下载全部 ZIP').disabled, false)
-})
-
-test('缺少图例时仍显示 ZIP 下载失败的具体原因', async t => {
-  const state = globalThis.__changeVisualizationTest
-  const data = new Blob([JSON.stringify({ message: '变化结果文件不完整' })], {
-    type: 'application/json',
-  })
-  state.zipError = new AxiosError(
-    'Request failed with status code 409', undefined, undefined, undefined, { status: 409, data },
-  )
+test('缺少图例时保留预览图和矩阵，ZIP 显示缺件原因', async t => {
   const { app, root } = mount(baseResult({
-    artifacts: { visualization_png: { filename: 'visualization.png' } },
+    artifacts: {
+      visualization_png: { filename: 'visualization.png' },
+      transition_geotiff: { filename: 'transition.tif' },
+    },
   }))
-  t.after(() => {
-    app.unmount()
-    state.zipError = null
-  })
+  t.after(() => app.unmount())
   await settle()
   assert.match(textOf(root), /这条结果缺少图例/)
   assert.doesNotMatch(textOf(root), /0 项|没有可显示的地物类别变化|转移统计/)
-  await findButton(root, '下载全部 ZIP').onClick()
-  await settle()
-  assert.match(textOf(root), /变化结果文件不完整/)
+  assert.match(textOf(findZip(root)), /缺少图例/)
+  assert.ok(findButton(root, '下载 PNG'))
 })
 
 test('补图期间仍可下载有效栅格，状态刷新不取消已发出的下载', async t => {
@@ -373,7 +339,7 @@ test('补图期间仍可下载有效栅格，状态刷新不取消已发出的�
     else globalThis.document = previousDocument
   })
   await settle()
-  assert.equal(findButton(root, '下载全部 ZIP'), null)
+  assert.match(textOf(findZip(root)), /制图完成后可打包 ZIP/)
   assert.equal(findButton(root, '转移主图'), null)
   const file = findButton(root, '下载 GeoTIFF')
   assert.ok(file)
@@ -389,7 +355,7 @@ test('补图期间仍可下载有效栅格，状态刷新不取消已发出的�
     },
   }
   await settle()
-  assert.ok(findButton(root, '下载全部 ZIP'))
+  assert.equal(textOf(findZip(root)), '打包 ZIP')
   assert.ok(findButton(root, '转移主图'))
   completeDownload(new Blob(['tiff']))
   await settle()
@@ -412,7 +378,7 @@ test('T08 历史记录没有文件描述时不读取当前结果的描述或文�
   await settle()
   assert.deepEqual(calls.metadata, [])
   assert.deepEqual(calls.artifact, [])
-  assert.equal(findButton(root, '下载全部 ZIP'), null)
+  assert.match(textOf(findZip(root)), /缺少转移栅格、预览图、图例/)
 })
 
 for (const [resourceSource, scene] of [['current', 'change'], ['history', 'changeHistory']]) {
@@ -458,7 +424,7 @@ test('历史旧记录只显示 legacy 矩阵提示且不请求不存在的 artif
   assert.equal(calls.artifact.length, 0)
   assert.equal(calls.render.length, 0)
   assert.ok(textOf(root).includes('这条记录只保存了变化面积表，没有可查看的变化图。请查看上方表格。'))
-  assert.equal(findButton(root, '下载全部 ZIP'), null)
+  assert.equal(findZip(root), null)
   findButton(root, '前后叠加').onClick()
   await settle()
   assert.equal(calls.render.length, 0)
@@ -483,7 +449,7 @@ test('当前结果缺少内置文件描述时查当前元数据，叠加模式�
   assert.deepEqual(calls.artifact.map(item => item.filename), ['visualization.png', 'legend.json'])
   assert.deepEqual(calls.render, [])
   assert.ok(textOf(root).includes('水体 → 林地'))
-  assert.ok(findButton(root, '下载全部 ZIP'))
+  assert.equal(textOf(findZip(root)), '打包 ZIP')
 
   const overlay = findButton(root, '前后叠加')
   assert.ok(overlay)

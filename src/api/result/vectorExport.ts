@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
-import { VECTOR_EXPORT_TIMEOUT_MS } from './vectorExportTimeout'
+import { EXPORT_DOWNLOAD_TIMEOUT_MS } from './exportDownloadTimeout'
 import { isRecord } from '@/utils/http/apiError'
 import {
   vectorExportFormats, vectorExportSources, vectorExportStatuses,
@@ -51,7 +51,7 @@ export async function submitVectorExport(query: VectorExportRequest): Promise<{ 
 
 export async function authorizeVectorDownload(id: number): Promise<string> {
   const data: unknown = await request.post(`${path}/${id}/download`, undefined, {
-    timeout: VECTOR_EXPORT_TIMEOUT_MS, silentError: true, withCredentials: true, readOnly: true, errorSource: 'download',
+    timeout: EXPORT_DOWNLOAD_TIMEOUT_MS, silentError: true, withCredentials: true, readOnly: true, errorSource: 'download',
   })
   const prefix = `/api${path}/${id}/download/file/`
   if (!isRecord(data) || typeof data.url !== 'string' || !data.url.startsWith(prefix)

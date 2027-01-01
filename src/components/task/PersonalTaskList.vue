@@ -5,6 +5,7 @@ import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import { useTaskPolling } from '@/composables/task/useTaskPolling'
+import ChangeZipProgress from '@/components/change/ChangeZipProgress.vue'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import { taskKinds, type PersonalTask, type TaskKind, type TaskPageQuery } from '@/types/task/center'
@@ -192,13 +193,18 @@ function filterByKind(event: Event) {
             >{{ taskStatusLabels[task.status] }}</span>
           </span>
           <span class="task-meta">{{ taskKindLabels[task.kind] }} · <time :datetime="task.created_at">{{ taskTime(task.created_at) }}</time> 提交</span>
+          <ChangeZipProgress
+            v-if="task.zip_item != null && activeTask(task)"
+            :item="task.zip_item"
+          />
           <TaskPhaseSteps
-            v-if="activeTask(task)"
+            v-else-if="activeTask(task)"
             compact
             :steps="progress.steps"
             :active="progress.active"
           />
           <span
+            v-if="progress.message !== null"
             class="task-message"
             :class="{ 'task-error': task.status === 'FAILED' }"
           >{{ progress.message }}</span>

@@ -80,6 +80,7 @@ export function previewChangeHistoryDeletion(
     const counts = [
       result.binary_repairs_to_stop, result.binary_rasters_to_delete,
       result.pdf_reports_to_delete, result.pdf_reports_to_stop,
+      result.change_zips_to_delete, result.change_zips_to_stop,
     ]
     if (counts.some(count => count !== undefined && (!Number.isSafeInteger(count) || count < 0))) {
       throw new AxiosError('暂时无法核对删除影响范围。', AxiosError.ERR_BAD_RESPONSE)
@@ -96,7 +97,8 @@ export async function confirmChangeHistoryDeletion(token: string): Promise<Histo
   } catch (error) {
     const failure = getRequestError(error)
     if (failure.status === 409 && (failure.data?.error_code === 'BINARY_REPAIR_DELETE_PREVIEW_CHANGED'
-      || failure.data?.error_code === 'PDF_REPORT_DELETE_PREVIEW_CHANGED')) return { previewChanged: true }
+      || failure.data?.error_code === 'PDF_REPORT_DELETE_PREVIEW_CHANGED'
+      || failure.data?.error_code === 'CHANGE_ZIP_DELETE_PREVIEW_CHANGED')) return { previewChanged: true }
     throw error
   }
 }

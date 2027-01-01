@@ -17,6 +17,8 @@ export function messageAction(outcome: NotificationOutcome | null): string {
 }
 
 export function reminderTitle({ operation_type, outcome, title }: NotificationItem): string {
+  if (operation_type === 'change_zip' && outcome === 'success') return 'ZIP 打包完成'
+  if (operation_type === 'change_zip' && outcome === 'failed') return 'ZIP 打包失败'
   if (operation_type === 'vector_export') return title
   if (operation_type === 'pdf_report' && outcome === 'success') return 'PDF 导出完成'
   if (operation_type === 'pdf_report' && outcome === 'failed') return 'PDF 导出失败'

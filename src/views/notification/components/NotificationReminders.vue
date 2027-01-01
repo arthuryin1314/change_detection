@@ -10,7 +10,7 @@ const { items, summaries } = defineProps<{
   pending: boolean
   visible: boolean
 }>()
-const emit = defineEmits<{ open: [id: number]; dismiss: [id: number]; dismissSummary: [id: number]; showAll: [] }>()
+const emit = defineEmits<{ open: [id: number]; downloadZip: [id: number]; dismiss: [id: number]; dismissSummary: [id: number]; showAll: [] }>()
 const viewport = useTemplateRef<HTMLElement>('viewport')
 const cards = useTemplateRef<HTMLElement>('cards')
 const below = shallowRef(0)
@@ -128,6 +128,15 @@ onBeforeUnmount(() => observer?.disconnect())
               >
                 {{ entry.reason }}
               </div>
+              <button
+                v-if="entry.operation_type === 'change_zip' && entry.outcome === 'success'"
+                type="button"
+                class="reminder-action"
+                :disabled="pending"
+                @click="emit('downloadZip', entry.id)"
+              >
+                下载 ZIP
+              </button>
               <button
                 type="button"
                 class="reminder-action"
@@ -258,6 +267,10 @@ onBeforeUnmount(() => observer?.disconnect())
 
 .reminder-action:disabled {
   cursor: wait;
+}
+
+.reminder-action + .reminder-action {
+  margin-inline-start: 8px;
 }
 
 .summary-action {

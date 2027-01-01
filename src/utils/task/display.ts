@@ -5,6 +5,7 @@ import { getPublicErrorMessage } from '@/utils/http/apiError'
 import { inferenceWaitLabel, stoppedInferenceMessage } from '@/utils/result/inferenceProgress'
 import { vectorStatusLabels } from '@/utils/result/vectorExport'
 import { pdfReportPhase } from '@/utils/change/pdfReport'
+import { changeZipStatusLabels } from '@/utils/change/changeZip'
 
 export const taskKindLabels: Record<TaskKind, string> = {
   identification: '地物识别',
@@ -13,6 +14,7 @@ export const taskKindLabels: Record<TaskKind, string> = {
   binary_repair: '二值成果修复',
   vector_export: '矢量导出',
   pdf_report: 'PDF 导出',
+  change_zip: 'ZIP 打包',
 }
 
 export const taskStatusLabels: Record<TaskStatus, string> = {
@@ -44,13 +46,18 @@ export function activeTask(task: PersonalTask): boolean {
 }
 
 export function taskRemovalLabel(task: PersonalTask): string | null {
-  if (task.kind === 'vector_export' || task.kind === 'binary_repair' || task.kind === 'pdf_report') return null
+  if (task.kind === 'vector_export' || task.kind === 'binary_repair' || task.kind === 'pdf_report' || task.kind === 'change_zip') return null
   if (task.status === 'CANCELLED') return '移除已取消记录'
   if (task.status === 'STOPPED') return '移除已停止记录'
   return task.status === 'FAILED' ? '移除失败记录' : null
 }
 
 export function taskProgress(task: PersonalTask) {
+  const zip = task.zip_item
+  if (zip != null) {
+    const expires = zip.status === 'ready' && zip.expires_at !== null ? `到期时间 ${taskTime(zip.expires_at)}` : null
+    return { steps: [], active: -1, message: zip.reason ?? expires ?? (activeTask(task) ? null : changeZipStatusLabels[zip.status]) }
+  }
   const report = task.report_item
   if (report != null) {
     const steps = ['排队', '生成 PDF', '完成']

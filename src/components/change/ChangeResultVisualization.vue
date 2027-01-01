@@ -6,6 +6,7 @@ import ImageLayer from 'ol/layer/Image.js'
 import ImageStatic from 'ol/source/ImageStatic.js'
 import { get as getProjection, transformExtent } from 'ol/proj.js'
 import BaseOlMap from '@/components/map/BaseOlMap.vue'
+import ChangeZipExport from '@/components/change/ChangeZipExport.vue'
 import {
   buildClassificationRenderParams,
   classificationRenderError,
@@ -15,10 +16,8 @@ import {
 import type { MapScene } from '@/stores/mapView'
 import {
   getChangeHistoryArtifact,
-  getChangeHistoryDownloadZip,
   getChangeResultArtifact,
   getChangeResultArtifacts,
-  getChangeResultDownloadZip,
 } from '@/api/change/classification'
 import { renderIdentificationResult } from '@/api/identification/results'
 import { AREA_UNIT_LABELS, formatAreaFromM2 } from '@/utils/result/areaUnits'
@@ -81,7 +80,7 @@ const beforeUrl = shallowRef<string | null>(null)
 const afterUrl = shallowRef<string | null>(null)
 const legend = shallowRef<TransitionLegendItem[] | null>(null)
 const artifacts = shallowRef<ChangeResultArtifacts | null>(null)
-const downloadBusy = shallowRef<ArtifactKey | 'zip' | null>(null)
+const downloadBusy = shallowRef<ArtifactKey | null>(null)
 const downloadError = shallowRef<string | null>(null)
 const transitionLayers: ImageLayer<ImageStatic>[] = []
 const ownedUrls = new Set<string>()
@@ -111,10 +110,15 @@ const legacyMessage = computed(() => legacyTransitionMessage(props.result))
 const mapAvailable = computed(() => canShowChangeMap(props.result.mapping_status))
 const hasDownloads = computed(() => descriptor('transition_geotiff') !== null
   || descriptor('visualization_png') !== null || descriptor('legend') !== null)
-const zipAvailable = computed(() => props.result.mapping_status == null
-  || (!changeMappingInProgress(props.result.mapping_status)
-    && descriptor('transition_geotiff') !== null
-    && descriptor('visualization_png') !== null && descriptor('legend') !== null))
+const zipUnavailableReason = computed(() => {
+  if (changeMappingInProgress(props.result.mapping_status)) return '制图完成后可打包 ZIP。'
+  if (transitionState.manifest.loading) return '正在核对 ZIP 源文件。'
+  const missing = [
+    ['transition_geotiff', '转移栅格'], ['visualization_png', '预览图'], ['legend', '图例'],
+  ] as const
+  const names = missing.filter(([key]) => descriptor(key) === null).map(([, name]) => name)
+  return names.length > 0 ? `缺少${names.join('、')}，暂时无法打包 ZIP。` : null
+})
 const entries = computed<TransitionEntry[]>(() => buildTransitionEntries(props.result, legend.value))
 const totals = computed(() => transitionTotals(props.result))
 const visibleTransitionUrl = computed(() => {
@@ -491,26 +495,19 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat('zh-CN').format(value)
 }
 
-async function download(name: ArtifactKey | 'zip'): Promise<void> {
-  if (downloadBusy.value !== null || (name === 'zip' && !zipAvailable.value)) return
-  const { result, resourceSource } = props
+async function download(name: ArtifactKey): Promise<void> {
+  if (downloadBusy.value !== null) return
+  const { result } = props
   const { signal } = downloadController
-  const filename = name === 'zip'
-    ? `变化检测结果-${result.result_id}.zip`
-    : descriptor(name)?.filename
+  const filename = descriptor(name)?.filename
   if (filename === undefined) return
   downloadBusy.value = name
   downloadError.value = null
   try {
-    const blob = await (name === 'zip'
-      ? resourceSource === 'history'
-        ? getChangeHistoryDownloadZip(result.result_id, signal)
-        : getChangeResultDownloadZip(result.request_id, signal)
-      : fetchArtifact(result, filename, signal))
+    const blob = await fetchArtifact(result, filename, signal)
     if (!signal.aborted) downloadBlob(blob, filename)
   } catch (reason) {
-    const fallback = name === 'zip' ? 'ZIP 下载失败，请稍后再点“下载全部 ZIP”。' : '这次没有下载成功，请稍后重新下载。'
-    const failure = await getDownloadError(reason, fallback, '下载超时，请稍后重新下载。', 'download')
+    const failure = await getDownloadError(reason, '这次没有下载成功，请稍后重新下载。', '下载超时，请稍后重新下载。', 'download')
     if (!signal.aborted && failure !== null) downloadError.value = failure.message
   } finally {
     if (!signal.aborted) downloadBusy.value = null
@@ -564,7 +561,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    v-if="mapAvailable || hasDownloads || downloadBusy !== null"
+    v-if="mapAvailable || hasDownloads || downloadBusy !== null || hasTransitionSnapshot(result)"
     class="visualization-panel"
   >
     <header class="visualization-heading">
@@ -640,16 +637,14 @@ onBeforeUnmount(() => {
         >
           下载图例
         </button>
-        <button
-          v-if="zipAvailable"
-          type="button"
-          :disabled="downloadBusy !== null"
-          @click="download('zip')"
-        >
-          下载全部 ZIP
-        </button>
       </div>
     </header>
+    <ChangeZipExport
+      v-if="hasTransitionSnapshot(result)"
+      :key="result.result_id"
+      :result-id="result.result_id"
+      :submission-unavailable-reason="zipUnavailableReason"
+    />
     <p
       v-if="downloadError !== null"
       class="download-error"

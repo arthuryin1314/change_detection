@@ -21,6 +21,8 @@ declare module 'vue' {
     ChangeReportExport: typeof import('./src/components/change/ChangeReportExport.vue')['default']
     ChangeReportPreview: typeof import('./src/components/change/ChangeReportPreview.vue')['default']
     ChangeResultVisualization: typeof import('./src/components/change/ChangeResultVisualization.vue')['default']
+    ChangeZipExport: typeof import('./src/components/change/ChangeZipExport.vue')['default']
+    ChangeZipProgress: typeof import('./src/components/change/ChangeZipProgress.vue')['default']
     ClassAreaSummary: typeof import('./src/components/result/ClassAreaSummary.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
     ElAutocomplete: typeof import('element-plus/es')['ElAutocomplete']

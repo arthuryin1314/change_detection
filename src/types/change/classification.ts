@@ -200,6 +200,8 @@ export interface ChangeHistoryDeletionPreview extends HistoryDeletionPreview<Cha
   binary_repairs_to_stop?: number
   pdf_reports_to_delete?: number
   pdf_reports_to_stop?: number
+  change_zips_to_delete?: number
+  change_zips_to_stop?: number
   binary_rasters_to_delete?: number
 }
 

@@ -5,6 +5,7 @@ import { binaryRepairHistoryRoute, classificationChangeHistoryRoute, taskActionP
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import ChangeReportExport from '@/components/change/ChangeReportExport.vue'
+import ChangeZipExport from '@/components/change/ChangeZipExport.vue'
 import TaskExecutionActions from './TaskExecutionActions.vue'
 import TaskRemovalDialog from './TaskRemovalDialog.vue'
 import VectorExportTaskDetails from './VectorExportTaskDetails.vue'
@@ -34,6 +35,7 @@ const task = computed(() => inspection.value === null || unavailable.value ? und
 const removalLabel = computed(() => task.value === undefined ? null : taskRemovalLabel(task.value))
 const exportItem = computed(() => task.value?.export_item ?? null)
 const reportItem = computed(() => task.value?.report_item ?? null)
+const zipItem = computed(() => task.value?.zip_item ?? null)
 const reportQuery = computed<PdfReportQuery | null>(() => {
   const item = reportItem.value
   return item === null ? null : { source: item.source, result_id: item.result_id, unit: item.unit }
@@ -42,6 +44,7 @@ const exportMessage = computed(() => message?.operation_type === 'vector_export'
 const title = computed(() => {
   const item = task.value
   if (item?.kind === 'pdf_report') return 'PDF 报告'
+  if (item?.kind === 'change_zip') return item.title
   return item?.kind === 'vector_export' ? item.title : exportMessage.value?.title ?? '任务详情'
 })
 const retryUnavailableReason = computed(() => {
@@ -76,7 +79,7 @@ const openLabel = computed(() => {
     return repairHistory.value !== null && error.value === null ? '查看已保存结果' : null
   }
   if (reportItem.value !== null) return null
-  if (exportItem.value !== null) return '查看来源结果'
+  if (exportItem.value !== null || zipItem.value !== null) return '查看来源结果'
   return task.value?.target != null ? '回到原任务' : null
 })
 const mappingTarget = computed(() => {
@@ -120,7 +123,7 @@ const { refresh, manualQuerying } = useTaskPolling(
       return removed.value
     }
   },
-  () => !unavailable.value && reportItem.value === null,
+  () => !unavailable.value && reportItem.value === null && zipItem.value === null,
   () => task.value === undefined || activeTask(task.value) || error.value !== null ? 1500 : 7500,
 )
 
@@ -129,12 +132,14 @@ async function openOriginal(action?: 'retry' | 'create') {
   if (item === undefined || navigating.value) return
   const target = item.target
   const exported = item.export_item
-  const inferenceRoute = target === null || target.kind === 'pdf_report' ? null : target.kind === 'binary_repair' ? repairHistory.value : {
+  const inferenceRoute = target === null || target.kind === 'pdf_report' || target.kind === 'change_zip' ? null : target.kind === 'binary_repair' ? repairHistory.value : {
     name: taskRoutes[target.kind],
     query: { task: item.id },
     ...(action === undefined ? {} : { hash: `#${taskActionPrefixes[target.kind]}-${action}` }),
   }
-  const destination = exported == null ? inferenceRoute : vectorExportResultRoute(exported)
+  const destination = zipItem.value !== null
+    ? { name: 'ChangeHistory', query: { mode: 'classification', resultId: zipItem.value.result_id } }
+    : exported == null ? inferenceRoute : vectorExportResultRoute(exported)
   if (destination === null) return
   navigating.value = true
   navigationError.value = false
@@ -196,6 +201,10 @@ async function openOriginal(action?: 'retry' | 'create') {
       v-else-if="reportItem !== null && reportQuery !== null"
       :query="reportQuery"
       :report-id="reportItem.id"
+    />
+    <ChangeZipExport
+      v-else-if="zipItem !== null"
+      :result-id="zipItem.result_id"
     />
     <template v-else-if="task !== undefined && state !== null">
       <header class="task-heading">

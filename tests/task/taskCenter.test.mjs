@@ -78,6 +78,33 @@ const row = (revision, phase, status = 'RUNNING') => ({
   failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false,
 })
 
+test('任务中心的分类 ZIP 显示实际压缩百分比', async t => {
+  const { default: TaskList } = await server.ssrLoadModule('/src/components/task/PersonalTaskList.vue')
+  const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+  const pinia = createPinia()
+  const users = useUsersStore(pinia)
+  users.startSession({ token: 'one', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
+  http.get = async url => {
+    assert.equal(url, '/tasks')
+    return { items: [{
+      ...row(1, 'COMPRESSING'), kind: 'change_zip', title: '地物分类对比 · ZIP 打包',
+      target: { kind: 'change_zip', id: '53', result_id: '178' },
+      zip_item: { id: 53, result_id: '178', status: 'running', progress: 62, expires_at: null, size_bytes: null, reason: null },
+    }], total: 1, active_count: 1 }
+  }
+  const root = { children: [] }
+  const app = renderer.createApp(TaskList, { compact: true }).use(pinia)
+  for (const name of ['ElPagination', 'ElButton', 'ElDialog']) app.component(name, { render: () => null })
+  app.mount(root)
+  t.after(() => app.unmount())
+  await setImmediate()
+  await nextTick()
+  const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
+  const progress = nodes(root).find(node => node.tag === 'progress')
+  assert.equal(progress?.['aria-label'], 'ZIP 压缩进度')
+  assert.equal(progress.value, 62)
+})
+
 test('矢量失败消息保留原任务原因，并将新成品标为最新一次导出', async t => {
   const { default: TaskDetail } = await server.ssrLoadModule('/src/components/task/TaskDetailDialog.vue')
   const title = '地物识别 · 矢量导出 · 样例 · GeoPackage'

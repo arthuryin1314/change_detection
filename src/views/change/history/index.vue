@@ -204,6 +204,12 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
       <p v-if="preview.pdf_reports_to_delete !== undefined && preview.pdf_reports_to_delete > 0">
         将同时删除 {{ preview.pdf_reports_to_delete }} 份已导出的 PDF 报告。
       </p>
+      <p v-if="preview.change_zips_to_stop !== undefined && preview.change_zips_to_stop > 0">
+        将停止 {{ preview.change_zips_to_stop }} 项 ZIP 打包。
+      </p>
+      <p v-if="preview.change_zips_to_delete !== undefined && preview.change_zips_to_delete > 0">
+        将同时删除 {{ preview.change_zips_to_delete }} 份 ZIP 成品。
+      </p>
     </template>
 
     <ClassificationChangeHistoryDetail

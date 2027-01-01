@@ -5,6 +5,7 @@ import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
 import { isChangeMappingProgress, readChangeModel } from '@/api/change/classificationContract'
 import { isVectorExportItem } from '@/api/result/vectorExport'
 import { isPdfReportItem } from '@/api/change/pdfReport'
+import { isChangeZipItem } from '@/api/change/changeZip'
 import {
   attemptStatuses, taskKinds, taskStatuses,
   type PersonalTask, type TaskAttempt, type TaskDetail, type TaskPage, type TaskPageQuery, type TaskRemovalPreview,
@@ -78,6 +79,10 @@ function personalTask(value: unknown): value is PersonalTask {
     && (value.kind === 'pdf_report'
       ? isPdfReportItem(value.report_item) && value.report_item.task_id === value.id
       : value.report_item == null)
+    && (value.kind === 'change_zip'
+      ? isRecord(target) && isChangeZipItem(value.zip_item) && target.id === String(value.zip_item.id)
+        && target.result_id === value.zip_item.result_id
+      : value.zip_item == null)
     && typeof value.legacy_unverified === 'boolean'
 }
 

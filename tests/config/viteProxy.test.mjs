@@ -105,6 +105,18 @@ test('后台矢量领取和原生下载共享大文件代理，查询与受理�
   assert.equal(firstMatchingProxyKey('/api/exports/27'), '/api')
 })
 
+test('分类 ZIP 受理、领取和原生下载使用大文件代理', () => {
+  for (const path of [
+    '/api/exports/change-zip',
+    '/api/exports/change-zip/27/download',
+    '/api/exports/change-zip/27/download/file/its_grant-01',
+  ]) {
+    const key = firstMatchingProxyKey(path)
+    assert.equal(proxy[key].timeout, 1_800_000)
+    assert.equal(proxy[key].proxyTimeout, 1_800_000)
+  }
+})
+
 test('受限流的影像分片和保存可以超过普通代理超时，列表和轻量编辑沿用原超时', async t => {
   const backend = createHttpServer((_req, res) => {
     const timer = setTimeout(() => res.end('ok'), 150)

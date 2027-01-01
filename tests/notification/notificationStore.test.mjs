@@ -154,6 +154,75 @@ async function mountCenter(pinia) {
   return { app, root, router }
 }
 
+for (const expired of [false, true]) {
+  test(`ZIP 完成弹窗${expired ? '过期后查看最新状态' : '直接发起浏览器下载'}`, async t => {
+    const { notifications, pinia } = await start()
+    const title = '地物分类对比 · ZIP 打包完成'
+    const message = { ...item(18), title, operation_type: 'change_zip' }
+    const original = { id: 53, result_id: '178', status: expired ? 'expired' : 'ready', progress: 100,
+      expires_at: new Date(Date.now() + (expired ? -10000 : 3600000)).toISOString(), size_bytes: 512, reason: null }
+    const task = {
+      id: 35, kind: 'change_zip', title, status: 'SUCCEEDED', phase: 'READY', revision: 1,
+      created_at: message.created_at, updated_at: message.created_at, periods: null,
+      queue_position: null, wait_reason: null, target: { kind: 'change_zip', id: '53', result_id: '178' },
+      failure_reason: null, retry_unavailable_reason: null, legacy_unverified: false, zip_item: original, attempts: [],
+    }
+    const downloadUrl = '/api/exports/change-zip/53/download/file/grant'
+    let received = false
+    const written = []
+    http.get = async url => {
+      if (url === '/notifications/unread') return unread(received ? 1 : 0, received ? 18 : 0, ['change_zip'])
+      if (url === '/tasks/35') return task
+      assert.equal(url, '/exports/change-zip')
+      return original
+    }
+    http.post = async (url, body) => {
+      if (url === '/notifications/reminders') return body.mode === 'online'
+        ? { cursor: 18, items: [message], has_more: false, counts }
+        : { cursor: 0, items: [], has_more: false, counts }
+      written.push(url)
+      if (url === '/notifications/18/open') return {
+        item: { ...message, read_at: message.created_at }, unread_count: 0, target: { status: 'available', task_id: 35 },
+      }
+      assert.equal(url, '/exports/change-zip/53/download')
+      return { url: downloadUrl }
+    }
+    const downloads = []
+    globalThis.document = Object.assign(new EventTarget(), { hidden: true,
+      createElement: () => ({ click() { downloads.push(this.href) } }),
+    })
+    globalThis.window = new EventTarget()
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+    let app
+    t.after(() => {
+      app?.unmount()
+      delete globalThis.document
+      delete globalThis.window
+      delete globalThis.ResizeObserver
+    })
+    await notifications.refresh()
+    received = true
+    await notifications.refresh()
+    const mounted = await mountCenter(pinia)
+    app = mounted.app
+    const { root } = mounted
+    const button = label => nodes(root).find(node => node.tag === 'button' && textOf(node).trim() === label)
+
+    assert.ok(button('下载 ZIP'))
+    button('下载 ZIP').onClick()
+    await flush()
+    if (expired) {
+      assert.deepEqual(written, ['/notifications/18/open'])
+      assert.deepEqual(downloads, [])
+      assert.ok(button('重新打包'))
+      assert.match(textOf(root), /ZIP 已到期/)
+    } else {
+      assert.deepEqual(written, ['/notifications/18/open', '/exports/change-zip/53/download'])
+      assert.deepEqual(downloads, [downloadUrl])
+    }
+  })
+}
+
 test('离线消息只显示五类汇总，在线消息按到达顺序领取，关闭一条不改变未读且下一轮不重弹', async () => {
   const { notifications } = await start()
   const claims = []

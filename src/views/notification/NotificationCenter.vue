@@ -3,6 +3,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { ArrowRight, Bell } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { taskIdFromQuery } from '@/router/taskNavigation'
+import { useChangeZipsStore } from '@/stores/changeZips'
 import { useNotificationStore } from '@/stores/notification'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
@@ -18,6 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const notifications = useNotificationStore()
 const center = useTaskCenterStore()
+const zips = useChangeZipsStore()
 const users = useUsersStore()
 const tab = shallowRef<'tasks' | 'messages'>('tasks')
 const { pending, open, run } = useNotificationActions()
@@ -51,6 +53,28 @@ function closeDetail() {
 function leaveForTask() {
   center.drawerOpen = false
   closeDetail()
+}
+
+function downloadZipReminder(id: number) {
+  void run(async () => {
+    const version = users.sessionVersion
+    const detail = await notifications.open(id, { showDetails: false })
+    if (detail === null) return
+    let downloaded = false
+    try {
+      const { target } = detail
+      if (target.status !== 'available' || !('task_id' in target)) return
+      if (await center.loadDetail(target.task_id) === null) return
+      const original = center.task(target.task_id)?.zip_item
+      if (original?.status !== 'ready') return
+      const latest = await zips.lookup(original.result_id)
+      if (latest?.id !== original.id || latest.status !== 'ready' || version !== users.sessionVersion) return
+      await zips.download(latest.id)
+      downloaded = true
+    } finally {
+      if (!downloaded && version === users.sessionVersion) notifications.opened = detail
+    }
+  }, '暂时无法下载 ZIP，请稍后重试。')
 }
 
 function showAll(section = tab.value) {
@@ -151,6 +175,7 @@ function showAll(section = tab.value) {
       :pending="pending"
       :visible="!center.drawerOpen && detailId === null && notifications.opened === null"
       @open="open($event, () => { center.drawerOpen = false })"
+      @download-zip="downloadZipReminder"
       @dismiss="notifications.dismiss($event)"
       @dismiss-summary="notifications.dismissSummary($event)"
       @show-all="showAll('messages')"

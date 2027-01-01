@@ -5,6 +5,7 @@ import { authorizeVectorDownload, findVectorExport, getVectorExport, submitVecto
 import { useUsersStore } from '@/stores/users'
 import type { VectorExportItem, VectorExportRequest } from '@/types/result/vectorExport'
 import { getRequestError } from '@/utils/http/apiError'
+import { downloadFileUrl } from '@/utils/file/download'
 import { vectorExportPending } from '@/utils/result/vectorExport'
 
 const pollDelay = 1500
@@ -36,13 +37,6 @@ export const useVectorExportsStore = defineStore('vector-exports', () => {
   watch(() => users.sessionVersion, clear, { flush: 'sync' })
   onScopeDispose(clear)
 
-  function clickDownload(url: string): void {
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = ''
-    anchor.click()
-  }
-
   function startDownload(id: number, automatically: boolean): Promise<void> {
     if (!automatically && !users.isBrowserSessionCurrent()) return Promise.reject(new Error(changedSessionMessage))
     const current = downloading.get(id)
@@ -51,7 +45,7 @@ export const useVectorExportsStore = defineStore('vector-exports', () => {
     automatic.delete(id)
     const operation = authorizeVectorDownload(id).then(url => {
       if (version !== users.sessionVersion) return
-      if (automatically ? users.isPersistedSessionCurrent() : users.isBrowserSessionCurrent()) clickDownload(url)
+      if (automatically ? users.isPersistedSessionCurrent() : users.isBrowserSessionCurrent()) downloadFileUrl(url)
       else if (!automatically) throw new Error(changedSessionMessage)
     }).finally(() => {
       if (downloading.get(id) === operation) downloading.delete(id)
