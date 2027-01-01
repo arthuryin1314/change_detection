@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Pointer } from '@element-plus/icons-vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
+import TaskAdmissionNotice from '@/components/result/TaskAdmissionNotice.vue'
 import TaskExecutionActions from '@/components/task/TaskExecutionActions.vue'
 import type { ProductionModel } from '@/types/model/productionCatalog'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -164,12 +165,11 @@ function identify() {
       >
         请暂时保留本页和原选择，可继续核对这次提交。
       </p>
-      <p
-        v-if="props.isIdentifying && props.task.taskId !== null && !props.task.needsQuery"
-        class="identification-status"
-      >
-        任务已受理，可以离开本页，稍后在消息与任务中心查看。
-      </p>
+      <TaskAdmissionNotice
+        v-if="props.task.taskId !== null && !props.submissionUnconfirmed"
+        :task-id="props.task.taskId"
+        :processing="props.task.processing"
+      />
       <p
         v-if="!props.isIdentifying && props.identificationFailure !== null"
         class="identification-status identification-failure"

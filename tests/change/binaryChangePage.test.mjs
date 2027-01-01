@@ -190,6 +190,50 @@ test('二值检测选中缺版本的时期后核对详情，提交绑定选图�
   assert.deepEqual(detailRequests, ['/images/10'])
 })
 
+test('二值检测首次保存后保留真实排队状态和本人任务入口，切换账号清空回执', async t => {
+  const accepted = Promise.withResolvers()
+  const reads = []
+  let current
+  runtime.post = async (_path, { request_id }) => ({ ...await accepted.promise, request_id })
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    reads.push(path)
+    if (path === taskPath) return current
+    return await new Promise(() => {})
+  }
+  const { root, app, users } = await mountPage()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => app.unmount())
+  const receipt = () => nodes(root).find(node => node['aria-label'] === '已受理任务')
+  const button = await fillDetectionForm(root)
+  const submission = button.onClick()
+  await nextTick()
+  assert.ok(!receipt(), '未收到回执时不显示已受理')
+  assert.match(textOf(root), /正在提交检测任务.*请留在本页/)
+
+  accepted.resolve({ ...task, personal_task_id: 34, status: 'QUEUED', started_at: null, finished_at: null })
+  await submission
+  await flush()
+  assert.equal(runtime.route.query.task, '34')
+  assert.match(textOf(root), /正在排队，轮到后会自动开始/)
+  assert.match(textOf(receipt()), /可以离开本页.*任务编号 34/)
+  assert.deepEqual(nodes(receipt()).find(node => node.tag === 'RouterLink').to, { name: 'TaskCenter', query: { task: 34 } })
+  assert.deepEqual(reads, [])
+
+  current = { ...task, personal_task_id: 34, status: 'CANCELLED', started_at: null }
+  t.mock.timers.tick(2000)
+  await flush()
+  assert.match(textOf(root), /已取消排队/)
+  assert.ok(!receipt(), '取消后不显示等待进度')
+  assert.match(textOf(root), /任务编号 34/)
+  assert.doesNotMatch(textOf(root), /可以离开本页/)
+
+  users.startSession({ token: 'new-token', userInfo: { ...user, id: 9 } }, users.sessionVersion)
+  await flush()
+  assert.ok(!receipt(), '换账号后不显示原任务回执')
+  assert.doesNotMatch(textOf(root), /任务编号 34|正在排队，轮到后会自动开始/)
+})
+
 test('二值检测从提交确认、排队、检测到完成依次反馈，完成后显示结果', async t => {
   const accepted = Promise.withResolvers()
   let current = { ...task, status: 'RUNNING', finished_at: null }

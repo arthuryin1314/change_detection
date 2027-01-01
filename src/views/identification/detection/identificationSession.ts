@@ -72,6 +72,7 @@ type SelectedModel = IdentificationSelection
 type OriginalIdentification = { resultId: string; image: ImageRecord; modelId: number; detail?: IdentificationResultDetail }
 
 export interface IdentificationTaskView {
+  processing: boolean
   taskId: number | null
   attemptNo: number | null
   canCancel: boolean
@@ -348,6 +349,7 @@ export function createIdentificationSession(
       ? '原影像已不可用，请重新选择影像。' : null)
     const busy = isIdentifying.value || needsQuery.value
     return {
+      processing: result?.status === 'PROCESSING' || result?.status === 'STOPPING',
       taskId: result?.task_id ?? null,
       attemptNo: result?.current_attempt_no ?? null,
       canCancel: result?.can_cancel === true,

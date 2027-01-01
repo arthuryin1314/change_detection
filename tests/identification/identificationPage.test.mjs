@@ -192,6 +192,35 @@ test('选中目录缺版本影像时先核对详情，识别提交仍使用当�
   }
 })
 
+test('单期识别收到本次回执即显示真实进度和本人任务编号，未确认时提示保留本页', async () => {
+  const { app, root, select } = await mount([availableModel], null, sourceImage, 41)
+  const received = Promise.withResolvers()
+  const latest = Promise.withResolvers()
+  runtime.post = () => received.promise
+  runtime.result = () => latest.promise
+  const receipt = () => nodes(root).find(node => node['aria-label'] === '已受理任务')
+  try {
+    await select()
+    identifyButton(root).onClick()
+    await flush()
+    assert.ok(!receipt(), '未收到回执时不显示已受理')
+    assert.match(textOf(root), /正在提交识别任务.*请暂时保留本页和原选择/)
+
+    received.resolve({ result_id: 'queued-result', task_id: 42, status: 'PROCESSING', task_status: 'QUEUED' })
+    await flush()
+    assert.match(textOf(root), /正在排队，轮到后会自动开始/)
+    assert.match(textOf(receipt()), /可以离开本页.*任务编号 42/)
+    assert.deepEqual(nodes(receipt()).find(node => node.tag === 'router-link-adapter').to,
+      { name: 'TaskCenter', query: { task: 42 } })
+
+    latest.resolve({ result_id: 'queued-result', task_id: 42, status: 'SUCCEEDED' })
+    await flush()
+    assert.ok(!receipt(), '完成后不显示等待进度')
+    assert.match(textOf(root), /任务编号 42/)
+    assert.doesNotMatch(textOf(root), /可以离开本页/)
+  } finally { app.unmount() }
+})
+
 test('提交回执未到时刷新，按本标签页保存的编号查询，换账号不恢复', async () => {
   const restoreStorage = mockTabStorage()
   const image = { ...sourceImage, content_version: 'c'.repeat(32) }

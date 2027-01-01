@@ -10,6 +10,7 @@ import { getRequestError } from '@/utils/http/apiError'
 export function useOriginalTask(
   kind: InferenceTaskKind,
   open: (target: TaskTarget, signal: AbortSignal) => Promise<void>,
+  isAlreadyOpen?: (id: number) => boolean,
 ) {
   const route = useRoute()
   const users = useUsersStore()
@@ -46,7 +47,7 @@ export function useOriginalTask(
     error.value = null
     loading.value = false
     authorizedTask.value = null
-    if (id === null || users.userInfo === null) return
+    if (id === null || users.userInfo === null || isAlreadyOpen?.(id)) return
     const controller = new AbortController()
     const { signal } = controller
     onCleanup(() => controller.abort())

@@ -4,6 +4,7 @@ import ChangeMappingActions from '@/components/change/ChangeMappingActions.vue'
 import ChangeMatrixSummary from '@/components/change/ChangeMatrixSummary.vue'
 import ChangeResultVisualization from '@/components/change/ChangeResultVisualization.vue'
 import ResultVectorExport from '@/components/result/ResultVectorExport.vue'
+import TaskAdmissionNotice from '@/components/result/TaskAdmissionNotice.vue'
 import type { AreaUnit } from '@/types/common'
 import type { ChangeModelSelection, ChangeResultModel, ChangeTaskMetadata } from '@/types/change/classification'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
@@ -16,6 +17,7 @@ import ChangeAnalysisProgress from './ChangeAnalysisProgress.vue'
 
 const props = defineProps<{
   state: ChangeMatrixState
+  taskId: number | null
   unit: AreaUnit
   canDetect: boolean
   canRetry: boolean
@@ -41,6 +43,27 @@ const canQuery = computed(() => (
   || (props.state.kind === 'ready' && props.state.result.mapping_attempt_id !== undefined)
 ))
 const result = computed(() => 'result' in props.state ? props.state.result : undefined)
+const acceptedTaskId = computed(() => {
+  const { state } = props
+  switch (state.kind) {
+  case 'idle':
+  case 'calculating':
+  case 'rejected':
+  case 'deleted':
+    return null
+  case 'confirming':
+  case 'query-paused':
+    return state.progress === undefined ? null : props.taskId
+  default:
+    return props.taskId
+  }
+})
+const taskProcessing = computed(() => {
+  const { state } = props
+  if (state.kind !== 'confirming' && state.kind !== 'query-paused') return false
+  const phase = state.progress?.phase
+  return phase !== undefined && !['SUCCEEDED', 'FAILED', 'CANCELLED', 'STOPPED'].includes(phase)
+})
 const detectLabel = computed(() => {
   if (['failed', 'cancelled', 'stopped'].includes(props.state.kind)) return '使用当前版本新建检测'
   if (props.state.kind === 'partial') return '按当前条件提交'
@@ -73,9 +96,12 @@ const progress = computed(() => {
       return { phase, message: stoppedInferenceMessage(phase, undefined), periods, updatedAt, notice: state.reason }
     }
     const phaseMessage = changeProcessingPhases.get(phase)?.message ?? '变化分析正在后台处理。'
-    const message = state.result === undefined
-      ? `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
-      : '变化面积表已保存，可换单位或到“变化历史”查看。PDF 报告、矢量和 ZIP 生成需等待制图。'
+    let message = phaseMessage
+    if (state.result !== undefined) {
+      message = '变化面积表已保存，可换单位或到“变化历史”查看。PDF 报告、矢量和 ZIP 生成需等待制图。'
+    } else if (acceptedTaskId.value === null) {
+      message = `${phaseMessage}任务已受理，可离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。`
+    }
     return { phase, message, periods, updatedAt, notice: state.reason }
   }
   if (state.kind === 'ready') {
@@ -218,6 +244,11 @@ const progress = computed(() => {
     <ChangeAnalysisProgress
       v-if="progress !== null"
       v-bind="progress"
+    />
+    <TaskAdmissionNotice
+      v-if="acceptedTaskId !== null"
+      :task-id="acceptedTaskId"
+      :processing="taskProcessing"
     />
 
     <ChangeMatrixSummary

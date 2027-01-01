@@ -121,7 +121,7 @@ async function mount(create, { query, retry, mapping, cached = false, selectInpu
   app.component('ElStep', defineComponent({ setup(_, { attrs }) {
     return () => h('li', attrs, attrs.title)
   } }))
-  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag', 'el-dialog']) {
+  for (const name of ['el-button', 'el-select', 'el-option', 'el-tag', 'el-dialog', 'RouterLink']) {
     app.component(name, defineComponent({ setup(_, { attrs, slots }) {
       return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
     } }))
@@ -429,6 +429,46 @@ function processingChange(payload, phase, periods) {
     inputs: payload, periods,
   }
 }
+
+test('分类对比只在本次回执确认后提供本人任务入口，并显示服务端返回的两期真实排队状态', async () => {
+  const confirmation = Promise.withResolvers()
+  let submitted
+  const context = await mount(async payload => {
+    submitted = payload
+    return {
+      ...processingChange(payload, 'PREPARING', await confirmation.promise),
+      task_id: 51, disposition: 'ACCEPTED', checking: true, heartbeat_at: '2026-09-10T00:00:05Z',
+    }
+  }, { query: async () => completedChange(submitted, 5000) })
+  const receipt = () => nodes(context.root).find(node => node['aria-label'] === '已受理任务')
+  try {
+    await context.detect()
+    assert.ok(!receipt(), '未收到回执时不显示已受理')
+    assert.match(matrixProgress(context.root), /正在提交变化分析任务.*请暂时留在本页/)
+
+    confirmation.resolve({
+      before: { status: 'PROCESSING', task_status: 'QUEUED' },
+      after: { status: 'PROCESSING', task_status: 'QUEUED' },
+    })
+    await flush()
+    assert.match(matrixProgress(context.root), /正在核对任务状态/)
+    assert.match(matrixProgress(context.root), /变化前\s+正在排队.*变化后\s+正在排队/)
+    assert.ok(receipt())
+    assert.deepEqual(nodes(receipt()).find(node => node.tag === 'RouterLink').to,
+      { name: 'TaskCenter', query: { task: 51 } })
+
+    nodes(context.root).find(node => node.tag === 'el-button'
+      && nodes(node).some(child => child.text?.trim() === '立即查询')).onClick()
+    await flush()
+    assert.ok(!receipt(), '完成后不显示等待进度')
+    assert.ok(nodes(context.root).some(node => node.text?.includes('任务编号 51')))
+
+    runtime.selectors[0]({ id: 3, content_version: 'c'.repeat(32), image_name: '新变化前' })
+    await flush()
+    assert.ok(!receipt(), '新选图不显示上一次回执')
+    assert.ok(!nodes(context.root).some(node => node.text?.includes('任务编号 51')))
+  } finally { context.app.unmount() }
+})
 
 test('原页在制图期间显示已保存的矩阵，查询断开时仍可换单位', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })

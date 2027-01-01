@@ -10,6 +10,7 @@ import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import OriginalTaskNotice from '@/components/result/OriginalTaskNotice.vue'
+import TaskAdmissionNotice from '@/components/result/TaskAdmissionNotice.vue'
 import TaskExecutionActions from '@/components/task/TaskExecutionActions.vue'
 import TaskPhaseSteps from '@/components/result/TaskPhaseSteps.vue'
 import { getOriginalTaskImage, useOriginalTask } from '@/composables/task/useOriginalTask'
@@ -46,6 +47,11 @@ const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
+const acceptedTaskId = computed(() => {
+  const id = task.value?.personal_task_id
+  const receipt = submission.value
+  return id != null && receipt?.accepted === true && id === receipt.acceptedPersonalTaskId ? id : null
+})
 const imageSelection = useInferenceImageSelection<'before' | 'after'>()
 const { pending: checkingImages } = imageSelection
 function clearSelection() {
@@ -57,7 +63,12 @@ function clearSelection() {
   chosenVersion.value = null
 }
 watch(() => users.sessionVersion, clearSelection, { flush: 'sync' })
-watch(personalTaskId, clearSelection, { flush: 'sync' })
+function hasOpenReceipt(id: number): boolean {
+  return id === acceptedTaskId.value && before.value !== null && after.value !== null
+}
+watch(personalTaskId, id => {
+  if (id === null || !hasOpenReceipt(id)) clearSelection()
+}, { flush: 'sync' })
 watch([storageKey, () => users.sessionVersion], () => {
   if (route.name === 'BinaryChange' && personalTaskId.value === null) restore()
 }, { immediate: true })
@@ -80,6 +91,7 @@ const { taskId: originalTaskId, loading: restoringTask, error: restoreError, sav
       after.value = later
     }
   },
+  hasOpenReceipt,
 )
 
 async function loadOriginalImage(
@@ -252,7 +264,7 @@ async function retryOriginal(): Promise<void> {
 <template>
   <main class="binary-page">
     <OriginalTaskNotice
-      v-if="originalTaskId !== null"
+      v-if="originalTaskId !== null && (originalTaskId !== acceptedTaskId || restoringTask || restoreError !== null)"
       :task-id="originalTaskId"
       :loading="restoringTask"
       :error="restoreError"
@@ -403,7 +415,12 @@ async function retryOriginal(): Promise<void> {
         <p v-if="waitSeconds !== null">
           本页已等待 {{ waitSeconds }} 秒
         </p>
-        <p v-if="pending && !task.cleanup_pending && task.status !== 'STOPPING'">
+        <TaskAdmissionNotice
+          v-if="acceptedTaskId !== null"
+          :task-id="acceptedTaskId"
+          :processing="task.status === 'QUEUED' || task.status === 'RUNNING'"
+        />
+        <p v-else-if="pending && !task.cleanup_pending && task.status !== 'STOPPING'">
           检测任务已提交，可以离开本页。可在“消息与任务中心”跟进，完成后可在“变化历史”查看结果。
         </p>
         <TaskExecutionActions

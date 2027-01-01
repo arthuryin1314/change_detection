@@ -9,6 +9,7 @@ const componentPath = '/src/components/change/ChangeResultVisualization.vue'
 const matrixPath = '/src/views/change/classification/components/ChangeMatrixPanel.vue'
 const matrixSummaryPath = '/src/components/change/ChangeMatrixSummary.vue'
 const historyPath = '/src/views/change/history/components/ClassificationChangeHistoryDetail.vue'
+const taskAdmissionPath = '/src/components/result/TaskAdmissionNotice.vue'
 const calls = { metadata: [], artifact: [], render: [], scenes: [] }
 const layers = []
 const fits = []
@@ -52,7 +53,7 @@ const server = await createTestServer({
       }
     },
     load(id) {
-      if ([componentPath, matrixPath, matrixSummaryPath, historyPath].some(path => id.replaceAll('\\', '/').endsWith(path))) {
+      if ([componentPath, matrixPath, matrixSummaryPath, historyPath, taskAdmissionPath].some(path => id.replaceAll('\\', '/').endsWith(path))) {
         return compileTestComponent(id, 'change-visualization-test')
       }
       if (id.endsWith('/ChangeZipExport.vue')) {
@@ -187,7 +188,7 @@ function renderMatrix(result, unit = 'ha') {
     ? { kind: 'confirming', requestId: result.request_id, result }
     : { kind: 'ready', result }
   return h(ChangeMatrixPanel, {
-    state, unit, canDetect: true, querying: false,
+    state, taskId: null, unit, canDetect: true, querying: false,
     canRetry: false, actualModel: null, selectedVersion: null, currentVersion: null,
     retryFeedback: null, retryUnavailableReason: null, inputUnavailableReason: null, disposition: undefined,
   })
