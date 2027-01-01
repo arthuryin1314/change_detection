@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { HistoryDeletionImpact, HistoryDeletionPreview } from '@/types/result/historyDeletion'
 import { pdfReportVersionLabel } from '@/utils/change/pdfReport'
 import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
+import { vectorFormatLabels } from '@/utils/result/vectorExport'
 import type { HistoryListRow } from './HistoryListPanel.vue'
 
 const { preview, rows } = defineProps<{
@@ -26,7 +27,6 @@ const actionLabels = {
   stop: '停止',
   keep: '保留',
 } satisfies Record<HistoryDeletionImpact<DeleteId>['action'], string>
-const formatLabels = { gpkg: 'GeoPackage', shp: 'Shapefile ZIP' }
 const artifactLabels = new Map([
   ['transition.tif', '转移栅格'],
   ['visualization.png', '结果预览图'],
@@ -46,7 +46,7 @@ function describe(impact: HistoryDeletionImpact<DeleteId>): string {
   return [
     kind,
     impact.unit == null ? undefined : AREA_UNIT_LABELS[impact.unit],
-    impact.format == null ? undefined : formatLabels[impact.format],
+    impact.format == null ? undefined : vectorFormatLabels[impact.format],
     version,
     timestamp == null ? undefined : dateFormat.format(new Date(timestamp)),
   ].filter(Boolean).join(' · ')
