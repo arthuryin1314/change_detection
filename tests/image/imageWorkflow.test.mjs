@@ -72,7 +72,7 @@ const server = await createTestServer({
 })
 
 const workflow = await server.ssrLoadModule('/src/views/image/imageWorkflow.ts')
-const CHUNK_SIZE = 10 * 1024 * 1024
+const CHUNK_SIZE = 32 * 1024 * 1024
 
 after(async () => {
   await server.close()
@@ -455,6 +455,49 @@ test('createImage slices full chunks and the final remainder exactly', async () 
   assert.deepEqual(chunkSizes, [CHUNK_SIZE, CHUNK_SIZE, 7])
 })
 
+test('分片摘要并行读取，先读完尾片也按原顺序提交指纹', async context => {
+  const firstRead = Promise.withResolvers()
+  const started = []
+  const payloads = [Uint8Array.of(11), Uint8Array.of(22)]
+  const file = {
+    name: 'ordered.tif',
+    size: CHUNK_SIZE + 1,
+    slice(start) {
+      const index = start / CHUNK_SIZE
+      started.push(index)
+      return { arrayBuffer: () => index === 0 ? firstRead.promise : Promise.resolve(payloads[index].buffer) }
+    },
+  }
+  const expectedHash = createHash('sha256').update(Buffer.concat(payloads.map(part =>
+    createHash('sha256').update(part).digest(),
+  ))).digest('hex')
+  const digest = crypto.subtle.digest.bind(crypto.subtle)
+  const finished = Promise.withResolvers()
+  context.mock.method(crypto.subtle, 'digest', async (algorithm, input) => {
+    const result = await digest(algorithm, input)
+    if (input === payloads[1].buffer) finished.resolve()
+    return result
+  })
+  let actualHash
+  globalThis.__imageWorkflowApi = {
+    async begin(input) {
+      actualHash = input.fileHash
+      return { ...uploading(input, [0, 1]), status: 'awaiting_confirmation' }
+    },
+    async create() { return { id: 10, content_version: 'f'.repeat(32) } },
+  }
+  const upload = workflow.createImage({ ...metadata, imageFile: file }, uploadOptions)
+  try {
+    assert.deepEqual([...started], [0, 1])
+    await finished.promise
+    assert.equal(actualHash, undefined)
+  } finally {
+    firstRead.resolve(payloads[0].buffer)
+    await upload
+  }
+  assert.equal(actualHash, expectedHash)
+})
+
 test('尾片按实际字节计，较晚到达的旧确认不会让进度倒退', async () => {
   const fileSize = CHUNK_SIZE + 1
   const oldResponse = Promise.withResolvers()
@@ -480,7 +523,7 @@ test('尾片按实际字节计，较晚到达的旧确认不会让进度倒退',
     ...uploadOptions,
     onReceipt(receipt) { confirmed.push(receipt.uploadedBytes) },
   })
-  assert.deepEqual(confirmed, [0, 10_485_761])
+  assert.deepEqual(confirmed, [0, fileSize])
   assert.equal(didSave, true)
 })
 

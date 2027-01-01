@@ -1,5 +1,6 @@
 /* eslint vue/one-component-per-file: "off" -- Integration test with local UI stubs. */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { after, beforeEach, test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
 import axios from 'axios'
@@ -783,7 +784,7 @@ function enterReplacementMetadata(root) {
   descendants(root, 'ElDatePicker')[0]['onUpdate:modelValue']('2026-01-01')
 }
 
-test('选图后预填可靠横纵分辨率，确认上传时接受手改数值', async () => {
+test('选图后预填资料并准备摘要，确认上传时复用摘要并接受手改数值', async context => {
   const requests = []
   respond = async config => {
     requests.push(config)
@@ -796,6 +797,9 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
     GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32651, ProjLinearUnitsGeoKey: 9001,
     DateTime: '2026:12:18 14:00:00',
   })
+  const digest = context.mock.method(crypto.subtle, 'digest', async (_, input) =>
+    Uint8Array.from(createHash('sha256').update(new Uint8Array(input)).digest()).buffer)
+  const fileHash = createHash('sha256').update(createHash('sha256').update(new Uint8Array(bytes)).digest()).digest('hex')
   const { app, root } = mountImageForm(null)
   try {
     const field = prop => descendants(root, 'ElFormItem').find(item => item.prop === prop)
@@ -805,6 +809,7 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
     upload['onUpdate:fileList']([{ name: file.name, raw: file }])
     await settle()
     assert.equal(requests.length, 0)
+    assert.equal(digest.mock.callCount(), 2)
     assert.equal(input('imageName').modelValue, '南通原图')
     assert.equal(input('resolutionX').modelValue, '0.8123')
     assert.equal(input('resolutionY').modelValue, '1.2')
@@ -816,6 +821,8 @@ test('选图后预填可靠横纵分辨率，确认上传时接受手改数值',
     const confirm = descendants(root, 'ElButton').find(node => node.children.some(child => child.text?.trim() === '确认上传'))
     await confirm.onClick()
     assert.deepEqual(requests.map(config => config.url), ['/images/uploads', '/images'])
+    assert.equal(JSON.parse(requests[0].data).fileHash, fileHash)
+    assert.equal(digest.mock.callCount(), 2)
     assert.equal(requests[1].data.get('resolutionX'), '0.9')
     assert.equal(requests[1].data.get('resolutionY'), '1.2')
     assert.equal(requests[1].data.get('captureDate'), '2026-06-15')
@@ -1371,7 +1378,7 @@ test('只选 TIFF 即可新增影像，分片和保存各自查询进度', async
     assert.equal(uploads.length, 1)
     const [imageInput] = uploads
     imageInput['onUpdate:fileList']([{
-      name: 'large.tif', raw: new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.tif'),
+      name: 'large.tif', raw: new File([new Uint8Array(32 * 1024 * 1024 + 1)], 'large.tif'),
     }])
     await settle()
     descendants(root, 'ElCheckbox')[0]['onUpdate:modelValue'](false)

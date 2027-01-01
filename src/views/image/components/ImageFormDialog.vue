@@ -13,6 +13,7 @@ import type { ImageMetadataSuggestion, ImageRecord, ImageReference } from '@/typ
 import type { ImageUploadDraft, ImageUploadSession } from '@/types/image/uploads'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
+import { newImageUploadHashLayout, prepareImageUploadHash, type PreparedImageUploadHash } from '../imageUploadFingerprint'
 import {
   createImage,
   editImage,
@@ -105,6 +106,7 @@ const users = useUsersStore()
 const dialogLifetime = new AbortController()
 const signal = dialogLifetime.signal
 let formSignal = signal
+let preparedHash: PreparedImageUploadHash | undefined
 watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' })
 onScopeDispose(() => dialogLifetime.abort())
 const recovery = useImageUploadRecovery(signal, () => emit('uploadDraftsChanged'))
@@ -446,6 +448,7 @@ async function submit(automatic = false): Promise<void> {
     }
     const options = {
       remember: recovery.remember, onProgress, signal: submissionSignal, originalRegionCode: originalRegion.value?.code,
+      preparedHash,
       onReceipt: (value: ImageUploadSession) => { if (isCurrent()) transferReceipts.applyProgress(value) },
       continuePaused: !automatic && recoveryStatus.value === 'paused',
     }
@@ -570,7 +573,7 @@ watch(
   { immediate: true },
 )
 
-watch([() => imageFileList.value[0]?.raw, () => props.modelValue], ([file, isOpen]) => {
+watch([rawImageFile, () => props.modelValue], ([file, isOpen], _, onCleanup) => {
   if (formError.value?.field === 'imageFile') formError.value = null
   if (!isOpen || !file) {
     prefill.clearFile()
@@ -586,6 +589,15 @@ watch([() => imageFileList.value[0]?.raw, () => props.modelValue], ([file, isOpe
     for (const field of ['imageName', 'captureDate', 'resolutionX', 'resolutionY'] as const) prefill.markEdited(field)
   }
   void prefill.inspect(file)
+  const existingUpload = resuming.value ? draft.value?.upload : undefined
+  if (file.size === 0 || (existingUpload && (file.name !== existingUpload.fileName || file.size !== existingUpload.fileSize))) return
+  const controller = new AbortController()
+  const hashSignal = AbortSignal.any([formSignal, controller.signal])
+  preparedHash = prepareImageUploadHash(file, existingUpload ?? newImageUploadHashLayout(), hashSignal)
+  onCleanup(() => {
+    controller.abort()
+    preparedHash = undefined
+  })
 }, { flush: 'sync' })
 
 async function readUploadStatus(): Promise<void> {

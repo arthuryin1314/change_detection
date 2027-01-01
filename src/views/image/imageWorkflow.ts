@@ -15,7 +15,7 @@ import type {
   ImageUploadTarget,
 } from '@/types/image/uploads'
 import { createRequestId } from '@/utils/http/requestId'
-import { calculateImageUploadHash } from './imageUploadFingerprint'
+import { imageUploadHash, newImageUploadHashLayout, type PreparedImageUploadHash } from './imageUploadFingerprint'
 import { uploadMissingImageChunks, type ImageUploadTransferOptions } from './imageUploadTransfer'
 
 export type {
@@ -25,12 +25,12 @@ export type {
 } from '@/types/image/catalog'
 export type { ImageUploadProgress } from '@/types/image/uploads'
 
-const CHUNK_SIZE = 10 * 1024 * 1024
 type ProgressHandler = (progress: ImageUploadProgress) => void
 type AttemptOptions = ImageUploadTransferOptions & {
   remember: (draft: ImageUploadDraft) => void
   originalRegionCode?: string
   continuePaused?: boolean
+  preparedHash?: PreparedImageUploadHash
 }
 
 function formatDate(value: string | Date): string {
@@ -81,10 +81,10 @@ async function startImageUpload(
   signal?.throwIfAborted()
   const { imageFile, ...metadata } = input
   if (imageFile.size === 0) throw new Error('请选择非空的 TIFF 影像文件。')
-  const totalChunks = Math.ceil(imageFile.size / CHUNK_SIZE)
+  const layout = newImageUploadHashLayout()
+  const totalChunks = Math.ceil(imageFile.size / layout.chunkSize)
   onProgress?.({ phase: 'hashing' })
-  const hashAlgorithm = crypto.subtle ? 'sha256-parts-v1' : 'md5'
-  const fileHash = await calculateImageUploadHash(imageFile, CHUNK_SIZE, hashAlgorithm, signal)
+  const fileHash = await imageUploadHash(imageFile, layout, options.preparedHash, signal)
   signal?.throwIfAborted()
   const draft: ImageUploadDraft = {
     upload: {
@@ -92,10 +92,9 @@ async function startImageUpload(
       uploadId: createRequestId().replaceAll('-', ''),
       fileName: imageFile.name,
       fileSize: imageFile.size,
-      chunkSize: CHUNK_SIZE,
+      ...layout,
       totalChunks,
       fileHash,
-      hashAlgorithm,
     },
     metadata: uploadMetadata(metadata),
     originalRegionCode,
@@ -185,7 +184,7 @@ export async function resumeImageUpload(
       throw new ImageUploadFileMismatch(upload.fileName)
     }
     onProgress?.({ phase: 'hashing' })
-    if (await calculateImageUploadHash(file, upload.chunkSize, upload.hashAlgorithm, signal) !== upload.fileHash) {
+    if (await imageUploadHash(file, upload, options.preparedHash, signal) !== upload.fileHash) {
       throw new ImageUploadFileMismatch(upload.fileName)
     }
   }
