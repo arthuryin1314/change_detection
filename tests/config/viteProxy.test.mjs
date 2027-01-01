@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer as createHttpServer } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { Buffer } from 'node:buffer'
 import { createServer, loadConfigFromFile } from 'vite'
@@ -162,6 +162,23 @@ test('受限流的影像分片和保存可以超过普通代理超时，列表�
   ])
   const statuses = results.map(result => result.status === 'fulfilled' ? result.value.ok : false)
   assert.deepEqual(statuses, [true, true, true, false, false])
+})
+
+test('影像分片代理保留新分片大小所需的最低传输时间', async () => {
+  const events = new EventEmitter()
+  proxy['/api'].configure(events)
+  const timeouts = []
+  const outgoing = { setTimeout: timeout => timeouts.push(timeout) }
+  const incoming = {
+    method: 'PUT', url: '/api/images/uploads/upload-1/chunks/0',
+    headers: { 'x-heavy-task-id': '6a054eb1-8d69-46f1-8ece-9c62ccf67668' },
+    setTimeout: timeout => timeouts.push(timeout),
+  }
+
+  events.emit('proxyReq', outgoing, incoming)
+  await Promise.resolve()
+  assert.equal(timeouts.length, 2)
+  assert.ok(timeouts.every(timeout => timeout >= 192_000))
 })
 
 test('识别结果代理使用短连接并设置显式超时', () => {

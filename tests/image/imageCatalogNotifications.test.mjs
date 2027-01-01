@@ -231,6 +231,74 @@ test('主动暂停保留有效期，选回原文件后手动继续同一个编�
   }
 })
 
+for (const action of ['暂停', '取消']) {
+  test(`选回原图后在摘要未完成时${action}，立即退出提交等待`, async context => {
+    const draft = recoveryDraft()
+    draft.upload.hashAlgorithm = 'sha256-parts-v1'
+    draft.upload.fileHash = createHash('sha256').update(createHash('sha256').update('abc').digest()).digest('hex')
+    const digest = Promise.withResolvers()
+    const pendingDigest = context.mock.method(crypto.subtle, 'digest', async (_, input) => {
+      await digest.promise
+      return Uint8Array.from(createHash('sha256').update(new Uint8Array(input)).digest()).buffer
+    })
+    const url = `/images/uploads/${draft.upload.uploadId}`
+    const requests = []
+    let status = 'uploading'
+    respond = async config => {
+      requests.push([config.method, config.url])
+      if (config.url === `${url}/pause`) status = 'paused'
+      if (config.method === 'delete') status = 'cancelled'
+      if (config.url === `${url}/resume`) status = 'uploading'
+      if (config.url === `${url}/chunks/0`) {
+        assert.equal(await config.data.get('chunk').text(), 'abc')
+        return reply(config, uploadReceipt(draft, 'awaiting_confirmation', [0]))
+      }
+      if (config.url === '/images') return reply(config, imageFormRecord)
+      return reply(config, uploadReceipt(draft, status))
+    }
+    const { app, root } = mountImageForm(null, undefined, draft)
+    let submission
+    try {
+      await settle()
+      descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{
+        name: draft.upload.fileName, raw: new File(['abc'], draft.upload.fileName),
+      }])
+      await settle()
+      assert.equal(pendingDigest.mock.callCount(), 1)
+      submission = findButton(root, '继续上传').onClick()
+      await settle()
+      assert.equal(findButton(root, '关闭').disabled, true)
+
+      if (action === '暂停') {
+        await findButton(root, '暂停上传').onClick()
+        assert.match(nodeText(root), /上传已暂停/u)
+      } else {
+        findButton(root, '取消本次上传').onClick()
+        await settle()
+        await findButton(root, '确认取消上传').onClick()
+        assert.match(nodeText(root), /本次上传已取消/u)
+      }
+      await settle()
+      assert.equal(findButton(root, '关闭').disabled, false)
+      assert.deepEqual(requests, [
+        ['get', url], ['get', url], action === '暂停' ? ['post', `${url}/pause`] : ['delete', url],
+      ])
+
+      digest.resolve()
+      await submission
+      if (action === '暂停') {
+        await findButton(root, '继续上传').onClick()
+        assert.match(nodeText(root), /影像已保存/u)
+        assert.equal(pendingDigest.mock.callCount(), 2)
+      }
+    } finally {
+      app.unmount()
+      digest.resolve()
+      await submission
+    }
+  })
+}
+
 test('网络中断但系统仍报告在线时，恢复后核对并只补未确认的尾片', async t => {
   const browser = Object.assign(new EventTarget(), { navigator: { onLine: true } })
   globalThis.window = browser

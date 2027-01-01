@@ -215,10 +215,13 @@ test('image upload api keeps session, multipart and save configuration', async (
   assert.deepEqual(JSON.parse(requests[0].data), beginInput)
 
   const chunk = new Blob(['data'])
+  const controller = new AbortController()
   responseData = { ...responseData, uploadedChunks: [0], uploadedBytes: 4, status: 'awaiting_confirmation' }
-  await uploads.uploadImageChunk(beginInput, 0, chunk)
+  await uploads.uploadImageChunk(beginInput, 0, chunk, controller.signal)
   assert.equal(requests[1].url, `/images/uploads/${beginInput.uploadId}/chunks/0`)
   assert.equal(requests[1].method, 'put')
+  assert.ok(requests[1].timeout >= 192_000)
+  assert.equal(requests[1].signal, controller.signal)
   assert.equal(requests[1].silentError, true)
   assert.equal(requests[1].data.get('chunk').size, chunk.size)
 

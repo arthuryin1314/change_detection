@@ -24,7 +24,12 @@ export async function imageUploadHash(
 ): Promise<string> {
   signal?.throwIfAborted()
   if (prepared?.file === file && prepared.chunkSize === chunkSize && prepared.hashAlgorithm === hashAlgorithm) {
-    const result = await prepared.result
+    // A paused submission can stop waiting without discarding the selected file's preparation.
+    const result = await new Promise<string | null>((resolve, reject) => {
+      const abort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      void prepared.result.then(resolve, reject).finally(() => signal?.removeEventListener('abort', abort))
+    })
     signal?.throwIfAborted()
     if (result !== null) return result
   }
