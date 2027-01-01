@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { HistoryDeletionImpact, HistoryDeletionPreview } from '@/types/result/historyDeletion'
 import { pdfReportVersionLabel } from '@/utils/change/pdfReport'
+import { historyRecordMetadata } from '@/utils/history/historyRecord'
 import { AREA_UNIT_LABELS } from '@/utils/result/areaUnits'
 import { vectorFormatLabels } from '@/utils/result/vectorExport'
 import type { HistoryListRow } from './HistoryListPanel.vue'
@@ -53,10 +54,16 @@ function describe(impact: HistoryDeletionImpact<DeleteId>): string {
 }
 
 const counts = computed(() => {
-  const totals = { delete: 0, stop: 0, keep: 0 }
-  for (const impact of preview.impacts) totals[impact.action] += 1
-  return totals
+  const reports = { delete: 0, stop: 0 }
+  const others = { delete: 0, stop: 0 }
+  for (const { kind, action } of preview.impacts) {
+    if (action === 'keep') continue
+    const totals = kind === 'pdf_report' ? reports : others
+    totals[action] += 1
+  }
+  return { reports, others }
 })
+const hasReportImpact = computed(() => counts.value.reports.delete > 0 || counts.value.reports.stop > 0)
 
 const sources = computed(() => {
   const byResult = new Map<DeleteId, HistoryDeletionImpact<DeleteId>[]>()
@@ -79,10 +86,16 @@ const sources = computed(() => {
 
 <template>
   <p
-    v-if="counts.stop > 0 || counts.delete > 0"
+    v-if="hasReportImpact"
     class="impact-summary"
   >
-    将停止 {{ counts.stop }} 项工作，删除 {{ counts.delete }} 项附属成果。
+    将删除 {{ counts.reports.delete }} 份 PDF 报告，停止 {{ counts.reports.stop }} 项 PDF 生成。
+  </p>
+  <p
+    v-if="counts.others.stop > 0 || counts.others.delete > 0"
+    class="impact-summary"
+  >
+    {{ hasReportImpact ? '另将' : '将' }}停止 {{ counts.others.stop }} 项工作，删除 {{ counts.others.delete }} 项附属成果。
   </p>
   <section
     v-for="{ row, descriptions } in sources"
@@ -91,6 +104,7 @@ const sources = computed(() => {
   >
     <h3>{{ row.title }}</h3>
     <p>{{ row.subtitle }}</p>
+    <p>{{ historyRecordMetadata(row.id, row.completedAt) }}</p>
     <ul v-if="descriptions.size > 0">
       <li
         v-for="[description, count] in descriptions"

@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="DeleteId extends string | number">
 import { computed } from 'vue'
 import type { HistoryListStatus } from '@/composables/history/resultHistorySession'
+import { formatHistoryCompletionTime } from '@/utils/history/historyRecord'
 
 export interface HistoryListRow<DeleteId> {
   id: string | number
@@ -45,18 +46,6 @@ function selectRow(id: DeleteId, event: Event): void {
     : checkedIds.value.filter(checkedId => checkedId !== id)
 }
 
-function formatDate(value: string | null): string {
-  if (value === null) return '完成时间未记录'
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(value))
-}
 </script>
 
 <template>
@@ -148,7 +137,7 @@ function formatDate(value: string | null): string {
           <span class="card-copy">
             <strong>{{ row.title }}</strong>
             <small>{{ row.subtitle }}</small>
-            <time>{{ formatDate(row.completedAt) }}</time>
+            <time>{{ formatHistoryCompletionTime(row.completedAt) }}</time>
           </span>
           <el-tag
             :type="row.statusType"

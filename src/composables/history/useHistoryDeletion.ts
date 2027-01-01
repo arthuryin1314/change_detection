@@ -5,7 +5,6 @@ import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiErro
 interface DeletionReview<Id> {
   data: HistoryDeletionPreview<Id>
   labels: Map<Id, string>
-  unavailableIds: Id[]
   notice?: string
 }
 
@@ -31,19 +30,35 @@ export function useHistoryDeletion<Id extends string | number>(options: HistoryD
     const current = dialog.value
     return current.status === 'preview' || current.status === 'confirming' ? current : null
   })
+  const unavailableIds = new Set<Id>()
   let revision = 0
 
   function reset(): void {
     revision += 1
+    unavailableIds.clear()
     dialog.value = { status: 'closed' }
   }
   onScopeDispose(reset)
 
   function close(): void {
     if (busy.value) return
-    const current = dialog.value
+    const unavailable = [...unavailableIds]
     reset()
-    if ('unavailableIds' in current && current.unavailableIds.length > 0) options.onUnavailable(current.unavailableIds)
+    if (unavailable.length > 0) options.onUnavailable(unavailable)
+  }
+
+  function collectUnavailable(preview: HistoryDeletionPreview<Id>): number {
+    for (const id of preview.deletable_ids) unavailableIds.delete(id)
+    let unavailableCount = 0
+    for (const item of preview.excluded) {
+      if (item.reason === 'NOT_AVAILABLE') {
+        unavailableIds.add(item.result_id)
+        unavailableCount += 1
+      } else {
+        unavailableIds.delete(item.result_id)
+      }
+    }
+    return unavailableCount
   }
 
   async function load(labels: Map<Id, string>): Promise<void> {
@@ -53,7 +68,9 @@ export function useHistoryDeletion<Id extends string | number>(options: HistoryD
     dialog.value = { status: 'loading' }
     try {
       const data = await options.preview([...labels.keys()])
-      if (requested === revision) dialog.value = { status: 'preview', data, labels, unavailableIds: [] }
+      if (requested !== revision) return
+      collectUnavailable(data)
+      dialog.value = { status: 'preview', data, labels }
     } catch (error) {
       if (requested !== revision) return
       const failure = getRequestError(error, '暂时无法检查所选记录')
@@ -79,12 +96,17 @@ export function useHistoryDeletion<Id extends string | number>(options: HistoryD
       const data = await options.confirm(preview.data.confirmation_token, [...preview.labels.keys()])
       if (requested !== revision) return
       if ('previewChanged' in data) {
-        dialog.value = data.preview === undefined ? { status: 'stale' }
-          : { ...preview, data: data.preview, notice: previewChangedMessage }
+        if (data.preview === undefined) {
+          dialog.value = { status: 'stale' }
+        } else {
+          collectUnavailable(data.preview)
+          dialog.value = { ...preview, data: data.preview, notice: previewChangedMessage }
+        }
         return
       }
+      const unavailable = [...unavailableIds]
       reset()
-      options.onCompleted(data, preview.labels, preview.unavailableIds)
+      options.onCompleted(data, preview.labels, unavailable)
     } catch (error) {
       if (requested !== revision) return
       const failure = getRequestError(error, '暂时无法确认删除结果')
@@ -108,20 +130,20 @@ export function useHistoryDeletion<Id extends string | number>(options: HistoryD
     try {
       const data = await options.preview(ids)
       if (requested !== revision) return
-      const nowUnavailable = data.excluded.filter(item => item.reason === 'NOT_AVAILABLE').map(item => item.result_id)
-      const unavailableIds = [...new Set([...previous.unavailableIds, ...nowUnavailable])]
-      if (nowUnavailable.length === ids.length) {
+      const nowUnavailable = collectUnavailable(data)
+      const unavailable = [...unavailableIds]
+      if (nowUnavailable === ids.length) {
         reset()
-        options.onUnavailable(unavailableIds)
-        options.notifyUnavailable(unavailableIds.length)
+        options.onUnavailable(unavailable)
+        options.notifyUnavailable(unavailable.length)
         return
       }
       const labels = new Map([...previous.labels].filter(([id]) => ids.includes(id)))
-      const unavailableNotice = unavailableIds.length > 0
-        ? `已核对，${unavailableIds.length} 条记录已不可用。` : '已重新核对。'
+      const unavailableNotice = unavailable.length > 0
+        ? `已核对，${unavailable.length} 条记录已不可用。` : '已重新核对。'
       const nextStep = data.deletable_ids.length === 0 ? '请查看仍保留的记录。'
         : `${data.deletable_ids.length} 条记录目前仍可删除，请核对后再确认。`
-      dialog.value = { status: 'preview', data, labels, unavailableIds, notice: unavailableNotice + nextStep }
+      dialog.value = { status: 'preview', data, labels, notice: unavailableNotice + nextStep }
     } catch {
       if (requested === revision) dialog.value = { ...previous, status: 'unconfirmed' }
     }

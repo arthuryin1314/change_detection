@@ -725,6 +725,7 @@ test('删除影响按来源列出各面积单位和版本，并可取消', async
         { result_id: 178, kind: 'pdf_report', action: 'delete', id: 32, unit: 'ha', operation: 'update' },
         { result_id: 178, kind: 'pdf_report', action: 'delete', id: 33, unit: 'm2', operation: 'rebuild' },
         { result_id: 178, kind: 'pdf_report', action: 'stop', id: 34, unit: 'km2', operation: 'initial', status: 'running' },
+        { result_id: 178, kind: 'pdf_report', action: 'stop', unit: 'm2', status: 'running' },
         { result_id: 178, kind: 'change_mapping', action: 'stop', id: 'af17e23c-9978-4896-b54a-ce1dd795ad3b' },
         { result_id: 178, kind: 'change_zip', action: 'delete', id: 36 },
         { result_id: 178, kind: 'classification_source', action: 'keep', id: '3047b7a5-361f-4e64-9146-8a7976bbcbd8' },
@@ -741,6 +742,7 @@ test('删除影响按来源列出各面积单位和版本，并可取消', async
     await clickButton(context.root, '查看可删除的记录')
     const dialog = nodes(context.root).find(node => node.tag === 'dialog')
     assert.match(textOf(dialog), /已选 2 条，可删除 2 条/)
+    assert.match(textOf(dialog), /删除 3 份 PDF 报告.*停止 2 项 PDF 生成/)
     const sources = nodes(dialog).filter(node => node.tag === 'section')
     assert.equal(sources.length, 2)
     const classification = textOf(sources[0])
@@ -750,6 +752,7 @@ test('删除影响按来源列出各面积单位和版本，并可取消', async
     assert.match(classification, /删除.*PDF 报告.*公顷.*更新版.*#32/)
     assert.match(classification, /删除.*PDF 报告.*平方米.*重建版.*#33/)
     assert.match(classification, /停止.*PDF 报告.*平方公里.*#34/)
+    assert.match(classification, /停止 PDF 报告 · 平方米/)
     assert.match(classification, /停止.*分类制图/)
     assert.match(classification, /删除.*ZIP 打包/)
     assert.match(classification, /保留.*共享识别成果/)
@@ -1012,6 +1015,93 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
     assert.deepEqual(detailRequests, ['result-3', 'result-3'])
   } finally { close() }
 })
+
+test('删除预览能区分名称和模型相同的可删记录与受阻记录', async () => {
+  const first = '32cf218f-c4be-44b8-8fcf-58d41b8d887e'
+  const second = '32cf218f-c4be-44b8-8fcf-58d41b8d2a43'
+  const same = identificationRow(1)
+  const rows = [
+    { ...same, result_id: first, completed_at: '2026-12-31T02:15:00Z' },
+    { ...same, result_id: second, completed_at: '2026-12-31T03:25:00Z' },
+  ]
+  let confirmations = 0
+  api.identificationList = async ({ page, page_size }) => ({ items: rows, total: rows.length, page, page_size })
+  api.identificationDeletePreview = async () => ({
+    confirmation_token: 'one-available', deletable_ids: [first], excluded: [referenced(second, 102)], impacts: [],
+  })
+  api.identificationDeleteConfirm = async () => { confirmations += 1 }
+  const { root, close } = await mountIdentification()
+  try {
+    const [firstTime, secondTime] = nodes(root).filter(node => node.tag === 'time').map(node => textOf(node).trim())
+    assert.notEqual(firstTime, secondTime)
+    await check(root, '全选本页')
+    await clickButton(root, '查看可删除的记录')
+    const dialog = nodes(root).find(node => node.tag === 'dialog')
+    const deletable = nodes(dialog).find(node => node.tag === 'section' && textOf(node).includes('识别影像 1'))
+    assert.match(textOf(deletable), /记录号.*1b8d887e/)
+    assert.ok(textOf(deletable).includes(firstTime))
+    const blocked = nodes(dialog).find(node => node.tag === 'li' && textOf(node).includes('仍用于分类对比'))
+    assert.match(textOf(blocked), /记录号.*1b8d2a43/)
+    assert.ok(textOf(blocked).includes(secondTime))
+    assert.doesNotMatch(textOf(dialog), /32cf218f-c4be/)
+    await clickButton(root, '取消')
+    assert.equal(confirmations, 0)
+  } finally { close() }
+})
+
+for (const discoveredAt of ['首次预览', '确认时范围变化']) {
+  test(`${discoveredAt}发现记录已不可用，关闭预览后只刷新历史`, async () => {
+    const first = identificationRow(1)
+    const second = identificationRow(2)
+    let rows = [first, second]
+    const listReads = []
+    const detailReads = []
+    const confirmations = []
+    const revised = {
+      confirmation_token: 'only-second', deletable_ids: ['result-2'], impacts: [],
+      excluded: [{ result_id: 'result-1', reason: 'NOT_AVAILABLE', references: [] }],
+    }
+    api.identificationList = async ({ page, page_size }) => {
+      listReads.push(page)
+      return { items: rows, total: rows.length, page, page_size }
+    }
+    api.identificationDetail = async id => {
+      detailReads.push(id)
+      return identificationDetail(first)
+    }
+    api.identificationDeletePreview = async () => {
+      if (discoveredAt === '首次预览') {
+        rows = [second]
+        return revised
+      }
+      return { confirmation_token: 'both-records', deletable_ids: ['result-1', 'result-2'], excluded: [], impacts: [] }
+    }
+    api.identificationDeleteConfirm = async body => {
+      confirmations.push(body.confirmation_token)
+      rows = [second]
+      throw { isAxiosError: true, response: { status: 409, data: { code: 409,
+        data: { error_code: 'HISTORY_DELETE_PREVIEW_CHANGED', preview: revised },
+      } } }
+    }
+    const { root, close, router } = await mountIdentification('/identification-history?resultId=result-1')
+    try {
+      await check(root, '全选本页')
+      await clickButton(root, '查看可删除的记录')
+      if (discoveredAt === '确认时范围变化') await clickButton(root, '确认删除 2 条')
+      const dialog = nodes(root).find(node => node.tag === 'dialog')
+      assert.match(textOf(dialog), /识别影像 1.*记录已不存在或无法访问/)
+      assert.deepEqual(listReads, [1])
+      await clickButton(root, '取消')
+      assert.deepEqual(confirmations, discoveredAt === '首次预览' ? [] : ['both-records'])
+      assert.deepEqual(listReads, [1, 1])
+      assert.deepEqual(detailReads, ['result-1'])
+      assert.equal(router.currentRoute.value.query.resultId, undefined)
+      assert.doesNotMatch(textOf(root), /识别影像 1/)
+      assert.match(textOf(root), /识别影像 2/)
+      assert.deepEqual(api.messages, [])
+    } finally { close() }
+  })
+}
 
 test('单选的识别结果被引用时预览解释原因且不提供确认删除', async () => {
   const rows = [identificationRow(1), identificationRow(2)]

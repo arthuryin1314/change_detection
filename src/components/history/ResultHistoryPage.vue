@@ -5,6 +5,7 @@ import type { HistoryDeletionConfirmation, HistoryDeletionPreview } from '@/type
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
 import { previewChangedMessage, useHistoryDeletion } from '@/composables/history/useHistoryDeletion'
 import { useUsersStore } from '@/stores/users'
+import { historyRecordMetadata } from '@/utils/history/historyRecord'
 import type {
   HistoryDetailStatus,
   HistoryListStatus,
@@ -45,7 +46,7 @@ const emit = defineEmits<{
   pageChange: [page: number]
   retryList: []
   refreshDetail: []
-  deletionCompleted: [deletedIds: DeleteId[]]
+  deletionCompleted: [unavailableIds: DeleteId[]]
 }>()
 
 const checkedIds = shallowRef<DeleteId[]>([])
@@ -97,7 +98,9 @@ function requestDeletionPreview(): void {
   if (props.listStatus !== 'ready') return
   const labels = new Map<DeleteId, string>()
   for (const row of props.rows) {
-    if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) labels.set(row.deleteId, row.title)
+    if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) {
+      labels.set(row.deleteId, `${row.title} · ${historyRecordMetadata(row.id, row.completedAt)}`)
+    }
   }
   if (labels.size > 0) void load(labels)
 }
