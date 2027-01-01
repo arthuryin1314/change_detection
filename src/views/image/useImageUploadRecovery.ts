@@ -37,7 +37,9 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
     case 'cancelled':
       return '本次上传已取消。'
     case 'expired':
-      return '本次上传已过期，服务器确认未保存。已保留资料，请选择 TIFF 后重新上传。'
+      return draft.value.upload.purpose === 'replace'
+        ? '本次上传已过期，服务器确认未保存。已保留资料，可核对原图后重新替换，或作为新影像上传。'
+        : '本次上传已过期，服务器确认未保存。已保留资料，请选择 TIFF 后重新上传。'
     default:
       return `尚未确认本次上传结果。可查看状态，或用原文件 ${fileName} 继续同一次上传。`
     }
@@ -111,6 +113,9 @@ export function useImageUploadRecovery(signal: AbortSignal, onDraftsChanged: () 
       return await send()
     } catch (cause) {
       if (getRequestError(cause).status !== 404) throw cause
+      if (current.upload.purpose === 'replace' && current.upload.targetImageVersion === undefined) {
+        throw new Error('这条上传记录未确认目标原图。请从影像列表重新打开编辑，或作为新影像上传。', { cause })
+      }
       // Use the same number even when the first begin request never arrived.
       requestSignal.throwIfAborted()
       await beginImageUpload(current.upload, requestSignal)

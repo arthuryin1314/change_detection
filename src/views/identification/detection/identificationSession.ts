@@ -160,7 +160,7 @@ export interface IdentificationSession {
   readonly view: ComputedRef<IdentificationSessionView>
   loadImages(): Promise<boolean>
   attachMap(map: OlMap): void
-  selectImage(imageId: number | null): void
+  selectImage(imageId: number | null, verifiedImage?: ImageRecord): void
   updateSelectedImage(image: ImageRecord | null, replaced?: boolean, unavailableReason?: string): string | null
   selectModel(modelId: number | null): void
   setCheckedLegends(values: string[]): void
@@ -564,9 +564,12 @@ export function createIdentificationSession(
     return true
   }
 
-  function selectImage(imageId: number | null): void {
+  function selectImage(imageId: number | null, verifiedImage?: ImageRecord): void {
     ensureActive()
-    const image = imageId === null ? null : findImage(images.value, imageId)
+    const image = imageId === null ? null : verifiedImage ?? findImage(images.value, imageId)
+    if (verifiedImage !== undefined) {
+      images.value = images.value.map(item => item.id === verifiedImage.id ? verifiedImage : item)
+    }
     const model = selectedModel()
     invalidate()
     clearTrackedTask()

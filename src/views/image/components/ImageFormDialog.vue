@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type {
   CheckboxValueType,
@@ -7,15 +7,16 @@ import type {
   UploadFile,
   UploadUserFile,
 } from 'element-plus'
-import { getImageDetails, queryImages } from '@/api/image/catalog'
+import { getImageDetails, getImageMutationPreview, queryImages, readImageMutationConflict } from '@/api/image/catalog'
 import { useUsersStore } from '@/stores/users'
-import type { ImageMetadataSuggestion, ImageRecord } from '@/types/image/catalog'
+import type { ImageMetadataSuggestion, ImageRecord, ImageReference } from '@/types/image/catalog'
 import type { ImageUploadDraft, ImageUploadSession } from '@/types/image/uploads'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution, imageResolutionAxes } from '@/utils/image/resolution'
 import {
   createImage,
   editImage,
+  ImageReplacementVersionUnknown,
   ImageUploadFileMismatch,
   replaceImage,
   resumeImageUpload,
@@ -27,6 +28,7 @@ import { useImageMetadataPrefill } from '../useImageMetadataPrefill'
 import { useImageUploadControl } from '../useImageUploadControl'
 import { imageSavedNextSteps, useImageUploadRecovery } from '../useImageUploadRecovery'
 import ImageMetadataInput from './ImageMetadataInput.vue'
+import ImageReferences from './ImageReferences.vue'
 import ImageUploadProgressPanel from './ImageUploadProgress.vue'
 
 const props = defineProps<{
@@ -38,6 +40,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'closedAfterUncertainSave': []
+  'refreshCatalog': []
   'uploadDraftsChanged': []
 }>()
 
@@ -61,6 +64,19 @@ const isPreparing = ref(false)
 const isSubmitting = ref(false)
 const progress = ref<ImageUploadProgress | null>(null)
 const confirmingCancel = shallowRef(false)
+type ReplacementBlockReason = 'reference' | 'version' | 'missing'
+const replacementBlock = shallowRef<{ reason: ReplacementBlockReason; references: ImageReference[] } | null>(null)
+const replacementNotice = useTemplateRef<HTMLElement>('replacement-notice')
+watch(replacementBlock, block => {
+  if (block !== null) replacementNotice.value?.focus()
+}, { flush: 'post' })
+const replacementBlockMessages: Record<ReplacementBlockReason, string> = {
+  reference: '原图仍被以下记录使用，无法替换。处理后可再次确认替换。',
+  version: '本次编辑对应的原图已变更或无法核对。请关闭窗口，从影像列表重新打开编辑。',
+  missing: '目标影像已删除。已保留资料，可作为新影像上传。',
+}
+const replacementAlternative = shallowRef<{ kind: 'create' } | { kind: 'metadata'; imageId: number } | null>(null)
+const editingImageVersion = shallowRef<string>()
 type ImageFormField = keyof ImageMetadata | 'imageFile'
 const formError = ref<{ field?: ImageFormField; message: string } | null>(null)
 const verification = ref<null | { status: 'pending' | 'loading' } | { status: 'error'; message: string }
@@ -93,9 +109,11 @@ watch(() => users.sessionVersion, () => dialogLifetime.abort(), { flush: 'sync' 
 onScopeDispose(() => dialogLifetime.abort())
 const recovery = useImageUploadRecovery(signal, () => emit('uploadDraftsChanged'))
 const { draft, receipt: uploadReceipt, status: recoveryStatus, checking: isCheckingUpload, error: uploadCheckError, message: uploadStatusMessage } = recovery
-const targetImageId = computed(() => draft.value?.upload.purpose === 'replace'
-  ? draft.value.upload.targetImageId
-  : props.image?.id ?? null)
+const targetImageId = computed(() => {
+  if (replacementAlternative.value?.kind === 'create') return null
+  if (replacementAlternative.value?.kind === 'metadata') return replacementAlternative.value.imageId
+  return draft.value?.upload.purpose === 'replace' ? draft.value.upload.targetImageId : props.image?.id ?? null
+})
 const dialogTitle = computed(() => targetImageId.value === null ? '上传影像' : '编辑影像')
 const prefill = useImageMetadataPrefill(form, separateResolution, signal)
 const { inspection } = prefill
@@ -110,8 +128,8 @@ const selectedImageFile = computed(() => canSelectFile.value ? rawImageFile.valu
 const isReading = computed(() => canSelectFile.value && inspection.value?.status === 'reading')
 const missingCrs = computed(() => canSelectFile.value && inspection.value?.status === 'ready' && inspection.value.metadata.missingCrs)
 const missingCrsMessage = '影像缺少坐标系，请补齐坐标系后重新导出 GeoTIFF，再选择文件。'
-const canSubmitUpload = computed(() => !resuming.value
-  || ['unknown', 'uploading', 'paused', 'awaiting_confirmation'].includes(recoveryStatus.value))
+const canSubmitUpload = computed(() => (replacementBlock.value === null || replacementBlock.value.reason === 'reference')
+  && (!resuming.value || ['unknown', 'uploading', 'paused', 'awaiting_confirmation'].includes(recoveryStatus.value)))
 const canCheckUpload = computed(() => resuming.value && recoveryStatus.value !== 'saved' && recoveryStatus.value !== 'cancelled')
 const canCancelUpload = computed(() => canCheckUpload.value && recoveryStatus.value !== 'processing')
 watch(canCancelUpload, allowed => { if (!allowed) confirmingCancel.value = false })
@@ -164,6 +182,7 @@ function getFileNameFromPath(path: string | null | undefined = ''): string {
 }
 
 function fillForm(image: ImageRecord): void {
+  editingImageVersion.value = image.image_version
   const { x, y } = imageResolutionAxes(image)
   originalRegion.value = { code: image.region_code ?? '', name: image.region_name }
   separateResolution.value = x !== y
@@ -198,6 +217,9 @@ function resetForm(): void {
   invalidImageFile.value = false
   progress.value = null
   confirmingCancel.value = false
+  replacementBlock.value = null
+  replacementAlternative.value = null
+  editingImageVersion.value = undefined
   formError.value = null
   verification.value = null
   hadUncertainSave = false
@@ -374,12 +396,30 @@ function resumeAfterVerification(): void {
   formError.value = null
 }
 
+function selectReplacementAlternative(kind: 'create' | 'metadata'): void {
+  const imageId = targetImageId.value
+  if (isSubmitting.value || imageId === null) return
+  replacementAlternative.value = kind === 'metadata' ? { kind, imageId } : { kind }
+  // An existing replacement keeps its own upload number and can be checked via recovery.
+  recovery.load(null)
+  imageFileList.value = kind === 'metadata' ? [] : imageFileList.value.filter(file => file.raw !== undefined)
+  replacementBlock.value = null
+  formError.value = null
+}
+
+function blockReplacement(reason: ReplacementBlockReason, references: ImageReference[] = []): void {
+  replacementBlock.value = { reason, references }
+  if (reason !== 'reference') emit('refreshCatalog')
+}
+
 async function submit(automatic = false): Promise<void> {
   if (formSignal.aborted || isPreparing.value || isReading.value || isSubmitting.value || isCheckingUpload.value
     || verification.value !== null || !canSubmitUpload.value || offline.value || confirmingCancel.value) return
   formError.value = null
   if (!validateForm()) return
+  replacementBlock.value = null
   const sequence = formLoadSequence
+  const target = targetImageId.value
   const imageFile = selectedImageFile.value
   const controller = control.start(imageFile)
   const submissionSignal = AbortSignal.any([formSignal, controller.signal])
@@ -397,7 +437,6 @@ async function submit(automatic = false): Promise<void> {
   progress.value = null
   const transferReceipts = recovery.trackTransfer()
   try {
-    const target = targetImageId.value
     const input: EditImageInput = target === null ? { ...metadata, regionCode } : {
       ...metadata,
       ...(!sameRegionCode || regionVersion !== undefined ? { regionCode } : {}),
@@ -415,9 +454,25 @@ async function submit(automatic = false): Promise<void> {
       return
     }
     if (imageFile) {
-      const receipt = target === null
-        ? await createImage({ ...metadata, regionCode, imageFile }, options)
-        : await replaceImage(target, { ...input, imageFile }, options)
+      let receipt: ImageUploadSession
+      if (target === null) {
+        receipt = await createImage({ ...metadata, regionCode, imageFile }, options)
+      } else {
+        const expected = draft.value?.upload.purpose === 'replace'
+          ? draft.value.upload.targetImageVersion : editingImageVersion.value
+        if (expected === undefined) throw new ImageReplacementVersionUnknown()
+        const preview = await getImageMutationPreview(target, submissionSignal)
+        if (!isCurrent()) return
+        if (preview.image_version !== expected) {
+          blockReplacement('version', preview.references)
+          return
+        }
+        if (preview.references.length > 0) {
+          blockReplacement('reference', preview.references)
+          return
+        }
+        receipt = await replaceImage({ id: target, version: expected }, { ...input, imageFile }, options)
+      }
       if (!isCurrent()) return
       transferReceipts.applyResult(receipt, true)
       if (receipt.status !== 'saved') return
@@ -429,6 +484,17 @@ async function submit(automatic = false): Promise<void> {
     visible.value = false
   } catch (error) {
     if (!isCurrent()) return
+    if (target !== null) {
+      const conflict = readImageMutationConflict(error, target)
+      if (conflict !== undefined) {
+        blockReplacement(conflict.code === 'IMAGE_REFERENCED' ? 'reference' : 'version', conflict.preview.references)
+        return
+      }
+      if (error instanceof ImageReplacementVersionUnknown) {
+        blockReplacement('version')
+        return
+      }
+    }
     if (control.recordNetworkFailure(error)) return
     if (error instanceof ImageUploadFileMismatch) {
       showFieldError('imageFile', error.message)
@@ -436,6 +502,10 @@ async function submit(automatic = false): Promise<void> {
     }
     const failure = getRequestError(error, `暂时无法保存影像，请稍后再点“${submitLabel.value}”。`, 'upload')
     if (failure.notified || failure.kind === 'cancelled') return
+    if (target !== null && failure.status === 404 && (imageFile !== undefined || draft.value?.upload.purpose === 'replace')) {
+      blockReplacement('missing')
+      return
+    }
     if (draft.value !== null && failure.data?.error_code === 'UPLOAD_NOT_OPEN') {
       await recovery.read('check', formSignal)
       return
@@ -533,14 +603,43 @@ function confirmCancelUpload(): Promise<void> {
   <el-dialog
     v-model="visible"
     :title="dialogTitle"
-    width="560"
+    width="min(560px, calc(100vw - 24px))"
     align-center
-    class="upload-dialog"
+    modal-class="image-upload-overlay"
     :close-on-click-modal="!closeLocked"
     :close-on-press-escape="!closeLocked"
     :show-close="!closeLocked"
     @closed="closeForm"
   >
+    <section
+      v-if="replacementBlock !== null"
+      ref="replacement-notice"
+      class="replacement-notice"
+      tabindex="-1"
+      aria-label="原图替换受阻"
+    >
+      <p
+        role="alert"
+        class="form-error"
+      >
+        {{ replacementBlockMessages[replacementBlock.reason] }}
+      </p>
+      <ImageReferences
+        v-if="replacementBlock.references.length > 0"
+        :references="replacementBlock.references"
+      />
+      <div class="dialog-footer">
+        <el-button
+          v-if="replacementBlock.reason === 'reference'"
+          @click="selectReplacementAlternative('metadata')"
+        >
+          仅修改资料
+        </el-button>
+        <el-button @click="selectReplacementAlternative('create')">
+          作为新影像上传
+        </el-button>
+      </div>
+    </section>
     <el-form
       ref="imgForm"
       :model="form"
@@ -548,6 +647,7 @@ function confirmCancelUpload(): Promise<void> {
       class="upload-form"
     >
       <el-form-item
+        v-if="replacementAlternative?.kind !== 'metadata'"
         :label="!canSelectFile ? '本次上传影像' : targetImageId === null ? '遥感影像（必填）' : draft === null ? '替换原图（选填）' : '替换原图'"
         :label-width="formLabelWidth"
         class="upload-item"
@@ -741,6 +841,12 @@ function confirmCancelUpload(): Promise<void> {
       :receipt="uploadReceipt"
       :progress="recoveryStatus === 'processing' ? null : progress"
     />
+    <el-button
+      v-if="replacementBlock === null && draft?.upload.purpose === 'replace' && recoveryStatus === 'expired' && !isSubmitting"
+      @click="selectReplacementAlternative('create')"
+    >
+      作为新影像上传
+    </el-button>
     <p
       v-if="transferNotice"
       role="status"
@@ -748,7 +854,7 @@ function confirmCancelUpload(): Promise<void> {
       {{ transferNotice }}
     </p>
     <p
-      v-if="draft !== null && (!isSubmitting || recoveryStatus === 'processing')"
+      v-if="draft !== null && (!isSubmitting || recoveryStatus === 'processing') && (recoveryStatus !== 'expired' || replacementBlock === null)"
       role="status"
     >
       {{ uploadStatusMessage }}
@@ -943,10 +1049,26 @@ function confirmCancelUpload(): Promise<void> {
   text-align: start;
 }
 
-.upload-dialog :deep(.el-dialog__body) {
+.replacement-notice {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--el-border-color);
+}
+
+.replacement-notice .dialog-footer {
+  margin-top: 10px;
+}
+
+:global(.image-upload-overlay .el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+}
+
+:global(.image-upload-overlay .el-dialog__body) {
   padding-top: 12px;
   padding-bottom: 10px;
-  max-height: calc(100dvh - 130px);
+  min-height: 0;
   overflow-y: auto;
 }
 </style>

@@ -1,5 +1,6 @@
 import { changeMappingStages, changeMappingStatuses, type ChangeMappingProgress, type ChangeMappingStatus, type ChangeResultInputs, type ChangeResultModel, type ChangeTaskMetadata } from '@/types/change/classification'
 import { getPublicErrorMessage, isRecord } from '@/utils/http/apiError'
+import { isImageContentVersion } from '@/utils/image/selection'
 
 function readId(value: unknown): number | null | undefined {
   if (value === null) return null
@@ -17,7 +18,7 @@ function readRequestId(value: unknown): string | null | undefined {
 
 export function readContentVersion(value: unknown): string | null | undefined {
   if (value === null) return null
-  if (typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)) return value
+  if (isImageContentVersion(value)) return value
 }
 
 export function isChangeMappingStatus(value: unknown): value is ChangeMappingStatus {

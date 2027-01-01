@@ -197,6 +197,14 @@ test('image upload api keeps session, multipart and save configuration', async (
   assert.equal(requests[3].timeout, 300000)
 })
 
+test('替换原图已失效时，已接收分片返回的过期回执可直接结束传输', async () => {
+  const upload = { uploadId: 'a'.repeat(32), purpose: 'replace', targetImageId: 7, targetImageVersion: 'b'.repeat(32),
+    fileSize: 4, chunkSize: 4, totalChunks: 1, fileName: 'river.tif', fileHash: 'c'.repeat(32), hashAlgorithm: 'md5' }
+  responseData = { uploadId: upload.uploadId, purpose: 'replace', targetImageId: 7, totalChunks: 1, fileSize: 4,
+    uploadedBytes: 0, uploadedChunks: [], expiresAt: null, status: 'expired', resultImageId: null, resultContentVersion: null }
+  assert.deepEqual(await uploads.uploadImageChunk(upload, 0, new Blob(['data'])), responseData)
+})
+
 test('segmentation keeps its long timeout', async () => {
   requests.length = 0
   const payload = {

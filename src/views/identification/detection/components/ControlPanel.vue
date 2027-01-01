@@ -11,6 +11,7 @@ import type { IdentificationTaskView } from '../identificationSession'
 const props = defineProps<{
   images: ImageRecord[]
   imagesReady: boolean
+  imageChecking: boolean
   models: ProductionModel[]
   selectedImageId: number | null
   selectedModelId: number | null
@@ -92,6 +93,13 @@ function identify() {
           />
         </el-select>
       </div>
+      <p
+        v-if="props.imageChecking"
+        class="identification-status"
+        role="status"
+      >
+        正在核对所选影像。
+      </p>
       <ModelInputRequirements
         v-if="selectedModel !== undefined"
         class="identification-status"

@@ -4,7 +4,6 @@ import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { taskIdFromQuery } from '@/router/taskNavigation'
 import { calculateIdentificationResultAreas } from '@/api/identification/results'
-import { getImageDetails } from '@/api/image/catalog'
 import { readContentVersion } from '@/api/change/classificationContract'
 import {
   createChangeResult,
@@ -13,6 +12,7 @@ import {
 } from '@/api/change/classification'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
+import { loadVerifiedImage } from '@/composables/image/useInferenceImageSelection'
 import { useUsersStore } from '@/stores/users'
 import { usePreferencesStore } from '@/stores/preferences'
 import type { ImageRecord } from '@/types/image/catalog'
@@ -146,12 +146,8 @@ async function selectImage(period: ChangePeriod, image: ImageRecord): Promise<vo
   const controller = new AbortController()
   selectionRequests.value = { ...selectionRequests.value, [period]: controller }
   try {
-    const details = await getImageDetails(image.id, undefined, { silentError: true, signal: controller.signal })
+    const details = await loadVerifiedImage(image, controller.signal)
     if (controller.signal.aborted || currentSession !== session.value) return
-    if (details.id !== image.id || readContentVersion(details.content_version) == null) {
-      selectionErrors.value = { ...selectionErrors.value, [period]: '暂时无法核对所选影像的内容版本，请重新选择。' }
-      return
-    }
     await currentSession.selectImage(period, details)
     acceptSelection(details)
   } catch (cause) {

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getImageDetails } from '@/api/image/catalog'
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogSelection } from '@/composables/image/useImageCatalogSelection'
+import { useInferenceImageSelection } from '@/composables/image/useInferenceImageSelection'
 import ImageSelectionTable from '@/components/image/ImageSelectionTable.vue'
 import ModelInputRequirements from '@/components/model/ModelInputRequirements.vue'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
@@ -16,7 +18,7 @@ import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
 import type { BinaryChangeImageSource, BinaryChangePreparation, BinaryChangeTask } from '@/types/change/binary'
 import type { ImageRecord } from '@/types/image/catalog'
-import { getApiErrorMessage, getPublicErrorMessage } from '@/utils/http/apiError'
+import { getApiErrorMessage, getPublicErrorMessage, getRequestError } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { taskTime } from '@/utils/task/display'
 import BinaryChangeResultDetail from '@/components/change/BinaryChangeResultDetail.vue'
@@ -44,7 +46,10 @@ const modelError = computed(() => catalog.value.status === 'error'
   ? getApiErrorMessage(catalog.value.error, '暂时无法显示可用于二值变化检测的模型，请点“重新加载模型”。') : null)
 const before = shallowRef<ImageRecord | null>(null)
 const after = shallowRef<ImageRecord | null>(null)
+const imageSelection = useInferenceImageSelection<'before' | 'after'>()
+const { pending: checkingImages } = imageSelection
 function clearSelection() {
+  imageSelection.clear()
   reset()
   before.value = null
   after.value = null
@@ -171,7 +176,7 @@ function prepare(version: { id: number; version: string } | undefined): BinaryCh
   const earlier = before.value
   const later = after.value
   if (model === undefined || catalog.value.status !== 'ready' || version === undefined
-    || earlier === null || later === null || isSameRecord.value) return null
+    || earlier?.content_version == null || later?.content_version == null || isSameRecord.value) return null
   return captureSelection(earlier, later, model.id, version)
 }
 
@@ -194,8 +199,21 @@ watch([() => route.hash, originalFailed, originalStopped], ([hash, failed, stopp
 
 function selectImage(period: 'before' | 'after', image: ImageRecord): void {
   if (formLocked.value) return
+  imageSelection.cancel(period)
   const selection = selections[period]
   if (selection.value?.id === image.id && selection.value.content_version === image.content_version) return
+  if (image.content_version == null) {
+    selection.value = null
+    clear()
+    void imageSelection.verify(period, image, verified => {
+      selection.value = verified
+      acceptSelection(verified)
+    }, cause => {
+      const failure = getRequestError(cause, '暂时无法核对所选影像，请重新选择。')
+      if (!failure.notified && failure.kind !== 'cancelled') ElMessage.warning(failure.message)
+    })
+    return
+  }
   selection.value = image
   acceptSelection(image)
   clear()
@@ -277,6 +295,13 @@ async function retryOriginal(): Promise<void> {
         />
       </section>
     </div>
+
+    <p
+      v-if="checkingImages"
+      role="status"
+    >
+      正在核对所选影像。
+    </p>
 
     <section
       class="task-panel"

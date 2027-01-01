@@ -20,6 +20,7 @@ import {
 import { useProductionCatalog } from '@/composables/model/useProductionCatalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { useImageMapPublication } from '@/composables/image/useImageMapPublication'
+import { useInferenceImageSelection } from '@/composables/image/useInferenceImageSelection'
 import { useImageCatalogStore } from '@/stores/imageCatalog'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
@@ -71,8 +72,11 @@ useImageMapPublication(
   image => session.updateSelectedImage(image), reason => session.updateSelectedImage(null, false, reason),
 )
 const imageCatalog = useImageCatalogStore()
+const imageSelection = useInferenceImageSelection<'original'>()
+const { pending: checkingImage } = imageSelection
 let selectionRevision = imageCatalog.revision
 function clearSelection() {
+  imageSelection.clear()
   if (session.state.value.kind === 'destroyed') return
   session.reset()
 }
@@ -167,7 +171,20 @@ function handleMapDestroyed() {
 
 function handleImageSelected(imageId: number | null) {
   if (!imagesReady.value || sessionView.value.submissionUnconfirmed) return
+  imageSelection.cancel('original')
   try {
+    const image = sessionView.value.images.find(item => item.id === imageId)
+    if (image !== undefined && image.content_version == null) {
+      session.selectImage(null)
+      void imageSelection.verify('original', image, verified => {
+        session.selectImage(verified.id, verified)
+        selectionRevision = imageCatalog.revision
+      }, cause => {
+        const failure = getRequestError(cause, '暂时无法核对所选影像，请重新选择。')
+        if (!failure.notified && failure.kind !== 'cancelled') ElMessage.warning(failure.message)
+      })
+      return
+    }
     session.selectImage(imageId)
     selectionRevision = imageCatalog.revision
   } catch (error) {
@@ -185,7 +202,8 @@ function handleModelSelected(modelId: number | null) {
 }
 
 function identify() {
-  if (!imagesReady.value && !sessionView.value.canContinueQuery) return
+  if (!sessionView.value.canContinueQuery && (!imagesReady.value || checkingImage.value
+    || sessionView.value.selectedImage?.content_version == null)) return
   if (map.value === null) {
     ElMessage.warning('地图还在加载，地图显示后再点“地物识别”。')
     return
@@ -303,10 +321,11 @@ onBeforeUnmount(() => {
     <ControlPanel
       :images="sessionView.images"
       :images-ready="imagesReady"
+      :image-checking="checkingImage"
       :models="sessionView.models"
       :selected-image-id="sessionView.selectedImageId"
       :selected-model-id="sessionView.selectedModelId"
-      :can-identify="(imagesReady || sessionView.canContinueQuery) && sessionView.canIdentify"
+      :can-identify="(sessionView.canContinueQuery || (imagesReady && !checkingImage && sessionView.selectedImage?.content_version != null)) && sessionView.canIdentify"
       :model-unavailable="sessionView.modelUnavailable"
       :is-identifying="sessionView.isIdentifying"
       :identification-status="sessionView.identificationStatus"

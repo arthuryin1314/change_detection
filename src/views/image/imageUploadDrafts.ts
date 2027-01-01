@@ -23,8 +23,10 @@ function isUploadDraft(value: unknown, uploadId: string): value is ImageUploadDr
   if (!isRecord(value) || !isRecord(value.upload) || !isRecord(value.metadata)) return false
   const { upload, metadata } = value
   return /^[a-f0-9]{32}$/u.test(uploadId) && upload.uploadId === uploadId
-    && (upload.purpose === 'create' && upload.targetImageId === undefined
-      || upload.purpose === 'replace' && positiveInteger(upload.targetImageId))
+    && (upload.purpose === 'create' && upload.targetImageId === undefined && upload.targetImageVersion === undefined
+      || upload.purpose === 'replace' && positiveInteger(upload.targetImageId)
+        && (upload.targetImageVersion === undefined
+          || typeof upload.targetImageVersion === 'string' && upload.targetImageVersion.length > 0))
     && typeof upload.fileName === 'string' && upload.fileName.length > 0
     && positiveInteger(upload.fileSize) && positiveInteger(upload.chunkSize)
     && upload.totalChunks === Math.ceil(upload.fileSize / upload.chunkSize)

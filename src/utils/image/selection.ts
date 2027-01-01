@@ -1,5 +1,9 @@
 import type { ImageRecord } from '@/types/image/catalog'
 
+export function isImageContentVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value)
+}
+
 export function sameImageContent(first: ImageRecord | null, second: ImageRecord | null): boolean {
   return first?.id === second?.id && (first?.content_version ?? null) === (second?.content_version ?? null)
 }

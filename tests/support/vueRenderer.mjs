@@ -3,10 +3,13 @@ import { createRenderer } from 'vue'
 export const renderer = createRenderer({
   createElement: tag => {
     let scrollCount = 0
+    let focusCount = 0
     return {
       tag, children: [], style: {}, clientHeight: 0,
       get scrollsIntoView() { return scrollCount },
       scrollIntoView() { scrollCount++ },
+      get focuses() { return focusCount },
+      focus() { focusCount++ },
     }
   },
   createText: text => ({ text }), createComment: text => ({ text }),

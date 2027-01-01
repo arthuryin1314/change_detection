@@ -109,6 +109,7 @@ onScopeDispose(() => storageEvents?.removeEventListener('storage', refreshUpload
     :image="editingImage"
     :upload-draft="recoveringUpload"
     @closed-after-uncertain-save="refreshKey++"
+    @refresh-catalog="refreshKey++"
     @upload-drafts-changed="refreshUploadDrafts"
   />
   <ImagePreviewDialog

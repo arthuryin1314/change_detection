@@ -15,23 +15,27 @@ export const taskActionPrefixes: Record<InferenceTaskKind, string> = {
   classification_change: 'classification',
 }
 
+export function inferenceHistoryRoute(kind: InferenceTaskKind, resultId: string): RouteLocationRaw {
+  if (kind === 'identification') return { name: 'IdentificationHistory', query: { resultId } }
+  return kind === 'binary_change'
+    ? { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${resultId}` } }
+    : { name: 'ChangeHistory', query: { mode: 'classification', resultId } }
+}
+
 export function vectorExportResultRoute({ source, result_id }: VectorExportItem): RouteLocationRaw {
-  if (source === 'identification') return { name: 'IdentificationHistory', query: { resultId: result_id } }
-  return source === 'binary_change'
-    ? { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${result_id}` } }
-    : { name: 'ChangeHistory', query: { mode: 'classification', resultId: result_id } }
+  return inferenceHistoryRoute(source, result_id)
 }
 
 export function classificationChangeHistoryRoute(target: TaskTarget, status: TaskStatus): RouteLocationRaw | null {
   if (target.kind !== 'classification_change' || target.result_id == null
     || !(target.history_available ?? (status === 'SUCCEEDED' || status === 'PARTIAL'))) return null
-  return { name: 'ChangeHistory', query: { mode: 'classification', resultId: target.result_id } }
+  return inferenceHistoryRoute(target.kind, target.result_id)
 }
 
 export function binaryRepairHistoryRoute(target: TaskTarget): RouteLocationRaw | null {
   if (target.kind !== 'binary_repair' || !target.history_available
     || target.result_id == null || !isBinaryChangeTaskId(target.result_id)) return null
-  return { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${target.result_id}` } }
+  return inferenceHistoryRoute('binary_change', target.result_id)
 }
 
 export function taskIdFromQuery(value: unknown): number | null {

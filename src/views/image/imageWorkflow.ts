@@ -145,11 +145,11 @@ export function createImage(input: CreateImageInput, options: AttemptOptions): P
 }
 
 export function replaceImage(
-  imageId: number,
+  target: { id: number; version: string },
   input: EditImageInput & { imageFile: File },
   options: AttemptOptions,
 ): Promise<ImageUploadSession> {
-  return startImageUpload({ purpose: 'replace', targetImageId: imageId }, input, options)
+  return startImageUpload({ purpose: 'replace', targetImageId: target.id, targetImageVersion: target.version }, input, options)
 }
 
 export class ImageUploadFileMismatch extends Error {
@@ -157,6 +157,8 @@ export class ImageUploadFileMismatch extends Error {
     super(`所选文件与本次上传的 ${fileName} 不一致，请重新选择原文件。`)
   }
 }
+
+export class ImageReplacementVersionUnknown extends Error {}
 
 export async function resumeImageUpload(
   draft: ImageUploadDraft,
@@ -171,6 +173,9 @@ export async function resumeImageUpload(
   const paused = current?.status === 'paused' && continuePaused === true
   if (current !== null && current.status !== 'uploading' && current.status !== 'awaiting_confirmation' && !paused) {
     return { receipt: current, savedByRequest: false }
+  }
+  if (upload.purpose === 'replace' && upload.targetImageVersion === undefined) {
+    throw new ImageReplacementVersionUnknown()
   }
   if (!file && current?.status !== 'awaiting_confirmation' && !(paused && current.uploadedBytes === current.fileSize)) {
     return { receipt: current, savedByRequest: false }

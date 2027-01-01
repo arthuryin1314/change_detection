@@ -67,7 +67,12 @@ function descendants(node, tag) {
 
 const imageFormRecord = {
   id: 7, image_name: '原始影像', content_version: 'a'.repeat(32), resolution: 5, capture_date: '2026-01-01',
+  image_version: 'b'.repeat(32),
   img_path: 'sample.tif', bbox: [120.82, 31.97, 120.83, 31.98],
+}
+
+function imageMutationPreview(config, references = [], version = imageFormRecord.image_version) {
+  return reply(config, { image_id: 7, image_version: version, references })
 }
 
 function mountImageForm(image = imageFormRecord, auth = { token: 'owner', userInfo: { id: 1 } }, uploadDraft = null) {
@@ -103,7 +108,7 @@ function mountImageForm(image = imageFormRecord, auth = { token: 'owner', userIn
       },
     }, slots.default?.({ item }))))
   } }))
-  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElCheckbox', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination']) {
+  for (const name of ['ElDialog', 'ElForm', 'ElFormItem', 'ElDatePicker', 'ElInput', 'ElCheckbox', 'ElUpload', 'ElButton', 'ElProgress', 'ElPagination', 'RouterLink']) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots, expose }) => {
       if (name === 'ElForm') expose({ resetFields() {}, scrollToField() {} })
       if (name === 'ElUpload') {
@@ -576,10 +581,11 @@ test('初始化请求未到达时能确认取消同一个上传编号', async ()
 
 test('服务器确认本次上传过期后保留资料，用新编号提交原替换目标', async () => {
   const draft = recoveryDraft()
-  Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7 })
+  Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7, targetImageVersion: imageFormRecord.image_version })
   const requests = []
   respond = async config => {
     requests.push(config)
+    if (config.url === '/images/7/mutation-preview') return imageMutationPreview(config)
     if (config.method === 'get') return reply(config, uploadReceipt(draft, 'expired'))
     return reply(config, config.method === 'post' ? uploadStarted(config) : imageFormRecord)
   }
@@ -593,14 +599,16 @@ test('服务器确认本次上传过期后保留资料，用新编号提交原�
     await findButton(root, '确认替换原图').onClick()
     await settle()
     assert.deepEqual(requests.map(config => [config.method, config.url]), [
-      ['get', `/images/uploads/${draft.upload.uploadId}`], ['post', '/images/uploads'], ['put', '/images/7'],
+      ['get', `/images/uploads/${draft.upload.uploadId}`], ['get', '/images/7/mutation-preview'],
+      ['post', '/images/uploads'], ['put', '/images/7'],
     ])
-    const created = JSON.parse(requests[1].data)
+    const created = JSON.parse(requests[2].data)
     assert.notEqual(created.uploadId, draft.upload.uploadId)
     assert.equal(created.targetImageId, 7)
-    assert.equal(requests[2].data.get('uploadId'), created.uploadId)
-    assert.equal(requests[2].data.get('imageName'), draft.metadata.imageName)
-    assert.equal(requests[2].data.get('resolutionY'), draft.metadata.resolutionY)
+    assert.equal(created.targetImageVersion, imageFormRecord.image_version)
+    assert.equal(requests[3].data.get('uploadId'), created.uploadId)
+    assert.equal(requests[3].data.get('imageName'), draft.metadata.imageName)
+    assert.equal(requests[3].data.get('resolutionY'), draft.metadata.resolutionY)
   } finally {
     app.unmount()
   }
@@ -1017,12 +1025,130 @@ test('关闭编辑影像时取消该弹窗自己的详情请求，旧响应不�
   } finally { app.unmount() }
 })
 
+test('引用阻止替换，用户可保留所选 TIFF 及资料再作为新影像上传', async () => {
+  const writes = []
+  respond = async config => {
+    if (config.url === '/images/7/mutation-preview') return reply(config, {
+      image_id: 7, image_version: imageFormRecord.image_version,
+      references: [{ kind: 'binary_change', business_id: 'a'.repeat(32), task_id: null, status: 'SUCCEEDED', history_available: true }],
+    })
+    if (config.method === 'get') return reply(config, imageFormRecord)
+    writes.push(config)
+    return reply(config, config.url === '/images/uploads' ? uploadStarted(config) : { ...imageFormRecord, id: 8 })
+  }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const file = new File(['image'], 'new-file.tif')
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    enterReplacementMetadata(root)
+    await findButton(root, '确认替换原图').onClick()
+    await settle()
+    assert.equal(writes.length, 0)
+    assert.match(nodeText(root), /原图.*无法替换.*二值变化检测/u)
+    assert.equal(descendants(root, 'section').find(node => node['aria-label'] === '原图替换受阻')?.focuses, 1)
+    assert.deepEqual(descendants(root, 'RouterLink')[0].to, {
+      name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${'a'.repeat(32)}` },
+    })
+    findButton(root, '作为新影像上传').onClick()
+    await settle()
+    assert.equal(descendants(root, 'ElUpload')[0]['file-list'][0].raw, file)
+    assert.equal(writes.length, 0)
+    await findButton(root, '确认上传').onClick()
+    assert.deepEqual(writes.map(config => [config.method, config.url]), [['post', '/images/uploads'], ['post', '/images']])
+    assert.equal(JSON.parse(writes[0].data).purpose, 'create')
+    assert.equal(writes[1].data.get('imageName'), 'new-file')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('替换保存时出现新引用，仍可选择仅修改资料', async () => {
+  const writes = []
+  respond = async config => {
+    if (config.url === '/images/7/mutation-preview') return imageMutationPreview(config)
+    if (config.method === 'get') return reply(config, imageFormRecord)
+    writes.push(config)
+    if (config.url === '/images/uploads') return reply(config, uploadStarted(config))
+    if (config.data.has('uploadId')) {
+      const { data } = imageMutationPreview(config, [
+        { kind: 'identification', business_id: 'recognition-7', task_id: 21, status: 'QUEUED', history_available: false },
+      ]).data
+      throw new axios.AxiosError('409', axios.AxiosError.ERR_BAD_REQUEST, config, undefined, {
+        config, status: 409, data: { code: 409, data: { ...data, error_code: 'IMAGE_REFERENCED' } },
+      })
+    }
+    return reply(config, imageFormRecord)
+  }
+  const { app, root } = mountImageForm()
+  try {
+    await settle()
+    const file = new File(['image'], 'new-file.tif')
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    enterReplacementMetadata(root)
+    descendants(imageFormField(root, 'imageName'), 'ElInput')[0]['onUpdate:modelValue']('手工修改的名称')
+    await findButton(root, '确认替换原图').onClick()
+    await settle()
+    assert.match(nodeText(root), /原图.*无法替换.*地物识别.*排队中/u)
+    assert.equal(JSON.parse(writes[0].data).targetImageVersion, imageFormRecord.image_version)
+    findButton(root, '仅修改资料').onClick()
+    await settle()
+    assert.equal(descendants(root, 'ElUpload').length, 0)
+    assert.equal(writes.length, 2)
+    await findButton(root, '确认').onClick()
+    assert.equal(writes[2].url, '/images/7')
+    assert.equal(writes[2].data.has('uploadId'), false)
+    assert.equal(writes[2].data.get('imageName'), '手工修改的名称')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('过期替换的目标已删除时保留资料和已选 TIFF，允许另作新影像上传', async () => {
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7, targetImageVersion: imageFormRecord.image_version })
+  const writes = []
+  respond = async config => {
+    if (config.url === '/images/7/mutation-preview') {
+      throw new axios.AxiosError('404', axios.AxiosError.ERR_BAD_REQUEST, config, undefined, {
+        config, status: 404, data: { code: 404, data: { error_code: 'RESOURCE_NOT_FOUND' } },
+      })
+    }
+    if (config.method === 'get') return reply(config, uploadReceipt(draft, 'expired'))
+    writes.push(config)
+    return reply(config, config.url === '/images/uploads' ? uploadStarted(config) : { ...imageFormRecord, id: 8 })
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    const file = new File(['reupload'], draft.upload.fileName)
+    descendants(root, 'ElUpload')[0]['onUpdate:fileList']([{ name: file.name, raw: file }])
+    await settle()
+    await findButton(root, '确认替换原图').onClick()
+    await settle()
+    assert.match(nodeText(root), /目标影像已删除/u)
+    assert.equal(findButton(root, '确认替换原图'), undefined)
+    assert.equal(writes.length, 0)
+    findButton(root, '作为新影像上传').onClick()
+    await settle()
+    assert.equal(descendants(root, 'ElUpload')[0]['file-list'][0].raw, file)
+    await findButton(root, '确认上传').onClick()
+    assert.deepEqual(writes.map(config => [config.method, config.url]), [['post', '/images/uploads'], ['post', '/images']])
+    assert.equal(writes[1].data.get('imageName'), draft.metadata.imageName)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('替换影像等待磁盘时解释排队和留页要求，开始保存后更新提示', async t => {
   const success = t.mock.method(ElMessage, 'success')
   const save = Promise.withResolvers()
   const statusRequests = []
   const record = Promise.withResolvers()
   respond = config => {
+    if (config.url === '/images/7/mutation-preview') return Promise.resolve(imageMutationPreview(config))
     if (config.url === '/images/uploads') return Promise.resolve(reply(config, uploadStarted(config)))
     if (config.method === 'put') {
       save.resolve(config)
@@ -1036,7 +1162,7 @@ test('替换影像等待磁盘时解释排队和留页要求，开始保存后�
     }
     return Promise.resolve(reply(config, imageFormRecord))
   }
-  const { app, root } = mountImageForm()
+  const { app, root } = mountImageForm({ ...imageFormRecord, image_version: 'c'.repeat(32) })
   t.mock.timers.enable({ apis: ['setTimeout'] })
   try {
     await settle()
@@ -1401,6 +1527,7 @@ test('取消替换候选图后，只改旧影像名称仍提交原来的横纵�
 test('编辑时选错替换文件，在原字段提示并允许重选 TIFF 后保存', async () => {
   const requests = []
   respond = async config => {
+    if (config.url === '/images/7/mutation-preview') return imageMutationPreview(config)
     if (config.method !== 'get') requests.push(config)
     return reply(config, config.url === '/images/uploads'
       ? uploadStarted(config)
@@ -1448,6 +1575,7 @@ test('影像保存结果不明时先查影像库，TIFF 缺坐标系时在原字
   const requests = []
   respond = async config => {
     requests.push(config.method)
+    if (config.url === '/images/7/mutation-preview') return imageMutationPreview(config)
     if (config.method === 'get') return reply(config, imageFormRecord)
     if (config.url === '/images/uploads') {
       return reply(config, uploadStarted(config))
@@ -1516,7 +1644,7 @@ function mount({ management = false } = {}) {
   }))
   app.use(pinia)
   const tableRows = Symbol('table rows')
-  const ui = ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard']
+  const ui = ['ElTable', 'ElTableColumn', 'ElPagination', 'ElInput', 'ElButton', 'ElTag', 'ElCard', 'ElDialog', 'RouterLink']
   for (const name of ui) {
     app.component(name, defineComponent({ setup: (_, { attrs, slots }) => {
       if (name === 'ElTable') provide(tableRows, () => attrs.data)
@@ -1526,13 +1654,64 @@ function mount({ management = false } = {}) {
           h('span', { key: row.id }, slots.default({ row })),
         ))
       }
-      return () => h(name, attrs, name === 'ElCard' || name === 'ElTable' ? slots.default?.() : [])
+      return () => h(name, attrs, name === 'ElDialog'
+        ? ((attrs.modelValue ?? attrs['model-value']) ? [slots.default?.(), slots.footer?.()] : [])
+        : slots.default?.())
     } }))
   }
   app.directive('loading', {})
   app.mount(root)
   return { app, root, showCached, users }
 }
+
+test('删除确认期间新增的引用会更新清单，解除后须重新确认', async () => {
+  const references = [
+    { kind: 'identification', business_id: 'recognition-7', task_id: 21, status: 'FAILED', history_available: false },
+    { kind: 'classification_change', business_id: '32', task_id: 34, status: 'SUCCEEDED', history_available: true },
+  ]
+  const preview = { image_id: 7, image_version: imageFormRecord.image_version, references: [] }
+  const writes = []
+  let blocked = true
+  respond = async config => {
+    if (config.url === '/images') return reply(config, page(config.params, [imageFormRecord]))
+    if (config.url === '/images/7/mutation-preview') return reply(config, preview)
+    writes.push(config.params)
+    assert.equal(config.url, '/images/delete/7')
+    if (blocked) {
+      throw new axios.AxiosError('409', axios.AxiosError.ERR_BAD_REQUEST, config, undefined, {
+        config, status: 409, data: { code: 409, data: { ...preview, references, error_code: 'IMAGE_REFERENCED' } },
+      })
+    }
+    return reply(config, { id: 7 })
+  }
+  const { app, root } = mount({ management: true })
+  try {
+    await settle()
+    await findButton(root, '删除').onClick()
+    await settle()
+    assert.equal(writes.length, 0)
+    await findButton(root, '确认删除').onClick()
+    await settle()
+    assert.match(nodeText(root), /任务.*历史记录/u)
+    assert.match(nodeText(root), /地物识别.*失败/u)
+    assert.deepEqual(descendants(root, 'RouterLink').map(link => link.to), [
+      { name: 'TaskCenter', query: { task: 21 } },
+      { name: 'TaskCenter', query: { task: 34 } },
+      { name: 'ChangeHistory', query: { mode: 'classification', resultId: '32' } },
+    ])
+    assert.equal(findButton(root, '确认删除'), undefined)
+    blocked = false
+    findButton(root, '关闭').onClick()
+    await settle()
+    await findButton(root, '删除').onClick()
+    await settle()
+    assert.equal(writes.length, 1)
+    await findButton(root, '确认删除').onClick()
+    assert.deepEqual(writes, [{ image_version: preview.image_version }, { image_version: preview.image_version }])
+  } finally {
+    app.unmount()
+  }
+})
 
 test('管理和选图列表的分辨率按横、纵显示，兼容旧单值和未知值', async () => {
   const items = [
@@ -1588,7 +1767,7 @@ test('成功增删改使活跃列表取新数据，缓存列表激活后保留�
     assert.deepEqual(descendants(root, 'ElTable')[0].data, [edited, added])
 
     records = [edited]
-    await api.deleteImage(51)
+    await api.deleteImage(51, 'original-version')
     await settle()
     assert.deepEqual(descendants(root, 'ElTable')[0].data, [edited])
     assert.deepEqual(queries, [1, 1, 1])

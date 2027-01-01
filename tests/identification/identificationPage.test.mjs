@@ -54,7 +54,7 @@ const { useImageCatalogStore } = await server.ssrLoadModule('/src/stores/imageCa
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
 const { markRequestErrorNotified } = await server.ssrLoadModule('/src/utils/http/apiError.ts')
 const sourceImage = {
-  id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null,
+  id: 1, image_name: '测试影像', bbox: [100, 30, 102, 31], wms_url: null, layer_name: null, content_version: 'd'.repeat(32),
 }
 const availableModel = {
   id: 10, model_name: '新登记的地物模型', model_type: 'land-cover', description: null,
@@ -160,6 +160,37 @@ function mockTabStorage() {
   })
   return () => Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: originalStorage })
 }
+
+test('选中目录缺版本影像时先核对详情，识别提交仍使用当时确认的版本', async () => {
+  const candidate = { ...sourceImage, content_version: null, img_path: 'selected.tif' }
+  const { app, root } = await mount([availableModel], null, candidate)
+  const lookup = runtime.get
+  const details = Promise.withResolvers()
+  let detailRequests = 0
+  runtime.get = (url, config) => {
+    if (url !== '/images/1') return lookup(url, config)
+    detailRequests += 1
+    return details.promise
+  }
+  try {
+    selectFor(root, '请选择影像').onChange(1)
+    selectFor(root, '请选择模型').onChange(10)
+    await flush()
+    assert.equal(identifyButton(root).disabled, true)
+    assert.match(textOf(root), /正在核对所选影像/u)
+    assert.equal(detailRequests, 1)
+    details.resolve({ ...candidate, content_version: 'a'.repeat(32) })
+    await flush()
+    assert.equal(identifyButton(root).disabled, false)
+    identifyButton(root).onClick()
+    await flush()
+    assert.equal(detailRequests, 1)
+    assert.equal(runtime.submissions[0].image_content_version, 'a'.repeat(32))
+  } finally {
+    details.resolve(candidate)
+    app.unmount()
+  }
+})
 
 test('提交回执未到时刷新，按本标签页保存的编号查询，换账号不恢复', async () => {
   const restoreStorage = mockTabStorage()
@@ -528,6 +559,8 @@ test('旧影像首次核实后仅改名，识别页保留原选择和已办成�
   const { app, root, pinia, select } = await mount([availableModel], null, old)
   const catalog = useImageCatalogStore(pinia)
   const get = runtime.get
+  const verified = { ...old, content_version: 'a'.repeat(32) }
+  runtime.get = (url, config) => url === '/images/1' ? verified : get(url, config)
   runtime.result = async () => ({ result_id: 'queued-result', status: 'SUCCEEDED' })
   try {
     await select()
@@ -535,7 +568,7 @@ test('旧影像首次核实后仅改名，识别页保留原选择和已办成�
     await flush()
     assert.ok(button(root, '清除结果'))
 
-    const renamed = { ...old, image_name: '核实后的影像', content_version: 'first-known-v1' }
+    const renamed = { ...verified, image_name: '核实后的影像' }
     runtime.get = async (url, config) => url === '/images'
       ? { items: [renamed], total: 1, page: 1, pageSize: 100, totalPages: 1 }
       : get(url, config)

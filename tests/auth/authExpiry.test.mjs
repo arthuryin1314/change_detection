@@ -4,7 +4,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { AxiosError, CanceledError } from 'axios'
 import { createPinia } from 'pinia'
-import { h, nextTick } from 'vue'
+import { h, nextTick, shallowReactive } from 'vue'
 import { compileTestComponent, createTestServer, sourceRoot } from '../support/vite.mjs'
 import { renderer } from '../support/vueRenderer.mjs'
 import { pdfFile, pngFile, tiffFile, zipFile } from '../support/responseFile.mjs'
@@ -12,7 +12,7 @@ import { pdfFile, pngFile, tiffFile, zipFile } from '../support/responseFile.mjs
 globalThis.__authExpiryTest = {
   messages: [],
   redirects: 0,
-  store: {
+  store: shallowReactive({
     token: 'expired-token',
     userInfo: { id: 1 },
     sessionVersion: 0,
@@ -23,7 +23,7 @@ globalThis.__authExpiryTest = {
       this.userInfo = null
       return true
     },
-  },
+  }),
 }
 
 const virtualModules = new Map([
@@ -32,7 +32,6 @@ const virtualModules = new Map([
       error(message) { globalThis.__authExpiryTest.messages.push(message) },
       success(message) { globalThis.__authExpiryTest.messages.push(message) },
     }
-    export const ElMessageBox = { confirm() { return globalThis.__authExpiryTest.confirm() } }
   `],
   ['virtual:auth-expiry:users-store', `
     export function useUsersStore() { return globalThis.__authExpiryTest.store }
@@ -62,7 +61,7 @@ const server = await createTestServer({
     alias: [
       { find: 'element-plus', replacement: 'virtual:auth-expiry:element-plus' },
       { find: '@/stores/users', replacement: 'virtual:auth-expiry:users-store' },
-      { find: '@/router', replacement: 'virtual:auth-expiry:router' },
+      { find: /^@\/router$/u, replacement: 'virtual:auth-expiry:router' },
       { find: '@', replacement: sourceRoot },
     ],
   },
@@ -93,12 +92,13 @@ async function mountCatalog(context, adapter) {
   const root = { children: [] }
   const app = renderer.createApp(ImageCatalog)
   app.use(createPinia())
-  for (const tag of ['el-card', 'el-input', 'el-button', 'el-tag', 'el-table', 'el-table-column', 'el-pagination']) {
+  for (const tag of ['el-card', 'el-input', 'el-button', 'el-tag', 'el-table', 'el-table-column', 'el-pagination', 'el-dialog']) {
     app.component(tag, (_, { attrs, slots }) => h(tag, attrs, [
       slots.header?.(),
       tag === 'el-table-column'
-        ? slots.default?.({ row: { id: 7, image_name: '待删除影像' } })
+        ? slots.default?.({ row: { id: 7, image_name: '待删除影像', image_version: 'original-version' } })
         : slots.default?.(),
+      slots.footer?.(),
       tag === 'el-table' && attrs.data.length === 0 ? h('span', attrs['empty-text'] ?? 'No Data') : null,
     ]))
   }
@@ -113,27 +113,34 @@ for (const waitForConfirmation of [true, false]) {
   test(`影像删除在换号后丢弃旧${waitForConfirmation ? '确认' : '请求结果'}`, async context => {
     const state = globalThis.__authExpiryTest
     const pending = Promise.withResolvers()
-    state.confirm = async () => {
-      if (waitForConfirmation) await pending.promise
-    }
     const paths = []
     const root = await mountCatalog(context, async config => {
       paths.push(config.url)
       if (config.method === 'delete') await pending.promise
+      const data = config.url.endsWith('/mutation-preview')
+        ? { image_id: 7, image_version: 'original-version', references: [] }
+        : config.method === 'delete' ? { id: 7 } : { items: [], total: 0 }
       return {
         status: 200, headers: {}, config,
-        data: { data: config.method === 'delete' ? { id: 7 } : { items: [], total: 0 } },
+        data: { data },
       }
     })
 
     findNode(root, 'el-button', node => node.type === 'danger').onClick()
     await setImmediate()
+    const confirm = findNode(root, 'el-button', node => node.children.some(child => child.text?.trim() === '确认删除'))
+    assert.ok(confirm)
+    if (!waitForConfirmation) void confirm.onClick()
+    await setImmediate()
     state.store.sessionVersion++
     state.store.token = 'next-token'
+    if (waitForConfirmation) await confirm.onClick()
     pending.resolve()
     await setImmediate()
 
-    assert.deepEqual(paths, waitForConfirmation ? ['/images'] : ['/images', '/images/delete/7'])
+    assert.deepEqual(paths, waitForConfirmation
+      ? ['/images', '/images/7/mutation-preview']
+      : ['/images', '/images/7/mutation-preview', '/images/delete/7'])
     assert.deepEqual(state.messages, [])
   })
 }

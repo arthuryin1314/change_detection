@@ -6,7 +6,8 @@ export interface ImageUploadProgress {
   taskStatus?: HeavyTaskStatus | null
 }
 
-export type ImageUploadTarget = { purpose: 'create' } | { purpose: 'replace'; targetImageId: number }
+export type ImageUploadTarget = { purpose: 'create' }
+  | { purpose: 'replace'; targetImageId: number; targetImageVersion?: string }
 export type ImageUploadHashAlgorithm = 'md5' | 'sha256-parts-v1'
 
 export type BeginImageUploadInput = ImageUploadTarget & {

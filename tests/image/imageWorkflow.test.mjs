@@ -166,7 +166,7 @@ test('恢复先查本次编号，已保存时无需文件或再次提交', async
 test('旧 MD5 上传恢复时拒绝同名同大小的不同文件，随后只补传缺片', async () => {
   const uploadId = 'd'.repeat(32)
   const upload = {
-    uploadId, purpose: 'replace', targetImageId: 7,
+    uploadId, purpose: 'replace', targetImageId: 7, targetImageVersion: 'a'.repeat(32),
     fileName: 'river.tif', fileSize: 3, chunkSize: 1, totalChunks: 3,
     fileHash: createHash('md5').update('abc').digest('hex'), hashAlgorithm: 'md5',
   }
@@ -503,13 +503,14 @@ test('替换影像只提交 TIFF 的上传编号和元数据', async () => {
     },
   }
 
-  await workflow.replaceImage(9, {
+  await workflow.replaceImage({ id: 9, version: 'b'.repeat(32) }, {
     ...metadata,
     imageFile: largeFile('replacement.tif', 1),
   }, uploadOptions)
 
   assert.equal(calls.begin[0].purpose, 'replace')
   assert.equal(calls.begin[0].targetImageId, 9)
+  assert.equal(calls.begin[0].targetImageVersion, 'b'.repeat(32))
   assert.equal(calls.update[0].data.get('uploadId'), calls.begin[0].uploadId)
   assert.equal(calls.update[0].data.get('imageName'), metadata.imageName)
   assert.equal(calls.update[0].data.has('boundaryFiles'), false)

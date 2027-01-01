@@ -85,7 +85,7 @@ export async function uploadImageChunk(
     errorSource: 'upload',
   })
   const session = parseUploadSession(result, upload)
-  if (!session.uploadedChunks.includes(chunkIndex)) {
+  if (session.status !== 'expired' && !session.uploadedChunks.includes(chunkIndex)) {
     throw new AxiosError('暂时无法确认这个分片已收到，请查看本次上传状态。', AxiosError.ERR_BAD_RESPONSE)
   }
   return session

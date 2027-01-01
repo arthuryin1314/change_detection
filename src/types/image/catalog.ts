@@ -1,3 +1,5 @@
+import type { InferenceTaskKind } from '@/types/task/center'
+
 export type ImageMapStatus = 'pending' | 'publishing' | 'ready' | 'failed' | 'unavailable'
 
 export interface ImageRecord {
@@ -7,6 +9,7 @@ export interface ImageRecord {
   resolution_x?: string | number | null
   resolution_y?: string | number | null
   content_version?: string | null
+  image_version: string
   capture_date: string | null
   satellite: string | null
   image_type: string | null
@@ -19,6 +22,20 @@ export interface ImageRecord {
   map_status?: ImageMapStatus
   map_error?: string | null
   upload_time: string | null
+}
+
+export interface ImageReference {
+  kind: InferenceTaskKind
+  business_id: string
+  task_id: number | null
+  status: string
+  history_available: boolean
+}
+
+export interface ImageMutationPreview {
+  image_id: number
+  image_version: string
+  references: ImageReference[]
 }
 
 export interface ImageQuery {

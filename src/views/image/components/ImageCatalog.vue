@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { Search, UploadFilled } from '@element-plus/icons-vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { isCancel } from 'axios'
-import { deleteImage, queryImages } from '@/api/image/catalog'
+import { queryImages } from '@/api/image/catalog'
 import { useImageCatalogRefresh } from '@/composables/image/useImageCatalogRefresh'
 import { imageCatalogFirstPage, useImageCatalogStore } from '@/stores/imageCatalog'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
-import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { formatImageResolution } from '@/utils/image/resolution'
+import ImageDeletionDialog from './ImageDeletionDialog.vue'
 
 const props = defineProps<{ refreshKey?: number }>()
 const emit = defineEmits<{
@@ -27,6 +26,7 @@ const keywordLimit = 100
 const keywordTooLong = computed(() => [...searchQuery.value.trim()].length > keywordLimit)
 const loading = ref(true)
 const loadFailed = ref(false)
+const deletingImage = shallowRef<ImageRecord | null>(null)
 const emptyText = computed(() => {
   if (loading.value || loadFailed.value || imageNumber.value === undefined) return ''
   return activeSearchKeyword.value ? '没有匹配的影像，可以修改或清空搜索词' : '暂无影像'
@@ -88,32 +88,15 @@ async function changePage(page: number): Promise<void> {
   await refresh()
 }
 
-function deleteCatalogImage(image: ImageRecord): void {
-  ElMessageBox.confirm(`确定删除影像“${image.image_name}”吗？删除后，相关历史记录可能无法预览原图。`, '确认删除操作', {
-    type: 'warning',
-    confirmButtonText: '确认删除',
-    cancelButtonText: '取消操作',
-  }).then(async () => {
-    if (!isCurrent()) return
-    try {
-      await deleteImage(image.id)
-      if (isCurrent()) ElMessage.success('影像删除成功')
-    } catch (error) {
-      if (!isCurrent()) return
-      const failure = getRequestError(error, '暂时无法删除影像，请先刷新影像列表。')
-      if (failure.notified || failure.kind === 'cancelled') return
-      if (isWriteOutcomeUnconfirmed(failure)) {
-        const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        ElMessage.warning(`${reason}暂时无法确认“${image.image_name}”是否已删除。请先在影像列表按名称搜索并核对。`)
-      } else {
-        ElMessage.error(failure.message)
-      }
-    }
-  }).catch(() => undefined)
+function editReferencedImage(): void {
+  const image = deletingImage.value
+  deletingImage.value = null
+  if (image !== null) emit('edit', image)
 }
 
 useImageCatalogRefresh(refresh)
 watch(() => props.refreshKey, () => { void refresh() })
+onDeactivated(() => { deletingImage.value = null })
 onBeforeUnmount(() => {
   active = false
   if (searchTimer) clearTimeout(searchTimer)
@@ -269,7 +252,7 @@ onBeforeUnmount(() => {
             <el-button
               size="small"
               type="danger"
-              @click="deleteCatalogImage(row)"
+              @click="deletingImage = row"
             >
               删除
             </el-button>
@@ -287,6 +270,14 @@ onBeforeUnmount(() => {
         />
       </div>
     </el-card>
+    <ImageDeletionDialog
+      v-if="deletingImage !== null"
+      :image="deletingImage"
+      @close="deletingImage = null"
+      @refresh="refresh"
+      @edit="editReferencedImage"
+      @create="deletingImage = null; emit('create')"
+    />
   </div>
 </template>
 

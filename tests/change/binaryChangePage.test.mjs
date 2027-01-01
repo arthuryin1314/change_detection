@@ -151,11 +151,44 @@ const modelPage = {
 async function fillDetectionForm(root) {
   nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
   const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-  before.onSelect({ id: 10, image_name: '甲' })
-  after.onSelect({ id: 11, image_name: '乙' })
+  before.onSelect({ id: 10, image_name: '甲', content_version: 'a'.repeat(32) })
+  after.onSelect({ id: 11, image_name: '乙', content_version: 'b'.repeat(32) })
   await nextTick()
   return nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
 }
+
+test('二值检测选中缺版本的时期后核对详情，提交绑定选图时的两个版本', async t => {
+  const details = Promise.withResolvers()
+  const earlier = { id: 10, image_name: '甲', img_path: 'before.tif', content_version: null }
+  const later = { id: 11, image_name: '乙', img_path: 'after.tif', content_version: 'b'.repeat(32) }
+  const detailRequests = []
+  const submissions = []
+  runtime.get = async path => {
+    if (path === '/models/list') return modelPage
+    detailRequests.push(path)
+    return details.promise
+  }
+  runtime.post = async (_path, input) => {
+    submissions.push(input)
+    return { ...task, status: 'QUEUED', request_id: input.request_id }
+  }
+  const { root, app } = await mountPage()
+  t.after(() => { details.resolve(earlier); app.unmount() })
+  const start = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
+  nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
+  const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
+  before.onSelect(earlier)
+  after.onSelect(later)
+  await flush()
+  assert.equal(start().disabled, true)
+  assert.deepEqual(detailRequests, ['/images/10'])
+  details.resolve({ ...earlier, content_version: 'a'.repeat(32) })
+  await flush()
+  await start().onClick()
+  assert.equal(submissions[0].before_content_version, 'a'.repeat(32))
+  assert.equal(submissions[0].after_content_version, 'b'.repeat(32))
+  assert.deepEqual(detailRequests, ['/images/10'])
+})
 
 test('二值检测从提交确认、排队、检测到完成依次反馈，完成后显示结果', async t => {
   const accepted = Promise.withResolvers()
@@ -200,7 +233,7 @@ test('二值检测从提交确认、排队、检测到完成依次反馈，完�
   assert.match(textOf(root), /检测完成，未发现变化（0 个图斑）/)
 
   const [, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-  after.onSelect({ id: 21, image_name: '丙' })
+  after.onSelect({ id: 21, image_name: '丙', content_version: 'c'.repeat(32) })
   await flush()
   assert.equal(stage(), undefined)
   assert.doesNotMatch(textOf(root), /检测完成，未发现变化/)
@@ -230,8 +263,8 @@ test('原二值检测页取消排队后显示终态，相同输入只能明确�
       retry_unavailable_reason: null, legacy_unverified: false, attempts: [],
       target: { kind: 'binary_change', id: current.task_id, before_sha256: 'a'.repeat(64), after_sha256: 'b'.repeat(64) },
     }
-    if (path === '/images/10') return { id: 10, image_name: '前期' }
-    if (path === '/images/11') return { id: 11, image_name: '后期' }
+    if (path === '/images/10') return { id: 10, image_name: '前期', content_version: 'a'.repeat(32) }
+    if (path === '/images/11') return { id: 11, image_name: '后期', content_version: 'b'.repeat(32) }
     assert.equal(path, taskPath)
     return current
   }
@@ -481,8 +514,8 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   t.after(() => app.unmount())
   nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
   const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-  before.onSelect({ id: 10, image_name: '前期样例' })
-  after.onSelect({ id: 11, image_name: '后期样例' })
+  before.onSelect({ id: 10, image_name: '前期样例', content_version: 'a'.repeat(32) })
+  after.onSelect({ id: 11, image_name: '后期样例', content_version: 'b'.repeat(32) })
   const button = label => nodes(root).find(node => ['el-button', 'button'].includes(node.tag) && textOf(node).trim() === label)
   await nextTick()
   await button('开始检测').onClick()
@@ -508,7 +541,8 @@ test('重复提交返回原任务时，检测页显示已知统计并可重新�
   assert.equal(path, '/binary-change-tasks')
   assert.match(request_id, /^[0-9a-f-]{36}$/)
   assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
-    before_image_id: 10, after_image_id: 11, model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
+    before_image_id: 10, after_image_id: 11, before_content_version: 'a'.repeat(32), after_content_version: 'b'.repeat(32),
+    model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
   })
 })
 
@@ -892,7 +926,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.equal(modelOption.label, '外部二值模型 · v1.3.2')
     modelSelect['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-    const firstImage = { id: 10, image_name: '甲', capture_date: '2025-01-01' }
+    const firstImage = { id: 10, image_name: '甲', capture_date: '2025-01-01', content_version: 'a'.repeat(32) }
     before.onSelect(firstImage)
     after.onSelect(firstImage)
     await flush()
@@ -900,7 +934,7 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     assert.equal(button().disabled, true)
     assert.match(textOf(root), /请选择两条不同的影像记录/)
     assert.deepEqual(submissions, [])
-    after.onSelect({ ...firstImage, id: 11, image_name: '乙' })
+    after.onSelect({ ...firstImage, id: 11, image_name: '乙', content_version: 'b'.repeat(32) })
     await flush()
     assert.equal(button().disabled, false)
     await button().onClick()
@@ -909,7 +943,8 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     const [{ request_id, ...payload }] = submissions
     assert.match(request_id, /^[0-9a-f-]{36}$/)
     assert.deepEqual(JSON.parse(JSON.stringify(payload)), {
-      before_image_id: 10, after_image_id: 11, model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
+      before_image_id: 10, after_image_id: 11, before_content_version: 'a'.repeat(32), after_content_version: 'b'.repeat(32),
+      model_id: 12, selected_version_id: 13, selected_version: 'v1.3.2',
     })
     assert.match(textOf(root), /正在检测/)
     t.mock.timers.tick(2000)
@@ -1023,8 +1058,8 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
   try {
     nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-    before.onSelect({ id: 10, image_name: '甲' })
-    after.onSelect({ id: 11, image_name: '乙' })
+    before.onSelect({ id: 10, image_name: '甲', content_version: 'a'.repeat(32) })
+    after.onSelect({ id: 11, image_name: '乙', content_version: 'b'.repeat(32) })
     const button = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
     await nextTick()
     await button().onClick()
@@ -1034,7 +1069,7 @@ test('轮询发现影像无共同有效区域时提示重选，用户可更换�
     await flush()
     assert.match(textOf(root), /没有能同时用于检测的区域.*覆盖同一地区、重叠处都有可用数据/)
     assert.equal(nodes(root).find(node => node.id === 'binary-create').disabled, false)
-    after.onSelect({ id: 21, image_name: '丙' })
+    after.onSelect({ id: 21, image_name: '丙', content_version: 'c'.repeat(32) })
     await nextTick()
     await button().onClick()
     assert.deepEqual(submissions.map(input => input.after_image_id), [11, 21])
@@ -1073,8 +1108,8 @@ test('二值检测说明服务等待原因并自动跟进，期间只提交一�
   try {
     nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
     const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-    before.onSelect({ id: 10, image_name: '甲' })
-    after.onSelect({ id: 11, image_name: '乙' })
+    before.onSelect({ id: 10, image_name: '甲', content_version: 'a'.repeat(32) })
+    after.onSelect({ id: 11, image_name: '乙', content_version: 'b'.repeat(32) })
     const button = () => nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
     await nextTick()
     await button().onClick()
@@ -1106,8 +1141,8 @@ test('离开二值页面后停止浏览器查询，已提交的后台任务无�
   t.mock.timers.enable({ apis: ['setTimeout'] })
   nodes(root).find(node => node.tag === 'el-select' && node['aria-label'] !== '显示单位')['onUpdate:modelValue'](12)
   const [before, after] = nodes(root).filter(node => node.tag === 'image-selection-table')
-  before.onSelect({ id: 10, image_name: '甲' })
-  after.onSelect({ id: 11, image_name: '乙' })
+  before.onSelect({ id: 10, image_name: '甲', content_version: 'a'.repeat(32) })
+  after.onSelect({ id: 11, image_name: '乙', content_version: 'b'.repeat(32) })
   await nextTick()
   const button = nodes(root).find(node => node.tag === 'el-button' && textOf(node).includes('开始检测'))
   await button.onClick()
