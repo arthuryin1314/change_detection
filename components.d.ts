@@ -63,6 +63,7 @@ declare module 'vue' {
     ElTableColumn: typeof import('element-plus/es')['ElTableColumn']
     ElTag: typeof import('element-plus/es')['ElTag']
     ElUpload: typeof import('element-plus/es')['ElUpload']
+    HistoryDeletionImpacts: typeof import('./src/components/history/HistoryDeletionImpacts.vue')['default']
     HistoryDeletionReasons: typeof import('./src/components/history/HistoryDeletionReasons.vue')['default']
     HistoryListPanel: typeof import('./src/components/history/HistoryListPanel.vue')['default']
     ImagePreviewDialog: typeof import('./src/components/image/ImagePreviewDialog.vue')['default']

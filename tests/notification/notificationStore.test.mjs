@@ -159,6 +159,8 @@ for (const [scenario, label] of [
   ['ready', '直接发起浏览器下载'],
   ['expired', '过期后查看最新状态'],
   ['removed', '消息已清除时关闭提醒并刷新列表'],
+  ['deleted', '来源历史已删除时仅显示消息快照及删除提示'],
+  ['deleted-during-open', '来源在打开消息后删除时停止下载并显示删除提示'],
 ]) {
   test(`ZIP 完成弹窗${label}`, async t => {
     const expired = scenario === 'expired'
@@ -183,6 +185,7 @@ for (const [scenario, label] of [
         listReads++
         return { items: [], next_before_id: null }
       }
+      assert.notEqual(scenario, 'deleted', '已删除消息不得请求任务详情或 ZIP')
       if (url === '/tasks/35') return task
       assert.equal(url, '/exports/change-zip')
       return original
@@ -196,9 +199,16 @@ for (const [scenario, label] of [
         throw new AxiosError('Not found', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 })
       }
       if (url === '/notifications/18/open') return {
-        item: { ...message, read_at: message.created_at }, unread_count: 0, target: { status: 'available', task_id: 35 },
+        item: { ...message, read_at: message.created_at }, unread_count: 0,
+        target: scenario === 'deleted' ? { status: 'deleted' } : { status: 'available', task_id: 35 },
       }
       assert.equal(url, '/exports/change-zip/53/download')
+      if (scenario === 'deleted-during-open') {
+        throw new AxiosError('Not found', 'ERR_BAD_REQUEST', undefined, undefined, {
+          status: 404,
+          data: { code: 404, message: '来源历史已删除。', data: { error_code: 'EXPORT_SOURCE_DELETED' } },
+        })
+      }
       return { url: downloadUrl }
     }
     const downloads = []
@@ -230,6 +240,14 @@ for (const [scenario, label] of [
       assert.deepEqual(downloads, [])
       assert.deepEqual(notifications.reminders, [])
       assert.equal(listReads, 1)
+    } else if (scenario === 'deleted' || scenario === 'deleted-during-open') {
+      assert.deepEqual(written, scenario === 'deleted' ? ['/notifications/18/open']
+        : ['/notifications/18/open', '/exports/change-zip/53/download'])
+      assert.deepEqual(downloads, [])
+      assert.match(textOf(root), /地物分类对比 · ZIP 打包完成/)
+      assert.match(textOf(root), /对应记录已删除，无法继续查看/)
+      assert.ok(!button('下载 ZIP'))
+      assert.ok(!button('重新打包'))
     } else if (expired) {
       assert.deepEqual(written, ['/notifications/18/open'])
       assert.deepEqual(downloads, [])

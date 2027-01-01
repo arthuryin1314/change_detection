@@ -1,6 +1,7 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
-import type { HistoryDeletionPreview, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import { confirmHistoryDeletion, readHistoryDeletionPreview } from '@/api/history/deletion'
+import type { HistoryDeletionConfirmation, HistoryDeletionPreview } from '@/types/result/historyDeletion'
 import { isRecord } from '@/utils/http/apiError'
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { inferenceWaitReasons } from '@/types/result/inferenceProgress'
@@ -96,15 +97,19 @@ export function getIdentificationHistory(
 }
 
 export function previewIdentificationHistoryDeletion(resultIds: string[]): Promise<HistoryDeletionPreview<string>> {
-  return request.post<HistoryDeletionPreview<string>>('/identification-results/history/delete-preview', {
+  return request.post<unknown>('/identification-results/history/delete-preview', {
     result_ids: resultIds,
-  }, { silentError: true, readOnly: true })
+  }, { silentError: true, readOnly: true }).then(value => readHistoryDeletionPreview(value, isIdentificationResultId, resultIds))
 }
 
-export function confirmIdentificationHistoryDeletion(token: string): Promise<HistoryDeletionResult<string>> {
-  return request.post<HistoryDeletionResult<string>>('/identification-results/history/delete-confirm', {
-    confirmation_token: token,
-  }, { silentError: true })
+function isIdentificationResultId(value: unknown): value is string {
+  return typeof value === 'string' && resultIdentifier.test(value)
+}
+
+export function confirmIdentificationHistoryDeletion(
+  token: string, resultIds: string[],
+): Promise<HistoryDeletionConfirmation<string>> {
+  return confirmHistoryDeletion('/identification-results/history/delete-confirm', token, isIdentificationResultId, resultIds)
 }
 
 export function createIdentificationResult(

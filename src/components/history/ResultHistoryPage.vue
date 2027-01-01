@@ -1,9 +1,10 @@
-<script setup lang="ts" generic="DeleteId extends string | number, Preview extends HistoryDeletionPreview<DeleteId>">
-import { computed, h, onBeforeUnmount, shallowRef, watch } from 'vue'
+<script setup lang="ts" generic="DeleteId extends string | number">
+import { computed, h, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { HistoryDeletionConfirmation, HistoryDeletionPreview } from '@/types/result/historyDeletion'
-import { getRequestError } from '@/utils/http/apiError'
 import AreaUnitSelect from '@/components/result/AreaUnitSelect.vue'
+import { previewChangedMessage, useHistoryDeletion } from '@/composables/history/useHistoryDeletion'
+import { useUsersStore } from '@/stores/users'
 import type {
   HistoryDetailStatus,
   HistoryListStatus,
@@ -17,8 +18,8 @@ const props = defineProps<{
   subtitle: string
   backLabel: string
   rows: HistoryListRow<DeleteId>[]
-  previewDeletion: (ids: DeleteId[]) => Promise<Preview>
-  confirmDeletion: (token: string) => Promise<HistoryDeletionConfirmation<DeleteId>>
+  previewDeletion: (ids: DeleteId[]) => Promise<HistoryDeletionPreview<DeleteId>>
+  confirmDeletion: (token: string, ids: DeleteId[]) => Promise<HistoryDeletionConfirmation<DeleteId>>
   total: number
   page: number
   pageSize: number
@@ -35,7 +36,7 @@ const props = defineProps<{
 defineSlots<{
   default?(): unknown
   'header-actions'?(): unknown
-  'deletion-impact'?(props: { preview: Preview }): unknown
+  'deletion-impact'(props: { preview: HistoryDeletionPreview<DeleteId> }): unknown
 }>()
 
 const emit = defineEmits<{
@@ -48,81 +49,19 @@ const emit = defineEmits<{
 }>()
 
 const checkedIds = shallowRef<DeleteId[]>([])
-const deletionDialog = shallowRef<
-  | { status: 'closed' | 'loading' | 'stale' }
-  | { status: 'error'; message: string }
-  | { status: 'preview' | 'confirming'; data: Preview; labels: Map<DeleteId, string> }
->({ status: 'closed' })
-const review = computed(() => {
-  const dialog = deletionDialog.value
-  return dialog.status === 'preview' || dialog.status === 'confirming' ? dialog : null
-})
-const referencedCount = computed(() => review.value === null ? 0
-  : review.value.data.excluded.filter(item => item.reason === 'REFERENCED').length)
-const confirming = computed(() => deletionDialog.value.status === 'confirming')
-const closeLabel = computed(() => deletionDialog.value.status === 'loading'
-  || (review.value !== null && review.value.data.confirmation_token !== null) ? '取消' : '关闭')
-let deletionRevision = 0
-
-function closeDeletionDialog(): void {
-  if (deletionDialog.value.status === 'confirming') return
-  deletionRevision += 1
-  deletionDialog.value = { status: 'closed' }
-}
-
-watch([() => props.page, () => props.filterKey, () => props.listStatus], () => {
-  checkedIds.value = []
-  closeDeletionDialog()
-})
-onBeforeUnmount(() => { deletionRevision += 1 })
-
-async function requestDeletionPreview(): Promise<void> {
-  const { status } = deletionDialog.value
-  if (props.listStatus !== 'ready' || (status !== 'closed' && status !== 'stale')) return
-  const labels = new Map<DeleteId, string>()
-  for (const row of props.rows) {
-    if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) {
-      labels.set(row.deleteId, row.title)
-    }
-  }
-  if (labels.size === 0) return
-  const revision = ++deletionRevision
-  deletionDialog.value = { status: 'loading' }
-  try {
-    const data = await props.previewDeletion([...labels.keys()])
-    if (revision !== deletionRevision) return
-    deletionDialog.value = { status: 'preview', data, labels }
-  } catch (error) {
-    if (revision !== deletionRevision) return
-    const failure = getRequestError(error, '暂时无法检查所选记录')
-    if (failure.notified || failure.kind === 'cancelled') {
-      deletionDialog.value = { status: 'closed' }
-      return
-    }
-    const message = failure.kind === 'session-expired' || failure.kind === 'business' || failure.kind === 'server'
-      ? `${failure.message.replace(/[。！]$/, '')}。尚未删除任何记录。`
-      : failure.kind === 'network'
-        ? '网络连接中断，尚未删除任何记录。请恢复网络，关闭窗口后再点“查看可删除的记录”。'
-        : '暂时无法检查所选记录，尚未删除任何记录。请关闭窗口后再点“查看可删除的记录”。'
-    deletionDialog.value = { status: 'error', message }
-  }
-}
-
-async function submitDeletion(): Promise<void> {
-  const preview = deletionDialog.value
-  if (preview.status !== 'preview' || preview.data.confirmation_token === null) return
-  const revision = ++deletionRevision
-  deletionDialog.value = { ...preview, status: 'confirming' }
-  try {
-    const data = await props.confirmDeletion(preview.data.confirmation_token)
-    if (revision !== deletionRevision) return
-    if ('previewChanged' in data) {
-      deletionDialog.value = { status: 'stale' }
-      return
-    }
+const {
+  dialog: deletionDialog, review, busy, close: closeDeletionDialog, load, submit: submitDeletion,
+  recheck: retryDeletionCheck, reset,
+} = useHistoryDeletion({
+  preview: props.previewDeletion,
+  confirm: props.confirmDeletion,
+  onUnavailable(ids) {
     checkedIds.value = []
-    deletionDialog.value = { status: 'closed' }
-    emit('deletionCompleted', data.deleted_ids)
+    emit('deletionCompleted', ids)
+  },
+  onCompleted(data, labels, unavailableIds) {
+    checkedIds.value = []
+    emit('deletionCompleted', [...unavailableIds, ...data.deleted_ids])
     const message = `已删除 ${data.deleted_ids.length} 条`
     if (data.skipped.length === 0) {
       ElMessage({ type: 'success', message: `${message}。` })
@@ -134,27 +73,33 @@ async function submitDeletion(): Promise<void> {
         style: { maxWidth: 'min(520px, 70vw)', maxHeight: '45vh', overflowY: 'auto', lineHeight: 1.5 },
       }, [
         h('div', `${message}，另有 ${data.skipped.length} 条未删除。原因见下方列表。`),
-        h(HistoryDeletionReasons, { entries: data.skipped, labels: preview.labels }),
+        h(HistoryDeletionReasons, { entries: data.skipped, labels }),
       ]),
       duration: 10000,
       showClose: true,
     })
-  } catch (error) {
-    if (revision !== deletionRevision) return
-    const failure = getRequestError(error, '暂时无法确认删除结果')
-    if (failure.notified || failure.kind === 'cancelled') {
-      deletionDialog.value = { status: 'closed' }
-      return
-    }
-    const unknown = ['network', 'timeout', 'gateway', 'server', 'invalid-response', 'unknown'].includes(failure.kind)
-    const reason = failure.kind === 'server' ? `${failure.message.replace(/[。！]$/, '')}。` : ''
-    deletionDialog.value = {
-      status: 'error',
-      message: unknown
-        ? `${reason}暂时无法确认哪些记录已删除。请关闭窗口，刷新历史页面核对，先不要重复删除。`
-        : failure.message,
-    }
+  },
+  notifyUnavailable(count) {
+    ElMessage({ type: 'info', message: `已核对，${count} 条记录已不可用。` })
+  },
+})
+const users = useUsersStore()
+const referencedCount = computed(() => review.value?.data.excluded.filter(item => item.reason === 'REFERENCED').length ?? 0)
+const closeLabel = computed(() => deletionDialog.value.status === 'loading'
+  || (review.value !== null && review.value.data.confirmation_token !== null) ? '取消' : '关闭')
+
+watch([() => props.page, () => props.filterKey, () => props.listStatus, () => users.sessionVersion], () => {
+  checkedIds.value = []
+  reset()
+}, { flush: 'sync' })
+
+function requestDeletionPreview(): void {
+  if (props.listStatus !== 'ready') return
+  const labels = new Map<DeleteId, string>()
+  for (const row of props.rows) {
+    if (row.deleteId !== null && checkedIds.value.includes(row.deleteId)) labels.set(row.deleteId, row.title)
   }
+  if (labels.size > 0) void load(labels)
 }
 </script>
 
@@ -232,10 +177,10 @@ async function submitDeletion(): Promise<void> {
       v-if="deletionDialog.status !== 'closed'"
       :model-value="true"
       title="查看可删除的记录"
-      width="min(560px, 92vw)"
-      :show-close="!confirming"
+      width="min(680px, 92vw)"
+      :show-close="!busy"
       :close-on-click-modal="false"
-      :close-on-press-escape="!confirming"
+      :close-on-press-escape="!busy"
       :before-close="closeDeletionDialog"
     >
       <p
@@ -245,10 +190,22 @@ async function submitDeletion(): Promise<void> {
         正在检查所选记录…
       </p>
       <p
+        v-else-if="deletionDialog.status === 'checking'"
+        role="status"
+      >
+        正在核对删除结果…
+      </p>
+      <p
+        v-else-if="deletionDialog.status === 'unconfirmed'"
+        role="alert"
+      >
+        暂时无法核对删除结果。请恢复连接后点击“核对删除结果”。
+      </p>
+      <p
         v-else-if="deletionDialog.status === 'stale'"
         role="alert"
       >
-        删除影响范围已变化。尚未删除任何记录，请重新核对后再确认。
+        {{ previewChangedMessage }}
       </p>
       <p
         v-else-if="deletionDialog.status === 'error'"
@@ -257,40 +214,47 @@ async function submitDeletion(): Promise<void> {
         {{ deletionDialog.message }}
       </p>
       <template v-else-if="review !== null">
+        <p
+          v-if="review.notice"
+          role="alert"
+        >
+          {{ review.notice }}
+        </p>
         <p>已选 {{ review.labels.size }} 条，可删除 {{ review.data.deletable_ids.length }} 条。</p>
         <p v-if="review.data.excluded.length > 0">
           有 {{ review.data.excluded.length }} 条不能删除<span v-if="referencedCount > 0">，其中 {{ referencedCount }} 条仍用于分类对比</span>。请查看下方明细。
         </p>
-        <p v-if="!confirming">
+        <p v-if="deletionDialog.status === 'preview' && review.notice === undefined">
           确认前不会删除任何记录。
         </p>
-        <slot
-          name="deletion-impact"
-          :preview="review.data"
-        />
+        <div class="deletion-impacts">
+          <slot
+            name="deletion-impact"
+            :preview="review.data"
+          />
+          <HistoryDeletionReasons
+            v-if="review.data.excluded.length > 0"
+            :entries="review.data.excluded"
+            :labels="review.labels"
+          />
+        </div>
         <template v-if="review.data.deletable_ids.length > 0">
-          <ul>
-            <li
-              v-for="id in review.data.deletable_ids"
-              :key="id"
-            >
-              {{ review.labels.get(id) }}
-            </li>
-          </ul>
           <p>删除后无法恢复。</p>
         </template>
-        <HistoryDeletionReasons
-          v-if="review.data.excluded.length > 0"
-          :entries="review.data.excluded"
-          :labels="review.labels"
-        />
       </template>
       <template #footer>
         <el-button
-          :disabled="confirming"
+          :disabled="busy"
           @click="closeDeletionDialog"
         >
           {{ closeLabel }}
+        </el-button>
+        <el-button
+          v-if="deletionDialog.status === 'unconfirmed'"
+          type="primary"
+          @click="retryDeletionCheck"
+        >
+          核对删除结果
         </el-button>
         <el-button
           v-if="deletionDialog.status === 'stale'"
@@ -302,8 +266,8 @@ async function submitDeletion(): Promise<void> {
         <el-button
           v-if="review !== null && review.data.confirmation_token !== null"
           type="danger"
-          :disabled="confirming"
-          :loading="confirming"
+          :disabled="busy"
+          :loading="busy"
           @click="submitDeletion"
         >
           确认删除 {{ review.data.deletable_ids.length }} 条
@@ -388,6 +352,11 @@ async function submitDeletion(): Promise<void> {
 
 .detail-error .el-button {
   margin-top: 8px;
+}
+
+.deletion-impacts {
+  max-height: 40vh;
+  overflow-y: auto;
 }
 
 @media (max-width: 1000px) {

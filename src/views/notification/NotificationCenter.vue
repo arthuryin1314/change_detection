@@ -7,6 +7,7 @@ import { useChangeZipsStore } from '@/stores/changeZips'
 import { useNotificationStore } from '@/stores/notification'
 import { useTaskCenterStore } from '@/stores/taskCenter'
 import { useUsersStore } from '@/stores/users'
+import { getRequestError } from '@/utils/http/apiError'
 import PersonalTaskList from '@/components/task/PersonalTaskList.vue'
 import TaskDetailDialog from '@/components/task/TaskDetailDialog.vue'
 import NotificationInbox from '@/components/notification/NotificationInbox.vue'
@@ -58,7 +59,7 @@ function leaveForTask() {
 function downloadZipReminder(id: number) {
   void run(async () => {
     const version = users.sessionVersion
-    const detail = await openDetails(id, { showDetails: false })
+    let detail = await openDetails(id, { showDetails: false })
     if (detail === null) return
     let downloaded = false
     try {
@@ -71,6 +72,9 @@ function downloadZipReminder(id: number) {
       if (latest?.id !== original.id || latest.status !== 'ready' || version !== users.sessionVersion) return
       await zips.download(latest.id)
       downloaded = true
+    } catch (error) {
+      if (getRequestError(error).data?.error_code !== 'EXPORT_SOURCE_DELETED') throw error
+      detail = { ...detail, target: { status: 'deleted' } }
     } finally {
       if (!downloaded && version === users.sessionVersion) notifications.opened = detail
     }

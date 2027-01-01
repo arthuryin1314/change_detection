@@ -712,6 +712,60 @@ test('全部与仅二值模式均将二值历史标为已完成，打开详情�
   } finally { context.close() }
 })
 
+test('删除影响按来源列出各面积单位和版本，并可取消', async () => {
+  const context = await mount()
+  const binaryId = `binary:${binaryTaskId}`
+  let confirmations = 0
+  api.deletePreview = async body => {
+    assert.deepEqual(body, { result_ids: [178, binaryId] })
+    return {
+      deletable_ids: [178, binaryId], excluded: [], confirmation_token: 'two-sources',
+      impacts: [
+        { result_id: 178, kind: 'pdf_report', action: 'delete', id: 31, unit: 'ha', operation: 'initial' },
+        { result_id: 178, kind: 'pdf_report', action: 'delete', id: 32, unit: 'ha', operation: 'update' },
+        { result_id: 178, kind: 'pdf_report', action: 'delete', id: 33, unit: 'm2', operation: 'rebuild' },
+        { result_id: 178, kind: 'pdf_report', action: 'stop', id: 34, unit: 'km2', operation: 'initial', status: 'running' },
+        { result_id: 178, kind: 'change_mapping', action: 'stop', id: 'af17e23c-9978-4896-b54a-ce1dd795ad3b' },
+        { result_id: 178, kind: 'change_zip', action: 'delete', id: 36 },
+        { result_id: 178, kind: 'classification_source', action: 'keep', id: '3047b7a5-361f-4e64-9146-8a7976bbcbd8' },
+        { result_id: 178, kind: 'result_artifact', action: 'delete', id: 'transition.tif', name: 'transition.tif' },
+        { result_id: binaryId, kind: 'vector_export', action: 'delete', id: 37, format: 'gpkg' },
+        { result_id: binaryId, kind: 'binary_repair', action: 'stop', id: 38 },
+        { result_id: binaryId, kind: 'binary_raster', action: 'delete', id: 39 },
+      ],
+    }
+  }
+  api.deleteConfirm = async () => { confirmations += 1 }
+  try {
+    await check(context.root, '全选本页')
+    await clickButton(context.root, '查看可删除的记录')
+    const dialog = nodes(context.root).find(node => node.tag === 'dialog')
+    assert.match(textOf(dialog), /已选 2 条，可删除 2 条/)
+    const sources = nodes(dialog).filter(node => node.tag === 'section')
+    assert.equal(sources.length, 2)
+    const classification = textOf(sources[0])
+    const binary = textOf(sources[1])
+    assert.match(classification, /历史影像.*地物分类对比/)
+    assert.match(classification, /删除.*PDF 报告.*公顷.*原版.*#31/)
+    assert.match(classification, /删除.*PDF 报告.*公顷.*更新版.*#32/)
+    assert.match(classification, /删除.*PDF 报告.*平方米.*重建版.*#33/)
+    assert.match(classification, /停止.*PDF 报告.*平方公里.*#34/)
+    assert.match(classification, /停止.*分类制图/)
+    assert.match(classification, /删除.*ZIP 打包/)
+    assert.match(classification, /保留.*共享识别成果/)
+    assert.match(classification, /删除.*转移栅格/)
+    assert.doesNotMatch(classification, /af17e23c|3047b7a5|transition\.tif/)
+    assert.match(binary, /前期影像.*二值变化检测/)
+    assert.match(binary, /删除.*矢量导出.*GeoPackage.*#37/)
+    assert.match(binary, /停止.*二值成果修复/)
+    assert.match(binary, /删除.*二值成果栅格/)
+    assert.doesNotMatch(binary, /PDF 报告/)
+    await clickButton(context.root, '取消')
+    assert.ok(!nodes(context.root).some(node => node.tag === 'dialog'))
+    assert.equal(confirmations, 0)
+  } finally { context.close() }
+})
+
 test('混合变化历史仍可预览并删除文件不可用的二值结果与分类对比结果', async () => {
   const context = await mount({
     binaryResultError: {
@@ -725,7 +779,7 @@ test('混合变化历史仍可预览并删除文件不可用的二值结果与�
   const list = api.list
   api.deletePreview = async body => {
     requests.push(body)
-    return { deletable_ids: selectedIds, excluded: [], confirmation_token: 'preview-mixed' }
+    return { deletable_ids: selectedIds, excluded: [], impacts: [], confirmation_token: 'preview-mixed' }
   }
   api.deleteConfirm = async body => {
     confirmRequests.push(body)
@@ -767,9 +821,15 @@ for (const errorCode of ['BINARY_REPAIR_DELETE_PREVIEW_CHANGED', 'PDF_REPORT_DEL
     api.deletePreview = async body => {
       previews.push(body)
       const changed = previews.length > 1
-      return { deletable_ids: [id], excluded: [], binary_repairs_to_stop: changed ? 1 : 0,
-        binary_rasters_to_delete: changed ? 1 : 0, pdf_reports_to_stop: changed ? 1 : 0, pdf_reports_to_delete: changed ? 2 : 0,
-        confirmation_token: changed ? 'new-preview' : 'earlier-preview' }
+      return {
+        deletable_ids: [id], excluded: [], confirmation_token: changed ? 'new-preview' : 'earlier-preview',
+        impacts: changed ? [
+          { result_id: id, kind: 'binary_repair', action: 'stop', id: 1 },
+          { result_id: id, kind: 'binary_raster', action: 'delete' },
+          { result_id: id, kind: 'pdf_report', action: 'stop', id: 2, unit: 'm2', operation: 'initial' },
+          { result_id: id, kind: 'pdf_report', action: 'delete', id: 3, unit: 'ha', operation: 'initial' },
+        ] : [],
+      }
     }
     api.deleteConfirm = async body => {
       confirmations.push(body)
@@ -793,10 +853,10 @@ for (const errorCode of ['BINARY_REPAIR_DELETE_PREVIEW_CHANGED', 'PDF_REPORT_DEL
 
       await clickButton(context.root, '重新核对删除范围')
       assert.deepEqual(previews, [{ result_ids: [id] }, { result_ids: [id] }])
-      assert.match(textOf(dialog()), /确认删除后将停止 1 项二值成果修复/)
-      assert.match(textOf(dialog()), /将同时删除 1 个二值成果栅格文件/)
-      assert.match(textOf(dialog()), /将停止 1 项 PDF 导出/)
-      assert.match(textOf(dialog()), /将同时删除 2 份已导出的 PDF 报告/)
+      assert.match(textOf(dialog()), /停止.*二值成果修复/)
+      assert.match(textOf(dialog()), /删除.*二值成果栅格/)
+      assert.match(textOf(dialog()), /停止.*PDF 报告.*平方米.*#2/)
+      assert.match(textOf(dialog()), /删除.*PDF 报告.*公顷.*#3/)
       assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }])
       await clickButton(context.root, '确认删除 1 条')
       assert.deepEqual(confirmations, [{ confirmation_token: 'earlier-preview' }, { confirmation_token: 'new-preview' }])
@@ -805,13 +865,56 @@ for (const errorCode of ['BINARY_REPAIR_DELETE_PREVIEW_CHANGED', 'PDF_REPORT_DEL
   })
 }
 
+test('预览后新受理的矢量导出需要按更新的范围再次确认', async () => {
+  const context = await mount()
+  const preview = { deletable_ids: [178], excluded: [], impacts: [], confirmation_token: 'first-review' }
+  let reads = 0
+  const confirmations = []
+  const list = api.list
+  api.deletePreview = async () => { reads += 1; return preview }
+  api.deleteConfirm = async body => {
+    confirmations.push(body.confirmation_token)
+    if (body.confirmation_token === 'first-review') {
+      throw { isAxiosError: true, response: { status: 409, data: { code: 409,
+        data: {
+          error_code: 'HISTORY_DELETE_PREVIEW_CHANGED',
+          preview: { ...preview, confirmation_token: 'next-review', impacts: [
+            { result_id: 178, kind: 'vector_export', action: 'stop', id: 84, status: 'queued', format: 'shp' },
+          ] },
+        },
+      } } }
+    }
+    api.list = async (...args) => {
+      const page = await list(...args)
+      const items = page.items.filter(row => row.mode === 'binary')
+      return { ...page, items, total: items.length }
+    }
+    return { deleted_ids: [178], skipped: [] }
+  }
+  const dialog = () => nodes(context.root).find(node => node.tag === 'dialog')
+  try {
+    await check(context.root, '选择 历史影像 → 历史影像')
+    await clickButton(context.root, '查看可删除的记录')
+    assert.doesNotMatch(textOf(dialog()), /矢量导出/)
+    await clickButton(context.root, '确认删除 1 条')
+    assert.match(textOf(dialog()), /删除影响范围已变化.*尚未删除任何记录/)
+    assert.match(textOf(dialog()), /停止.*矢量导出.*Shapefile ZIP.*#84/)
+    assert.deepEqual(confirmations, ['first-review'])
+    assert.deepEqual(api.messages, [])
+    assert.equal(reads, 1)
+    await clickButton(context.root, '确认删除 1 条')
+    assert.deepEqual(confirmations, ['first-review', 'next-review'])
+    assert.doesNotMatch(textOf(context.root), /历史影像/)
+  } finally { context.close() }
+})
+
 test('混合变化历史只勾选分类对比时，二值结果仍可查看', async () => {
   const context = await mount()
   const requests = []
   const list = api.list
   api.deletePreview = async body => {
     requests.push(body)
-    return { deletable_ids: [178], excluded: [], confirmation_token: 'preview-classification' }
+    return { deletable_ids: [178], excluded: [], impacts: [], confirmation_token: 'preview-classification' }
   }
   api.deleteConfirm = async body => {
     assert.deepEqual(body, { confirmation_token: 'preview-classification' })
@@ -843,7 +946,7 @@ test('检查可删除记录时断网，用户保留选择并可再次检查，�
   api.deletePreview = async body => {
     previews.push(body)
     if (previews.length === 1) throw { isAxiosError: true, code: 'ERR_NETWORK', config: { method: 'post' } }
-    return { deletable_ids: [178], excluded: [], confirmation_token: 'reviewed' }
+    return { deletable_ids: [178], excluded: [], impacts: [], confirmation_token: 'reviewed' }
   }
   api.deleteConfirm = async () => { deletions += 1 }
   try {
@@ -872,7 +975,7 @@ test('识别历史从勾选 5 条中只确认预览的 3 条，实际删 2 条�
   api.identificationDeletePreview = async body => {
     assert.deepEqual(body, { result_ids: ['result-1', 'result-2', 'result-3', 'result-4', 'result-5'] })
     return {
-      confirmation_token: 'only-1-2-3', deletable_ids: ['result-1', 'result-2', 'result-3'],
+      confirmation_token: 'only-1-2-3', deletable_ids: ['result-1', 'result-2', 'result-3'], impacts: [],
       excluded: [referenced('result-4', 104), { result_id: 'result-5', reason: 'CANCELLED_TASK', references: [] }],
     }
   }
@@ -915,7 +1018,7 @@ test('单选的识别结果被引用时预览解释原因且不提供确认删�
   api.identificationList = async ({ page, page_size }) => ({ items: rows, total: 2, page, page_size })
   api.identificationDeletePreview = async body => {
     assert.deepEqual(body, { result_ids: ['result-2'] })
-    return { confirmation_token: null, deletable_ids: [], excluded: [referenced('result-2', 102)] }
+    return { confirmation_token: null, deletable_ids: [], excluded: [referenced('result-2', 102)], impacts: [] }
   }
   const { root, close } = await mountIdentification()
   try {
@@ -950,7 +1053,7 @@ test('删除最后一页仅有的识别结果后关闭已删详情并回到仍�
   }
   api.identificationDeletePreview = async body => {
     assert.deepEqual(body, { result_ids: ['result-21'] })
-    return { confirmation_token: 'last-row-token', deletable_ids: ['result-21'], excluded: [] }
+    return { confirmation_token: 'last-row-token', deletable_ids: ['result-21'], excluded: [], impacts: [] }
   }
   api.identificationDeleteConfirm = async () => {
     deleted = true
@@ -1025,7 +1128,7 @@ test('取消和切页使已发出的预览失效，加载下一页时不能全�
     await check(root, '选择 识别影像 2')
     await clickButton(root, '查看可删除的记录')
     await clickButton(root, '取消')
-    previews[0].resolve({ confirmation_token: 'cancelled', deletable_ids: ['result-1', 'result-2'], excluded: [] })
+    previews[0].resolve({ confirmation_token: 'cancelled', deletable_ids: ['result-1', 'result-2'], excluded: [], impacts: [] })
     await flush()
     assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
 
@@ -1035,7 +1138,7 @@ test('取消和切页使已发出的预览失效，加载下一页时不能全�
     await flush()
     assert.ok(!nodes(root).some(node => node['aria-label'] === '全选本页'))
     assert.equal(nodes(root).find(node => node['aria-label'] === '选择 识别影像 1').disabled, true)
-    previews[1].resolve({ confirmation_token: 'old-page', deletable_ids: ['result-1'], excluded: [] })
+    previews[1].resolve({ confirmation_token: 'old-page', deletable_ids: ['result-1'], excluded: [], impacts: [] })
     nextPage.resolve({ items: [identificationRow(21)], total: 21, page: 2, page_size: 20 })
     await flush()
     assert.ok(!nodes(root).some(node => node.tag === 'dialog'))
@@ -1059,7 +1162,7 @@ test('切换同页的变化模式后，迟到的分类对比预览不会在二�
     await check(context.root, '全选本页')
     await clickButton(context.root, '查看可删除的记录')
     await context.selectMode('binary')
-    pending.resolve({ confirmation_token: 'old-mode', deletable_ids: [178], excluded: [] })
+    pending.resolve({ confirmation_token: 'old-mode', deletable_ids: [178], excluded: [], impacts: [] })
     await flush()
     assert.match(textOf(context.root), /LCD-Net/)
     assert.ok(!nodes(context.root).some(node => node.tag === 'dialog'))
@@ -1080,7 +1183,7 @@ for (const [reason, label, explanation] of [
     const resultId = `binary:${binaryTaskId}`
     api.deletePreview = async body => {
       assert.deepEqual(body, { result_ids: [resultId] })
-      return { deletable_ids: [], excluded: [{ result_id: resultId, reason, references: [] }], confirmation_token: null }
+      return { deletable_ids: [], excluded: [{ result_id: resultId, reason, references: [] }], confirmation_token: null, impacts: [] }
     }
     try {
       await check(context.root, '选择 前期影像 → 后期影像')
@@ -1099,7 +1202,7 @@ test('按二值模式筛选后单独删除二值结果，分类对比仍可查�
   const list = api.list
   api.deletePreview = async body => {
     requests.push(body)
-    return { deletable_ids: [binaryHistoryId], excluded: [], confirmation_token: 'preview-binary' }
+    return { deletable_ids: [binaryHistoryId], excluded: [], confirmation_token: 'preview-binary', impacts: [] }
   }
   api.deleteConfirm = async body => {
     assert.deepEqual(body, { confirmation_token: 'preview-binary' })
@@ -1124,6 +1227,47 @@ test('按二值模式筛选后单独删除二值结果，分类对比仍可查�
   } finally { context.close() }
 })
 
+test('确认响应丢失后先只读核对，核对断网可重试，原记录不可用时刷新列表', async () => {
+  const row = identificationRow(1)
+  let rows = [row]
+  const previews = []
+  const confirmations = []
+  api.identificationList = async ({ page, page_size }) => ({ items: rows, total: rows.length, page, page_size })
+  api.identificationDetail = async () => identificationDetail(row)
+  api.identificationDeletePreview = async body => {
+    previews.push(body.result_ids)
+    if (previews.length === 1) return { confirmation_token: 'original', deletable_ids: ['result-1'], excluded: [], impacts: [] }
+    if (previews.length === 2) throw { isAxiosError: true, code: 'ERR_NETWORK' }
+    return {
+      confirmation_token: null, deletable_ids: [], impacts: [],
+      excluded: [ { result_id: 'result-1', reason: 'NOT_AVAILABLE', references: [] } ],
+    }
+  }
+  api.identificationDeleteConfirm = async body => {
+    confirmations.push(body.confirmation_token)
+    rows = []
+    throw { isAxiosError: true, code: 'ECONNABORTED' }
+  }
+  const { root, close, router } = await mountIdentification('/identification-history?resultId=result-1')
+  const dialog = () => nodes(root).find(node => node.tag === 'dialog')
+  try {
+    await check(root, '选择 识别影像 1')
+    await clickButton(root, '查看可删除的记录')
+    await clickButton(root, '确认删除 1 条')
+    assert.deepEqual(previews, [['result-1'], ['result-1']])
+    assert.deepEqual(confirmations, ['original'])
+    assert.match(textOf(dialog()), /暂时无法核对删除结果/)
+    assert.doesNotMatch(textOf(dialog()), /确认删除 1 条/)
+    await clickButton(root, '核对删除结果')
+    assert.deepEqual(previews, [['result-1'], ['result-1'], ['result-1']])
+    assert.deepEqual(confirmations, ['original'])
+    assert.match(messageText(api.messages[0]), /1 条记录已不可用/)
+    assert.doesNotMatch(messageText(api.messages[0]), /已删除 1 条/)
+    assert.equal(router.currentRoute.value.query.resultId, undefined)
+    assert.doesNotMatch(textOf(root), /识别影像 1/)
+  } finally { close() }
+})
+
 test('确认提交期间只发送一次请求，接口回滚后保留列表和详情且不计为已删除', async () => {
   const row = identificationRow(1)
   const pending = Promise.withResolvers()
@@ -1134,8 +1278,9 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     return { items: [row], total: 1, page, page_size }
   }
   api.identificationDetail = async () => identificationDetail(row)
+  let checks = 0
   api.identificationDeletePreview = async () => ({
-    confirmation_token: 'checked-one', deletable_ids: ['result-1'], excluded: [],
+    confirmation_token: ++checks === 1 ? 'checked-one' : 'checked-again', deletable_ids: ['result-1'], excluded: [], impacts: [],
   })
   api.identificationDeleteConfirm = body => {
     requests.push(body)
@@ -1157,7 +1302,8 @@ test('确认提交期间只发送一次请求，接口回滚后保留列表和�
     assert.ok(nodes(root).some(node => node.tag === 'dialog'))
     pending.reject({ isAxiosError: true, response: { status: 500, data: { detail: '删除失败，请重试' } } })
     await flush()
-    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /暂时无法确认哪些记录已删除.*刷新历史页面核对.*先不要重复删除/)
+    assert.match(textOf(nodes(root).find(node => node.role === 'alert')), /1 条记录目前仍可删除.*核对后再确认/)
+    assert.equal(checks, 2)
     assert.deepEqual(api.messages, [])
     assert.doesNotMatch(textOf(root), /已删除 \d+ 条|跳过/)
     assert.ok(nodes(root).some(node => node.tag === 'h2' && textOf(node).trim() === '识别影像 1'))

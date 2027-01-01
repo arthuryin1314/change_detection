@@ -196,15 +196,6 @@ export interface ChangeResultArtifacts {
 export type ChangeHistoryMode = 'classification' | 'binary'
 export type ChangeHistoryDeletionId = number | `binary:${string}`
 
-export interface ChangeHistoryDeletionPreview extends HistoryDeletionPreview<ChangeHistoryDeletionId> {
-  binary_repairs_to_stop?: number
-  pdf_reports_to_delete?: number
-  pdf_reports_to_stop?: number
-  change_zips_to_delete?: number
-  change_zips_to_stop?: number
-  binary_rasters_to_delete?: number
-}
-
 interface HistoryImageSource {
   name: string | null
   capture_date: string | null
@@ -253,4 +244,3 @@ export interface ChangeResultErrorData {
   can_resubmit?: boolean
   periods?: Partial<Record<keyof ChangeResultReference['periods'], ChangePeriodSnapshot>>
 }
-import type { HistoryDeletionPreview } from '@/types/result/historyDeletion'

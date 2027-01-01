@@ -1,13 +1,14 @@
 import type { AreaUnit } from '@/types/common'
 import { AxiosError, type AxiosRequestConfig } from 'axios'
 import request from '@/utils/http/request'
-import { getRequestError, isRecord } from '@/utils/http/apiError'
+import { isRecord } from '@/utils/http/apiError'
+import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
 import { heavyTaskHeaders, trackHeavyTask } from '@/api/heavyTask/status'
-import type { HistoryDeletionConfirmation, HistoryDeletionResult } from '@/types/result/historyDeletion'
+import { confirmHistoryDeletion, readHistoryDeletionPreview } from '@/api/history/deletion'
+import type { HistoryDeletionConfirmation, HistoryDeletionPreview } from '@/types/result/historyDeletion'
 import type { HeavyTaskStatusHandler } from '@/types/heavyTask/status'
 import type {
   ChangeHistoryDeletionId,
-  ChangeHistoryDeletionPreview,
   ChangeHistoryPage,
   ChangeHistoryDetail,
   ChangeHistoryMode,
@@ -73,34 +74,21 @@ export function getChangeHistory(resultId: number): Promise<ChangeHistoryDetail>
 
 export function previewChangeHistoryDeletion(
   resultIds: ChangeHistoryDeletionId[],
-): Promise<ChangeHistoryDeletionPreview> {
-  return request.post<ChangeHistoryDeletionPreview>('/change-results/history/delete-preview', {
+): Promise<HistoryDeletionPreview<ChangeHistoryDeletionId>> {
+  return request.post<unknown>('/change-results/history/delete-preview', {
     result_ids: resultIds,
-  }, { silentError: true, readOnly: true }).then(result => {
-    const counts = [
-      result.binary_repairs_to_stop, result.binary_rasters_to_delete,
-      result.pdf_reports_to_delete, result.pdf_reports_to_stop,
-      result.change_zips_to_delete, result.change_zips_to_stop,
-    ]
-    if (counts.some(count => count !== undefined && (!Number.isSafeInteger(count) || count < 0))) {
-      throw new AxiosError('暂时无法核对删除影响范围。', AxiosError.ERR_BAD_RESPONSE)
-    }
-    return result
-  })
+  }, { silentError: true, readOnly: true }).then(value => readHistoryDeletionPreview(value, isChangeHistoryDeletionId, resultIds))
 }
 
-export async function confirmChangeHistoryDeletion(token: string): Promise<HistoryDeletionConfirmation<ChangeHistoryDeletionId>> {
-  try {
-    return await request.post<HistoryDeletionResult<ChangeHistoryDeletionId>>('/change-results/history/delete-confirm', {
-      confirmation_token: token,
-    }, { silentError: true })
-  } catch (error) {
-    const failure = getRequestError(error)
-    if (failure.status === 409 && (failure.data?.error_code === 'BINARY_REPAIR_DELETE_PREVIEW_CHANGED'
-      || failure.data?.error_code === 'PDF_REPORT_DELETE_PREVIEW_CHANGED'
-      || failure.data?.error_code === 'CHANGE_ZIP_DELETE_PREVIEW_CHANGED')) return { previewChanged: true }
-    throw error
-  }
+function isChangeHistoryDeletionId(value: unknown): value is ChangeHistoryDeletionId {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    || typeof value === 'string' && value.startsWith('binary:') && isBinaryChangeTaskId(value.slice(7))
+}
+
+export function confirmChangeHistoryDeletion(
+  token: string, resultIds: ChangeHistoryDeletionId[],
+): Promise<HistoryDeletionConfirmation<ChangeHistoryDeletionId>> {
+  return confirmHistoryDeletion('/change-results/history/delete-confirm', token, isChangeHistoryDeletionId, resultIds)
 }
 
 export function createChangeResult(

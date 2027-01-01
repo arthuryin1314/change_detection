@@ -13,6 +13,7 @@ import type { ChangeHistoryDeletionId, ChangeHistoryDetail, ChangeHistoryMode } 
 import { resultModelVersionLabels } from '@/utils/model/resultModel'
 import { getApiErrorMessage, getRequestError } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
+import HistoryDeletionImpacts from '@/components/history/HistoryDeletionImpacts.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
@@ -192,24 +193,10 @@ const listRows = computed<HistoryListRow<ChangeHistoryDeletionId>[]>(() => sessi
     </template>
 
     <template #deletion-impact="{ preview }">
-      <p v-if="preview.binary_repairs_to_stop !== undefined && preview.binary_repairs_to_stop > 0">
-        确认删除后将停止 {{ preview.binary_repairs_to_stop }} 项二值成果修复。
-      </p>
-      <p v-if="preview.binary_rasters_to_delete !== undefined && preview.binary_rasters_to_delete > 0">
-        将同时删除 {{ preview.binary_rasters_to_delete }} 个二值成果栅格文件。
-      </p>
-      <p v-if="preview.pdf_reports_to_stop !== undefined && preview.pdf_reports_to_stop > 0">
-        将停止 {{ preview.pdf_reports_to_stop }} 项 PDF 导出。
-      </p>
-      <p v-if="preview.pdf_reports_to_delete !== undefined && preview.pdf_reports_to_delete > 0">
-        将同时删除 {{ preview.pdf_reports_to_delete }} 份已导出的 PDF 报告。
-      </p>
-      <p v-if="preview.change_zips_to_stop !== undefined && preview.change_zips_to_stop > 0">
-        将停止 {{ preview.change_zips_to_stop }} 项 ZIP 打包。
-      </p>
-      <p v-if="preview.change_zips_to_delete !== undefined && preview.change_zips_to_delete > 0">
-        将同时删除 {{ preview.change_zips_to_delete }} 份 ZIP 成品。
-      </p>
+      <HistoryDeletionImpacts
+        :preview="preview"
+        :rows="listRows"
+      />
     </template>
 
     <ClassificationChangeHistoryDetail

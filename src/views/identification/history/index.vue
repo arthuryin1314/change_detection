@@ -12,6 +12,7 @@ import {
 import type { IdentificationHistoryItem } from '@/types/identification/results'
 import { getApiErrorMessage } from '@/utils/http/apiError'
 import type { HistoryListRow } from '@/components/history/HistoryListPanel.vue'
+import HistoryDeletionImpacts from '@/components/history/HistoryDeletionImpacts.vue'
 import ResultHistoryPage from '@/components/history/ResultHistoryPage.vue'
 import { useResultHistoryPage } from '@/composables/history/useResultHistoryPage'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -170,6 +171,13 @@ const listRows = computed<HistoryListRow<string>[]>(() => sessionView.value.item
     @refresh-detail="refreshDetail"
     @deletion-completed="refreshAfterDeletion"
   >
+    <template #deletion-impact="{ preview }">
+      <HistoryDeletionImpacts
+        :preview="preview"
+        :rows="listRows"
+      />
+    </template>
+
     <IdentificationHistoryDetail
       v-if="sessionView.detail !== null"
       :detail="sessionView.detail"
