@@ -96,7 +96,7 @@ async function mountCatalog(context, adapter) {
     app.component(tag, (_, { attrs, slots }) => h(tag, attrs, [
       slots.header?.(),
       tag === 'el-table-column'
-        ? slots.default?.({ row: { id: 7, image_name: '待删除影像', image_version: 'original-version' } })
+        ? slots.default?.({ row: { id: 7, image_name: '待删除影像', image_version: 'b'.repeat(32) } })
         : slots.default?.(),
       slots.footer?.(),
       tag === 'el-table' && attrs.data.length === 0 ? h('span', attrs['empty-text'] ?? 'No Data') : null,
@@ -118,7 +118,7 @@ for (const waitForConfirmation of [true, false]) {
       paths.push(config.url)
       if (config.method === 'delete') await pending.promise
       const data = config.url.endsWith('/mutation-preview')
-        ? { image_id: 7, image_version: 'original-version', references: [] }
+        ? { image_id: 7, image_version: 'b'.repeat(32), references: [] }
         : config.method === 'delete' ? { id: 7 } : { items: [], total: 0 }
       return {
         status: 200, headers: {}, config,

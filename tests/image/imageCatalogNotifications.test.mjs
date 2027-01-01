@@ -1106,6 +1106,51 @@ test('替换保存时出现新引用，仍可选择仅修改资料', async () =>
   }
 })
 
+test('找回替换受阻后仅改资料，保存超时按原影像编号核对并显示原资料', async () => {
+  const draft = recoveryDraft()
+  Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7, targetImageVersion: imageFormRecord.image_version })
+  const getPaths = []
+  const writes = []
+  respond = async config => {
+    if (config.method === 'get') {
+      getPaths.push(config.url)
+      if (config.url === `/images/uploads/${draft.upload.uploadId}`) return reply(config, uploadReceipt(draft, 'awaiting_confirmation', [0]))
+      if (config.url === '/images/7') return reply(config, { ...imageFormRecord, satellite: '目标卫星' })
+      return reply(config, page(config.params, [{ ...imageFormRecord, id: 8, satellite: '同名影像的卫星' }]))
+    }
+    if (config.url === '/images/uploads') {
+      const { data } = imageMutationPreview(config, [
+        { kind: 'identification', business_id: 'recognition-7', task_id: 21, status: 'QUEUED', history_available: false },
+      ]).data
+      throw new axios.AxiosError('409', axios.AxiosError.ERR_BAD_REQUEST, config, undefined, {
+        config, status: 409, data: { code: 409, data: { ...data, error_code: 'IMAGE_REFERENCED' } },
+      })
+    }
+    writes.push(config)
+    throw new axios.AxiosError('timeout', axios.AxiosError.ETIMEDOUT, config)
+  }
+  const { app, root } = mountImageForm(null, undefined, draft)
+  try {
+    await settle()
+    await findButton(root, '确认保存').onClick()
+    await settle()
+    findButton(root, '仅修改资料').onClick()
+    await settle()
+    await findButton(root, '确认').onClick()
+    await settle()
+    assert.deepEqual(writes.map(config => [config.method, config.url, config.data.has('uploadId')]), [['put', '/images/7', false]])
+    assert.match(nodeText(root), /暂时无法确认影像是否已保存/u)
+
+    const previouslyRead = getPaths.length
+    await findButton(root, '查看影像列表').onClick()
+    await settle()
+    assert.deepEqual(getPaths.slice(previouslyRead), ['/images/7'])
+    assert.match(nodeText(root), /卫星 目标卫星/u)
+  } finally {
+    app.unmount()
+  }
+})
+
 test('过期替换的目标已删除时保留资料和已选 TIFF，允许另作新影像上传', async () => {
   const draft = recoveryDraft()
   Object.assign(draft.upload, { purpose: 'replace', targetImageId: 7, targetImageVersion: imageFormRecord.image_version })
@@ -1708,6 +1753,31 @@ test('删除确认期间新增的引用会更新清单，解除后须重新确�
     assert.equal(writes.length, 1)
     await findButton(root, '确认删除').onClick()
     assert.deepEqual(writes, [{ image_version: preview.image_version }, { image_version: preview.image_version }])
+  } finally {
+    app.unmount()
+  }
+})
+
+test('原图引用清单显示执行超时，同一二值成果的两个任务可分别打开且历史只列一次', async () => {
+  const result = { kind: 'binary_change', business_id: 'a'.repeat(32), history_available: true }
+  const references = [
+    { ...result, task_id: 21, status: 'TIMEOUT' },
+    { ...result, task_id: 34, status: 'SUCCEEDED' },
+  ]
+  respond = async config => config.url === '/images/7/mutation-preview'
+    ? imageMutationPreview(config, references)
+    : reply(config, page(config.params, [imageFormRecord]))
+  const { app, root } = mount({ management: true })
+  try {
+    await settle()
+    await findButton(root, '删除').onClick()
+    await settle()
+    assert.match(nodeText(root), /二值变化检测 · 执行超时 · 编号 21/u)
+    assert.deepEqual(descendants(root, 'RouterLink').map(link => link.to), [
+      { name: 'TaskCenter', query: { task: 21 } },
+      { name: 'TaskCenter', query: { task: 34 } },
+      { name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${result.business_id}` } },
+    ])
   } finally {
     app.unmount()
   }

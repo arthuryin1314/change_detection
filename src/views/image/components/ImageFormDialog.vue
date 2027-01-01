@@ -373,13 +373,14 @@ function validateForm(): boolean {
 async function checkSavedImage(page = 1): Promise<void> {
   if (verification.value === null || verification.value.status === 'loading') return
   const sequence = formLoadSequence
+  const target = targetImageId.value
   const isCurrent = () => !signal.aborted && sequence === formLoadSequence && props.modelValue
   verification.value = { status: 'loading' }
   try {
     const options = { signal, silentError: true }
-    const data = props.image === null
+    const data = target === null
       ? await queryImages({ page, pageSize: checkPageSize, keyword: form.value.imageName.trim() }, options)
-      : { items: [await getImageDetails(props.image.id, undefined, options)], total: 1 }
+      : { items: [await getImageDetails(target, undefined, options)], total: 1 }
     if (isCurrent()) verification.value = { status: 'ready', items: data.items, total: data.total, page }
   } catch (cause) {
     if (!isCurrent()) return
@@ -897,7 +898,7 @@ function confirmCancelUpload(): Promise<void> {
         >
           {{ record.image_name }} · {{ record.capture_date }} · {{ getFileNameFromPath(record.img_path) }}
           <div>分辨率 {{ formatImageResolution(record) }}</div>
-          <template v-if="image !== null">
+          <template v-if="targetImageId !== null">
             <div>
               卫星 {{ record.satellite || '未填写' }}
             </div>

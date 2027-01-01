@@ -3,6 +3,7 @@ import test, { after } from 'node:test'
 import axios from 'axios'
 import { pngFile } from '../support/responseFile.mjs'
 import { createTestServer } from '../support/vite.mjs'
+import { installTestStorage } from '../support/webStorage.mjs'
 
 const requests = []
 let responseData
@@ -42,6 +43,7 @@ const server = await createTestServer({
 const { default: request } = await server.ssrLoadModule('/src/utils/http/request.ts')
 const images = await server.ssrLoadModule('/src/api/image/catalog.ts')
 const uploads = await server.ssrLoadModule('/src/api/image/uploads.ts')
+const drafts = await server.ssrLoadModule('/src/views/image/imageUploadDrafts.ts')
 const models = await server.ssrLoadModule('/src/api/model/catalog.ts')
 const { segmentImage } = await server.ssrLoadModule('/src/api/identification/segment.ts')
 
@@ -101,6 +103,43 @@ test('getImageDetails returns the unwrapped record', async () => {
   assert.deepEqual(await images.getImageDetails(7), responseData)
   assert.equal(requests[0].url, '/images/7')
   assert.equal(requests[0].method, 'get')
+})
+
+test('原图预检和写入冲突只识别接口规定的版本格式', async () => {
+  const signal = new AbortController().signal
+  const references = [{ kind: 'identification', business_id: 'result-7', task_id: 41, status: 'FAILED', history_available: false }]
+  const valid = { image_id: 7, image_version: 'b'.repeat(32), references }
+  responseData = valid
+  assert.deepEqual(await images.getImageMutationPreview(7, signal), valid)
+
+  function conflict(preview) {
+    return new axios.AxiosError('409', axios.AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+      status: 409, data: { code: 409, data: { ...preview, error_code: 'IMAGE_REFERENCED' } },
+    })
+  }
+  assert.deepEqual(images.readImageMutationConflict(conflict(valid), 7), { code: 'IMAGE_REFERENCED', preview: valid })
+  for (const image_version of ['abc', 'A'.repeat(32), 'g'.repeat(32)]) {
+    responseData = { ...valid, image_version }
+    await assert.rejects(images.getImageMutationPreview(7, signal), { code: axios.AxiosError.ERR_BAD_RESPONSE })
+    assert.equal(images.readImageMutationConflict(conflict(responseData), 7), undefined)
+  }
+})
+
+test('本机替换草稿识别合规版本并保留没有版本字段的旧草稿', t => {
+  const { entries, storage } = installTestStorage(t)
+  Object.defineProperty(storage, 'length', { get: () => entries.size })
+  storage.key = index => [...entries.keys()][index] ?? null
+  const storedDrafts = ['b'.repeat(32), 'B'.repeat(32), 'too-short', undefined].map((version, index) => ({
+    upload: {
+      uploadId: String(index).repeat(32), purpose: 'replace', targetImageId: 7, targetImageVersion: version,
+      fileName: 'scene.tif', fileSize: 4, chunkSize: 4, totalChunks: 1, fileHash: 'a'.repeat(32), hashAlgorithm: 'md5',
+    },
+    metadata: {
+      imageName: '旧图', resolutionX: '1', resolutionY: '1', captureDate: '2026-01-01', satellite: '', imageType: '',
+    },
+  }))
+  for (const draft of storedDrafts) drafts.saveImageUploadDraft(1, draft)
+  assert.deepEqual(drafts.listImageUploadDrafts(1).map(draft => draft.upload.uploadId), ['0'.repeat(32), '3'.repeat(32)])
 })
 
 test('影像地图通过当前账号请求指定图层和范围，旧影像省略内容版本', async t => {

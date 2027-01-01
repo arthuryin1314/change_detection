@@ -1,5 +1,6 @@
 import type { ImageUploadDraft } from '@/types/image/uploads'
 import { isRecord } from '@/utils/http/apiError'
+import { isImageContentVersion } from '@/utils/image/selection'
 
 const storagePrefix = 'change-detection:image-upload:'
 
@@ -25,8 +26,7 @@ function isUploadDraft(value: unknown, uploadId: string): value is ImageUploadDr
   return /^[a-f0-9]{32}$/u.test(uploadId) && upload.uploadId === uploadId
     && (upload.purpose === 'create' && upload.targetImageId === undefined && upload.targetImageVersion === undefined
       || upload.purpose === 'replace' && positiveInteger(upload.targetImageId)
-        && (upload.targetImageVersion === undefined
-          || typeof upload.targetImageVersion === 'string' && upload.targetImageVersion.length > 0))
+        && (upload.targetImageVersion === undefined || isImageContentVersion(upload.targetImageVersion)))
     && typeof upload.fileName === 'string' && upload.fileName.length > 0
     && positiveInteger(upload.fileSize) && positiveInteger(upload.chunkSize)
     && upload.totalChunks === Math.ceil(upload.fileSize / upload.chunkSize)

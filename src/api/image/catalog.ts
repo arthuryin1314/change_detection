@@ -6,6 +6,7 @@ import { useImageCatalogStore, type ImageCatalogChange } from '@/stores/imageCat
 import { useUsersStore } from '@/stores/users'
 import { isRecord, readApiErrorEnvelope } from '@/utils/http/apiError'
 import { isBinaryChangeTaskId } from '@/utils/change/binaryTaskId'
+import { isImageContentVersion } from '@/utils/image/selection'
 import type {
   ImageMetadataField,
   ImageMetadataSuggestion,
@@ -101,7 +102,7 @@ function isImageReference(value: unknown): value is ImageReference {
 
 function readImageMutationPreview(value: unknown, imageId: number): ImageMutationPreview {
   if (!isRecord(value) || value.image_id !== imageId
-    || typeof value.image_version !== 'string' || value.image_version.length === 0
+    || !isImageContentVersion(value.image_version)
     || !Array.isArray(value.references) || !value.references.every(isImageReference)) {
     throw new AxiosError('暂时无法核对原图的使用情况，请稍后重试。', AxiosError.ERR_BAD_RESPONSE)
   }

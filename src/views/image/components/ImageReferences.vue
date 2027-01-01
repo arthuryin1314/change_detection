@@ -8,10 +8,21 @@ import { taskKindLabels, taskStatusLabels } from '@/utils/task/display'
 
 const props = defineProps<{ references: ImageReference[] }>()
 const tasks = computed(() => props.references.filter(reference => reference.task_id !== null || !reference.history_available))
-const histories = computed(() => props.references.filter(reference => reference.history_available))
+const histories = computed(() => {
+  const results = new Map<string, ImageReference>()
+  for (const reference of props.references) {
+    if (reference.history_available) results.set(historyKey(reference), reference)
+  }
+  return [...results.values()]
+})
+
+function historyKey({ kind, business_id }: ImageReference): string {
+  return `${kind}:${business_id}`
+}
 
 function statusLabel(status: string): string {
   if (taskStatuses.includes(status as TaskStatus)) return taskStatusLabels[status as TaskStatus]
+  if (status === 'TIMEOUT') return '执行超时'
   return status === 'PROCESSING' ? '进行中' : '状态待核实'
 }
 
@@ -31,7 +42,7 @@ function taskRoute({ task_id }: ImageReference): RouteLocationRaw {
       <ul>
         <li
           v-for="reference in tasks"
-          :key="`${reference.kind}:${reference.business_id}`"
+          :key="reference.task_id ?? historyKey(reference)"
         >
           <span>{{ taskKindLabels[reference.kind] }} · {{ statusLabel(reference.status) }} · 编号 {{ reference.task_id ?? reference.business_id }}</span>
           <RouterLink
@@ -49,7 +60,7 @@ function taskRoute({ task_id }: ImageReference): RouteLocationRaw {
       <ul>
         <li
           v-for="reference in histories"
-          :key="`${reference.kind}:${reference.business_id}`"
+          :key="historyKey(reference)"
         >
           <span>{{ taskKindLabels[reference.kind] }} · 编号 {{ reference.business_id }}</span>
           <RouterLink
