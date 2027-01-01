@@ -1,10 +1,10 @@
 import { computed, readonly, shallowRef } from 'vue'
-import type { PdfReportItem, PdfReportQuery, PdfReportRequest } from '@/types/change/pdfReport'
+import type { PdfReportItem, PdfReportQuery, PdfReportRequest, PdfReportVersionChange } from '@/types/change/pdfReport'
 import { pdfReportFailureMessage } from '@/utils/change/pdfReport'
 import { getRequestError } from '@/utils/http/apiError'
 
 interface PdfReportApi {
-  find(query: PdfReportQuery, signal: AbortSignal): Promise<PdfReportItem | null>
+  list(query: PdfReportQuery, signal: AbortSignal): Promise<PdfReportItem[]>
   get(id: number, signal: AbortSignal): Promise<PdfReportItem>
   submit(query: PdfReportRequest): Promise<PdfReportItem>
   preview(id: number, signal: AbortSignal): Promise<Blob>
@@ -21,16 +21,24 @@ const queryFailed = '暂时无法查询 PDF 报告，请重新查询。'
 const submitUnknown = '暂时无法确认 PDF 导出是否受理，请先重新查询。'
 
 export function usePdfReport(api: PdfReportApi) {
-  const item = shallowRef<PdfReportItem | null>(null)
-  const error = shallowRef<string | null>(null)
+  const versions = shallowRef<PdfReportItem[]>([])
+  const selectedId = shallowRef<number | null>(null)
+  const item = computed(() => versions.value.find(report => report.id === selectedId.value) ?? null)
+  const lookupError = shallowRef<string | null>(null)
+  const versionError = shallowRef<string | null>(null)
+  const error = computed(() => lookupError.value ?? versionError.value)
   const loading = shallowRef(false)
   const checked = shallowRef(false)
   const action = shallowRef<'submit' | 'preview' | 'download' | null>(null)
   const previewUrl = shallowRef<string | null>(null)
-  const canSubmit = computed(() => checked.value && !loading.value && action.value === null
-    && (item.value === null || item.value.status === 'failed' || item.value.status === 'expired'))
+  const canWrite = computed(() => checked.value && lookupError.value === null && !loading.value && action.value === null)
+  const canSubmit = computed(() => canWrite.value
+    && (versions.value.length === 0 || item.value?.status === 'failed' || item.value?.status === 'expired'))
+  const canUpdate = computed(() => canWrite.value && item.value !== null && item.value.materials_revision !== null)
+  const canRebuild = computed(() => canWrite.value && item.value?.can_rebuild === true)
   const canRead = computed(() => checked.value && action.value === null && item.value?.status === 'ready')
   let selection: ReportSelection | null = null
+  let unconfirmed: { request: PdfReportRequest; sourceId: number | null } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function closePreview(): void {
@@ -42,27 +50,42 @@ export function usePdfReport(api: PdfReportApi) {
     clearTimeout(timer)
     selection?.controller.abort()
     selection = null
-    item.value = null
-    error.value = null
+    versions.value = []
+    selectedId.value = null
+    lookupError.value = null
+    versionError.value = null
     checked.value = false
+    unconfirmed = null
     loading.value = false
     action.value = null
     closePreview()
   }
 
-  function planRefresh(retry = false): void {
-    clearTimeout(timer)
-    const current = item.value
-    if (current === null) return
-    if (current.status === 'queued' || current.status === 'running') {
-      timer = setTimeout(() => { void refresh() }, retry ? 5000 : 1000)
-    } else if (current.status === 'ready' && current.expires_at !== null) {
-      const remaining = Date.parse(current.expires_at) - Date.now()
-      if (remaining > 0) timer = setTimeout(() => { void refresh() }, remaining)
+  function select(id: number): void {
+    if (action.value !== null || !versions.value.some(report => report.id === id)) return
+    if (id !== selectedId.value) {
+      closePreview()
+      selectedId.value = id
+      versionError.value = null
     }
   }
 
-  async function refresh(): Promise<void> {
+  function planRefresh(retry = false): void {
+    clearTimeout(timer)
+    if (versions.value.some(report => report.status === 'queued' || report.status === 'running')) {
+      timer = setTimeout(() => { void refresh(false) }, retry ? 5000 : 1000)
+    } else {
+      const now = Date.now()
+      const upcoming = versions.value.flatMap(report => {
+        if (report.status !== 'ready' || report.expires_at === null) return []
+        const expiry = Date.parse(report.expires_at)
+        return expiry > now ? [expiry - now] : []
+      })
+      if (upcoming.length > 0) timer = setTimeout(() => { void refresh(false) }, Math.min(...upcoming))
+    }
+  }
+
+  async function refresh(clearVersionError = true): Promise<void> {
     const current = selection
     if (current === null || loading.value || action.value === 'submit') return
     clearTimeout(timer)
@@ -70,38 +93,44 @@ export function usePdfReport(api: PdfReportApi) {
     let retry = false
     try {
       const signal = current.controller.signal
-      let result: PdfReportItem | null = current.reportId === undefined
-        ? await api.find(current.query, signal)
-        : await api.get(current.reportId, signal)
-      // A message refers to the original operation. Follow a newer explicit retry of that report.
-      if (selection === current && current.reportId !== undefined
-        && (result?.status === 'failed' || result?.status === 'expired')) {
-        const previous = result
-        try {
-          const latest = await api.find(current.query, signal)
-          if (latest !== null && latest.id > previous.id) {
-            result = latest
-            current.reportId = latest.id
-          }
-        } catch (cause) {
-          const failure = getRequestError(cause, queryFailed)
-          // A newer export can be blocked by source conditions. The original operation is still readable.
-          if (failure.kind !== 'business' || failure.status !== 409) throw cause
-        }
-      }
+      const anchor = selectedId.value === null && current.reportId !== undefined
+        ? await api.get(current.reportId, signal) : null
       if (selection !== current) return
-      if (result?.status !== 'ready' || result.id !== item.value?.id) closePreview()
-      item.value = result
+      const results = await api.list(current.query, signal)
+      if (selection !== current) return
+      const previous = item.value
+      if (anchor !== null && !results.some(report => report.id === anchor.id)) {
+        versions.value = []
+        closePreview()
+        lookupError.value = '对应 PDF 报告已不可查看。'
+        checked.value = false
+        return
+      }
+      versions.value = results
+      if (unconfirmed !== null && selectedId.value === unconfirmed.sourceId) {
+        const accepted = acceptedReport(results, unconfirmed.request)
+        if (accepted !== undefined) selectedId.value = accepted.id
+      }
+      if (selectedId.value === null) {
+        // Opening a notification also follows explicit rebuilds of that version.
+        selectedId.value = anchor === null
+          ? (results[0]?.id ?? null)
+          : (latestAttempt(results, anchor.id, true)?.id ?? anchor.id)
+      }
+      unconfirmed = null
+      if (item.value?.status !== 'ready' || item.value.id !== previous?.id) closePreview()
       checked.value = true
-      error.value = null
+      lookupError.value = null
+      if (clearVersionError) versionError.value = null
     } catch (cause) {
       if (selection !== current) return
       const failure = getRequestError(cause, queryFailed, 'report-preview')
       if (failure.kind === 'cancelled' || failure.notified) return
       checked.value = false
-      error.value = pdfReportFailureMessage(failure, current.query.source)
+      lookupError.value = pdfReportFailureMessage(failure, current.query.source)
       if (failure.status === 403 || failure.status === 404 || failure.status === 410) {
-        item.value = null
+        versions.value = []
+        selectedId.value = null
         closePreview()
       }
       retry = true
@@ -119,20 +148,30 @@ export function usePdfReport(api: PdfReportApi) {
     return refresh()
   }
 
-  async function submit(): Promise<PdfReportItem | null> {
+  async function submit(change?: PdfReportVersionChange): Promise<PdfReportItem | null> {
     const current = selection
-    if (current === null || !canSubmit.value) return null
+    if (current === null) return null
     const previous = item.value
+    if (change === undefined && !canSubmit.value) return null
+    if (change !== undefined) {
+      if (previous?.id !== change.base_export_id) return null
+      if (change.operation === 'update' && (!canUpdate.value || previous.materials_revision !== change.materials_revision)) return null
+      if (change.operation === 'rebuild' && !canRebuild.value) return null
+    }
+    const request: PdfReportRequest = {
+      ...current.query,
+      ...(change ?? (previous === null ? {} : { retry_export_id: previous.id })),
+    }
     action.value = 'submit'
-    error.value = null
+    versionError.value = null
     try {
-      const result = await api.submit({
-        ...current.query,
-        ...(previous === null ? {} : { retry_export_id: previous.id }),
-      })
+      const result = await api.submit(request)
       if (selection === current) {
-        item.value = result
-        if (current.reportId !== undefined) current.reportId = result.id
+        versions.value = versions.value.some(version => version.id === result.id)
+          ? versions.value.map(version => version.id === result.id ? result : version)
+          : [result, ...versions.value]
+        if (selectedId.value !== result.id || result.status !== 'ready') closePreview()
+        selectedId.value = result.id
       }
       return result
     } catch (cause) {
@@ -140,8 +179,16 @@ export function usePdfReport(api: PdfReportApi) {
         const failure = getRequestError(cause, submitUnknown)
         if (failure.kind !== 'cancelled' && !failure.notified) {
           const confirmed = failure.kind === 'business'
-          error.value = confirmed ? pdfReportFailureMessage(failure, current.query.source) : submitUnknown
-          checked.value = confirmed
+          if (!confirmed) unconfirmed = { request, sourceId: previous?.id ?? null }
+          const needsLookup = !confirmed || failure.data?.error_code === 'REPORT_MATERIALS_CHANGED'
+            || failure.data?.error_code === 'REPORT_MATERIALS_UNCHANGED'
+          if (failure.status === 403 || failure.status === 404 || failure.status === 410) {
+            checked.value = false
+            closePreview()
+          }
+          const message = confirmed ? pdfReportFailureMessage(failure, current.query.source) : submitUnknown
+          if (needsLookup || !checked.value) lookupError.value = message
+          else versionError.value = message
         }
       }
       return null
@@ -158,7 +205,7 @@ export function usePdfReport(api: PdfReportApi) {
     const report = item.value
     if (current === null || report === null || !canRead.value) return
     action.value = kind
-    error.value = null
+    versionError.value = null
     try {
       if (kind === 'preview') {
         const file = await api.preview(report.id, current.controller.signal)
@@ -184,7 +231,7 @@ export function usePdfReport(api: PdfReportApi) {
         await refresh()
         if (selection !== current || item.value?.status !== 'ready') return
       }
-      error.value = failure.message
+      versionError.value = failure.message
     } finally {
       if (selection === current) action.value = null
     }
@@ -195,8 +242,43 @@ export function usePdfReport(api: PdfReportApi) {
   }
 
   return {
-    item: readonly(item), error: readonly(error), action: readonly(action), loading: readonly(loading),
-    previewUrl: readonly(previewUrl), canRead, canSubmit,
-    open, close, refresh, submit, read, closePreview,
+    item, versions: readonly(versions), error, action: readonly(action), loading: readonly(loading),
+    previewUrl: readonly(previewUrl), canRead, canSubmit, canUpdate, canRebuild,
+    open, close, refresh, select, submit, read, closePreview,
   }
+}
+
+function attemptIds(versions: PdfReportItem[], anchors: number[], includeRebuilds = false): Set<number> {
+  const following = new Set(anchors)
+  // The API lists newest first. Visit parents before their attempts.
+  for (const version of [...versions].reverse()) {
+    if (version.base_export_id !== null && following.has(version.base_export_id)
+      && (version.operation === 'retry' || version.operation === 'reexport'
+        || (includeRebuilds && version.operation === 'rebuild'))) {
+      following.add(version.id)
+    }
+  }
+  return following
+}
+
+function latestAttempt(versions: PdfReportItem[], anchorId: number, includeRebuilds = false): PdfReportItem | undefined {
+  const following = attemptIds(versions, [anchorId], includeRebuilds)
+  return versions.find(version => following.has(version.id))
+}
+
+function acceptedReport(versions: PdfReportItem[], request: PdfReportRequest): PdfReportItem | undefined {
+  if (request.operation === 'update') {
+    const matching = versions.filter(version => version.snapshot_revision === request.materials_revision)
+    const updates = matching.filter(version => version.operation === 'update').map(version => version.id)
+    const updateAttempts = attemptIds(matching, updates)
+    return matching.find(version => version.status === 'ready'
+      || (updateAttempts.has(version.id) && (version.status === 'queued' || version.status === 'running')))
+      ?? matching.find(version => updateAttempts.has(version.id))
+  }
+  if (request.operation === 'rebuild') {
+    const rebuild = versions.find(version => version.operation === 'rebuild' && version.base_export_id === request.base_export_id)
+    return rebuild === undefined ? undefined : latestAttempt(versions, rebuild.id)
+  }
+  if (request.retry_export_id === undefined) return versions.find(version => version.operation === 'initial')
+  return latestAttempt(versions, request.retry_export_id)
 }

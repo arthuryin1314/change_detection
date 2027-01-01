@@ -1,7 +1,7 @@
 import { AxiosError } from 'axios'
 import request from '@/utils/http/request'
 import { isRecord } from '@/utils/http/apiError'
-import { pdfReportSources, pdfReportStatuses, type PdfReportItem, type PdfReportQuery, type PdfReportRequest } from '@/types/change/pdfReport'
+import { pdfReportOperations, pdfReportSources, pdfReportStatuses, type PdfReportItem, type PdfReportQuery, type PdfReportRequest } from '@/types/change/pdfReport'
 
 const path = '/exports/pdf'
 const options = { timeout: 10000, silentError: true }
@@ -24,6 +24,10 @@ export function isPdfReportItem(value: unknown): value is PdfReportItem {
     && typeof value.result_id === 'string' && value.result_id.length > 0
     && (value.unit === 'ha' || value.unit === 'm2' || value.unit === 'km2')
     && pdfReportStatuses.some(status => status === value.status)
+    && pdfReportOperations.some(operation => operation === value.operation)
+    && (value.base_export_id === null || positiveId(value.base_export_id))
+    && nullableText(value.snapshot_revision) && nullableText(value.materials_revision)
+    && typeof value.can_rebuild === 'boolean'
     && typeof value.phase === 'string'
     && typeof value.progress === 'number' && Number.isFinite(value.progress) && value.progress >= 0 && value.progress <= 100
     && nullableText(value.reason) && nullableDate(value.expires_at) && nullableDate(value.generated_at)
@@ -44,9 +48,14 @@ function readReport(value: unknown, query: PdfReportQuery): PdfReportItem {
 }
 
 export const pdfReportApi = {
-  async find(query: PdfReportQuery, signal: AbortSignal): Promise<PdfReportItem | null> {
-    const data: unknown = await request.get(path, { ...options, params: query, signal, readOnly: true })
-    return data === null ? null : readReport(data, query)
+  async list(query: PdfReportQuery, signal: AbortSignal): Promise<PdfReportItem[]> {
+    const config = { ...options, params: query, signal, readOnly: true }
+    const data: unknown = await request.get(`${path}/versions`, config)
+    if (!Array.isArray(data)) throw invalidResponse()
+    if (data.length > 0) return data.map(item => readReport(item, query))
+    // The first-report lookup also checks whether the source is ready to export.
+    const first: unknown = await request.get(path, config)
+    return first === null ? [] : [readReport(first, query)]
   },
 
   async get(id: number, signal: AbortSignal): Promise<PdfReportItem> {

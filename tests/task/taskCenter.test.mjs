@@ -129,6 +129,8 @@ test('从任务中心或成功消息打开 PDF，读取已保存报告和资料�
     status: 'ready', phase: 'READY', progress: 100, reason: null, size_bytes: 512,
     expires_at: new Date(Date.now() + 3600000).toISOString(), generated_at: new Date().toISOString(),
     material_changes: [{ period: 'before', field: 'name', label: '影像名称', before: '原名称', after: '新名称' }],
+    operation: 'initial', base_export_id: null, snapshot_revision: 'original', materials_revision: 'updated',
+    can_rebuild: false,
   }
   const task = {
     ...row(1, 'READY', 'SUCCEEDED'), kind: 'pdf_report', title, report_item: report, attempts: [],
@@ -143,6 +145,7 @@ test('从任务中心或成功消息打开 PDF，读取已保存报告和资料�
   http.get = async url => {
     reads.push(url)
     if (url === '/tasks/34') return task
+    if (url === '/exports/pdf/versions') return [report]
     assert.equal(url, '/exports/pdf/53')
     return report
   }
@@ -156,7 +159,7 @@ test('从任务中心或成功消息打开 PDF，读取已保存报告和资料�
   const users = useUsersStore(pinia)
   users.startSession({ token: 'pdf-user', userInfo: { id: 3, username: '甲', is_admin: false } }, users.sessionVersion)
   const app = renderer.createApp(TaskDetail, { id: 34, message }).use(pinia).use(router)
-  for (const name of ['ElDialog', 'ElButton']) {
+  for (const name of ['ElDialog', 'ElButton', 'ElSelect', 'ElOption', 'ElAlert', 'ElProgress']) {
     app.component(name, { setup(_, { attrs, slots }) {
       return () => h(name, attrs, [...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])])
     } })
@@ -168,7 +171,7 @@ test('从任务中心或成功消息打开 PDF，读取已保存报告和资料�
 
   const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)]
   const content = nodes(root).map(node => node.text ?? '').join('')
-  assert.deepEqual(reads, ['/tasks/34', '/exports/pdf/53'])
+  assert.deepEqual(reads, ['/tasks/34', '/exports/pdf/53', '/exports/pdf/versions'])
   assert.match(content, /生成时间.*到期时间.*影像资料已修改.*原名称.*新名称/)
   assert.match(content, /预览 PDF.*下载 PDF/)
   assert.doesNotMatch(content, /重试原任务|重新导出 PDF/)

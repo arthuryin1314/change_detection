@@ -33,6 +33,7 @@ const server = await createTestServer({
           const api = globalThis.__changeHistoryTest
           const { params } = options
           if (url === '/exports/vector') return api.vectorQuery(params)
+          if (url === '/exports/pdf/versions') return api.pdfVersions(params)
           if (url === '/exports/pdf') return api.pdfLookup(params, options.signal)
           if (url.startsWith('/exports/pdf/') && url.endsWith('/preview')) return api.pdfPreview(Number(url.split('/')[3]), options)
           if (url === '/identification-results/history') return api.identificationList(params)
@@ -93,6 +94,8 @@ function readyPdf(query, id = 42) {
     ...query, id, task_id: id + 100, status: 'ready', phase: 'READY', progress: 100, reason: null,
     expires_at: new Date(Date.now() + 86_400_000).toISOString(), generated_at: new Date().toISOString(),
     size_bytes: 400, material_changes: [],
+    operation: 'initial', base_export_id: null, snapshot_revision: 'original', materials_revision: null,
+    can_rebuild: false,
   }
 }
 
@@ -414,6 +417,12 @@ async function mount({
   const reportQueries = []
   const reportSubmissions = []
   const pdfFiles = new Map()
+  api.pdfVersions = async query => {
+    const item = pdfFiles.get(query.unit)
+    if (item === undefined) return []
+    reportQueries.push(query)
+    return [item]
+  }
   api.pdfLookup = async query => {
     reportQueries.push(query)
     return pdfFiles.get(query.unit) ?? null
@@ -545,6 +554,118 @@ test('统一历史保留筛选模式，二值详情使用已保存结果预览�
     assert.match(textOf(context.root), /地物变化转移矩阵/)
     assert.ok(!nodes(context.root).some(node => node['aria-label'] === '二值变化检测结果'))
   } finally { context.close() }
+})
+
+test('分类历史显示原报告差异，只有再次确认才另存更新版，随后仍能选原版预览', async () => {
+  const context = await mount()
+  try {
+    const query = { source: 'classification_change', result_id: '178', unit: 'ha' }
+    const original = {
+      ...readyPdf(query, 41), materials_revision: 'confirmed-current',
+      material_changes: [
+        { period: 'before', field: 'name', label: '影像名称', before: '原影像名', after: '新影像名' },
+        { period: 'after', field: 'capture_date', label: '拍摄日期', before: '2026-07-15', after: '2026-08-15' },
+      ],
+    }
+    const updated = {
+      ...readyPdf(query, 42), operation: 'update', base_export_id: 41, snapshot_revision: 'confirmed-current',
+    }
+    let files = [original]
+    const requests = []
+    api.pdfVersions = async () => files
+    api.pdfSubmit = async payload => {
+      requests.push(payload)
+      files = [updated, original]
+      return { ...updated, created: true }
+    }
+    api.pdfPreview = async id => new Blob([id === 41 ? 'original-pdf' : 'updated-pdf'], { type: 'application/pdf' })
+
+    await context.openRow('历史影像')
+    await clickButton(context.root, '导出 PDF')
+    const text = () => textOf(context.root)
+    assert.match(text(), /影像资料已修改.*原影像名.*新影像名.*2026-07-15.*2026-08-15/s)
+    assert.equal(nodes(context.root).find(node => node['aria-label'] === '报告单位').modelValue, 'ha')
+    assert.match(text(), /生成时间/)
+    await clickButton(context.root, '另存更新版')
+    await clickButton(context.root, '取消')
+    assert.deepEqual(requests, [])
+    await clickButton(context.root, '另存更新版')
+    await clickButton(context.root, '确认另存更新版')
+    assert.deepEqual(requests, [{
+      ...query, operation: 'update', base_export_id: 41, materials_revision: 'confirmed-current',
+    }])
+    await clickButton(context.root, '预览 PDF')
+    assert.equal(await resolveObjectURL(nodes(context.root).find(node => node.tag === 'iframe').src).text(), 'updated-pdf')
+    const select = nodes(context.root).find(node => node['aria-label'] === '报告版本')
+    select['onUpdate:modelValue'](41)
+    await flush()
+    await clickButton(context.root, '预览 PDF')
+    assert.equal(await resolveObjectURL(nodes(context.root).find(node => node.tag === 'iframe').src).text(), 'original-pdf')
+  } finally {
+    context.close()
+  }
+})
+
+test('二值报告重建指出缺少的原资料，同单位完好版仍可预览，补齐后显示重建时间', async () => {
+  const context = await mount()
+  try {
+    const query = { source: 'binary_change', result_id: binaryTaskId, unit: 'ha' }
+    const original = readyPdf(query, 41)
+    const damaged = {
+      ...readyPdf(query, 42), operation: 'update', base_export_id: 41, status: 'unavailable', can_rebuild: true,
+    }
+    const rebuilt = { ...readyPdf(query, 43), operation: 'rebuild', base_export_id: 42 }
+    let files = [damaged, original]
+    let sourceMissing = true
+    const requests = []
+    api.pdfVersions = async () => files
+    api.pdfSubmit = async payload => {
+      requests.push(payload)
+      if (sourceMissing) {
+        throw {
+          isAxiosError: true,
+          response: { status: 409, data: { code: 409, message: '报告缺少原资料。', data: {
+            error_code: 'REPORT_ITEMS_MISSING', missing_items: [{ period: 'before', resource: 'original' }],
+          } } },
+        }
+      }
+      files = [rebuilt, damaged, original]
+      return { ...rebuilt, created: true }
+    }
+    api.pdfPreview = async id => new Blob([id === 41 ? 'original-pdf' : 'rebuilt-pdf'], { type: 'application/pdf' })
+
+    await context.openRow('前期影像')
+    await clickButton(context.root, '导出 PDF')
+    const text = () => textOf(context.root)
+    assert.match(text(), /PDF 文件缺失或损坏/)
+    await clickButton(context.root, '按原资料重建')
+    assert.match(text(), /更新版 #42 受理时固定的资料重建/)
+    await clickButton(context.root, '确认按原资料重建')
+    assert.match(nodes(context.root).find(node => node.tag === 'ElAlert').title, /变化前原图/)
+    const select = nodes(context.root).find(node => node['aria-label'] === '报告版本')
+    select['onUpdate:modelValue'](41)
+    await flush()
+    assert.ok(!nodes(context.root).some(node => node.tag === 'ElAlert' && node.title.includes('变化前原图')))
+    await clickButton(context.root, '预览 PDF')
+    assert.equal(await resolveObjectURL(nodes(context.root).find(node => node.tag === 'iframe').src).text(), 'original-pdf')
+
+    sourceMissing = false
+    select['onUpdate:modelValue'](42)
+    await flush()
+    await clickButton(context.root, '按原资料重建')
+    await clickButton(context.root, '确认按原资料重建')
+    assert.deepEqual(requests, Array(2).fill({ ...query, operation: 'rebuild', base_export_id: 42 }))
+    const chosen = nodes(context.root).find(node => node['aria-label'] === '报告版本')
+    assert.equal(chosen['model-value'], 43)
+    assert.match(nodes(chosen).find(node => node.value === 43).label, /重建版 #43/)
+    assert.match(text(), /源报告 更新版 #42.*重建生成时间/s)
+    await clickButton(context.root, '预览 PDF')
+    const times = nodes(context.root).filter(node => node.tag === 'time')
+    assert.ok(times.some(node => node.datetime === rebuilt.generated_at))
+    assert.equal(await resolveObjectURL(nodes(context.root).find(node => node.tag === 'iframe').src).text(), 'rebuilt-pdf')
+  } finally {
+    context.close()
+  }
 })
 
 test('分类对比旧链接可在第二页直达详情、刷新和返回列表，翻页保留模式', async () => {

@@ -12,6 +12,8 @@ const m2 = { ...ha, unit: 'm2' }
 const running = {
   ...ha, id: 42, task_id: 182, status: 'running', phase: 'PREPARING_IMAGES', progress: 45,
   expires_at: null, generated_at: null, size_bytes: null, reason: null, material_changes: [],
+  operation: 'initial', base_export_id: null, snapshot_revision: 'original', materials_revision: null,
+  can_rebuild: false,
 }
 const expired = { ...running, status: 'expired', phase: 'EXPIRED', progress: 100 }
 const ready = {
@@ -23,7 +25,7 @@ test('打开报告和切换单位只查询，明确导出后才受理，重新�
   const calls = []
   let saved = null
   const report = usePdfReport({
-    find: async query => { calls.push(['find', query.unit]); return query.unit === 'ha' ? saved : null },
+    list: async query => { calls.push(['find', query.unit]); return query.unit === 'ha' && saved !== null ? [saved] : [] },
     submit: async query => { calls.push(['submit', query.unit]); saved = running; return running },
   })
   t.after(report.close)
@@ -40,25 +42,31 @@ test('打开报告和切换单位只查询，明确导出后才受理，重新�
   assert.deepEqual(calls.slice(3), [['submit', 'ha'], ['find', 'ha']])
 })
 
-test('打开旧消息先查原报告，已有明确重试时查看新版，全程只读', async t => {
+test('打开旧消息只跟随原报告的明确重试，更新版可单独选择', async t => {
   const reads = []
+  const retried = { ...ready, id: 45, task_id: 185, operation: 'reexport', base_export_id: 42 }
+  const updated = { ...ready, id: 46, task_id: 186, operation: 'update', base_export_id: 42 }
   const report = usePdfReport({
     get: async id => { reads.push(['report', id]); return expired },
-    find: async query => { reads.push(['lookup', query.unit]); return { ...ready, id: 45, task_id: 185 } },
+    list: async query => { reads.push(['versions', query.unit]); return [updated, retried, expired] },
     submit: async () => assert.fail('打开消息不能重新导出'),
   })
   t.after(report.close)
   await report.open(ha, 42)
-  assert.deepEqual(reads, [['report', 42], ['lookup', 'ha']])
+  assert.deepEqual(reads, [['report', 42], ['versions', 'ha']])
   assert.equal(report.item.value.id, 45)
   assert.equal(report.canRead.value, true)
+  report.select(46)
+  assert.equal(report.item.value.id, 46)
+  await report.refresh()
+  assert.equal(report.item.value.id, 46)
 })
 
 test('报告过期时关闭已有预览，手动重新导出使用原报告编号', async t => {
   let result = ready
   const submissions = []
   const report = usePdfReport({
-    find: async () => result,
+    list: async () => [result],
     submit: async query => { submissions.push(query); return { ...running, id: 45, task_id: 185 } },
     preview: async () => new Blob(['report'], { type: 'application/pdf' }),
   })
@@ -81,7 +89,7 @@ test('报告过期时关闭已有预览，手动重新导出使用原报告编�
 test('导出回执丢失后先查询确认，已受理进度可恢复', async t => {
   let submissions = 0
   const report = usePdfReport({
-    find: async () => submissions === 0 ? null : running,
+    list: async () => submissions === 0 ? [] : [running],
     submit: async () => {
       submissions += 1
       throw new AxiosError('Request timeout', AxiosError.ECONNABORTED)
@@ -98,6 +106,85 @@ test('导出回执丢失后先查询确认，已受理进度可恢复', async t 
   assert.equal(submissions, 1)
 })
 
+test('重建回执丢失后重新查询，打开同一重建版最新的成功尝试', async t => {
+  const original = { ...ready, status: 'unavailable', phase: 'UNAVAILABLE', can_rebuild: true }
+  const failed = {
+    ...running, id: 43, task_id: 183, operation: 'rebuild', base_export_id: 42, status: 'failed', phase: 'FAILED',
+  }
+  const recovered = { ...ready, id: 44, task_id: 184, operation: 'retry', base_export_id: 43 }
+  const updated = {
+    ...ready, id: 45, task_id: 185, operation: 'update', base_export_id: 42, snapshot_revision: 'updated',
+  }
+  const report = usePdfReport({
+    list: async () => [updated, recovered, failed, original],
+    submit: async () => { throw new AxiosError('Request timeout', AxiosError.ECONNABORTED) },
+  })
+  t.after(report.close)
+  await report.open(ha)
+  report.select(42)
+  await report.submit({ operation: 'rebuild', base_export_id: 42 })
+  assert.match(report.error.value, /无法确认.*重新查询/)
+  await report.refresh()
+  assert.equal(report.item.value.id, 44)
+  assert.equal(report.canRead.value, true)
+})
+
+test('更新回执丢失时保留原版预览，重新查询按确认资料找回已复用的版本', async t => {
+  const original = { ...ready, materials_revision: 'confirmed' }
+  const reused = {
+    ...ready, id: 45, task_id: 185, operation: 'rebuild', base_export_id: 44, snapshot_revision: 'confirmed',
+  }
+  const different = { ...ready, id: 46, task_id: 186, operation: 'update', snapshot_revision: 'later' }
+  const calls = []
+  const report = usePdfReport({
+    list: async () => calls.length === 0 ? [original] : [different, reused, original],
+    submit: async request => {
+      calls.push(request)
+      throw new AxiosError('Request timeout', AxiosError.ECONNABORTED)
+    },
+    preview: async id => new Blob([String(id)], { type: 'application/pdf' }),
+  })
+  t.after(report.close)
+  await report.open(ha)
+  const change = { operation: 'update', base_export_id: 42, materials_revision: 'confirmed' }
+  await report.submit(change)
+  assert.equal(report.canUpdate.value, false)
+  await report.read('preview')
+  assert.equal(await (await fetch(report.previewUrl.value)).text(), '42')
+  assert.match(report.error.value, /无法确认.*重新查询/)
+  await report.refresh()
+  assert.equal(report.item.value.id, 45)
+  assert.equal(report.previewUrl.value, null)
+  assert.equal(report.error.value, null)
+  assert.deepEqual(calls, [{ ...ha, ...change }])
+})
+
+test('更新回执丢失后找回最新更新尝试，跳过同资料的在途重建重试', async t => {
+  const previous = {
+    ...ready, id: 41, task_id: 181, snapshot_revision: 'confirmed', status: 'unavailable', phase: 'UNAVAILABLE', can_rebuild: true,
+  }
+  const base = { ...ready, operation: 'update', base_export_id: 41, materials_revision: 'confirmed' }
+  const update = {
+    ...running, id: 43, task_id: 183, operation: 'update', base_export_id: 42, snapshot_revision: 'confirmed',
+    status: 'failed', phase: 'FAILED',
+  }
+  const latestUpdate = { ...update, id: 44, task_id: 184, operation: 'retry', base_export_id: 43 }
+  const rebuild = { ...update, id: 45, task_id: 185, operation: 'rebuild', base_export_id: 41 }
+  const rebuilding = { ...rebuild, id: 46, task_id: 186, operation: 'retry', base_export_id: 45, status: 'running' }
+  const report = usePdfReport({
+    list: async () => [rebuilding, rebuild, latestUpdate, update, base, previous],
+    submit: async () => { throw new AxiosError('Request timeout', AxiosError.ECONNABORTED) },
+  })
+  t.after(report.close)
+  await report.open(ha)
+  report.select(42)
+  await report.submit({ operation: 'update', base_export_id: 42, materials_revision: 'confirmed' })
+  assert.match(report.error.value, /无法确认.*重新查询/)
+  await report.refresh()
+  assert.equal(report.item.value.id, 44)
+  assert.equal(report.canSubmit.value, true)
+})
+
 test('文件授权失败后重新查询当前状态，删除的报告不能再预览或下载', async t => {
   let removed = false
   const missing = () => new AxiosError('deleted', undefined, undefined, undefined, {
@@ -105,6 +192,7 @@ test('文件授权失败后重新查询当前状态，删除的报告不能再�
   })
   const report = usePdfReport({
     get: async () => { if (removed) throw missing(); return ready },
+    list: async () => { if (removed) throw missing(); return [ready] },
     download: async () => { removed = true; throw missing() },
   })
   t.after(report.close)
@@ -125,7 +213,7 @@ test('分类报告查询明确列出两期资料缺项，保留重新生成转�
     ] },
   }
   const report = usePdfReport({
-    find: async () => { throw new AxiosError('not ready', undefined, undefined, undefined, { status: 409, data }) },
+    list: async () => { throw new AxiosError('not ready', undefined, undefined, undefined, { status: 409, data }) },
   })
   t.after(report.close)
   await report.open(ha)
@@ -145,7 +233,7 @@ test('分类报告查询明确列出两期资料缺项，保留重新生成转�
 test('二值报告受理时发现变化图损坏，保留具体原因和重新检查的指引', async t => {
   const binary = { ...ha, source: 'binary_change', result_id: '00000000000000000000000000000150' }
   const report = usePdfReport({
-    find: async () => null,
+    list: async () => [],
     submit: async () => {
       throw new AxiosError('not ready', undefined, undefined, undefined, {
         status: 409,

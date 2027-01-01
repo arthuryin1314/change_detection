@@ -808,6 +808,8 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     expires_at: status === 'ready' ? new Date(Date.now() + 3600000).toISOString() : null,
     generated_at: status === 'ready' ? new Date().toISOString() : null,
     reason: null, size_bytes: status === 'ready' ? 500 : null, material_changes: [],
+    operation: 'initial', base_export_id: null, snapshot_revision: 'original', materials_revision: null,
+    can_rebuild: false,
   })
   const exports = []
   runtime.vectorQuery = query => {
@@ -828,22 +830,22 @@ test('二值提交可选第二页的生产模型，拒绝相同记录并在同�
     if (path === taskPath) return task
     if (path === resultPath) return detail
     if (path === resultPath + '/preview') return new Blob(['preview'], { type: 'image/png' })
-    if (path === '/exports/pdf') {
+    if (path === '/exports/pdf' || path === '/exports/pdf/versions') {
       const { unit } = options.params
-      reportStatusRequests.push(unit)
+      if (path.endsWith('/versions')) reportStatusRequests.push(unit)
       const item = reportsByUnit.get(unit)
-      if (item === undefined) return null
+      if (item === undefined) return path.endsWith('/versions') ? [] : null
       if (item.status === 'queued') {
         const running = { ...item, status: 'running', phase: 'PREPARING_IMAGES', progress: 45 }
         reportsByUnit.set(unit, running)
-        return running
+        return [running]
       }
       if (item.status === 'running') {
         const ready = buildReport(options.params, item.id, 'ready')
         reportsByUnit.set(unit, ready)
-        return ready
+        return [ready]
       }
-      return item
+      return [item]
     }
     if (path.startsWith('/exports/pdf/') && path.endsWith('/preview')) {
       assert.equal(options.responseType, 'blob')
