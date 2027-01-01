@@ -363,7 +363,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         关闭
       </el-button>
       <el-button
-        v-if="!unavailable && task?.kind !== 'vector_export' && task?.kind !== 'pdf_report' && exportMessage === null"
+        v-if="!unavailable && task?.kind !== 'vector_export' && task?.kind !== 'pdf_report' && task?.kind !== 'change_zip' && exportMessage === null"
         key="query-task"
         :loading="manualQuerying"
         @click="refresh"
@@ -371,7 +371,7 @@ async function openOriginal(action?: 'retry' | 'create') {
         立即查询
       </el-button>
       <TaskExecutionActions
-        v-if="task !== undefined && task.kind !== 'binary_repair' && task.kind !== 'pdf_report'"
+        v-if="task !== undefined && task.kind !== 'binary_repair' && task.kind !== 'pdf_report' && task.kind !== 'change_zip'"
         :task-id="task.id"
         :attempt-no="task.current_attempt_no ?? null"
         :can-cancel="task.can_cancel === true"

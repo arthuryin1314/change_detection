@@ -105,3 +105,25 @@ test('下载授权时刚好到期，重新查询后只由用户主动重打 ZIP'
   assert.deepEqual(posts, ['/exports/change-zip/52/download', '/exports/change-zip'])
   assert.equal(nodes(root).find(node => node.tag === 'progress')?.value, 0)
 })
+
+test('提交回执超时但重新查询确认已受理时，显示真实进度并清除待确认提示', async t => {
+  let accepted = null
+  let submissions = 0
+  http.get = async url => {
+    assert.equal(url, '/exports/change-zip')
+    return accepted
+  }
+  http.post = async url => {
+    assert.equal(url, '/exports/change-zip')
+    submissions++
+    accepted = running
+    throw new AxiosError('timeout', AxiosError.ECONNABORTED, { method: 'post' })
+  }
+
+  const root = await mount(t)
+  await button(root, '打包 ZIP').onClick()
+  await flush()
+  assert.equal(submissions, 1)
+  assert.equal(nodes(root).find(node => node.tag === 'progress')?.value, 37)
+  assert.ok(!nodes(root).some(node => node.role === 'alert'))
+})

@@ -15,7 +15,7 @@ const zips = useChangeZipsStore()
 const users = useUsersStore()
 const shown = shallowRef(true)
 const queryError = shallowRef<string | null>(null)
-const actionError = shallowRef<string | null>(null)
+const actionError = shallowRef<{ message: string; previousExportId: number | null | undefined } | null>(null)
 const denied = shallowRef(false)
 const checked = shallowRef(false)
 const id = computed(() => String(resultId))
@@ -77,6 +77,14 @@ const statusText = computed(() => {
   return current.reason ?? (pending.value ? null : changeZipStatusLabels[current.status])
 })
 
+const actionErrorMessage = computed(() => {
+  const error = actionError.value
+  const latest = item.value
+  if (error === null || error.message === statusText.value) return null
+  if (error.previousExportId !== undefined && latest != null && latest.id !== error.previousExportId) return null
+  return error.message
+})
+
 async function act(): Promise<void> {
   if (!checked.value || queryError.value !== null || pending.value || submitting.value || downloading.value) return
   const current = item.value
@@ -92,7 +100,9 @@ async function act(): Promise<void> {
       ? '暂时无法打开 ZIP 下载，请稍后重试。'
       : '暂时无法确认打包是否受理，请先核对 ZIP 状态。'
     const failure = getRequestError(cause, fallback)
-    if (failure.kind !== 'cancelled') actionError.value = failure.message
+    if (failure.kind !== 'cancelled') {
+      actionError.value = { message: failure.message, previousExportId: current?.status === 'ready' ? undefined : current?.id ?? null }
+    }
     await polling.refresh()
   }
 }
@@ -148,10 +158,10 @@ async function act(): Promise<void> {
       <span v-else-if="item === null">成品保留 24 小时</span>
     </template>
     <span
-      v-if="actionError !== null && queryError === null"
+      v-if="actionErrorMessage !== null && queryError === null"
       class="zip-error"
       role="alert"
-    >{{ actionError }}</span>
+    >{{ actionErrorMessage }}</span>
   </div>
 </template>
 

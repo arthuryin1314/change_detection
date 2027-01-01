@@ -216,6 +216,7 @@ for (const expired of [false, true]) {
       assert.deepEqual(downloads, [])
       assert.ok(button('重新打包'))
       assert.match(textOf(root), /ZIP 已到期/)
+      assert.ok(!button('立即查询'))
     } else {
       assert.deepEqual(written, ['/notifications/18/open', '/exports/change-zip/53/download'])
       assert.deepEqual(downloads, [downloadUrl])
