@@ -53,7 +53,8 @@ function closeDetail() {
 
 function leaveForTask() {
   center.drawerOpen = false
-  closeDetail()
+  if (messageTaskId.value !== null) notifications.opened = null
+  center.selectedTaskId = null
 }
 
 function downloadZipReminder(id: number) {

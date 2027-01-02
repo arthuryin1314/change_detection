@@ -15,6 +15,7 @@ interface UnreadCount {
 interface UnreadStatus extends UnreadCount {
   latest_id: number
   allowed_types: string[]
+  active_count?: number
 }
 
 interface BulkReadResult extends UnreadCount {
@@ -66,10 +67,12 @@ async function checked<T>(response: Promise<unknown>, valid: (data: unknown) => 
   return data
 }
 
-export function getUnreadNotifications() {
-  return checked(request.get(`${path}/unread`, options), (data): data is UnreadStatus =>
+export function getUnreadNotifications(includeActiveCount = false) {
+  const params = includeActiveCount ? { include_active_count: true } : undefined
+  return checked(request.get(`${path}/unread`, { ...options, params }), (data): data is UnreadStatus =>
     isRecord(data) && isCount(data.unread_count) && isCount(data.latest_id)
-    && Array.isArray(data.allowed_types) && data.allowed_types.every(type => typeof type === 'string'))
+    && Array.isArray(data.allowed_types) && data.allowed_types.every(type => typeof type === 'string')
+    && (data.active_count === undefined || isCount(data.active_count)))
 }
 
 export function claimNotificationReminders(mode: 'offline' | 'online') {
@@ -84,7 +87,8 @@ export function claimNotificationReminders(mode: 'offline' | 'online') {
 export function getNotifications(beforeId: number | null) {
   const params = beforeId === null ? { limit: 20 } : { limit: 20, before_id: beforeId }
   return checked(request.get(path, { ...options, params }), (data): data is MessagePage =>
-    isRecord(data) && isItemList(data.items) && (data.next_before_id === null || isId(data.next_before_id)))
+    isRecord(data) && isItemList(data.items) && (data.next_before_id === null || isId(data.next_before_id)
+      && (beforeId === null || data.next_before_id < beforeId)))
 }
 
 export function openNotification(id: number) {

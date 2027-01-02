@@ -28,8 +28,10 @@ export function reminderTitle({ operation_type, outcome, title }: NotificationIt
 }
 
 export function reminderSubject({ operation_type, outcome, title }: NotificationItem): string {
-  if (operation_type !== 'vector_export') return title
-  return outcome === 'success' ? vectorExportReadyMessage : '矢量导出失败'
+  if (operation_type !== 'vector_export' || outcome === null) return title
+  if (outcome === 'success') return vectorExportReadyMessage
+  if (outcome === 'failed') return '矢量导出失败'
+  return outcomeDisplay[outcome].label
 }
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })

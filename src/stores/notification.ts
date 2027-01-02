@@ -31,7 +31,10 @@ export const useNotificationStore = defineStore('notification', () => {
   let latestId = 0
   let bulkRead: { through: number; at: string } | null = null
   let listRevision = 0
+  let listRequest = 0
   let listLoaded = false
+  let inboxSummary: string | null = null
+  let loadedInboxSummary: string | null = null
   let incomingDuringLoad: NotificationItem[] = []
 
   watch([() => users.sessionVersion, () => users.userInfo?.is_admin], () => {
@@ -50,6 +53,8 @@ export const useNotificationStore = defineStore('notification', () => {
     opened.value = null
     access.value = { allowed: null, denied: new Set() }
     listLoaded = false
+    inboxSummary = null
+    loadedInboxSummary = null
     incomingDuringLoad = []
   }, { flush: 'sync' })
 
@@ -91,19 +96,22 @@ export const useNotificationStore = defineStore('notification', () => {
     redactCaches(true)
   }
 
-  async function updateUnread(activeScope: number) {
+  async function updateUnread(activeScope: number, includeActiveCount = false) {
     const request = ++unreadRequest
     const permissionCheck = ++accessRequest
-    const unread = await getUnreadNotifications()
+    const unread = await getUnreadNotifications(includeActiveCount)
     if (scope === activeScope && permissionCheck === accessRequest) setAllowedTypes(unread.allowed_types)
     if (scope === activeScope && request === unreadRequest) {
       unreadCount.value = unread.unread_count
       latestId = unread.latest_id
+      if (unread.active_count !== undefined) {
+        inboxSummary = `${unread.active_count}:${unread.unread_count}:${unread.latest_id}`
+      }
     }
     return unread
   }
 
-  async function pullReminders(activeScope: number): Promise<void> {
+  async function pullReminders(activeScope: number, includeActiveCount: boolean): Promise<void> {
     if (reconnectRequested || cursor === null) {
       reconnectRequested = false
       const currentAccess = access.value
@@ -114,9 +122,9 @@ export const useNotificationStore = defineStore('notification', () => {
         offlineSummaries.value = [...offlineSummaries.value, { id: summary.cursor, counts: summary.counts }]
       }
     }
-    const unread = await updateUnread(activeScope)
+    const unread = await updateUnread(activeScope, includeActiveCount)
     if (scope !== activeScope) return
-    if (reconnectRequested) return pullReminders(activeScope)
+    if (reconnectRequested) return pullReminders(activeScope, includeActiveCount)
     if (cursor === null || unread.latest_id <= cursor) return
     let hasMore = true
     while (hasMore && !reconnectRequested) {
@@ -139,13 +147,13 @@ export const useNotificationStore = defineStore('notification', () => {
       if (loading.value) incomingDuringLoad = joinPages(newest, incomingDuringLoad)
       if (listLoaded) items.value = joinPages(newest, items.value)
     }
-    if (reconnectRequested) await pullReminders(activeScope)
+    if (reconnectRequested) await pullReminders(activeScope, includeActiveCount)
   }
 
-  function refresh(offline = false): Promise<void> {
+  function refresh(offline = false, includeActiveCount = false): Promise<void> {
     reconnectRequested ||= offline
     if (refreshTask !== null) return refreshTask
-    const task = pullReminders(scope).finally(() => {
+    const task = pullReminders(scope, includeActiveCount).finally(() => {
       if (refreshTask === task) refreshTask = null
     })
     refreshTask = task
@@ -165,34 +173,54 @@ export const useNotificationStore = defineStore('notification', () => {
     return newer.concat(older.filter(item => !knownIds.has(item.id))).sort((left, right) => right.id - left.id)
   }
 
-  async function loadList(mode: 'first' | 'older' | 'head' = 'first'): Promise<void> {
+  async function loadList(mode: 'first' | 'older' | 'head' | 'sync' = 'first'): Promise<void> {
     if (loading.value || (mode === 'older' && nextPage.value === null)) return
     const activeScope = scope
     const revision = listRevision
+    const request = ++listRequest
     const previousHead = items.value[0]?.id ?? 0
+    const previousSize = items.value.length
+    const summaryAtStart = inboxSummary
+    const lastReminderId = reminders.value.at(-1)?.id ?? 0
     incomingDuringLoad = []
     loading.value = true
     try {
-      const response = await getNotifications(mode === 'older' ? nextPage.value : null)
-      if (scope !== activeScope || revision !== listRevision) return
-      const received = response.items.map(item => redact(applyBulkRead(item)))
+      let before = mode === 'older' ? nextPage.value : null
+      const received: NotificationItem[] = []
+      do {
+        const response = await getNotifications(before)
+        if (scope !== activeScope || revision !== listRevision) return
+        received.push(...response.items)
+        before = response.next_before_id
+      } while (mode === 'sync' && before !== null && received.length < previousSize)
+      const current = received.map(item => redact(applyBulkRead(item)))
       if (mode === 'head') {
-        items.value = joinPages(joinPages(incomingDuringLoad, received), items.value)
-        if (response.next_before_id === null || response.next_before_id > previousHead) {
-          nextPage.value = response.next_before_id
+        items.value = joinPages(joinPages(incomingDuringLoad, current), items.value)
+        if (before === null || before > previousHead) {
+          nextPage.value = before
         }
       } else {
-        items.value = joinPages(mode === 'older' ? items.value : incomingDuringLoad, received)
-        nextPage.value = response.next_before_id
+        items.value = mode === 'sync' ? joinPages(current, incomingDuringLoad)
+          : joinPages(mode === 'older' ? items.value : incomingDuringLoad, current)
+        nextPage.value = before
+        if (mode === 'sync' || mode === 'first') loadedInboxSummary = summaryAtStart
+        if (mode === 'sync' && lastReminderId > 0) {
+          const unreadIds = new Set(current.filter(item => item.read_at === null).map(item => item.id))
+          // Keep arrivals during this request and reminders older than the refreshed range.
+          reminders.value = reminders.value.filter(item => item.id > lastReminderId
+            || (before !== null && item.id < before) || unreadIds.has(item.id))
+        }
       }
       listLoaded = true
     } finally {
-      if (scope === activeScope) loading.value = false
+      if (scope === activeScope && request === listRequest) loading.value = false
     }
   }
 
   async function fillVisibleList(): Promise<void> {
-    if (listLoaded && latestId > (items.value[0]?.id ?? 0)) await loadList('head')
+    if (!listLoaded) return
+    if (loadedInboxSummary !== inboxSummary) await loadList('sync')
+    else if (latestId > (items.value[0]?.id ?? 0)) await loadList('head')
   }
 
   function updateItems(update: (item: NotificationItem) => NotificationItem) {
@@ -264,6 +292,8 @@ export const useNotificationStore = defineStore('notification', () => {
     const result = await clearReadNotifications(before)
     if (scope !== activeScope) return null
     listRevision++
+    listRequest++
+    loading.value = false
     items.value = []
     nextPage.value = null
     listLoaded = false

@@ -638,6 +638,86 @@ test('其他标签先领取提醒时补读最近明细，并保留已加载旧�
   assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7, 6, 5, 4])
 })
 
+test('另一页标读和清除旧页的消息后仍保留可读列表与分页', async () => {
+  const { notifications } = await start()
+  const time = '2027-01-02T00:00:00Z'
+  let messages = [item(8), item(7), item(6)]
+  http.get = async (url, options) => {
+    if (url === '/notifications/unread') return {
+      ...unread(messages.filter(message => message.read_at === null).length, 8), active_count: messages.length,
+    }
+    const before = options.params.before_id ?? Infinity
+    const available = messages.filter(message => message.id < before)
+    return { items: available.slice(0, 2), next_before_id: available.length > 2 ? available[1].id : null }
+  }
+  http.post = async () => ({ cursor: 8, items: [], counts, has_more: false })
+  await notifications.refresh(false, true)
+  await notifications.loadList()
+  await notifications.loadList('older')
+
+  messages = [item(8), item(7), { ...item(6), read_at: time }]
+  await notifications.refresh(false, true)
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => [message.id, message.read_at]), [[8, null], [7, null], [6, time]])
+
+  messages = [item(8), item(7)]
+  await notifications.refresh(false, true)
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => message.id), [8, 7])
+  assert.equal(notifications.nextPage, null)
+})
+
+test('两次轮询之间标读并清除旧消息时，新增未读也不会掩盖旧行已删除', async () => {
+  const { notifications } = await start()
+  let messages = [item(8), item(7), item(6)]
+  http.get = async (url, options) => {
+    if (url === '/notifications/unread') return {
+      ...unread(messages.length, messages[0].id), active_count: messages.length,
+    }
+    const before = options.params.before_id ?? Infinity
+    const available = messages.filter(message => message.id < before)
+    return { items: available.slice(0, 2), next_before_id: available.length > 2 ? available[1].id : null }
+  }
+  http.post = async () => ({ cursor: messages[0].id, items: [], counts, has_more: false })
+  await notifications.refresh(false, true)
+  await notifications.loadList()
+  await notifications.loadList('older')
+
+  messages = [item(9), item(8), item(7)]
+  await notifications.refresh(false, true)
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7])
+
+  messages = [item(9), item(8)]
+  await notifications.refresh(false, true)
+  await notifications.fillVisibleList()
+  assert.deepEqual(notifications.items.map(message => message.id), [9, 8])
+})
+
+test('确认清除已读时，稍后返回的旧列表不会阻止未读首屏重新载入', async () => {
+  const { notifications } = await start()
+  const time = '2027-01-02T00:00:00Z'
+  const unreadMessage = item(8)
+  const readMessage = { ...item(7), read_at: time }
+  let requests = 0
+  let resolveOldPage
+  http.get = async () => {
+    requests++
+    if (requests === 2) return new Promise(resolve => { resolveOldPage = resolve })
+    const items = requests === 1 ? [unreadMessage, readMessage] : [unreadMessage]
+    return { items, next_before_id: null }
+  }
+  http.delete = async () => ({ deleted_count: 1 })
+  await notifications.loadList()
+  const oldPage = notifications.loadList()
+  await flush()
+  await notifications.clearRead(time)
+  await notifications.loadList()
+  resolveOldPage({ items: [unreadMessage, readMessage], next_before_id: null })
+  await oldPage
+  assert.deepEqual(notifications.items, [unreadMessage])
+})
+
 test('从铃铛查看和关闭提醒不改变未读，清空已读显示数量且取消不提交', async t => {
   const { notifications, pinia } = await start()
   const time = '2026-12-25T00:00:00Z'

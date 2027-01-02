@@ -244,7 +244,10 @@ async function openOriginal(action?: 'retry' | 'create') {
         v-if="versionedTask?.kind === 'binary_change' && versionedTask.history_succeeded && versionedTask.result_id != null"
         class="task-meta"
       >
-        <RouterLink :to="{ name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${versionedTask.result_id}` } }">
+        <RouterLink
+          :to="{ name: 'ChangeHistory', query: { mode: 'binary', resultId: `binary:${versionedTask.result_id}` } }"
+          @click="emit('navigate')"
+        >
           查看已保存结果
         </RouterLink>
       </p>

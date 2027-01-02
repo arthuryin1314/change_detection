@@ -19,7 +19,7 @@ export function useNotificationPolling(listVisible: () => boolean) {
 
     async function poll(): Promise<void> {
       try {
-        await notifications.refresh(summarizeOnReconnect)
+        await notifications.refresh(summarizeOnReconnect, listVisible())
         if (current === run) {
           summarizeOnReconnect = false
           if (listVisible()) await notifications.fillVisibleList()
