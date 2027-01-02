@@ -75,6 +75,7 @@ export interface BinaryChangeTask {
   retry_unavailable_reason?: string | null
   input_unavailable_reason?: string | null
   original_version_status?: ResultModelVersion['status'] | null
+  current_model?: BinaryChangeModelSource | null
   selected_version_id?: number | null
   selected_version?: string | null
   status: BinaryChangeStatus
@@ -109,7 +110,6 @@ export type BinaryChangeResult = BinaryChangeTask & BinaryChangeAreaStatistics &
   repair_allowed?: boolean
   repair_unavailable_reason?: string | null
   repair?: BinaryChangeRepair | null
-  current_model?: BinaryChangeModelSource | null
   changed_pixels: number | null
   artifact: {
     width: number

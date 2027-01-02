@@ -134,7 +134,12 @@ const isSameRecord = computed(() => before.value !== null && after.value !== nul
 const visibleModelId = computed(() => modelId.value ?? submission.value?.input.model_id ?? null)
 const selectedModel = computed(() => catalog.value.models.find(model => model.id === visibleModelId.value))
 const modelUnavailable = computed(() => catalog.value.status === 'ready' && visibleModelId.value !== null && selectedModel.value === undefined)
-const currentModel = computed(() => selectedModel.value?.version)
+const catalogVersion = computed(() => catalog.value.status === 'ready' ? selectedModel.value?.version : undefined)
+const currentVersion = computed(() => {
+  const model = task.value?.current_model
+  if (model === undefined) return catalogVersion.value
+  return model === null ? undefined : { id: model.version_id, version: model.version }
+})
 const originalFailed = computed(() => task.value?.status === 'FAILED' || task.value?.status === 'TIMEOUT')
 const originalCancelled = computed(() => task.value?.status === 'CANCELLED')
 const originalStopped = computed(() => task.value?.status === 'STOPPED')
@@ -183,23 +188,25 @@ function captureSelection(
   }
 }
 
-function prepare(version: { id: number; version: string } | undefined): BinaryChangePreparation | null {
-  const model = selectedModel.value
+function prepare(modelId: number, version: { id: number; version: string }): BinaryChangePreparation | null {
   const earlier = before.value
   const later = after.value
-  if (model === undefined || catalog.value.status !== 'ready' || version === undefined
-    || earlier?.content_version == null || later?.content_version == null || isSameRecord.value) return null
-  return captureSelection(earlier, later, model.id, version)
+  if (earlier?.content_version == null || later?.content_version == null || isSameRecord.value) return null
+  return captureSelection(earlier, later, modelId, version)
 }
 
-const preparation = computed(() => prepare(chosenVersion.value ?? currentModel.value))
+const preparation = computed(() => {
+  const model = selectedModel.value
+  const version = catalogVersion.value
+  if (model === undefined || version === undefined) return null
+  return prepare(model.id, chosenVersion.value ?? version)
+})
 const currentPreparation = computed(() => {
   const original = task.value
-  const version = currentModel.value
-  if (original?.input_unavailable_reason != null || restoreError.value !== null) return null
-  const selected = prepare(version)
-  if (selected !== null || original === null || submission.value?.accepted !== true
-    || catalog.value.status !== 'ready' || version === undefined) return selected
+  const version = currentVersion.value
+  if (original === null || version === undefined || original.input_unavailable_reason != null || restoreError.value !== null) return null
+  const selected = prepare(original.source.model.id, version)
+  if (selected !== null || submission.value?.accepted !== true) return selected
   const { source } = original
   if (source.before.content_version == null || source.after.content_version == null) return null
   return captureSelection(source.before, source.after, source.model.id, version)
@@ -475,7 +482,7 @@ async function retryOriginal(): Promise<void> {
           :loading="submitting"
           @click="start(currentPreparation)"
         >
-          使用当前版本 {{ currentModel?.version }} 新建
+          {{ currentVersion === undefined ? '当前没有可用版本' : `使用当前版本 ${currentVersion.version} 新建` }}
         </el-button>
       </div>
       <div

@@ -374,11 +374,11 @@ test('原二值检测页停止后继续查询直至确认，保留选择并提�
   assert.match(textOf(root), /正在停止/)
   assert.equal(button('使用当前版本 v1.3.2 新建'), undefined)
 
-  current = { ...current, status: 'STOPPED' }
+  current = { ...current, status: 'STOPPED', current_model: null }
   t.mock.timers.tick(2000)
   await flush()
   assert.match(textOf(root), /前期.*后期.*已停止/)
-  assert.ok(button('使用当前版本 v1.3.2 新建'))
+  assert.equal(button('当前没有可用版本').disabled, true)
   assert.equal(button('使用原版本和阈值重试'), undefined)
   assert.equal(writes, 2)
 })
@@ -1346,19 +1346,17 @@ test('只有同号明确可补交才重发一次，刷新后的永久拒绝允�
   assert.equal(submissions.length, 2)
 })
 
-test('原版重试回执在刷新后找回，本次失败仍可在同一任务入口用当前版本新建', async t => {
+test('原版重试回执在刷新后找回，新建使用任务接口返回的当前版本', async t => {
   const oldRoute = runtime.route
   oldRoute.query = { task: '34' }
   const laterTaskId = 'fedcba9876543210fedcba9876543210'
   const earlier = { id: 10, image_name: '前期原图', content_version: 'a'.repeat(32) }
   const later = { id: 11, image_name: '后期原图', content_version: 'b'.repeat(32) }
-  const currentCatalog = { ...modelPage, items: [{
-    ...modelPage.items[0], production_version_id: 14, version: { ...modelPage.items[0].version, id: 14, version: 'v1.4.0' },
-  }] }
+  const currentModel = { ...task.source.model, version_id: 14, version: 'v1.4.0', threshold: 0.54 }
   const failed = {
     ...task, status: 'FAILED', personal_task_id: 34, attempt_no: 1, retry_original_allowed: true,
-    original_version_status: 'RETAINED', selected_version: 'v1.3.1',
-    failure: { code: 'DETECT_FAILED', message: '首次执行失败' },
+    original_version_status: 'RETAINED', selected_version: 'v1.3.1', current_model: currentModel,
+    failure: { code: 'SAME_GRID_REQUIRED', message: '该模型要求两期影像的网格一致，请选择坐标系、像元大小、行列数和位置都一致的影像' },
     source: {
       ...task.source,
       before: { ...task.source.before, content_version: earlier.content_version },
@@ -1375,12 +1373,12 @@ test('原版重试回执在刷新后找回，本次失败仍可在同一任务�
   }
   const newTask = {
     ...task, task_id: laterTaskId, personal_task_id: 35, attempt_no: 1, status: 'QUEUED',
-    source: { ...failed.source, model: { ...task.source.model, version_id: 14, version: 'v1.4.0', threshold: 0.54 } },
+    source: { ...failed.source, model: currentModel },
   }
   const writes = []
   let retryConfirmed = false
   runtime.get = async (path, options) => {
-    if (path === '/models/list') return currentCatalog
+    if (path === '/models/list') return modelPage
     if (path === '/images/10') return earlier
     if (path === '/images/11') return later
     if (path === '/tasks/34' || path === '/tasks/35') {
@@ -1417,6 +1415,8 @@ test('原版重试回执在刷新后找回，本次失败仍可在同一任务�
   const action = (tree, id) => nodes(tree).find(node => node.id === id)
   try {
     assert.match(textOf(initial.root), /前期原图.*后期原图.*v1\.3\.2.*实际判断阈值 0\.67.*选择时版本 v1\.3\.1/s)
+    assert.match(textOf(initial.root), /该模型要求两期影像的网格一致.*坐标系、像元大小、行列数和位置都一致/)
+    assert.match(textOf(action(initial.root, 'binary-create')), /使用当前版本 v1\.4\.0 新建/)
     await action(initial.root, 'binary-retry').onClick()
     await flush()
     assert.match(textOf(initial.root), /暂时无法确认.*继续查询/)
@@ -1429,7 +1429,7 @@ test('原版重试回执在刷新后找回，本次失败仍可在同一任务�
   retryConfirmed = true
   const reloaded = await mountPage()
   t.after(() => reloaded.app.unmount())
-  assert.match(textOf(reloaded.root), /原版重试仍失败.*历史尝试.*首次执行失败/s)
+  assert.match(textOf(reloaded.root), /原版重试仍失败.*历史尝试.*该模型要求两期影像的网格一致/s)
   assert.equal(action(reloaded.root, 'binary-create').disabled, false)
   await action(reloaded.root, 'binary-create').onClick()
   await flush()
