@@ -1,6 +1,7 @@
 import type { ImageUploadDraft } from '@/types/image/uploads'
 import { isRecord } from '@/utils/http/apiError'
 import { isImageContentVersion } from '@/utils/image/selection'
+import { isImageUploadId } from '@/utils/image/uploadId'
 
 const storagePrefix = 'change-detection:image-upload:'
 
@@ -23,7 +24,7 @@ function isOptionalString(value: unknown): boolean {
 function isUploadDraft(value: unknown, uploadId: string): value is ImageUploadDraft {
   if (!isRecord(value) || !isRecord(value.upload) || !isRecord(value.metadata)) return false
   const { upload, metadata } = value
-  return /^[a-f0-9]{32}$/u.test(uploadId) && upload.uploadId === uploadId
+  return isImageUploadId(uploadId) && upload.uploadId === uploadId
     && (upload.purpose === 'create' && upload.targetImageId === undefined && upload.targetImageVersion === undefined
       || upload.purpose === 'replace' && positiveInteger(upload.targetImageId)
         && (upload.targetImageVersion === undefined || isImageContentVersion(upload.targetImageVersion)))

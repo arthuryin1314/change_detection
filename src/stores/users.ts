@@ -138,8 +138,13 @@ export const useUsersStore = defineStore('users', () => {
     return token.value !== null && (!sessionPersisted || isPersistedSessionCurrent())
   }
 
+  function endExternallyChangedSession(event: StorageEvent): boolean {
+    return event.storageArea === storage && (event.key === SESSION_KEY || event.key === null)
+      && !isBrowserSessionCurrent() && endSession(sessionVersion.value)
+  }
+
   return {
     token, userInfo, sessionVersion, profileLoaded, profileLoading, startSession, endSession, loadProfile, updateProfile,
-    isPersistedSessionCurrent, isBrowserSessionCurrent,
+    isPersistedSessionCurrent, isBrowserSessionCurrent, endExternallyChangedSession,
   }
 })

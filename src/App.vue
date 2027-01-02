@@ -1,7 +1,18 @@
 <script setup lang="ts">
+import { onMounted, onScopeDispose } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUsersStore } from '@/stores/users'
 
 const users = useUsersStore()
+const router = useRouter()
+const browser = typeof window === 'undefined' ? undefined : window
+
+function handleStorage(event: StorageEvent) {
+  if (users.endExternallyChangedSession(event)) void router.replace('/login')
+}
+
+onMounted(() => browser?.addEventListener('storage', handleStorage))
+onScopeDispose(() => browser?.removeEventListener('storage', handleStorage))
 </script>
 
 <template>

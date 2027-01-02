@@ -229,7 +229,7 @@ async function mountPage(context, page, path, adapter, storedSession, additional
     app.component('ElTable', (_, { attrs }) => h('el-table', attrs,
       attrs.data.length ? attrs.data.map(row => h('span', row.image_name)) : attrs['empty-text']))
     app.component('ElAutocomplete', (_, { attrs }) => h('el-autocomplete', attrs))
-    for (const tag of ['ElTableColumn', 'ElAlert', 'ElTag', 'ElPagination', 'ElSelect', 'ElOption', 'ElDatePicker', 'ElUpload', 'ElProgress']) {
+    for (const tag of ['ElTableColumn', 'ElAlert', 'ElTag', 'ElPagination', 'ElSelect', 'ElOption', 'ElDatePicker', 'ElUpload', 'ElProgress', 'ElCheckbox']) {
       app.component(tag, (_, { attrs, slots }) => h(tag, attrs, slots.default?.()))
     }
     app.directive('loading', {})
@@ -317,4 +317,15 @@ export function assertAvatar(avatar, initial, isAdmin) {
   assert.equal(textContent(avatar).trim(), initial)
   assert.equal(avatar.class.includes('is-admin'), isAdmin)
   assert.equal([...descendants(avatar)].some(node => node.tag === 'svg'), isAdmin)
+}
+
+export function accountClosureDialog(root) {
+  return find(root, node => node.tag === 'el-dialog' && node.title === '注销账号')
+}
+
+export function readyAccountClosurePreview(confirmation_token = 'account-preview') {
+  return {
+    blockers: [], confirmation_token,
+    counts: { images: 2, tasks: 3, identifications: 1, comparisons: 0, binary_results: 0, vector_exports: 0, pdf_reports: 0, change_zips: 0 },
+  }
 }

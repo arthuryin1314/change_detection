@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { onActivated, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useUsersStore } from '@/stores/users'
 import type { ImageRecord } from '@/types/image/catalog'
 import type { ImageUploadDraft } from '@/types/image/uploads'
+import { isImageUploadId } from '@/utils/image/uploadId'
 import ImageCatalog from './components/ImageCatalog.vue'
 import ImageFormDialog from './components/ImageFormDialog.vue'
+import ImageUploadStatusDialog from './components/ImageUploadStatusDialog.vue'
 import ImagePreviewDialog from '@/components/image/ImagePreviewDialog.vue'
 import { listImageUploadDrafts } from './imageUploadDrafts'
 import { useImageCatalogPreview } from './useImageCatalogPreview'
@@ -21,7 +24,9 @@ const {
 } = useImageCatalogPreview()
 const refreshKey = ref(0)
 const users = useUsersStore()
+const route = useRoute()
 const recoveringUpload = shallowRef<ImageUploadDraft | null>(null)
+const linkedUploadId = shallowRef<string | null>(null)
 const uploadDrafts = shallowRef<ImageUploadDraft[]>([])
 const showUploadDrafts = shallowRef(false)
 const storageEvents = typeof window === 'undefined' ? undefined : window
@@ -54,9 +59,21 @@ function openUploadRecovery(draft: ImageUploadDraft): void {
 watch(() => users.sessionVersion, () => {
   formVisible.value = false
   recoveringUpload.value = null
+  linkedUploadId.value = null
   showUploadDrafts.value = false
-})
+}, { flush: 'sync' })
 watch(() => users.userInfo?.id, refreshUploadDrafts, { immediate: true })
+watch([() => route.name, () => route.query.uploadId], ([name, id]) => {
+  linkedUploadId.value = null
+  if (name !== 'Database' || !isImageUploadId(id) || !users.token) return
+  const draft = uploadDrafts.value.find(item => item.upload.uploadId === id)
+  if (draft !== undefined) openUploadRecovery(draft)
+  else {
+    formVisible.value = false
+    recoveringUpload.value = null
+    linkedUploadId.value = id
+  }
+}, { immediate: true })
 onMounted(() => storageEvents?.addEventListener('storage', refreshUploadDrafts))
 onActivated(refreshUploadDrafts)
 onScopeDispose(() => storageEvents?.removeEventListener('storage', refreshUploadDrafts))
@@ -111,6 +128,12 @@ onScopeDispose(() => storageEvents?.removeEventListener('storage', refreshUpload
     @closed-after-uncertain-save="refreshKey++"
     @refresh-catalog="refreshKey++"
     @upload-drafts-changed="refreshUploadDrafts"
+  />
+  <ImageUploadStatusDialog
+    v-if="linkedUploadId !== null"
+    :key="linkedUploadId"
+    :upload-id="linkedUploadId"
+    @close="linkedUploadId = null"
   />
   <ImagePreviewDialog
     :model-value="previewVisible"

@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { logout } from '@/api/auth/authentication'
-import { deleteUser, verifyCurrentSession } from '@/api/user/accounts'
+import { verifyCurrentSession } from '@/api/user/accounts'
 import { useUsersStore } from '@/stores/users'
 import { getRequestError, isWriteOutcomeUnconfirmed } from '@/utils/http/apiError'
 import { redirectToLogin } from '@/utils/http/request'
@@ -38,36 +38,35 @@ export function accountActions() {
     }
   }
 
-  async function confirmEndSession(deleting: boolean, sessionVersion: number) {
+  async function confirmLogout(sessionVersion: number) {
     try {
       await ElMessageBox.confirm(
-        deleting ? '确定注销账号吗？注销后，你的影像和历史记录也会被删除，无法恢复。' : '确定退出登录？',
-        deleting ? '注销账号' : '退出登录',
+        '确定退出登录？服务器已受理的任务会继续处理。',
+        '退出登录',
         {
-          confirmButtonText: deleting ? '确认注销' : '确认退出登录',
+          confirmButtonText: '确认退出登录',
           cancelButtonText: '取消',
           type: 'warning',
         },
       )
     } catch (action) {
       if (action !== 'cancel' && action !== 'close') throw action
-      if (users.sessionVersion === sessionVersion) ElMessage.info(deleting ? '已取消注销' : '已取消退出登录')
+      if (users.sessionVersion === sessionVersion) ElMessage.info('已取消退出登录')
       return false
     }
     return true
   }
 
-  async function endAccountSession(command: 'logout' | 'deleteUser') {
+  async function endAccountSession() {
     if (!users.token || actionPending.value) return
     const sessionVersion = users.sessionVersion
-    const deleting = command === 'deleteUser'
     endingSession.value = true
 
     try {
-      if (!await confirmEndSession(deleting, sessionVersion) ||
+      if (!await confirmLogout(sessionVersion) ||
           users.sessionVersion !== sessionVersion) return
       try {
-        await (deleting ? deleteUser() : logout())
+        await logout()
       } catch (error) {
         if (!isAxiosError(error)) throw error
         if (users.sessionVersion !== sessionVersion) return
@@ -75,26 +74,24 @@ export function accountActions() {
         if (failure.notified || failure.kind === 'cancelled') return
         const unconfirmed = isWriteOutcomeUnconfirmed(failure)
         const reason = failure.kind === 'server' ? `${failure.message}。` : ''
-        if (deleting && unconfirmed) {
-          ElMessage.warning(failure.publicReason ?? `${reason}暂时无法确认账号是否已注销，正在检查登录状态。请先不要重复注销。`)
-          await verifySession(sessionVersion)
-        } else if (!deleting && unconfirmed) {
+        if (unconfirmed) {
           ElMessage.error(`${reason}暂时无法确认是否已退出。请刷新页面检查登录状态。`)
         } else {
-          if (deleting && (failure.status === 403 || failure.status === 409)) verification.value = undefined
-          const action = deleting ? '注销' : '退出登录'
-          const fallback = `${action}失败，请稍后重试。`
-          ElMessage.error(failure.publicReason ?? fallback)
+          ElMessage.error(failure.publicReason ?? '退出登录失败，请稍后重试。')
         }
         return
       }
       if (users.sessionVersion !== sessionVersion) return
-      ElMessage.success(deleting ? '注销成功' : '已退出登录')
+      ElMessage.success('已退出登录')
       await redirectToLogin(sessionVersion)
     } finally {
       if (users.sessionVersion === sessionVersion) endingSession.value = false
     }
   }
 
-  return { actionPending, verification, retryVerification, endAccountSession }
+  function clearVerification() {
+    verification.value = undefined
+  }
+
+  return { actionPending, verification, retryVerification, endAccountSession, verifySession, clearVerification }
 }

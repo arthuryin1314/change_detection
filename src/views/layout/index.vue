@@ -2,6 +2,8 @@
 import { computed, onMounted, shallowRef, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { accountActions } from './accountActions'
+import { accountClosure } from './accountClosure'
+import AccountClosureDialog from './components/AccountClosureDialog.vue'
 import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
 import ProfileDialog from './components/ProfileDialog.vue'
 import ChangePhoneDialog from './components/ChangePhoneDialog.vue'
@@ -25,7 +27,13 @@ const route = useRoute()
 const router = useRouter()
 const { profileLoaded } = storeToRefs(userStore)
 const { canAccessAdmin, canRenderRoute } = useCurrentRouteAccess()
-const { actionPending, verification, retryVerification, endAccountSession } = accountActions()
+const { actionPending, verification, retryVerification, endAccountSession, verifySession, clearVerification } = accountActions()
+const {
+  visible: closureVisible, checking: closureChecking, submitting: closureSubmitting,
+  preview: closurePreview, message: closureMessage, open: openClosure,
+  close: closeClosure, refresh: refreshClosure, confirm: confirmClosure,
+} = accountClosure({ verifySession, clearVerification })
+const accountOperationPending = computed(() => actionPending.value || closureVisible.value || closureSubmitting.value)
 
 const keepAliveNames = computed(() =>
   router.getRoutes()
@@ -64,9 +72,14 @@ async function handleUserCommand(command: UserCommand) {
     profileOpen.value = true
   } else if (command === 'password') {
     passwordOpen.value = true
-  } else {
-    await endAccountSession(command)
+  } else if (!accountOperationPending.value) {
+    if (command === 'deleteUser') await openClosure()
+    else await endAccountSession()
   }
+}
+
+async function retryAccountVerification() {
+  if (!accountOperationPending.value) await retryVerification()
 }
 </script>
 
@@ -130,13 +143,13 @@ async function handleUserCommand(command: UserCommand) {
                 </el-dropdown-item>
                 <el-dropdown-item
                   command="logout"
-                  :disabled="actionPending"
+                  :disabled="accountOperationPending"
                 >
                   退出登录
                 </el-dropdown-item>
                 <el-dropdown-item
                   command="deleteUser"
-                  :disabled="actionPending"
+                  :disabled="accountOperationPending"
                 >
                   注销账号
                 </el-dropdown-item>
@@ -162,8 +175,8 @@ async function handleUserCommand(command: UserCommand) {
             <button
               type="button"
               class="account-verification-retry"
-              :disabled="actionPending"
-              @click="retryVerification"
+              :disabled="accountOperationPending"
+              @click="retryAccountVerification"
             >
               重新核实
             </button>
@@ -195,6 +208,16 @@ async function handleUserCommand(command: UserCommand) {
   <ChangePasswordDialog
     v-if="passwordOpen"
     @close="passwordOpen = false"
+  />
+  <AccountClosureDialog
+    v-if="closureVisible"
+    :checking="closureChecking"
+    :submitting="closureSubmitting"
+    :preview="closurePreview"
+    :message="closureMessage"
+    @close="closeClosure"
+    @refresh="refreshClosure"
+    @confirm="confirmClosure"
   />
 </template>
 

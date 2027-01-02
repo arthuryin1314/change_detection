@@ -5,9 +5,13 @@ import type { BeginImageUploadInput, ImageUploadSession } from '@/types/image/up
 import { getRequestError, isRecord } from '@/utils/http/apiError'
 import request from '@/utils/http/request'
 
-const uploadStatuses: ReadonlySet<string> = new Set<ImageUploadSession['status']>([
+const uploadStatuses = [
   'uploading', 'paused', 'awaiting_confirmation', 'processing', 'saved', 'cancelled', 'expired',
-])
+] as const satisfies readonly ImageUploadSession['status'][]
+
+function isUploadStatus(value: unknown): value is ImageUploadSession['status'] {
+  return uploadStatuses.some(status => status === value)
+}
 
 function parseUploadSession(data: unknown, upload: BeginImageUploadInput): ImageUploadSession {
   const target = upload.purpose === 'replace' ? upload.targetImageId : null
@@ -21,7 +25,7 @@ function parseUploadSession(data: unknown, upload: BeginImageUploadInput): Image
       && Array.isArray(data.uploadedChunks)
       && data.uploadedChunks.every((index: unknown) => typeof index === 'number'
         && Number.isSafeInteger(index) && index >= 0 && index < upload.totalChunks)
-      && typeof data.status === 'string' && uploadStatuses.has(data.status)
+      && isUploadStatus(data.status)
       && (data.status === 'saved'
         ? typeof data.resultImageId === 'number' && Number.isSafeInteger(data.resultImageId) && data.resultImageId > 0
           && (target === null || data.resultImageId === target)
@@ -56,6 +60,18 @@ export async function getImageUpload(upload: BeginImageUploadInput, signal?: Abo
 export async function cancelImageUpload(upload: BeginImageUploadInput, signal: AbortSignal): Promise<ImageUploadSession> {
   const result = await request.delete<unknown>(`/images/uploads/${upload.uploadId}`, { signal, silentError: true, errorSource: 'upload' })
   return parseUploadSession(result, upload)
+}
+
+export async function checkLinkedImageUpload(
+  uploadId: string, action: 'check' | 'cancel', signal: AbortSignal,
+): Promise<ImageUploadSession['status']> {
+  const url = `/images/uploads/${uploadId}`
+  const options = { signal, silentError: true, errorSource: 'upload' as const }
+  const result = await (action === 'check' ? request.get<unknown>(url, options) : request.delete<unknown>(url, options))
+  if (!isRecord(result) || result.uploadId !== uploadId || !isUploadStatus(result.status)) {
+    throw new AxiosError('暂时无法确认本次上传的状态，请稍后再查。', AxiosError.ERR_BAD_RESPONSE)
+  }
+  return result.status
 }
 
 export async function setImageUploadPaused(

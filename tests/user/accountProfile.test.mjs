@@ -21,6 +21,8 @@ import {
   profileAvatar,
   openProfileDialog,
   assertAvatar,
+  accountClosureDialog,
+  readyAccountClosurePreview,
 } from '../support/accountPage.mjs'
 
 function passwordDialog(root) {
@@ -320,6 +322,7 @@ for (const [command, endpoint] of [
     ElMessageBox.confirm = async () => {}
     const { root, router, store, storage } = await mountPage(context, Layout, '/', config => {
       if (config.url === '/users/info') return firstAccount
+      if (config.method === 'get' && config.url === '/users/deleteUser') return readyAccountClosurePreview()
       requests.push([config.url, config.headers.Authorization])
       return pending.promise
     }, { token: 'first-token', userInfo: firstAccount })
@@ -329,8 +332,11 @@ for (const [command, endpoint] of [
       await fillPasswordChange(dialog, { oldPassword: legacyPassword, password: 'New!12' })
       await clickButton(dialog, '确认')
     } else {
-      find(root, node => node.tag === 'el-dropdown').onCommand(command)
-      await setImmediate()
+      const operation = find(root, node => node.tag === 'el-dropdown').onCommand(command)
+      if (command === 'deleteUser') {
+        await operation
+        await clickButton(accountClosureDialog(root), '确认注销')
+      } else await setImmediate()
     }
     assert.deepEqual(requests, [[endpoint, 'Bearer first-token']])
     const nextSession = { token: 'next-token', userInfo: nextAccount }
@@ -345,26 +351,24 @@ for (const [command, endpoint] of [
   })
 }
 
-for (const command of ['logout', 'deleteUser']) {
-  test(`T04-04 ${command} 的确认弹窗不能在换号后对新会话发送请求`, async context => {
-    const confirmation = Promise.withResolvers()
-    ElMessageBox.confirm = () => confirmation.promise
-    const requests = []
-    const { root, router, store } = await mountPage(context, Layout, '/', config => {
-      if (config.url === '/users/info') return firstAccount
-      requests.push(config.url)
-      return null
-    }, { token: 'first-token', userInfo: firstAccount })
+test('T04-04 退出确认弹窗不能在换号后对新会话发送请求', async context => {
+  const confirmation = Promise.withResolvers()
+  ElMessageBox.confirm = () => confirmation.promise
+  const requests = []
+  const { root, router, store } = await mountPage(context, Layout, '/', config => {
+    if (config.url === '/users/info') return firstAccount
+    requests.push(config.url)
+    return null
+  }, { token: 'first-token', userInfo: firstAccount })
 
-    find(root, node => node.tag === 'el-dropdown').onCommand(command)
-    store.startSession({ token: 'next-token', userInfo: nextAccount }, store.sessionVersion)
-    confirmation.resolve()
-    await setImmediate()
-    assert.deepEqual(requests, [])
-    assert.equal(store.token, 'next-token')
-    assert.equal(router.currentRoute.value.path, '/')
-  })
-}
+  find(root, node => node.tag === 'el-dropdown').onCommand('logout')
+  store.startSession({ token: 'next-token', userInfo: nextAccount }, store.sessionVersion)
+  confirmation.resolve()
+  await setImmediate()
+  assert.deepEqual(requests, [])
+  assert.equal(store.token, 'next-token')
+  assert.equal(router.currentRoute.value.path, '/')
+})
 
 test('T04-04 注销被拒绝时保留当前会话，再次成功注销时清理会话', async context => {
   ElMessageBox.confirm = async () => {}
@@ -373,16 +377,20 @@ test('T04-04 注销被拒绝时保留当前会话，再次成功注销时清理�
   const { root, router, store, storage } = await mountPage(context, Layout, '/', config => {
     if (config.url === '/users/info') return firstAccount
     assert.equal(config.url, '/users/deleteUser')
+    if (config.method === 'get') return readyAccountClosurePreview()
     if (++attempts === 1) throw registrationError(config, 403, '注销被拒绝')
     return { id: firstAccount.id, deleted_images: 0 }
   }, session)
   const dropdown = find(root, node => node.tag === 'el-dropdown')
   await dropdown.onCommand('deleteUser')
-  assert.deepEqual(errors, ['注销被拒绝'])
+  const dialog = accountClosureDialog(root)
+  await clickButton(dialog, '确认注销')
+  assert.match(textContent(dialog), /注销被拒绝/)
   assert.equal(router.currentRoute.value.path, '/')
   assert.deepEqual(JSON.parse(storage.get('users')), session)
 
-  await dropdown.onCommand('deleteUser')
+  await clickButton(dialog, '刷新状态')
+  await clickButton(dialog, '确认注销')
   assert.equal(router.currentRoute.value.path, '/login')
   assert.equal(store.token, null)
   assert.deepEqual(JSON.parse(storage.get('users')), { token: null, userInfo: null })
