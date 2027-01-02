@@ -812,17 +812,20 @@ export function createIdentificationSession(
           const checkedReceipt = receiptLookup
           receiptLookup = undefined
           if (checkedReceipt !== undefined) {
-            const acceptedAt = latestResult.value?.updated_at
+            const accepted = latestResult.value
             try {
               const checked = await checkedReceipt
-              if (currentRequestSeq !== requestSeq || acceptedAt == null || checked.updated_at == null
-                || Date.parse(checked.updated_at) >= Date.parse(acceptedAt)) return checked
+              if (currentRequestSeq !== requestSeq || checked === accepted || accepted?.updated_at == null
+                || checked.updated_at == null) return checked
+              const elapsed = Date.parse(checked.updated_at) - Date.parse(accepted.updated_at)
+              // Queue position can change without changing the timestamp.
+              if (elapsed > 0 || elapsed === 0 && JSON.stringify(checked) === JSON.stringify(accepted)) return checked
             } catch (error) {
               const { data } = getRequestError(error)
               if (currentRequestSeq !== requestSeq || data?.request_id !== target.requestId
                 || data?.error_code !== 'IDENTIFICATION_REQUEST_UNKNOWN' && data?.error_code !== 'IDENTIFICATION_REQUEST_NOT_ACCEPTED') throw error
             }
-            // Read again if the pending query predates the confirmed receipt.
+            // Read again if the earlier query is stale or conflicts with the confirmed receipt.
           }
           return target.requestId === undefined
             ? api.getIdentificationResult(target.resultId) : api.getIdentificationRequest(target.requestId)

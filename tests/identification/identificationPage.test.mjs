@@ -233,6 +233,10 @@ test('单期识别已显示执行时，较旧的排队查询不会覆盖进度',
   await lateIdentificationReceipt(t, 'queued')
 })
 
+test('单期识别已受理时，同一更新时间的旧查询不会覆盖排队位置', async t => {
+  await lateIdentificationReceipt(t, 'queue-position')
+})
+
 async function lateIdentificationReceipt(t, priorRead) {
   const { app, root, select } = await mount([availableModel], null, sourceImage, 41)
   t.after(() => app.unmount())
@@ -263,8 +267,10 @@ async function lateIdentificationReceipt(t, priorRead) {
   assert.deepEqual(lookups, [lookup])
   assert.match(textOf(root), /正在确认原提交是否已受理/)
 
-  received.resolve({ ...result, status: 'PROCESSING', task_status: priorRead === 'queued' ? 'RUNNING' : 'QUEUED',
-    updated_at: '2026-12-30T01:23:46Z' })
+  const receipt = { ...result, status: 'PROCESSING', task_status: priorRead === 'queued' ? 'RUNNING' : 'QUEUED',
+    updated_at: '2026-12-30T01:23:46Z' }
+  if (priorRead === 'queue-position') receipt.queue_position = 2
+  received.resolve(receipt)
   await flush()
   assert.match(textOf(root), priorRead === 'queued' ? /正在识别/ : /正在排队，轮到后会自动开始/)
   const link = nodes(root).find(node => node.tag === 'router-link-adapter' && textOf(node).includes('任务编号 42'))
@@ -280,6 +286,11 @@ async function lateIdentificationReceipt(t, priorRead) {
     await flush()
     assert.match(textOf(root), /正在识别/)
     assert.doesNotMatch(textOf(root), /正在排队/)
+  } else if (priorRead === 'queue-position') {
+    latest.resolve({ ...receipt, queue_position: 3 })
+    await flush()
+    assert.match(textOf(root), /排队第 2 位/)
+    assert.doesNotMatch(textOf(root), /排队第 3 位/)
   } else latest.resolve(complete)
   next.resolve(complete)
   await flush()
