@@ -74,6 +74,9 @@ export async function confirmIdentificationSubmission(
   flow: ConfirmationFlow,
 ): Promise<Confirmation> {
   let submission = initial
+  let finished = false
+  let acceptReceipt: (receipt: Confirmation) => void
+  const receipt = new Promise<Confirmation>(resolve => { acceptReceipt = resolve })
   const requestId = initial.requestId
   const fallback = '暂时无法确认识别任务是否已提交。请点“继续查询”核对原提交。'
   const paused = (reason = fallback): Confirmation => ({ kind: 'paused', reason })
@@ -94,7 +97,53 @@ export async function confirmIdentificationSubmission(
   function sendAndConfirm(): Promise<Confirmation | null> {
     const timer = new AbortController()
     const checking = flow.waitForReceipt(timer.signal).then(() => null)
-    return Promise.race([send(), checking]).finally(() => timer.abort())
+    const sent = send().then(outcome => {
+      // Starting the original request lookup does not invalidate its POST receipt.
+      if (outcome?.kind === 'found') acceptReceipt(outcome)
+      return outcome
+    })
+    return Promise.race([sent, checking]).finally(() => timer.abort())
+  }
+
+  function active(): boolean {
+    return !finished && flow.active()
+  }
+
+  async function confirmByRequest(): Promise<Confirmation> {
+    const deadline = flow.now() + 120_000
+    let delay = 0
+    while (active()) {
+      if (delay > 0) await flow.reconnect(delay)
+      if (!active()) break
+      delay = Math.min(Math.max(1000, delay * 2), 10_000)
+      try {
+        return { kind: 'found', result: await flow.lookup(requestId) }
+      } catch (error) {
+        if (!active()) break
+        const failure = getRequestError(error)
+        const { data } = failure
+        if (data?.request_id === requestId && data.error_code !== undefined && permanentRejectionCodes.has(data.error_code)) {
+          return rejected(data.error_code === 'IDENTIFICATION_REQUEST_DELETED' ? '对应识别记录已删除。' : failure.message, data.error_code)
+        }
+        if (failure.status === 401 || failure.status === 403 || failure.kind === 'cancelled') return paused(failure.message || fallback)
+        if (data?.request_id === requestId && data.error_code === 'IDENTIFICATION_REQUEST_NOT_ACCEPTED'
+          && data.resubmission_allowed === true) {
+          if (submission.resultId !== undefined) return paused('原提交已受理，暂时无法核对最新状态。请稍后继续查询。')
+          if (submission.resubmitted) return rejected('原提交仍未受理。已自动补交一次，请核对条件后手动发起。')
+          const checked = await flow.checkInputs(submission)
+          if (!active()) break
+          if (checked !== null) return checked
+          submission = { ...submission, resubmitted: true }
+          flow.save(submission)
+          const outcome = await sendAndConfirm()
+          if (outcome !== null) return outcome
+          delay = 0
+          continue
+        }
+        if (flow.now() >= deadline) return paused()
+      }
+    }
+    return { kind: 'abandoned' }
   }
 
   if (sendFirst) {
@@ -102,40 +151,11 @@ export async function confirmIdentificationSubmission(
     const outcome = await sendAndConfirm()
     if (outcome !== null) return outcome
   }
-  const deadline = flow.now() + 120_000
-  let delay = 0
-  while (flow.active()) {
-    if (delay > 0) await flow.reconnect(delay)
-    if (!flow.active()) break
-    delay = Math.min(Math.max(1000, delay * 2), 10_000)
-    try {
-      return { kind: 'found', result: await flow.lookup(requestId) }
-    } catch (error) {
-      if (!flow.active()) break
-      const failure = getRequestError(error)
-      const { data } = failure
-      if (data?.request_id === requestId && data.error_code !== undefined && permanentRejectionCodes.has(data.error_code)) {
-        return rejected(data.error_code === 'IDENTIFICATION_REQUEST_DELETED' ? '对应识别记录已删除。' : failure.message, data.error_code)
-      }
-      if (failure.status === 401 || failure.status === 403 || failure.kind === 'cancelled') return paused(failure.message || fallback)
-      if (data?.request_id === requestId && data.error_code === 'IDENTIFICATION_REQUEST_NOT_ACCEPTED'
-        && data.resubmission_allowed === true) {
-        if (submission.resultId !== undefined) return paused('原提交已受理，暂时无法核对最新状态。请稍后继续查询。')
-        if (submission.resubmitted) return rejected('原提交仍未受理。已自动补交一次，请核对条件后手动发起。')
-        const checked = await flow.checkInputs(submission)
-        if (!flow.active()) break
-        if (checked !== null) return checked
-        submission = { ...submission, resubmitted: true }
-        flow.save(submission)
-        const outcome = await sendAndConfirm()
-        if (outcome !== null) return outcome
-        delay = 0
-        continue
-      }
-      if (flow.now() >= deadline) return paused()
-    }
+  try {
+    return await Promise.race([receipt, confirmByRequest()])
+  } finally {
+    finished = true
   }
-  return { kind: 'abandoned' }
 }
 
 function isSubmission(value: unknown): value is IdentificationSubmission {

@@ -745,7 +745,7 @@ export function createIdentificationSession(
 
     try {
       let lookup = previousLookup
-      let firstResult = original?.detail
+      let receiptLookup: Promise<IdentificationResultDetail> | undefined
       if (lookup === null) {
         const sendFirst = submission === null
         const originalSubmission = submission ?? { requestId: createRequestId(), image, model, retryOf, progress: latestProgress.value }
@@ -756,10 +756,13 @@ export function createIdentificationSession(
             : api.retryIdentificationResult(input.retryOf.resultId, {
               request_id: input.requestId, task_id: input.retryOf.taskId, attempt_no: input.retryOf.attemptNo,
             }),
-          lookup: async requestId => {
+          lookup: requestId => {
             setWaitingStage(originalSubmission.resultId === undefined ? 'confirming' : 'reconnecting')
-            firstResult = await api.getIdentificationRequest(requestId)
-            return firstResult
+            receiptLookup = api.getIdentificationRequest(requestId).catch(error => {
+              receiptLookup = undefined
+              throw error
+            })
+            return receiptLookup
           },
           checkInputs: checkResubmissionInputs,
           save: input => { submission = input; snapshot.write(input) },
@@ -803,9 +806,27 @@ export function createIdentificationSession(
       }
       failureDetail = null
 
-      const outcome = await followIdentificationProgress(lookup, firstResult, { image, modelId: model.id }, {
-        getResult: target => target.requestId === undefined
-          ? api.getIdentificationResult(target.resultId) : api.getIdentificationRequest(target.requestId),
+      const outcome = await followIdentificationProgress(lookup, original?.detail, { image, modelId: model.id }, {
+        getResult: async target => {
+          // Continue with the same read if confirmation already started one.
+          const checkedReceipt = receiptLookup
+          receiptLookup = undefined
+          if (checkedReceipt !== undefined) {
+            const acceptedAt = latestResult.value?.updated_at
+            try {
+              const checked = await checkedReceipt
+              if (currentRequestSeq !== requestSeq || acceptedAt == null || checked.updated_at == null
+                || Date.parse(checked.updated_at) >= Date.parse(acceptedAt)) return checked
+            } catch (error) {
+              const { data } = getRequestError(error)
+              if (currentRequestSeq !== requestSeq || data?.request_id !== target.requestId
+                || data?.error_code !== 'IDENTIFICATION_REQUEST_UNKNOWN' && data?.error_code !== 'IDENTIFICATION_REQUEST_NOT_ACCEPTED') throw error
+            }
+            // Read again if the pending query predates the confirmed receipt.
+          }
+          return target.requestId === undefined
+            ? api.getIdentificationResult(target.resultId) : api.getIdentificationRequest(target.requestId)
+        },
         watchResult: result => {
           recordResult(result, result.failure_detail)
           if (result.status === 'PROCESSING' || result.status === 'STOPPING') showProcessing(result)

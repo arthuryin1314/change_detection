@@ -221,6 +221,73 @@ test('单期识别收到本次回执即显示真实进度和本人任务编号�
   } finally { app.unmount() }
 })
 
+test('单期识别开始核对后仍接受原提交回执，并沿用已经发出的同号查询', async t => {
+  await lateIdentificationReceipt(t)
+})
+
+test('单期识别收到回执后，旧查询未找到原提交时仍可自动看到结果', async t => {
+  await lateIdentificationReceipt(t, 'unknown')
+})
+
+test('单期识别已显示执行时，较旧的排队查询不会覆盖进度', async t => {
+  await lateIdentificationReceipt(t, 'queued')
+})
+
+async function lateIdentificationReceipt(t, priorRead) {
+  const { app, root, select } = await mount([availableModel], null, sourceImage, 41)
+  t.after(() => app.unmount())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const received = Promise.withResolvers()
+  const latest = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  const lookups = []
+  const result = { result_id: 'queued-result', task_id: 42 }
+  const complete = { ...result, status: 'SUCCEEDED', updated_at: '2026-12-30T01:23:47Z' }
+  const post = runtime.post
+  runtime.post = async (...args) => {
+    await post(...args)
+    return received.promise
+  }
+  runtime.result = url => {
+    lookups.push(url)
+    return lookups.length === 1 ? latest.promise : next.promise
+  }
+
+  await select()
+  identifyButton(root).onClick()
+  await flush()
+  t.mock.timers.tick(4000)
+  await flush()
+  const { request_id: requestId } = runtime.submissions[0]
+  const lookup = `/identification-results/requests/${requestId}`
+  assert.deepEqual(lookups, [lookup])
+  assert.match(textOf(root), /正在确认原提交是否已受理/)
+
+  received.resolve({ ...result, status: 'PROCESSING', task_status: priorRead === 'queued' ? 'RUNNING' : 'QUEUED',
+    updated_at: '2026-12-30T01:23:46Z' })
+  await flush()
+  assert.match(textOf(root), priorRead === 'queued' ? /正在识别/ : /正在排队，轮到后会自动开始/)
+  const link = nodes(root).find(node => node.tag === 'router-link-adapter' && textOf(node).includes('任务编号 42'))
+  assert.deepEqual(link?.to, { name: 'TaskCenter', query: { task: 42 } })
+  assert.deepEqual(lookups, [lookup])
+
+  if (priorRead === 'unknown') {
+    latest.reject(new AxiosError('尚未查到这次提交，请继续核对', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 404, data: { code: 404, data: { request_id: requestId, error_code: 'IDENTIFICATION_REQUEST_UNKNOWN' } },
+    }))
+  } else if (priorRead === 'queued') {
+    latest.resolve({ ...result, status: 'PROCESSING', task_status: 'QUEUED', updated_at: '2026-12-30T01:23:45Z' })
+    await flush()
+    assert.match(textOf(root), /正在识别/)
+    assert.doesNotMatch(textOf(root), /正在排队/)
+  } else latest.resolve(complete)
+  next.resolve(complete)
+  await flush()
+  assert.ok(button(root, '清除结果'))
+  assert.equal(runtime.submissions.length, 1)
+  assert.deepEqual(lookups, priorRead === undefined ? [lookup] : [lookup, lookup])
+}
+
 test('提交回执未到时刷新，按本标签页保存的编号查询，换账号不恢复', async () => {
   const restoreStorage = mockTabStorage()
   const image = { ...sourceImage, content_version: 'c'.repeat(32) }
