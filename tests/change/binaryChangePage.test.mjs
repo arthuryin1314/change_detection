@@ -64,6 +64,7 @@ const server = await createTestServer({
 })
 
 const { useUsersStore } = await server.ssrLoadModule('/src/stores/users.ts')
+const { useModelCatalogStore } = await server.ssrLoadModule('/src/stores/modelCatalog.ts')
 const user = { id: 8, username: '测试账号', telNum: '13800000000', is_admin: false, phone_verified: true }
 
 function mount(Component, props) {
@@ -87,7 +88,7 @@ function mount(Component, props) {
     },
   }))
   app.mount(root)
-  return { root, app, users }
+  return { root, app, users, pinia }
 }
 
 function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)] }
@@ -331,10 +332,12 @@ test('原二值检测页取消排队后显示终态，相同输入只能明确�
   assert.notEqual(requests[0].request_id, requests[1].request_id)
 })
 
-test('原二值检测页停止后继续查询直至确认，保留选择并提供新建', async t => {
+test('原二值检测页停止后保留选择，模型重新启用后可按新版新建', async t => {
   runtime.route.query = {}
   let current = { ...task, personal_task_id: 34, attempt_no: 1, can_stop: true, status: 'RUNNING', finished_at: null }
   let writes = 0
+  let newSubmission
+  let availableModels = modelPage
   const personalTask = () => ({
     id: current.personal_task_id, kind: 'binary_change', title: '前期 → 后期', status: current.status,
     current_attempt_no: current.attempt_no, can_stop: current.can_stop,
@@ -351,17 +354,18 @@ test('原二值检测页停止后继续查询直至确认，保留选择并提�
       return personalTask()
     }
     assert.equal(path, '/binary-change-tasks')
+    if (writes === 3) newSubmission = body
     return { ...current, request_id: body.request_id }
   }
   runtime.get = async path => {
-    if (path === '/models/list') return modelPage
+    if (path === '/models/list') return availableModels
     if (path === '/tasks/34') return personalTask()
     if (path === '/images/10') return { id: 10, image_name: '前期' }
     if (path === '/images/11') return { id: 11, image_name: '后期' }
     assert.equal(path, taskPath)
     return current
   }
-  const { root, app } = await mountPage()
+  const { root, app, pinia } = await mountPage()
   t.after(() => app.unmount())
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
   const button = label => nodes(root).find(node => ['el-button', 'ElButton'].includes(node.tag) && textOf(node).trim() === label)
@@ -381,6 +385,20 @@ test('原二值检测页停止后继续查询直至确认，保留选择并提�
   assert.equal(button('当前没有可用版本').disabled, true)
   assert.equal(button('使用原版本和阈值重试'), undefined)
   assert.equal(writes, 2)
+
+  const model = modelPage.items[0]
+  availableModels = { ...modelPage, items: [{ ...model, production_version_id: 14,
+    version: { ...model.version, id: 14, version: 'v1.4.0', input_description: '新版本影像要求' },
+  }] }
+  useModelCatalogStore(pinia).refreshAfterProductionChange()
+  await flush()
+  assert.equal(button('使用当前版本 v1.4.0 新建').disabled, false)
+  assert.match(textOf(root), /新版本影像要求/)
+  assert.doesNotMatch(textOf(root), /当前没有可用版本|这个模型现在不能用于检测/)
+  await button('使用当前版本 v1.4.0 新建').onClick()
+  assert.equal(newSubmission.selected_version_id, 14)
+  assert.equal(newSubmission.selected_version, 'v1.4.0')
+  assert.equal(writes, 3)
 })
 
 test('二值查询出错时保留已知阶段，手动查询与退避共用同一轮轮询并自动恢复', async t => {
@@ -1377,8 +1395,9 @@ test('原版重试回执在刷新后找回，新建使用任务接口返回的�
   }
   const writes = []
   let retryConfirmed = false
+  let models = { ...modelPage, items: [], total: 0 }
   runtime.get = async (path, options) => {
-    if (path === '/models/list') return modelPage
+    if (path === '/models/list') return models
     if (path === '/images/10') return earlier
     if (path === '/images/11') return later
     if (path === '/tasks/34' || path === '/tasks/35') {
@@ -1417,6 +1436,8 @@ test('原版重试回执在刷新后找回，新建使用任务接口返回的�
     assert.match(textOf(initial.root), /前期原图.*后期原图.*v1\.3\.2.*实际判断阈值 0\.67.*选择时版本 v1\.3\.1/s)
     assert.match(textOf(initial.root), /该模型要求两期影像的网格一致.*坐标系、像元大小、行列数和位置都一致/)
     assert.match(textOf(action(initial.root, 'binary-create')), /使用当前版本 v1\.4\.0 新建/)
+    assert.doesNotMatch(textOf(initial.root), /目前没有可用的二值检测模型|这个模型现在不能用于检测/)
+    assert.ok(nodes(initial.root).some(node => node.tag === 'el-option' && node.label === '原模型 · v1.4.0'))
     await action(initial.root, 'binary-retry').onClick()
     await flush()
     assert.match(textOf(initial.root), /暂时无法确认.*继续查询/)
@@ -1427,9 +1448,11 @@ test('原版重试回执在刷新后找回，新建使用任务接口返回的�
   } finally { initial.app.unmount() }
 
   retryConfirmed = true
+  models = modelPage
   const reloaded = await mountPage()
   t.after(() => reloaded.app.unmount())
   assert.match(textOf(reloaded.root), /原版重试仍失败.*历史尝试.*该模型要求两期影像的网格一致/s)
+  assert.doesNotMatch(textOf(reloaded.root), /双时相 RGB 影像/)
   assert.equal(action(reloaded.root, 'binary-create').disabled, false)
   await action(reloaded.root, 'binary-create').onClick()
   await flush()
@@ -1500,4 +1523,16 @@ test('二值任务 API 拒绝含路径分隔符、点路径和编码字符的任
     }
   }
   assert.deepEqual(requests, [])
+})
+
+test('二值任务 API 拒绝无法用于新建任务的原模型编号', async () => {
+  const { getBinaryChangeTask } = await server.ssrLoadModule('/src/api/change/binary.ts')
+  const { signal } = new AbortController()
+  for (const id of [undefined, 0, -1, '12', Number.MAX_SAFE_INTEGER + 1]) {
+    runtime.get = async () => ({
+      ...task, source: { ...task.source, model: { ...task.source.model, id } },
+      current_model: { ...task.source.model, id, version_id: 14, version: 'v1.4.0' },
+    })
+    await assert.rejects(() => getBinaryChangeTask(task.task_id, signal), /暂时无法读取二值检测任务/)
+  }
 })

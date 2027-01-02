@@ -20,7 +20,9 @@ function readBinaryChangeTask(task: unknown): BinaryChangeTask {
     || (task.stop_preserves_shared_work !== undefined && typeof task.stop_preserves_shared_work !== 'boolean')
     || ![task.personal_task_id, task.attempt_no].every(id => id == null || typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
     || !isRecord(task.source) || !isRecord(task.source.before) || !isRecord(task.source.after) || !isRecord(task.source.model)
+    || typeof task.source.model.id !== 'number' || !Number.isSafeInteger(task.source.model.id) || task.source.model.id <= 0
     || (task.current_model != null && (!isRecord(task.current_model) || task.current_model.id !== task.source.model.id
+      || typeof task.current_model.name !== 'string'
       || typeof task.current_model.version_id !== 'number' || !Number.isSafeInteger(task.current_model.version_id)
       || task.current_model.version_id <= 0 || typeof task.current_model.version !== 'string' || !task.current_model.version))
     || (task.failure !== null && (!isRecord(task.failure)

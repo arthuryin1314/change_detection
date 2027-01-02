@@ -40,6 +40,18 @@ const {
 watch(() => taskCenter.actionCheck, check => {
   if (check !== null && check.taskId === task.value?.personal_task_id) void refresh()
 })
+const useTaskModel = shallowRef(false)
+let catalogReadAfterTask = false
+watch(task, updated => {
+  catalogReadAfterTask = false
+  useTaskModel.value = updated?.current_model !== undefined
+}, { flush: 'sync' })
+watch(catalog, updated => {
+  // Only a successful catalog read started after the task response can replace its model information.
+  if (updated.status === 'loading') catalogReadAfterTask = true
+  if (updated.status === 'ready' && catalogReadAfterTask) useTaskModel.value = false
+}, { flush: 'sync' })
+
 const progressPanel = useTemplateRef<HTMLElement>('progress-panel')
 const modelId = shallowRef<number | null>(null)
 const chosenVersion = shallowRef<{ id: number; version: string } | null>(null)
@@ -131,15 +143,25 @@ const acceptSelection = useImageCatalogSelection(
 
 const formLocked = computed(() => submitting.value || pending.value || awaitingReceipt.value || restoringTask.value)
 const isSameRecord = computed(() => before.value !== null && after.value !== null && before.value.id === after.value.id)
-const visibleModelId = computed(() => modelId.value ?? submission.value?.input.model_id ?? null)
-const selectedModel = computed(() => catalog.value.models.find(model => model.id === visibleModelId.value))
+const visibleModelId = computed(() => modelId.value ?? submission.value?.input.model_id ?? task.value?.source.model.id ?? null)
+const modelOptions = computed(() => {
+  const options = catalog.value.models.map(model => ({
+    id: model.id, name: model.model_name, version: model.version, requirements: model.version,
+  }))
+  const original = task.value
+  if (!useTaskModel.value || original?.current_model === undefined) return options
+  const current = original.current_model
+  const otherOptions = options.filter(model => model.id !== original.source.model.id)
+  if (current === null) return otherOptions
+  const catalogModel = options.find(model => model.id === current.id && model.version.id === current.version_id)
+  return [{
+    id: current.id, name: current.name, version: { id: current.version_id, version: current.version }, requirements: catalogModel?.requirements,
+  }, ...otherOptions]
+})
+const selectedModel = computed(() => modelOptions.value.find(model => model.id === visibleModelId.value))
 const modelUnavailable = computed(() => catalog.value.status === 'ready' && visibleModelId.value !== null && selectedModel.value === undefined)
 const catalogVersion = computed(() => catalog.value.status === 'ready' ? selectedModel.value?.version : undefined)
-const currentVersion = computed(() => {
-  const model = task.value?.current_model
-  if (model === undefined) return catalogVersion.value
-  return model === null ? undefined : { id: model.version_id, version: model.version }
-})
+const currentVersion = computed(() => useTaskModel.value ? selectedModel.value?.version : catalogVersion.value)
 const originalFailed = computed(() => task.value?.status === 'FAILED' || task.value?.status === 'TIMEOUT')
 const originalCancelled = computed(() => task.value?.status === 'CANCELLED')
 const originalStopped = computed(() => task.value?.status === 'STOPPED')
@@ -241,7 +263,7 @@ function selectImage(period: 'before' | 'after', image: ImageRecord): void {
 function selectModel(id: number | null): void {
   if (formLocked.value || modelId.value === id) return
   modelId.value = id
-  chosenVersion.value = catalog.value.models.find(model => model.id === id)?.version ?? null
+  chosenVersion.value = modelOptions.value.find(model => model.id === id)?.version ?? null
   clear()
 }
 
@@ -338,9 +360,9 @@ async function retryOriginal(): Promise<void> {
             @update:model-value="selectModel"
           >
             <el-option
-              v-for="model in catalog.models"
+              v-for="model in modelOptions"
               :key="model.id"
-              :label="`${model.model_name} · ${model.version.version}`"
+              :label="`${model.name} · ${model.version.version}`"
               :value="model.id"
             />
           </el-select>
@@ -365,10 +387,10 @@ async function retryOriginal(): Promise<void> {
         </el-button>
       </div>
       <ModelInputRequirements
-        v-if="selectedModel !== undefined"
-        :version="selectedModel.version"
+        v-if="selectedModel?.requirements !== undefined"
+        :version="selectedModel.requirements"
       />
-      <p v-if="catalog.status === 'ready' && catalog.models.length === 0">
+      <p v-if="catalog.status === 'ready' && modelOptions.length === 0">
         目前没有可用的二值检测模型，模型启用后才能提交任务。
       </p>
       <p
