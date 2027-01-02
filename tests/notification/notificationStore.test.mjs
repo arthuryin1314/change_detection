@@ -603,11 +603,11 @@ test('离线汇总更新后已打开的空列表补读新消息，没有再新�
 
   latest = 1
   await notifications.refresh(true)
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => message.id), [1])
   assert.equal(notifications.unreadCount, 1)
   await notifications.refresh()
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.equal(pages, 2)
 })
 
@@ -631,7 +631,7 @@ test('其他标签先领取提醒时补读最近明细，并保留已加载旧�
   await notifications.loadList('older')
   latest = 9
   await notifications.refresh()
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7, 6, 5])
   await notifications.loadList('older')
   assert.deepEqual(cursors, [undefined, 7, undefined, 5])
@@ -657,12 +657,12 @@ test('另一页标读和清除旧页的消息后仍保留可读列表与分页',
 
   messages = [item(8), item(7), { ...item(6), read_at: time }]
   await notifications.refresh(false, true)
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => [message.id, message.read_at]), [[8, null], [7, null], [6, time]])
 
   messages = [item(8), item(7)]
   await notifications.refresh(false, true)
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => message.id), [8, 7])
   assert.equal(notifications.nextPage, null)
 })
@@ -685,13 +685,45 @@ test('两次轮询之间标读并清除旧消息时，新增未读也不会掩�
 
   messages = [item(9), item(8), item(7)]
   await notifications.refresh(false, true)
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => message.id), [9, 8, 7])
 
   messages = [item(9), item(8)]
   await notifications.refresh(false, true)
-  await notifications.fillVisibleList()
+  await notifications.syncVisibleMessages()
   assert.deepEqual(notifications.items.map(message => message.id), [9, 8])
+})
+
+test('未打开消息列表时撤下别页已清的提醒，保留同时到达的新提醒', async () => {
+  const { notifications } = await start()
+  let latest = 0
+  let active = 0
+  let arrivals = []
+  let resolvePage
+  http.get = async url => url === '/notifications/unread'
+    ? { ...unread(active, latest), active_count: active }
+    : new Promise(resolve => { resolvePage = resolve })
+  http.post = async () => ({ cursor: latest, items: arrivals, counts, has_more: false })
+  await notifications.refresh()
+  latest = 1
+  active = 1
+  arrivals = [item(1)]
+  await notifications.refresh()
+  assert.deepEqual(notifications.reminders, [item(1)])
+
+  active = 0
+  await notifications.refresh(false, true)
+  const checking = notifications.syncVisibleMessages(false)
+  await flush()
+  latest = 2
+  active = 1
+  arrivals = [item(2)]
+  await notifications.refresh(false, true)
+  assert.equal(typeof resolvePage, 'function')
+  resolvePage({ items: [], next_before_id: null })
+  await checking
+  assert.deepEqual(notifications.items, [])
+  assert.deepEqual(notifications.reminders, [item(2)])
 })
 
 test('确认清除已读时，稍后返回的旧列表不会阻止未读首屏重新载入', async () => {

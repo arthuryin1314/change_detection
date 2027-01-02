@@ -35,6 +35,7 @@ export const useNotificationStore = defineStore('notification', () => {
   let listLoaded = false
   let inboxSummary: string | null = null
   let loadedInboxSummary: string | null = null
+  let checkedReminderSummary: string | null = null
   let incomingDuringLoad: NotificationItem[] = []
 
   watch([() => users.sessionVersion, () => users.userInfo?.is_admin], () => {
@@ -55,6 +56,7 @@ export const useNotificationStore = defineStore('notification', () => {
     listLoaded = false
     inboxSummary = null
     loadedInboxSummary = null
+    checkedReminderSummary = null
     incomingDuringLoad = []
   }, { flush: 'sync' })
 
@@ -217,8 +219,28 @@ export const useNotificationStore = defineStore('notification', () => {
     }
   }
 
-  async function fillVisibleList(): Promise<void> {
-    if (!listLoaded) return
+  async function syncReminderCards(): Promise<void> {
+    const summary = inboxSummary
+    const [oldest] = reminders.value
+    if (oldest === undefined || summary === checkedReminderSummary) return
+    const activeScope = scope
+    const checked = new Set(reminders.value.map(item => item.id))
+    const unreadIds = new Set<number>()
+    let before: number | null = null
+    do {
+      const page = await getNotifications(before)
+      if (scope !== activeScope) return
+      for (const item of page.items) {
+        if (item.read_at === null && checked.has(item.id)) unreadIds.add(item.id)
+      }
+      before = page.next_before_id
+    } while (before !== null && before > oldest.id)
+    reminders.value = reminders.value.filter(item => !checked.has(item.id) || unreadIds.has(item.id))
+    checkedReminderSummary = summary
+  }
+
+  async function syncVisibleMessages(listVisible = true): Promise<void> {
+    if (!listVisible || !listLoaded) return syncReminderCards()
     if (loadedInboxSummary !== inboxSummary) await loadList('sync')
     else if (latestId > (items.value[0]?.id ?? 0)) await loadList('head')
   }
@@ -302,6 +324,6 @@ export const useNotificationStore = defineStore('notification', () => {
 
   return {
     unreadCount, reminders, offlineSummaries, items, nextPage, loading, opened,
-    refresh, dismiss, dismissSummary, loadList, fillVisibleList, open, markRead, clearRead, canViewType,
+    refresh, dismiss, dismissSummary, loadList, syncVisibleMessages, open, markRead, clearRead, canViewType,
   }
 })
