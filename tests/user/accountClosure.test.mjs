@@ -5,7 +5,7 @@ import { AxiosError } from 'axios'
 import { nextTick } from 'vue'
 import { RouterView } from 'vue-router'
 import {
-  accountClosureDialog, clickButton, ElMessageBox, errors, find, infos, Layout, mountPage,
+  accountClosureDialog, clickButton, descendants, ElMessageBox, errors, find, infos, Layout, mountPage,
   readyAccountClosurePreview, registrationError, successes, textContent, warnings,
 } from '../support/accountPage.mjs'
 
@@ -94,6 +94,30 @@ test('注销先核对全部在途工作，刷新后仅更新核对结果', async
   assert.doesNotMatch(textContent(dialog), /影像上传/)
   assert.match(textContent(dialog), /PDF 报告/)
   assert.deepEqual(requests, [profilePath, previewPath, previewPath])
+})
+
+test('无具体编号的阻挡按所属业务提供入口，系统清理和下载只提示处理方式', async context => {
+  const kinds = ['image_upload', 'map_publication', 'identification_area_scan', 'binary_change', 'cleanup', 'download_transfer']
+  const { root, choose } = await mountAccount(context, () => assert.fail('未确认不写请求'), account, () => ({
+    blockers: kinds.map(kind => ({ kind, count: 1, targets: [] })),
+    counts: deletionCounts,
+    confirmation_token: null,
+  }))
+
+  await choose('deleteUser')
+  const rows = [...descendants(accountClosureDialog(root))].filter(node => node.tag === 'li')
+  assert.deepEqual(rows.map(row => [...descendants(row)]
+    .filter(node => node.tag === 'a')
+    .map(node => [textContent(node).trim(), node.href])), [
+    [['打开影像管理', '/database']],
+    [['打开影像管理', '/database']],
+    [['查看识别历史', '/changeDetection/identification-history']],
+    [['打开任务中心', '/tasks']],
+    [],
+    [],
+  ])
+  assert.match(textContent(rows[4]), /请等待系统处理/)
+  assert.match(textContent(rows[5]), /请等待当前下载完成/)
 })
 
 test('注销范围变化时展示最新数量，等员工明确再次确认才提交新凭证', async context => {

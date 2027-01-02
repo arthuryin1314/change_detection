@@ -52,16 +52,16 @@ function targetRoute({ type, id }: AccountClosureTarget): RouteLocationRaw {
   return { name: 'Database', query: type === 'image' ? { imageId: id } : { uploadId: id } }
 }
 
-function fallbackRoute(kind: AccountClosureBlockerKind): RouteLocationRaw {
-  if (kind === 'image_upload' || kind === 'map_publication') return { name: 'Database' }
-  if (kind === 'identification_area_scan') return { name: 'IdentificationHistory' }
-  return { name: 'TaskCenter' }
+const imageManagement = { to: { name: 'Database' }, label: '打开影像管理' }
+const taskCenter = { to: { name: 'TaskCenter' }, label: '打开任务中心' }
+const fallbackDestinations: Partial<Record<AccountClosureBlockerKind, { to: RouteLocationRaw; label: string }>> = {
+  image_upload: imageManagement,
+  map_publication: imageManagement,
+  identification_area_scan: { to: { name: 'IdentificationHistory' }, label: '查看识别历史' },
 }
 
-function fallbackLabel(kind: AccountClosureBlockerKind): string {
-  if (kind === 'image_upload' || kind === 'map_publication') return '打开影像管理'
-  if (kind === 'identification_area_scan') return '查看识别历史'
-  return '打开任务中心'
+function fallbackDestination(kind: AccountClosureBlockerKind) {
+  return fallbackDestinations[kind] ?? taskCenter
 }
 </script>
 
@@ -108,11 +108,11 @@ function fallbackLabel(kind: AccountClosureBlockerKind): string {
               </RouterLink>
               <RouterLink
                 v-if="blocker.targets.length < blocker.count && blocker.kind !== 'cleanup' && blocker.kind !== 'download_transfer'"
-                :to="fallbackRoute(blocker.kind)"
+                :to="fallbackDestination(blocker.kind).to"
                 target="_blank"
                 rel="noopener"
               >
-                {{ fallbackLabel(blocker.kind) }}
+                {{ fallbackDestination(blocker.kind).label }}
               </RouterLink>
               <span v-if="blocker.targets.length === 0 && blocker.kind === 'cleanup'">
                 请等待系统处理，稍后刷新状态。
